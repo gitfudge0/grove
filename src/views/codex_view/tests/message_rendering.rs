@@ -507,25 +507,40 @@ fn codex_and_claude_all_local_file_types_open_viewer_including_external_outputs(
             "# Outside output\n\nSelected explicitly from the transcript.\n",
         )
         .unwrap();
+        fs_err::write(checkout.path().join("diagram.svg"), "<svg>fixture</svg>\n").unwrap();
+        let sandbox = |path| {
+            let url = gpui::http_client::Url::from_file_path(path).unwrap();
+            format!("sandbox:{}", url.path())
+        };
         let (view, cx, _, updates) = fixture(cx);
-        for (label, target, line, expected_text) in [
+        for (label, target, line, expected_text, html) in [
             (
                 "Launch checklist",
                 "launch.html:2".to_owned(),
                 2,
                 "<title>Launch</title>",
+                true,
             ),
             (
                 "Launch preview",
                 "launch.html#L2".to_owned(),
                 2,
                 "<title>Launch</title>",
+                true,
+            ),
+            (
+                "Sandbox HTML preview",
+                format!("{}#L2", sandbox(checkout.path().join("launch.html"))),
+                2,
+                "<title>Launch</title>",
+                true,
             ),
             (
                 "Review plan",
                 "review.grove-plan.json:2:3".to_owned(),
                 2,
                 "schema_version",
+                false,
             ),
             (
                 "Output notes",
@@ -535,6 +550,21 @@ fn codex_and_claude_all_local_file_types_open_viewer_including_external_outputs(
                 ),
                 3,
                 "Selected explicitly",
+                false,
+            ),
+            (
+                "Saved output notes",
+                format!("{}#L3", sandbox(external.clone())),
+                3,
+                "Selected explicitly",
+                false,
+            ),
+            (
+                "Open the diagram in browser",
+                "diagram.svg:1".to_owned(),
+                1,
+                "<svg>fixture",
+                false,
             ),
         ] {
             let mut response = snapshot();
@@ -550,7 +580,7 @@ fn codex_and_claude_all_local_file_types_open_viewer_including_external_outputs(
                 .expect("all local file extensions use the viewer link");
             assert_eq!(
                 cx.debug_bounds("transcript-browser-link").is_some(),
-                target.starts_with("launch.html"),
+                html,
                 "{provider:?}: local HTML retains an independent browser action",
             );
             cx.simulate_click(link.center(), gpui::Modifiers::default());
@@ -560,6 +590,7 @@ fn codex_and_claude_all_local_file_types_open_viewer_including_external_outputs(
                 cx.debug_bounds("file-viewer").is_some(),
                 "{provider:?}: {target}"
             );
+            assert_eq!(cx.debug_bounds("file-viewer-browser").is_some(), html);
             view.read_with(cx, |view, cx| {
                 let browser = view.file_browser.read(cx);
                 assert_eq!(browser.target.as_ref().unwrap().line, Some(line));

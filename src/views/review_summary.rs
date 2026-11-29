@@ -47,6 +47,7 @@ fn prose(node: &Node, include_links: bool) -> String {
 }
 fn destination(target: &str, cwd: &Path) -> Option<String> {
     use gpui::http_client::Url;
+    let target = super::file_browser::local_link_destination(target)?;
     if target.starts_with("//") || target.starts_with('#') {
         return None;
     }
@@ -711,12 +712,15 @@ mod tests {
             "mock.html:250",
             "image.PNG",
             "report.pdf",
+            "output notes.md",
         ] {
             fs_err::write(dir.path().join(name), "fixture").unwrap();
         }
         fs_err::create_dir(dir.path().join("directory.html")).unwrap();
+        let sandbox =
+            gpui::http_client::Url::from_file_path(dir.path().join("output notes.md")).unwrap();
         let summary = ReviewSummary::parse(
-            "Done. [script](install.sh) [workflow](ci.yml) [source](main.rs) [line](mock.html:250) [missing](missing.pdf) [dir](directory.html) [image](image.PNG) [pdf](report.pdf) [html](mock.html#review) [web](https://example.com) [mail](mailto:test@example.com) [unsafe](javascript:alert) [anchor](#review)",
+            &format!("Done. [script](install.sh) [workflow](ci.yml) [source](main.rs) [line](mock.html:250) [missing](missing.pdf) [dir](directory.html) [image](image.PNG) [pdf](report.pdf) [html](mock.html#review) [notes](sandbox:{}) [web](https://example.com) [mail](mailto:test@example.com) [unsafe](javascript:alert) [anchor](#review)", sandbox.path()),
             dir.path(),
         );
         assert_eq!(
@@ -725,8 +729,9 @@ mod tests {
                 .iter()
                 .map(|link| link.label.as_str())
                 .collect::<Vec<_>>(),
-            ["image", "pdf", "html", "web", "mail"]
+            ["image", "pdf", "html", "notes", "web", "mail"]
         );
+        assert_eq!(summary.links[3].url, sandbox.as_str());
     }
     struct Probe {
         summary: ReviewSummary,

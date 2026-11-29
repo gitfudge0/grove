@@ -35,9 +35,31 @@ pub(super) struct FileTarget {
     pub transcript_link: bool,
 }
 
+impl FileTarget {
+    pub(super) fn is_html(&self) -> bool {
+        crate::platform::inline_html::is_html_path(&self.path)
+    }
+}
+
+/// Assistant-authored sandbox links wrap local absolute paths, not remote
+/// authorities or paths relative to the session checkout.
+pub(super) fn local_link_destination(target: &str) -> Option<&str> {
+    let Some(path) = target.strip_prefix("sandbox:") else {
+        return Some(target);
+    };
+    (path
+        .strip_prefix('/')
+        .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '\\']))
+        || (cfg!(windows)
+            && path.as_bytes().get(1) == Some(&b':')
+            && Path::new(path).is_absolute()))
+    .then_some(path)
+}
+
 /// Recognize local references without ever interpreting a URL fragment as a disk path.
 pub(super) fn local_target(target: &str, cwd: &Path) -> Option<FileTarget> {
     use gpui::http_client::Url;
+    let target = local_link_destination(target)?;
     if target.starts_with("//") || target.starts_with('#') || target.is_empty() {
         return None;
     }
@@ -361,7 +383,7 @@ impl FileBrowser {
         this
     }
     fn open_in_browser(&self, cx: &mut Context<Self>) {
-        let Some(target) = &self.target else {
+        let Some(target) = self.target.as_ref().filter(|target| target.is_html()) else {
             return;
         };
         let Ok(url) = gpui::http_client::Url::from_file_path(&target.path) else {
@@ -935,9 +957,8 @@ impl Render for FileBrowser {
                     ) && !this.source_focus.is_focused(window)
                     {
                         this.source_focus.focus(window, cx);
-                    } else if this.target.as_ref().is_some_and(|t| {
-                        crate::platform::inline_html::browser_supported_path(&t.path)
-                    }) && !this.browser_focus.is_focused(window)
+                    } else if this.target.as_ref().is_some_and(FileTarget::is_html)
+                        && !this.browser_focus.is_focused(window)
                     {
                         this.browser_focus.focus(window, cx);
                     } else {
@@ -974,9 +995,7 @@ impl Render for FileBrowser {
                             }),
                     )
                     .when(
-                        self.target.as_ref().is_some_and(|target| {
-                            crate::platform::inline_html::browser_supported_path(&target.path)
-                        }),
+                        self.target.as_ref().is_some_and(FileTarget::is_html),
                         |row| {
                             row.child(
                                 header_control_with_label_tooltip(
@@ -1363,6 +1382,11 @@ mod tests {
             ),
             (format!("{file_url}#L9"), spaced.clone(), Some(9)),
             (
+                format!("sandbox:{}?view=source#L9", file_url.path()),
+                spaced.clone(),
+                Some(9),
+            ),
+            (
                 format!("{}#L11", spaced.display()),
                 spaced.clone(),
                 Some(11),
@@ -1376,6 +1400,9 @@ mod tests {
             "https://example.com/file.rs",
             "mailto:a@b.com",
             "//server/file",
+            "sandbox://server/file",
+            "sandbox:relative.md",
+            "sandbox:/",
         ] {
             assert!(local_target(target, root).is_none());
         }
