@@ -21,6 +21,7 @@ fn sessions_list_polls_real_git_changes_and_swaps_worktree_diff_for_launchers(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -192,6 +193,7 @@ fn worktree_launch_controls_route_opencode_and_ignore_missing_backends(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -387,6 +389,7 @@ fn worktree_removal_rejects_main_and_keeps_failure_until_dismissed(cx: &mut gpui
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -492,6 +495,7 @@ fn worktree_removal_preserves_conversation_geometry(cx: &mut gpui::TestAppContex
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -591,6 +595,7 @@ fn worktree_removal_decision_fits_desktop_and_narrow_canvas(cx: &mut gpui::TestA
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));

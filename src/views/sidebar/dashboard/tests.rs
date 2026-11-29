@@ -252,6 +252,7 @@ async fn dashboard_revisit_reuses_worktrees_and_retry_forces_refresh(
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(&path);
         cx.set_global(SettingsState::new(store));
@@ -489,14 +490,26 @@ fn activity_includes_projectless_codex_and_claude_without_other_workspace_sessio
 }
 
 #[gpui::test]
-fn project_picker_destination_preserves_codex_and_claude_composer(cx: &mut gpui::TestAppContext) {
+fn project_picker_restores_distinct_codex_and_claude_models_without_replacing_the_draft(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_global(crate::zoom::CurrentPtyDims::default());
         let mut store = grove_core::storage::Store::default();
-        for (name, path) in [
-            ("First", "/tmp/picker-first"),
-            ("Second", "/tmp/picker-second"),
+        for (name, path, provider, model) in [
+            (
+                "First",
+                "/tmp/picker-first",
+                grove_core::codex::Provider::Claude,
+                "claude-choice",
+            ),
+            (
+                "Second",
+                "/tmp/picker-second",
+                grove_core::codex::Provider::Codex,
+                "codex-choice",
+            ),
         ] {
             store.projects.push(grove_core::storage::Project {
                 name: name.into(),
@@ -504,6 +517,10 @@ fn project_picker_destination_preserves_codex_and_claude_composer(cx: &mut gpui:
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: Some(grove_core::storage::DashboardModel {
+                    provider,
+                    model: model.into(),
+                }),
             });
             store.assign_project_to_active_workspace(path);
         }
@@ -519,32 +536,29 @@ fn project_picker_destination_preserves_codex_and_claude_composer(cx: &mut gpui:
                 crate::views::settings_panel::SettingsPanel::new(sidebar.runtime.clone(), cx)
             });
             sidebar.set_settings_panel(settings.clone(), cx);
-            sidebar.open_dashboard(window, cx);
-            for provider in [
-                grove_core::codex::Provider::Codex,
-                grove_core::codex::Provider::Claude,
-            ] {
-                let dashboard = sidebar.dashboard.as_ref().unwrap();
-                let session = dashboard.session.clone();
-                let view = dashboard.view.clone();
-                session.update(cx, |session, _| {
-                    session.state.saved.provider = provider;
-                    session.state.saved.draft = "Retain literal draft".into();
-                    session.state.saved.composer.model = Some("retained-model".into());
-                    session.state.saved.composer.effort = Some("high".into());
-                    session.state.saved.config_args = vec!["retained-config".into()];
-                });
-                assert!(!sidebar.open_dashboard_for_project(1, "/stale", window, cx));
-                assert!(sidebar.open_dashboard_for_project(1, "/tmp/picker-second", window, cx));
+            assert!(sidebar.open_dashboard_for_project(0, "/tmp/picker-first", window, cx));
+            let dashboard = sidebar.dashboard.as_ref().unwrap();
+            let session = dashboard.session.clone();
+            let view = dashboard.view.clone();
+            session.update(cx, |session, _| {
+                session.state.saved.draft = "Retain literal draft".into();
+                session.state.saved.draft_images = vec!["retain-image".into()];
+                session.state.saved.composer.effort = Some("high".into());
+                session.state.saved.config_args = vec!["claude-only-config".into()];
+            });
+            assert!(!sidebar.open_dashboard_for_project(1, "/stale", window, cx));
+            assert!(sidebar.open_dashboard_for_project(1, "/tmp/picker-second", window, cx));
+            {
                 let dashboard = sidebar.dashboard.as_ref().unwrap();
                 assert_eq!(dashboard.session, session);
                 assert_eq!(dashboard.view, view);
                 let saved = &session.read(cx).state.saved;
-                assert_eq!(saved.provider, provider);
+                assert_eq!(saved.provider, grove_core::codex::Provider::Codex);
                 assert_eq!(saved.draft, "Retain literal draft");
-                assert_eq!(saved.composer.model.as_deref(), Some("retained-model"));
-                assert_eq!(saved.composer.effort.as_deref(), Some("high"));
-                assert_eq!(saved.config_args, ["retained-config"]);
+                assert_eq!(saved.draft_images, ["retain-image"]);
+                assert_eq!(saved.composer.model.as_deref(), Some("codex-choice"));
+                assert!(saved.composer.effort.is_none());
+                assert!(saved.config_args.is_empty());
                 assert_eq!(
                     sidebar.dashboard_destination_for_test(cx),
                     Some((1, "/tmp/picker-second".into()))
@@ -574,7 +588,13 @@ fn project_picker_destination_preserves_codex_and_claude_composer(cx: &mut gpui:
                 assert_eq!(dashboard.session, session);
                 assert_eq!(dashboard.view, view);
                 assert_eq!(session.read(cx).state.saved.draft, "Retain literal draft");
-                assert_eq!(session.read(cx).state.saved.provider, provider);
+                assert!(sidebar.open_dashboard_for_project(0, "/tmp/picker-first", window, cx));
+                let saved = &session.read(cx).state.saved;
+                assert_eq!(saved.provider, grove_core::codex::Provider::Claude);
+                assert_eq!(saved.composer.model.as_deref(), Some("claude-choice"));
+                assert_eq!(saved.draft, "Retain literal draft");
+                // Park on the second repository to exercise reindexing and removal.
+                assert!(sidebar.open_dashboard_for_project(1, "/tmp/picker-second", window, cx));
                 assert_eq!(sidebar.runtime.read(cx).registry.read(cx).len(), 0);
             }
         });
@@ -596,6 +616,14 @@ fn project_picker_destination_preserves_codex_and_claude_composer(cx: &mut gpui:
     cx.update(|_, cx| {
         let dashboard = sidebar.read(cx).dashboard.as_ref().unwrap();
         assert_eq!(dashboard.tray.read(cx).project, NO_PROJECT);
+        assert!(dashboard
+            .session
+            .read(cx)
+            .state
+            .saved
+            .composer
+            .model
+            .is_none());
         assert_eq!(
             dashboard.session.read(cx).state.saved.draft,
             "Retain literal draft"
@@ -623,6 +651,7 @@ fn dashboard_position_uses_its_own_inset_viewport(cx: &mut gpui::TestAppContext)
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(path);
         cx.set_global(SettingsState::new(store));
@@ -674,6 +703,7 @@ fn dashboard_adoption_keeps_composer_anchored_on_first_frame(cx: &mut gpui::Test
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(path);
         cx.set_global(SettingsState::new(store));
@@ -786,6 +816,12 @@ fn sequential_dashboard_adoption(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: (name == "Selected").then(|| {
+                    grove_core::storage::DashboardModel {
+                        provider,
+                        model: "fixture-model".into(),
+                    }
+                }),
             });
             store.assign_project_to_active_workspace(&path);
         }
@@ -1094,6 +1130,7 @@ fn worktree_round_trip(cx: &mut gpui::TestAppContext, provider: grove_core::code
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: Some(worktree_dir),
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(&project_path);
         cx.set_global(SettingsState::new(store));
@@ -1237,6 +1274,7 @@ fn activity_growth_keeps_heading_and_composer_anchored(cx: &mut gpui::TestAppCon
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(path);
         cx.set_global(SettingsState::new(store));
@@ -1316,6 +1354,7 @@ fn dashboard_opens_at_startup_and_groups_content(cx: &mut gpui::TestAppContext) 
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(&path);
         cx.set_global(SettingsState::new(store));

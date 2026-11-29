@@ -42,6 +42,7 @@ fn dashboard_native_snapshots() {
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(&path);
         cx.set_global(SettingsState::new(store));

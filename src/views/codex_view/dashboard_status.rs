@@ -10,6 +10,7 @@ pub(super) struct Preparation {
 enum Retry {
     Worktrees,
     Catalog,
+    ChooseModel,
 }
 impl Preparation {
     fn working(label: impl Into<String>) -> Self {
@@ -55,7 +56,12 @@ impl CodexView {
             }
             let session = self.session.read(cx);
             if let Some(error) = &session.catalog_error {
-                entries.push(Preparation::failed(error.clone(), Retry::Catalog));
+                let recovery = if session.unavailable_dashboard_model() {
+                    Retry::ChooseModel
+                } else {
+                    Retry::Catalog
+                };
+                entries.push(Preparation::failed(error.clone(), recovery));
             }
             if self.pending_image_pastes > 0 {
                 entries.push(Preparation::working("Preparing images…"));
@@ -67,10 +73,11 @@ impl CodexView {
                 entries.push(Preparation::working("Loading worktrees…"));
             }
             if session.catalog_loading {
-                entries.push(Preparation::working(format!(
-                    "Loading {} options…",
-                    state.saved.provider.label()
-                )));
+                entries.push(Preparation::working(if state.models.is_empty() {
+                    format!("Loading {} options…", state.saved.provider.label())
+                } else {
+                    "Checking provider settings for this checkout".into()
+                }));
             }
         }
         for (session, _) in &self.dashboard_handoffs {
@@ -115,17 +122,23 @@ impl CodexView {
         let expanded = self.dashboard_status_expanded && self.dashboard_status_signature == entries;
         let visible = if expanded { entries.len() } else { 1 };
         let lost_more = self.dashboard_more_focus.is_focused(window) && entries.len() < 2;
-        let lost_retry =
-            [Retry::Worktrees, Retry::Catalog]
-                .iter()
-                .enumerate()
-                .any(|(index, retry)| {
-                    self.dashboard_retry_focus[index].is_focused(window)
-                        && !entries
-                            .iter()
-                            .take(visible)
-                            .any(|entry| entry.retry == Some(*retry))
-                });
+        let lost_retry = [
+            (0, Retry::Worktrees),
+            (1, Retry::Catalog),
+            (1, Retry::ChooseModel),
+        ]
+        .iter()
+        .any(|(index, retry)| {
+            self.dashboard_retry_focus[*index].is_focused(window)
+                && self
+                    .dashboard_status_signature
+                    .iter()
+                    .any(|entry| entry.retry == Some(*retry))
+                && !entries
+                    .iter()
+                    .take(visible)
+                    .any(|entry| entry.retry == Some(*retry))
+        });
         if lost_more || lost_retry {
             self.input.focus_handle(cx).focus(window, cx);
         }
@@ -249,10 +262,16 @@ impl CodexView {
                 header_control(
                     if retry == Retry::Worktrees {
                         "dashboard-worktrees-retry"
+                    } else if retry == Retry::ChooseModel {
+                        "dashboard-choose-model"
                     } else {
                         "dashboard-catalog-retry"
                     },
-                    "Retry preparation",
+                    if retry == Retry::ChooseModel {
+                        "Choose another model"
+                    } else {
+                        "Retry preparation"
+                    },
                 )
                 .debug_selector(move || format!("dashboard-status-retry-{index}"))
                 .track_focus(&self.dashboard_retry_focus[usize::from(retry != Retry::Worktrees)])
@@ -261,15 +280,27 @@ impl CodexView {
                 .flex_shrink_0()
                 .gap(rpx(SPACE_SM))
                 .focus_visible(|s| s.bg(c::BG_HOVER()))
-                .child(crate::icons::icon("refresh", ICON_SM, c::FG_DIM()))
-                .child("Retry")
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.retry_dashboard_preparation(retry, cx)),
-                )
+                .child(crate::icons::icon(
+                    if retry == Retry::ChooseModel {
+                        "chev-down"
+                    } else {
+                        "refresh"
+                    },
+                    ICON_SM,
+                    c::FG_DIM(),
+                ))
+                .child(if retry == Retry::ChooseModel {
+                    "Choose model"
+                } else {
+                    "Retry"
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.retry_dashboard_preparation(retry, window, cx);
+                }))
                 .on_key_down(cx.listener(
-                    move |this, event: &gpui::KeyDownEvent, _, cx| {
+                    move |this, event: &gpui::KeyDownEvent, window, cx| {
                         if action_key(event) {
-                            this.retry_dashboard_preparation(retry, cx);
+                            this.retry_dashboard_preparation(retry, window, cx);
                             cx.stop_propagation();
                         }
                     },
@@ -309,8 +340,14 @@ impl CodexView {
         }
         label.into_any_element()
     }
-    fn retry_dashboard_preparation(&mut self, retry: Retry, cx: &mut Context<Self>) {
+    fn retry_dashboard_preparation(
+        &mut self,
+        retry: Retry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match retry {
+            Retry::ChooseModel => self.open_menu(ComposerMenu::Model, window, cx),
             Retry::Catalog => self.retry_dashboard_catalog(cx),
             Retry::Worktrees => {
                 if let Some(tray) = &self.dashboard_tray {

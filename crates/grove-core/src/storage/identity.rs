@@ -109,6 +109,7 @@ mod tests {
             scripts: ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         }
     }
 

@@ -84,6 +84,7 @@ pub struct CodexSession {
     deferred: Option<std::sync::mpsc::Receiver<Action>>,
     catalog_generation: u64,
     catalog_scope: Option<Scope>,
+    catalog_fingerprint: Option<String>,
     catalog_selection_error: bool,
     dashboard_title_waiting: Option<String>,
     dashboard_launch: Option<DashboardLaunch>,
@@ -133,6 +134,7 @@ impl CodexSession {
             deferred: Some(receiver),
             catalog_generation: 0,
             catalog_scope: None,
+            catalog_fingerprint: None,
             catalog_loading: true,
             catalog_error: None,
             catalog_missing_executable: None,
@@ -156,9 +158,14 @@ impl CodexSession {
         if !self.is_deferred() {
             return;
         }
-        let mut request = self.state.saved.clone();
-        request.cwd.clone_from(&cwd);
-        let same_scope = self.catalog_scope.as_ref() == Some(&Scope::new(&request, &args));
+        let mut saved = self.state.saved.clone();
+        saved.cwd = cwd;
+        let scope = Scope::new(&saved, &args);
+        if self.catalog_loading && self.catalog_scope.as_ref() == Some(&scope) && !retry {
+            return;
+        }
+        self.catalog_scope = Some(scope);
+        self.catalog_fingerprint = None;
         self.start_skill_watch(args.clone(), cx);
         self.catalog_generation = self.catalog_generation.wrapping_add(1);
         self.catalog_loading = true;
@@ -171,9 +178,7 @@ impl CodexSession {
         // Skills and resolved defaults belong to a checkout/provider pair. Do
         // not expose the previous destination's configuration during refresh.
         self.state.skills.clear();
-        if !same_scope {
-            self.state.models.clear();
-        }
+        self.state.models.clear();
         self.state.permission_modes.clear();
         self.state.resolved_model = None;
         self.state.resolved_effort = None;
@@ -183,41 +188,67 @@ impl CodexSession {
         self.state.reported_speed = None;
         self.state.speed_disabled_reason = None;
         cx.notify();
-        if !std::path::Path::new(&cwd).is_dir() {
+        let generation = self.catalog_generation;
+        if !std::path::Path::new(&saved.cwd).is_dir() {
             self.catalog_loading = false;
             self.catalog_error = Some("The selected checkout is no longer available.".into());
             return;
         }
-        let generation = self.catalog_generation;
-        let mut saved = self.state.saved.clone();
-        saved.cwd = cwd;
-        let scope = Scope::new(&saved, &args);
-        self.catalog_scope = Some(scope);
-        if let Err(missing) = saved.provider.agent().check_executable() {
-            self.complete_catalog(generation, Err(missing.to_string()), cx);
-            return;
-        }
-        if !retry {
-            if let Some(catalog) = composer_catalog::cached(&saved, &args) {
-                self.complete_catalog(generation, Ok(catalog), cx);
-                return;
+        let hydrate = cx.background_spawn({
+            let saved = saved.clone();
+            let args = args.clone();
+            async move {
+                grove_core::env_path::wait_for_initial_environment();
+                saved
+                    .provider
+                    .agent()
+                    .check_executable()
+                    .map_err(|missing| missing.to_string())?;
+                Ok(composer_catalog::matching_models(&saved, &args))
             }
-        }
-        let discovery = cx.background_spawn(async move {
-            grove_core::env_path::wait_for_initial_environment();
-            saved
-                .provider
-                .agent()
-                .check_executable()
-                .map_err(|missing| missing.to_string())?;
-            if retry {
-                composer_catalog::invalidate(&saved, &args);
-            }
-            composer_catalog::discover(saved, args)
         });
         cx.spawn(async move |this, cx| {
-            let result = discovery.await;
+            let hydrated = hydrate.await;
+            let (result, fingerprint, settings_changed) = match hydrated {
+                Ok(matching) => {
+                    let (fingerprint, rows) = matching.map_or((None, None), |matching| {
+                        (Some(matching.fingerprint), matching.rows)
+                    });
+                    let current = this.update(cx, |this, cx| {
+                        if !this.is_deferred() || this.catalog_generation != generation {
+                            return false;
+                        }
+                        this.catalog_scope = Some(Scope::new(&saved, &args));
+                        if let Some((rows, _)) = rows {
+                            this.state.models = rows.into();
+                            cx.notify();
+                        }
+                        true
+                    }).unwrap_or(false);
+                    if !current {
+                        return;
+                    }
+                    cx.background_spawn(async move {
+                        let result = if retry {
+                            composer_catalog::retry(saved.clone(), args.clone())
+                        } else {
+                            composer_catalog::discover(saved.clone(), args.clone())
+                        };
+                        if fingerprint != composer_catalog::model_fingerprint(&saved, &args) {
+                            return (Err("Provider settings changed during discovery. Retry for this checkout.".into()), None, true);
+                        }
+                        (result, fingerprint, false)
+                    }).await
+                }
+                Err(error) => (Err(error), None, false),
+            };
             let _ = this.update(cx, |this, cx| {
+                if this.is_deferred() && this.catalog_generation == generation {
+                    if settings_changed {
+                        this.state.models.clear();
+                    }
+                    this.catalog_fingerprint = if result.is_ok() { fingerprint } else { None };
+                }
                 this.complete_catalog(generation, result, cx);
             });
         })
@@ -301,7 +332,11 @@ impl CodexSession {
     }
     fn validate_draft_catalog(&self) -> Result<(), String> {
         if self.catalog_loading {
-            return Err("Wait for the selected provider's model options to finish loading.".into());
+            return Err(if self.state.models.is_empty() {
+                "Wait for the selected provider's model options to finish loading.".into()
+            } else {
+                "Checking provider settings for this checkout".into()
+            });
         }
         if let Some(error) = &self.catalog_error {
             return Err(error.clone());
@@ -313,7 +348,7 @@ impl CodexSession {
                 .iter()
                 .any(|model| model["model"].as_str() == Some(selected.as_str()))
             {
-                return Err("The selected model is no longer advertised by this provider. Choose another model.".into());
+                return Err("The selected model is no longer advertised and isn’t available in this checkout. Choose another model.".into());
             }
         }
         Ok(())
@@ -331,6 +366,29 @@ impl CodexSession {
             self.state.error.clone_from(&self.catalog_error);
         }
     }
+    /// Only checkout discovery, never picker hydration, supplies a send token.
+    pub(crate) fn dashboard_catalog_token(
+        &self,
+        args: &[String],
+    ) -> Result<Option<(u64, String)>, ()> {
+        #[cfg(test)]
+        if self.catalog_fingerprint.is_none() {
+            return Ok(None);
+        }
+        if self.catalog_loading
+            || self.catalog_error.is_some()
+            || self.catalog_scope.as_ref() != Some(&Scope::new(&self.state.saved, args))
+        {
+            return Err(());
+        }
+        let fingerprint = self.catalog_fingerprint.clone().ok_or(())?;
+        Ok(Some((self.catalog_generation, fingerprint)))
+    }
+
+    pub(crate) fn unavailable_dashboard_model(&self) -> bool {
+        self.is_deferred() && self.catalog_selection_error
+    }
+
     pub fn is_deferred(&self) -> bool {
         self.deferred.is_some()
     }
@@ -354,31 +412,8 @@ impl CodexSession {
             .check_executable()
             .map_err(|missing| missing.to_string())?;
         provider.launch_options(&args)?;
-        self.drain_deferred(cx);
         let provider_changed = self.state.saved.provider != provider;
-        if provider_changed {
-            self.state.saved.provider = provider;
-            self.state.saved.label = provider.label().into();
-            self.state.saved.composer = codex::ComposerSettings::default();
-            self.state.model = None;
-            self.state.effort = None;
-            self.state.access = None;
-        }
-        if self.state.model.as_deref() != Some(model.as_str()) {
-            self.state.effort = None;
-            self.state.saved.composer.effort = None;
-        }
-        self.state.error = None;
-        self.state.saved.composer.reset_to_configured = false;
-        self.state.saved.composer.reset_model_effort_only = false;
-        self.send(
-            Action::Configure {
-                model: Some(model),
-                effort: None,
-                access: None,
-            },
-            cx,
-        );
+        self.apply_dashboard_model(provider, Some(model), cx);
         // Models already include effort capabilities. Selecting another advertised
         // model in the same scope is local, not another provider initialization.
         let ready = !provider_changed
@@ -392,6 +427,36 @@ impl CodexSession {
         }
         Ok(())
     }
+    /// Restore an explicit project preference without assuming it is advertised
+    /// or installed in this checkout. Catalog validation remains the launch gate.
+    pub(crate) fn apply_dashboard_model(
+        &mut self,
+        provider: codex::Provider,
+        model: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.drain_deferred(cx);
+        let state = &mut *self.state;
+        let provider_changed = state.saved.provider != provider;
+        if provider_changed {
+            state.saved.provider = provider;
+            state.saved.label = provider.label().into();
+            state.saved.config_args.clear();
+            state.saved.composer = codex::ComposerSettings::default();
+            state.access = None;
+        }
+        if provider_changed || state.saved.composer.model != model {
+            state.effort = None;
+            state.saved.composer.effort = None;
+        }
+        state.saved.composer.reset_to_configured = false;
+        state.saved.composer.reset_model_effort_only = false;
+        state.model.clone_from(&model);
+        state.saved.composer.model = model;
+        self.revalidate_catalog_selection();
+        cx.notify();
+    }
+
     pub(crate) fn drain_deferred(&mut self, cx: &mut Context<Self>) {
         let actions: Vec<_> = self
             .deferred
@@ -536,6 +601,7 @@ impl CodexSession {
             deferred: None,
             catalog_generation: 0,
             catalog_scope: None,
+            catalog_fingerprint: None,
             catalog_loading: false,
             catalog_error: None,
             catalog_missing_executable: None,
@@ -587,27 +653,42 @@ impl CodexSession {
                 };
                 let options = args.clone();
                 let old = previous.clone();
-                let (revision, catalog) = cx
+                let (revision, fingerprint, catalog) = cx
                     .background_spawn(async move {
                         if draft_generation.is_some() {
                             grove_core::env_path::wait_for_initial_environment();
                         }
                         let inputs = composer_catalog::inputs(&request, &options);
                         let key = (Scope::new(&request, &options), inputs.revision());
+                        let fingerprint = inputs.model_fingerprint().map(str::to_owned);
                         if draft_generation.is_some() {
                             if let Err(missing) = request.provider.agent().check_executable() {
-                                return (key, Some(Err(missing.to_string())));
+                                return (key, None, Some(Err(missing.to_string())));
                             }
                         }
                         let catalog =
                             if old.as_ref() != Some(&key) || inputs.models_require_refresh() {
                                 Some(composer_catalog::discover_automatically_with_inputs(
-                                    request, options, inputs,
+                                    request.clone(),
+                                    options.clone(),
+                                    inputs,
                                 ))
                             } else {
                                 None
                             };
-                        (key, catalog)
+                        let unchanged = draft_generation.is_none()
+                            || catalog.is_none()
+                            || fingerprint
+                                == composer_catalog::model_fingerprint(&request, &options);
+                        if unchanged {
+                            (key, fingerprint, catalog)
+                        } else {
+                            (
+                                key,
+                                None,
+                                Some(Err("Provider settings changed during discovery.".into())),
+                            )
+                        }
                     })
                     .await;
                 let successful = catalog.as_ref().is_none_or(std::result::Result::is_ok);
@@ -618,6 +699,9 @@ impl CodexSession {
                                 return;
                             }
                             if let Some(generation) = draft_generation {
+                                if generation != this.catalog_generation {
+                                    return;
+                                }
                                 if result.is_ok()
                                     || this
                                         .state
@@ -627,6 +711,8 @@ impl CodexSession {
                                         .check_executable()
                                         .is_err()
                                 {
+                                    this.catalog_fingerprint =
+                                        if result.is_ok() { fingerprint } else { None };
                                     this.complete_catalog(generation, result, cx);
                                 }
                                 return;

@@ -104,6 +104,7 @@ fn describe_changes_live_native_session_pipeline() {
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             });
             settings.assign_project_to_active_workspace(&path);
             cx.set_global(SettingsState::new(settings));

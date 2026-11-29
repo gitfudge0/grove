@@ -19,7 +19,7 @@ fn history_reopen_rejects_primary_and_context_removal_before_preparing_recovery(
         (&context, &context, true),
     ] {
         cx.update(|cx|{
-            cx.set_global(SettingsState::new(grove_core::storage::Store{native_agents_enabled:true,projects:[("Primary",&primary),("Context",&context)].into_iter().map(|(name,path)|grove_core::storage::Project{name:name.into(),path:path.clone(),scripts:grove_core::storage::ProjectScripts::default(),archived:false,worktree_dir:None}).collect(),..Default::default()}));
+            cx.set_global(SettingsState::new(grove_core::storage::Store{native_agents_enabled:true,projects:[("Primary",&primary),("Context",&context)].into_iter().map(|(name,path)|grove_core::storage::Project{name:name.into(),path:path.clone(),scripts:grove_core::storage::ProjectScripts::default(),archived:false,worktree_dir: None, dashboard_model: None}).collect(),..Default::default()}));
             cx.set_global(crate::zoom::CurrentPtyDims::default());
             let runtime=cx.new(Runtime::new);
             runtime.read(cx).projects.clone().update(cx,|service,_|service.mark_history_removal_for_test(project,worktree.then_some(path.as_str())));
@@ -101,6 +101,7 @@ fn script_project(path: &str, script: &str) -> grove_core::storage::Project {
         },
         archived: false,
         worktree_dir: None,
+        dashboard_model: None,
     }
 }
 

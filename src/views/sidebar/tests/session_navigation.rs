@@ -68,6 +68,7 @@ fn hidden_cross_project_sections_preserve_workspace_session_inventory(
                     scripts: grove_core::storage::ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 })
                 .collect(),
             sidebar_width: Some(300.0),
@@ -393,6 +394,7 @@ fn palette_session_focus_reaches_new_terminal_in_list_and_grid(cx: &mut gpui::Te
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             tmux_enabled: Some(false),
             ..Default::default()
@@ -532,6 +534,7 @@ fn run_script_excluded_from_sidebar_and_normal_canvas_lifecycle(cx: &mut gpui::T
                 },
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -739,6 +742,7 @@ fn workspace_restoration_lands_on_dashboard_and_retains_cached_terminal(
                     scripts: grove_core::storage::ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 })
                 .collect(),
             ..Default::default()
@@ -900,6 +904,7 @@ fn edit_and_manage_scripts_return_to_selected_session_after_close_and_save(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -973,6 +978,7 @@ fn grid_close_is_attached_to_canvas_and_cancels_to_source(cx: &mut gpui::TestApp
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         };
         cx.set_global(SettingsState::new(grove_core::storage::Store {
             projects: vec![project],

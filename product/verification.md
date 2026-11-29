@@ -1,3 +1,36 @@
+## Dashboard project model defaults
+
+Verify project preference separately from checkout model availability. In an
+isolated Dashboard, choose Claude in one project and Codex in another. Return
+to both projects and restart. Confirm that each restores its own pair without
+changing the draft on project and worktree switches. Verify No project, the
+starting checkout in Across worktrees, Restore defaults, and the next draft
+after Send.
+
+For live checks, use disposable provider homes and a separate Grove config with
+`GROVE_PROVIDER_DIAGNOSTICS_DIR`. Warm each catalog, then start two fresh
+Dashboard processes with identical provider settings. Delay checkout discovery
+and open the picker in only one process. Inspect the native model rows before
+the delayed checkout handshake completes, and compare initialize counts to the
+no-picker process. Test an unavailable saved ID separately. The keyboard
+recovery action should select an advertised replacement and leave the draft
+unsent. This method does not verify authenticated turns.
+
+On Linux X11, both providers passed cold catalog discovery and warm native
+picker checks with a delayed checkout. Codex showed 11 model rows and Claude
+showed five before checkout readiness. Each provider initialized once with or
+without the picker. Both recovered an unavailable choice through the keyboard
+without clearing or sending the draft, and the new preference was written to
+the disposable Grove store. The native Claude → Codex → Claude project
+round trip kept the same unsent draft and ignored the late Codex response.
+Restart-compatible settings are covered by storage and GPUI regressions.
+Authenticated account changes were not exercised.
+
+The Linux Dashboard regression run reproduced four unchanged failures against
+base `2ecde63`: two fork unavailable-message assertions and the inset/first-frame
+geometry assertions. Strict workspace Clippy reported the same diagnostics on
+both snapshots. The focused catalog, store and model-picker suites passed.
+
 ## Transcript tool connection warnings
 
 Codex and Claude GPUI transcript fixtures verified the disclosure, responsive

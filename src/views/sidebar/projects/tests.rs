@@ -60,6 +60,7 @@ fn project_scripts_native_snapshots() {
                 path: "/tmp/grove-script-editor-fixture".into(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
                 scripts: ProjectScripts {
                     setup: Some("cargo fetch".into()),
                     entries: vec![
@@ -180,6 +181,7 @@ fn named_script_editor_renders_shell_and_prompt_entries(cx: &mut gpui::TestAppCo
                 path: "/tmp/grove-script-editor-fixture".into(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
                 scripts: ProjectScripts {
                     entries: vec![
                         ProjectAction {
@@ -383,6 +385,7 @@ fn panel_script_entry_point_reveals_new_name_after_many_entries(cx: &mut gpui::T
                 path: path.into(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
                 scripts: ProjectScripts {
                     entries,
                     ..Default::default()
@@ -495,6 +498,7 @@ fn project_move_picker_cancel_keyboard_and_persistence(cx: &mut gpui::TestAppCon
             scripts: ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(&path);
         cx.set_global(SettingsState::new(store));
@@ -657,6 +661,7 @@ fn project_editor_archive_restore_and_removal_keep_path_identity(cx: &mut gpui::
                 scripts: ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..grove_core::storage::Store::default()
         }));

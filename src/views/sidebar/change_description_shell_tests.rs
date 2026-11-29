@@ -90,7 +90,7 @@ fn describe_changes_full_sidebar_linux_capture() {
         grove_core::theme::set_by_name("grove-dark");
         c::sync_component_theme(cx);
         let mut settings = grove_core::storage::Store::default();
-        settings.projects.push(grove_core::storage::Project { name: "northstar".into(), path: path.clone(), scripts: grove_core::storage::ProjectScripts::default(), archived: false, worktree_dir: None });
+        settings.projects.push(grove_core::storage::Project { name: "northstar".into(), path: path.clone(), scripts: grove_core::storage::ProjectScripts::default(), archived: false, worktree_dir: None, dashboard_model: None });
         settings.assign_project_to_active_workspace(&path);
         cx.set_global(SettingsState::new(settings));
         let store_root = config.join("change-descriptions");

@@ -456,6 +456,7 @@ mod tests {
                     path: path.clone(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                     scripts: grove_core::storage::ProjectScripts::default(),
                 }],
                 sidebar_collapsed: true,

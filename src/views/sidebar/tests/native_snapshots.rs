@@ -110,6 +110,7 @@ fn session_list_native_snapshots() {
                                 scripts: grove_core::storage::ProjectScripts::default(),
                                 archived: false,
                                 worktree_dir: None,
+                                dashboard_model: None,
                             })
                             .collect(),
                         ..Default::default()
@@ -395,6 +396,7 @@ fn single_sidebar_native_snapshots() {
                     scripts: grove_core::storage::ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 }],
                 ..Default::default()
             }));
@@ -497,6 +499,7 @@ fn worktree_removal_native_snapshots() {
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));

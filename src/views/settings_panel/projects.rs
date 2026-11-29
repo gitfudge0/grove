@@ -1157,6 +1157,7 @@ mod tests {
                     scripts: ProjectScripts::default(),
                     archived,
                     worktree_dir: None,
+                    dashboard_model: None,
                 });
             }
             cx.set_global(SettingsState::new(store));
@@ -1265,6 +1266,7 @@ mod tests {
                     scripts: ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 }),
             );
             panel.update(cx, |panel, cx| {
@@ -1307,6 +1309,7 @@ mod tests {
                     scripts: ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 });
             }
             cx.set_global(SettingsState::new(store));

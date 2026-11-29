@@ -254,6 +254,7 @@ fn add_project(store: &mut Store, root: &Path, name: &str, archived: bool) {
         scripts: ProjectScripts::default(),
         archived,
         worktree_dir: None,
+        dashboard_model: None,
     });
 }
 

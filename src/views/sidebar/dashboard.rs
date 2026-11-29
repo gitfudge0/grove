@@ -3,7 +3,8 @@
 mod destination_tray;
 
 mod launch_scope;
-use launch_scope::{dashboard_launch_args, scope_roots, validate_scope};
+pub(crate) use launch_scope::dashboard_launch_args;
+use launch_scope::{scope_roots, validate_scope};
 
 use super::*;
 use crate::entities::codex_session::CodexSession;
@@ -67,6 +68,8 @@ struct DashboardDefaults {
     project: usize,
     path: String,
     provider: grove_core::codex::Provider,
+    fallback_provider: grove_core::codex::Provider,
+    provider_pending: bool,
     composer: grove_core::codex::ComposerSettings,
     config_args: Vec<String>,
     worktrees: Option<Vec<(String, String)>>,
@@ -79,6 +82,7 @@ pub(super) struct Dashboard {
     pub view: Entity<CodexView>,
     pub tray: Entity<DestinationTray>,
     provider_pending: bool,
+    preference_project: Option<String>,
     viewport_height: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     _events: Vec<gpui::Subscription>,
 }
@@ -106,6 +110,7 @@ pub(crate) struct DestinationTray {
     preserve_on_refresh: bool,
     worktree_discovery: WorktreeDiscovery,
     project: usize,
+    pub(crate) fallback_provider: grove_core::codex::Provider,
     pub(super) path: String,
     popup: Option<Entity<gpui_component::menu::PopupMenu>>,
     popup_events: Option<gpui::Subscription>,
@@ -123,8 +128,16 @@ pub(crate) struct DestinationTray {
 }
 impl Sidebar {
     pub(crate) fn open_dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dashboard_at(None, window, cx);
+    }
+    pub(super) fn open_dashboard_at(
+        &mut self,
+        checkout: Option<(usize, &str)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.dashboard_timelines.clear_entrances();
-        self.open_dashboard_with_defaults(None, window, cx);
+        self.open_dashboard_with_defaults(None, checkout, window, cx);
     }
     #[cfg(test)]
     pub(crate) fn dashboard_destination_for_test(&self, cx: &App) -> Option<(usize, String)> {
@@ -160,7 +173,12 @@ impl Sidebar {
         else {
             return false;
         };
-        self.open_destination(super::global_navigation::Destination::Home, window, cx);
+        self.open_destination_at(
+            super::global_navigation::Destination::Home,
+            Some((project, checkout_path)),
+            window,
+            cx,
+        );
         if let Some(tray) = self
             .dashboard
             .as_ref()
@@ -200,6 +218,7 @@ impl Sidebar {
     fn open_dashboard_with_defaults(
         &mut self,
         defaults: Option<DashboardDefaults>,
+        initial_checkout: Option<(usize, &str)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -215,9 +234,10 @@ impl Sidebar {
                 .workspace_projects(self.active_workspace)
                 .map(|(i, p)| (i, p.name.clone(), p.path.clone()))
                 .collect();
-            let selected = defaults
-                .as_ref()
-                .and_then(|defaults| projects.iter().find(|(idx, _, _)| *idx == defaults.project))
+            let selected = initial_checkout
+                .map(|(idx, _)| idx)
+                .or_else(|| defaults.as_ref().map(|defaults| defaults.project))
+                .and_then(|selected| projects.iter().find(|(idx, _, _)| *idx == selected))
                 .or_else(|| projects.first());
             let idx = defaults
                 .as_ref()
@@ -232,9 +252,11 @@ impl Sidebar {
             let project_path = project
                 .as_ref()
                 .map_or_else(dashboard_home_dir, |p| p.path.clone());
-            let provider_pending =
-                defaults.is_none() && grove_core::env_path::initial_environment_pending();
-            let provider = defaults.as_ref().map_or_else(
+            let provider_pending = defaults.as_ref().map_or_else(
+                grove_core::env_path::initial_environment_pending,
+                |defaults| defaults.provider_pending,
+            );
+            let fallback_provider = defaults.as_ref().map_or_else(
                 || {
                     if provider_pending {
                         grove_core::codex::Provider::Codex
@@ -242,12 +264,46 @@ impl Sidebar {
                         detect_dashboard_provider()
                     }
                 },
-                |defaults| defaults.provider,
+                |defaults| defaults.fallback_provider,
             );
-            let checkout = defaults
+            let remembered = project.as_ref().and_then(|p| p.dashboard_model.as_ref());
+            let provider = remembered.map_or_else(
+                || {
+                    defaults
+                        .as_ref()
+                        .filter(|defaults| idx == NO_PROJECT && defaults.project == idx)
+                        .map_or(fallback_provider, |defaults| defaults.provider)
+                },
+                |choice| choice.provider,
+            );
+            let model = remembered.map(|choice| choice.model.clone()).or_else(|| {
+                defaults
+                    .as_ref()
+                    .filter(|defaults| idx == NO_PROJECT && defaults.project == idx)
+                    .and_then(|defaults| defaults.composer.model.clone())
+            });
+            let mut composer = defaults
                 .as_ref()
-                .filter(|defaults| defaults.project == idx)
-                .map_or_else(|| project_path.clone(), |defaults| defaults.path.clone());
+                .filter(|defaults| defaults.project == idx && defaults.provider == provider)
+                .map(|defaults| defaults.composer.clone())
+                .unwrap_or_default();
+            if composer.model != model {
+                composer.model = model;
+                composer.effort = None;
+                composer.reset_to_configured = false;
+                composer.reset_model_effort_only = false;
+            }
+            let preference_project = project.as_ref().map(|project| project.path.clone());
+            let checkout = initial_checkout
+                .filter(|(project, _)| *project == idx)
+                .map(|(_, checkout)| checkout.to_owned())
+                .or_else(|| {
+                    defaults
+                        .as_ref()
+                        .filter(|d| d.project == idx)
+                        .map(|d| d.path.clone())
+                })
+                .unwrap_or(project_path);
             let key = match grove_core::identity::random_id() {
                 Ok(key) => key,
                 Err(error) => {
@@ -271,10 +327,7 @@ impl Sidebar {
                 pending_edit: None,
                 rewind_drafts: Vec::new(),
                 provider,
-                composer: defaults
-                    .as_ref()
-                    .map(|defaults| defaults.composer.clone())
-                    .unwrap_or_default(),
+                composer,
                 context: None,
                 context_details: None,
                 key,
@@ -295,6 +348,7 @@ impl Sidebar {
                 draft_reference: None,
                 config_args: defaults
                     .as_ref()
+                    .filter(|defaults| defaults.project == idx && defaults.provider == provider)
                     .map(|defaults| defaults.config_args.clone())
                     .unwrap_or_default(),
                 native_config_version: 1,
@@ -303,12 +357,12 @@ impl Sidebar {
             let session = if provider_pending {
                 cx.new(|cx| CodexSession::draft_pending(saved, cx))
             } else {
-                let scope = defaults.as_ref().map_or(&[][..], |d| d.scope.as_slice());
-                let args = dashboard_launch_args(provider, scope, &saved.cwd, cx);
+                let args = dashboard_launch_args(&saved, provider, cx);
                 cx.new(|cx| CodexSession::draft(saved, args, cx))
             };
             let tray = cx.new(|_| {
                 let mut tray = DestinationTray::new(projects, idx, checkout);
+                tray.fallback_provider = fallback_provider;
                 if let Some(worktrees) = defaults
                     .as_ref()
                     .filter(|d| d.project == idx && d.path == tray.path)
@@ -489,6 +543,7 @@ impl Sidebar {
                 view,
                 tray,
                 provider_pending,
+                preference_project,
                 viewport_height: std::rc::Rc::new(std::cell::Cell::new(
                     defaults
                         .as_ref()
@@ -549,7 +604,7 @@ impl Sidebar {
                     detect_dashboard_provider()
                 })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _, cx| {
                 let Some(dashboard) = &mut this.dashboard else {
                     return;
                 };
@@ -557,18 +612,23 @@ impl Sidebar {
                     return;
                 }
                 dashboard.provider_pending = false;
-                let state = &dashboard.session.read(cx).state;
-                if !dashboard.session.read(cx).is_deferred() || state.saved.composer.model.is_some()
+                dashboard
+                    .tray
+                    .update(cx, |tray, _| tray.fallback_provider = provider);
+                if dashboard.session.read(cx).is_deferred()
+                    && dashboard
+                        .session
+                        .read(cx)
+                        .state
+                        .saved
+                        .composer
+                        .model
+                        .is_none()
                 {
-                    return;
+                    dashboard.session.update(cx, |session, cx| {
+                        session.apply_dashboard_model(provider, None, cx);
+                    });
                 }
-                dashboard.session.update(cx, |session, _| {
-                    session.state.saved.provider = provider;
-                    session.state.saved.label = provider.label().into();
-                });
-                dashboard.view.update(cx, |view, cx| {
-                    view.update_provider_placeholder(provider, window, cx);
-                });
                 this.refresh_dashboard_catalog(cx);
             });
         })
@@ -693,7 +753,7 @@ impl Sidebar {
             cx.notify();
             return;
         }
-        let args = dashboard_launch_args(provider, &scope, &path, cx);
+        let args = dashboard_launch_args(&d.session.read(cx).state.saved, provider, cx);
         let Some(d) = self.dashboard.as_ref() else {
             return;
         };
@@ -735,6 +795,11 @@ impl Sidebar {
                 project,
                 path: saved.cwd.clone(),
                 provider: saved.provider,
+                fallback_provider: self
+                    .dashboard
+                    .as_ref()
+                    .map_or(saved.provider, |d| d.tray.read(cx).fallback_provider),
+                provider_pending: self.dashboard.as_ref().is_some_and(|d| d.provider_pending),
                 composer: saved.composer.clone(),
                 config_args: saved.config_args.clone(),
                 worktrees,
@@ -761,7 +826,7 @@ impl Sidebar {
         self.observe_session_view_events(id, &view, cx);
         self.codex_views.insert(id, view);
         self.dashboard = None;
-        self.open_dashboard_with_defaults(Some(defaults), window, cx);
+        self.open_dashboard_with_defaults(Some(defaults), None, window, cx);
         self.dashboard_timelines
             .adopt_session(self.active_workspace, id, cx.reduce_motion());
         if open_transcript
@@ -774,29 +839,42 @@ impl Sidebar {
         }
     }
     pub(super) fn refresh_dashboard_catalog(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = &self.dashboard else {
+        let Some(d) = &mut self.dashboard else {
             return;
         };
-        if d.provider_pending {
-            return;
-        }
-        let path = d.tray.read(cx).path.clone();
-        let idx = d.tray.read(cx).project;
-        let scope = d.tray.read(cx).scope.clone();
-        let name = cx
-            .global::<SettingsState>()
-            .store
-            .projects
-            .get(idx)
-            .map(|p| p.name.clone())
+        let tray = d.tray.read(cx);
+        let path = tray.path.clone();
+        let roots = scope_roots(&tray.scope);
+        let fallback = tray.fallback_provider;
+        let identity = tray.model_project_path().map(str::to_owned);
+        let project = identity.as_ref().and_then(|path| {
+            cx.global::<SettingsState>()
+                .store
+                .workspace_projects(self.active_workspace)
+                .find(|(_, project)| &project.path == path)
+                .map(|(_, project)| project)
+        });
+        let name = project
+            .map(|project| project.name.clone())
             .unwrap_or_default();
-        let provider = d.session.read(cx).state.saved.provider;
-        let args = dashboard_launch_args(provider, &scope, &path, cx);
+        let remembered = project.and_then(|project| project.dashboard_model.clone());
+        let changed_project = d.preference_project != identity;
+        d.preference_project = identity;
+        let provider_pending = d.provider_pending;
         d.session.update(cx, |s, cx| {
+            if changed_project {
+                let (provider, model) = remembered.map_or((fallback, None), |choice| {
+                    (choice.provider, Some(choice.model))
+                });
+                s.apply_dashboard_model(provider, model, cx);
+            }
             s.state.saved.cwd.clone_from(&path);
             s.state.saved.project = name;
-            s.state.saved.roots = scope_roots(&scope);
-            s.refresh_catalog(path, args, cx);
+            s.state.saved.roots = roots;
+            if !provider_pending {
+                let args = dashboard_launch_args(&s.state.saved, s.state.saved.provider, cx);
+                s.refresh_catalog(path, args, cx);
+            }
             cx.notify();
         });
     }

@@ -600,6 +600,7 @@ fn scripts_project(count: usize) -> grove_core::storage::Project {
         path: "/tmp/grove-panel-scripts-fixture".into(),
         archived: false,
         worktree_dir: None,
+        dashboard_model: None,
         scripts: ProjectScripts {
             setup: Some("echo automatic setup".into()),
             entries,
@@ -1105,6 +1106,7 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -1211,6 +1213,7 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
