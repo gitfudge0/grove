@@ -259,6 +259,7 @@ fn grid_workspace_switch_lands_on_dashboard(cx: &mut gpui::TestAppContext) {
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.workspaces.create("Other").unwrap();
         store.assign_project_to_active_workspace(&destination_path);

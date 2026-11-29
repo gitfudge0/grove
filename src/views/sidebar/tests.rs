@@ -272,6 +272,7 @@ fn assert_empty_cross_project_launch(
                     scripts: grove_core::storage::ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 });
                 store.assign_project_to_active_workspace(&path);
             }
@@ -340,6 +341,7 @@ fn assert_workspace_switches_retain_view_mode(
                     scripts: grove_core::storage::ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 })
                 .collect(),
             sidebar_width: Some(310.0),
@@ -510,6 +512,7 @@ fn assert_session_list_cards(cx: &mut gpui::TestAppContext, list_only: bool) {
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -863,6 +866,7 @@ for line in sys.stdin:
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             tmux_enabled: Some(true),
             native_agents_enabled: true,
@@ -1100,6 +1104,7 @@ fn project_move_preserves_session_and_source_navigation(cx: &mut gpui::TestAppCo
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(&path);
         store.workspaces.create("Destination").unwrap();

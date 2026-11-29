@@ -26,6 +26,7 @@ fn checkout_agents_native_snapshots() {
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -233,6 +234,7 @@ fn codex_and_claude_first_child_appears_without_registered_checkout(cx: &mut gpu
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -512,6 +514,7 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));

@@ -17,6 +17,13 @@ use gpui::{div, Context, EventEmitter, Focusable, Window};
 
 impl EventEmitter<DestinationEvent> for DestinationTray {}
 impl DestinationTray {
+    pub(crate) fn model_project_path(&self) -> Option<&str> {
+        self.projects
+            .iter()
+            .find(|(idx, _, _)| *idx == self.project)
+            .map(|(_, _, path)| path.as_str())
+    }
+
     pub(crate) fn preparation(&self) -> (bool, Option<&str>) {
         (self.loading, self.error.as_deref())
     }
@@ -50,6 +57,7 @@ impl DestinationTray {
             scope_picker: None,
             scope_events: None,
             project,
+            fallback_provider: grove_core::codex::Provider::Codex,
             path,
             worktrees: Vec::new(),
             loading: false,

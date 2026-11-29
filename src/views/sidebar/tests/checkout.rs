@@ -11,6 +11,7 @@ fn saved_project_without_sessions_opens_project_start_canvas(cx: &mut gpui::Test
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -90,6 +91,7 @@ fn session_navigation_closes_settings_and_focuses_same_or_different_session(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -314,6 +316,7 @@ fn branch_history_preserves_codex_and_claude_drafts_and_canvas(cx: &mut gpui::Te
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));

@@ -884,6 +884,7 @@ fn validated_registration(
         scripts: storage::ProjectScripts::default(),
         archived: false,
         worktree_dir: None,
+        dashboard_model: None,
     })
 }
 

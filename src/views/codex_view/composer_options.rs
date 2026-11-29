@@ -8,6 +8,8 @@ use super::{
     truncation_safe_label_width, Action, ClosingComposerPopup, CodexView, ComposerMenu, EffortDrag,
     EffortVisual, PopupMenu, PopupMenuItem, COMPOSER_MENU_W, MODEL_EFFORT_CARD_W,
 };
+use crate::settings::SettingsState;
+use crate::views::sidebar::dashboard::dashboard_launch_args;
 use crate::views::tokens::{
     CHROME_CONTROL_H, CONTROL_H, ICON_BTN_W, ICON_MD, ICON_SM, ICON_XS, MOTION_BASE_MS,
     MOTION_FAST_MS, OPACITY_DISABLED, RADIUS_FULL, RADIUS_PANEL, SPACE_2XL, SPACE_3XL, SPACE_LG,
@@ -19,6 +21,7 @@ use gpui::prelude::{
 };
 use gpui::AppContext as _;
 use gpui::{div, App, Context, Focusable, Window};
+use grove_core::storage::DashboardModel;
 
 impl CodexView {
     fn retain_popup_exit(&mut self, cx: &mut Context<Self>) {
@@ -136,16 +139,31 @@ impl CodexView {
                         return;
                     }
                     match event {
-                        model_picker::PickerEvent::CatalogUpdated(provider, models) => {
-                            if this.session.read(cx).state.saved.provider == *provider {
-                                let recovered_cli =
-                                    this.session.read(cx).catalog_missing_executable.is_some();
+                        model_picker::PickerEvent::CatalogUpdated(provider, models, discovered) => {
+                            let session = this.session.read(cx);
+                            if session.state.saved.provider != *provider {
+                                return;
+                            }
+                            if session.is_deferred() {
+                                // Picker rows can be hydrated while checkout metadata is
+                                // pending. They must never authorize the first send.
+                                if session.catalog_missing_executable.is_some() {
+                                    this.retry_dashboard_catalog(cx);
+                                } else if *discovered && !session.catalog_loading {
+                                    let args =
+                                        dashboard_launch_args(&session.state.saved, *provider, cx);
+                                    this.session.update(cx, |session, cx| {
+                                        session.refresh_catalog(
+                                            session.state.saved.cwd.clone(),
+                                            args,
+                                            cx,
+                                        );
+                                    });
+                                }
+                            } else {
                                 this.session.update(cx, |session, cx| {
                                     session.update_models(models.clone(), cx);
                                 });
-                                if recovered_cli {
-                                    this.retry_dashboard_catalog(cx);
-                                }
                             }
                         }
                         model_picker::PickerEvent::Dismiss => {
@@ -162,11 +180,10 @@ impl CodexView {
                             let current = this.session.read(cx).state.saved.provider;
                             if this.dashboard_tray.is_some() && this.session.read(cx).is_deferred()
                             {
-                                let settings = &cx.global::<crate::settings::SettingsState>().store;
-                                let args = provider.agent().launch_args_for_backend(
-                                    true,
-                                    settings.yolo_enabled,
-                                    settings.chrome_enabled.unwrap_or(false),
+                                let args = dashboard_launch_args(
+                                    &this.session.read(cx).state.saved,
+                                    *provider,
+                                    cx,
                                 );
                                 let result = this.session.update(cx, |session, cx| {
                                     session.select_draft_model(*provider, model.clone(), args, cx)
@@ -178,6 +195,13 @@ impl CodexView {
                                     });
                                     return;
                                 }
+                                this.save_dashboard_model(
+                                    Some(DashboardModel {
+                                        provider: *provider,
+                                        model: model.clone(),
+                                    }),
+                                    cx,
+                                );
                                 this.update_provider_placeholder(*provider, window, cx);
                                 this.model_from_card = false;
                                 this.open_menu(ComposerMenu::Settings, window, cx);
@@ -546,7 +570,79 @@ impl CodexView {
         }
     }
 
-    fn reset_model_effort(&mut self, cx: &mut Context<Self>) {
+    fn save_dashboard_model(&self, choice: Option<DashboardModel>, cx: &mut Context<Self>) -> bool {
+        let Some(path) = self
+            .dashboard_tray
+            .as_ref()
+            .and_then(|tray| tray.read(cx).model_project_path().map(str::to_owned))
+        else {
+            return true;
+        };
+        if !self.session.read(cx).is_deferred()
+            || !cx
+                .global::<SettingsState>()
+                .store
+                .projects
+                .iter()
+                .any(|project| {
+                    !project.archived && project.path == path && project.dashboard_model != choice
+                })
+        {
+            return true;
+        }
+        let ((), saved) = SettingsState::update_and_flush_checked(cx, |store| {
+            if let Some(project) = store
+                .projects
+                .iter_mut()
+                .find(|p| p.path == path && !p.archived)
+            {
+                project.dashboard_model = choice;
+            }
+        });
+        if let Err(error) = saved {
+            self.session.update(cx, |session, cx| {
+                session.state.error =
+                    Some(format!("Could not save the project model default: {error}"));
+                cx.notify();
+            });
+            return false;
+        }
+        true
+    }
+
+    fn restore_composer_defaults(
+        &mut self,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.save_dashboard_model(None, cx) {
+            return;
+        }
+        let fallback = self.dashboard_tray.as_ref().and_then(|tray| {
+            let tray = tray.read(cx);
+            tray.model_project_path().map(|_| tray.fallback_provider)
+        });
+        let session = self.session.read(cx);
+        let changed_provider = fallback
+            .filter(|provider| session.is_deferred() && session.state.saved.provider != *provider);
+        self.session.update(cx, |session, cx| {
+            if let Some(provider) = changed_provider {
+                session.apply_dashboard_model(provider, None, cx);
+            }
+            session.send(action, cx);
+            if let Some(provider) = changed_provider {
+                let args = dashboard_launch_args(&session.state.saved, provider, cx);
+                session.refresh_catalog(session.state.saved.cwd.clone(), args, cx);
+            }
+        });
+        if let Some(provider) = changed_provider {
+            self.update_provider_placeholder(provider, window, cx);
+            self.open_menu(ComposerMenu::Settings, window, cx);
+        }
+    }
+
+    fn reset_model_effort(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.composer_menu_valid(cx) {
             self.close_menu(cx);
             return;
@@ -554,8 +650,7 @@ impl CodexView {
         self.effort_drag = None;
         self.effort_visual = None;
         self.effort_pending = None;
-        self.session
-            .update(cx, |session, cx| session.send(Action::ResetModelEffort, cx));
+        self.restore_composer_defaults(Action::ResetModelEffort, window, cx);
         cx.notify();
     }
 
@@ -1027,11 +1122,13 @@ impl CodexView {
                         .tab_stop(!passive)
                         .focus_visible(|style| style.bg(c::BG_HOVER()))
                         .child(crate::icons::icon("reset", ICON_MD, c::FG_DIM()))
-                        .on_click(cx.listener(|this, _, _, cx| this.reset_model_effort(cx)))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.reset_model_effort(window, cx)),
+                        )
                         .on_key_down(cx.listener(
-                            |this, event: &gpui::KeyDownEvent, _, cx| {
+                            |this, event: &gpui::KeyDownEvent, window, cx| {
                                 if action_key(event) {
-                                    this.reset_model_effort(cx);
+                                    this.reset_model_effort(window, cx);
                                     cx.stop_propagation();
                                 }
                             },
@@ -1390,16 +1487,15 @@ impl CodexView {
         self.popup_subscription = None;
         if value == "__configured" {
             self.close_menu(cx);
-            self.session.update(cx, |session, cx| {
-                session.send(
-                    if return_to_card {
-                        Action::ResetModelEffort
-                    } else {
-                        Action::ResetConfiguration
-                    },
-                    cx,
-                );
-            });
+            self.restore_composer_defaults(
+                if return_to_card {
+                    Action::ResetModelEffort
+                } else {
+                    Action::ResetConfiguration
+                },
+                window,
+                cx,
+            );
         } else if let Some(menu) = self.menu {
             self.retain_popup_exit(cx);
             self.menu = None;

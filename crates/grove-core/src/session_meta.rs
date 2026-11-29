@@ -794,6 +794,7 @@ mod tests {
                 scripts: crate::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             };
             let projects = vec![make_project("/fixture/a"), make_project("/fixture/b")];
             let mut a = meta_with("same", "/fixture/a");
@@ -829,6 +830,7 @@ mod tests {
                 scripts: crate::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             };
             let mut projects = vec![make("/fixture/a"), make("/fixture/b")];
             assert_eq!(
@@ -870,6 +872,7 @@ mod tests {
                 scripts: crate::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }];
             write("known", &meta_with("same", "/fixture/a")).unwrap();
             write("unknown", &meta_with("same", "/external/unknown")).unwrap();
@@ -886,6 +889,7 @@ mod tests {
                 scripts: crate::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }];
             let wt = crate::git::worktrees_root()
                 .unwrap()

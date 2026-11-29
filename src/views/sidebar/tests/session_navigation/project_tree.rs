@@ -18,6 +18,7 @@ fn project_title_has_descender_room_and_header_controls_align_at_zoom(
                     scripts: grove_core::storage::ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 })
                 .collect(),
             ..Default::default()
@@ -99,6 +100,7 @@ fn project_heading_fits_full_text_at_zoom(cx: &mut gpui::TestAppContext) {
                     scripts: grove_core::storage::ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 })
                 .collect(),
             sidebar_width: Some(300.0),
@@ -187,6 +189,7 @@ fn project_title_toggles_without_selecting_or_preserving_descendants(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             })
             .collect();
         cx.set_global(SettingsState::new(grove_core::storage::Store {
@@ -245,6 +248,7 @@ fn project_folder_toggle_hides_only_its_descendants_and_preserves_selection(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             })
             .collect();
         let mut store = grove_core::storage::Store {
@@ -372,6 +376,7 @@ fn project_menu_click_preserves_selection_and_rows(cx: &mut gpui::TestAppContext
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -411,6 +416,7 @@ fn project_hierarchy_spaces_worktree_groups_more_than_sibling_sessions(
                 },
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -724,6 +730,7 @@ fn project_hierarchy_trailing_actions_align_with_blank_worktree_slot(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -766,6 +773,7 @@ fn project_menu_opens_on_hover_and_closes_after_pointer_leaves(cx: &mut gpui::Te
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -835,6 +843,7 @@ fn project_popup_preserves_rows_and_restores_focus_on_dismiss(cx: &mut gpui::Tes
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             })
             .collect();
         cx.set_global(SettingsState::new(grove_core::storage::Store {

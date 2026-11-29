@@ -38,17 +38,17 @@ pub(super) fn validate_scope(
     Ok(())
 }
 
-pub(super) fn dashboard_launch_args(
+pub(crate) fn dashboard_launch_args(
+    saved: &grove_core::codex::SavedSession,
     provider: grove_core::codex::Provider,
-    scope: &[ScopeTarget],
-    cwd: &str,
     cx: &App,
 ) -> Vec<String> {
     let store = &cx.global::<SettingsState>().store;
-    let extras = scope
+    let extras = saved
+        .roots
         .iter()
-        .filter(|root| root.path != cwd)
-        .map(|root| root.path.clone())
+        .filter(|root| root.wt_path != saved.cwd)
+        .map(|root| root.wt_path.clone())
         .collect::<Vec<_>>();
     provider
         .agent()

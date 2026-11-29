@@ -308,16 +308,43 @@ pub(crate) fn revision_for_key(key: Option<&Key>) -> Option<(String, bool)> {
     Some((key.fingerprint.clone(), stale))
 }
 
+pub(crate) fn is_fresh(key: &Key) -> bool {
+    let cache = cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    !cache.invalidated.contains(&key.fingerprint)
+        && cache
+            .entries
+            .get(&key.fingerprint)
+            .is_some_and(|entry| entry.fresh_at(now_seconds()))
+}
+
 pub(crate) fn load(key: &Key) -> Option<Vec<Value>> {
+    hydrate(key).and_then(|(models, fresh)| fresh.then_some(models))
+}
+
+impl Key {
+    pub(crate) fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+}
+
+/// Read the last success for a verified key. Invalidating freshness does not
+/// remove these rows, even if the next provider lookup fails.
+pub(crate) fn hydrate(key: &Key) -> Option<(Vec<Value>, bool)> {
+    fn rows(cache: &Cache, key: &Key) -> Option<(Vec<Value>, bool)> {
+        let entry = cache.entries.get(&key.fingerprint)?;
+        Some((
+            entry.models.clone(),
+            !cache.invalidated.contains(&key.fingerprint) && entry.fresh_at(now_seconds()),
+        ))
+    }
     {
         let cache = cache()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if cache.invalidated.contains(&key.fingerprint) {
-            return None;
-        }
-        if let Some(entry) = cache.entries.get(&key.fingerprint) {
-            return entry.fresh_at(now_seconds()).then(|| entry.models.clone());
+        if let Some(rows) = rows(&cache, key) {
+            return Some(rows);
         }
     }
     if fs_err::metadata(&key.path).ok()?.len() > MAX_MODELS {
@@ -333,29 +360,20 @@ pub(crate) fn load(key: &Key) -> Option<Vec<Value>> {
     let mut cache = cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if cache.invalidated.contains(&key.fingerprint) {
-        return None;
+    if !cache.entries.contains_key(&key.fingerprint) {
+        if cache.entries.len() >= MAX_ENTRIES {
+            cache.entries.clear();
+        }
+        cache.entries.insert(
+            key.fingerprint.clone(),
+            Entry {
+                models: persisted.models,
+                refresh: false,
+                fetched_at: persisted.fetched_at,
+            },
+        );
     }
-    if let Some(entry) = cache.entries.get(&key.fingerprint) {
-        return entry.fresh_at(now_seconds()).then(|| entry.models.clone());
-    }
-    let models = persisted.models;
-    if cache.entries.len() >= MAX_ENTRIES {
-        cache.entries.clear();
-    }
-    cache.entries.insert(
-        key.fingerprint.clone(),
-        Entry {
-            models: models.clone(),
-            refresh: false,
-            fetched_at: persisted.fetched_at,
-        },
-    );
-    cache
-        .entries
-        .get(&key.fingerprint)
-        .filter(|entry| entry.fresh_at(now_seconds()))
-        .map(|_| models)
+    rows(&cache, key)
 }
 
 pub(crate) fn cached(saved: &SavedSession, args: &[String]) -> Option<Vec<Value>> {
@@ -402,9 +420,12 @@ pub(crate) fn requires_refresh(saved: &SavedSession, args: &[String]) -> bool {
 
 pub(crate) fn invalidate(saved: &SavedSession, args: &[String]) {
     // Explicit refresh also works before disk hydration in a newly started app.
-    let Some(key) = Key::new(saved, args) else {
-        return;
-    };
+    if let Some(key) = Key::new(saved, args) {
+        invalidate_key(&key);
+    }
+}
+
+pub(crate) fn invalidate_key(key: &Key) {
     let mut cache = cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -524,8 +545,10 @@ mod tests {
             .invalidated
             .insert(key.fingerprint.clone());
         assert!(load(&key).is_none());
+        assert_eq!(hydrate(&key), Some((models.clone(), false)));
         remember(&key, &[]); // A failure/empty catalog must not erase a usable list.
         assert!(load(&key).is_none());
+        assert_eq!(hydrate(&key), Some((models.clone(), false)));
         let disk: Persisted = serde_json::from_slice(&fs_err::read(&key.path).unwrap()).unwrap();
         assert_eq!(disk.models, models);
         let changed = vec![json!({"model":"new"})];

@@ -66,8 +66,14 @@ impl CodexView {
         });
         let card_focus = cx.focus_handle();
         let conversation_focus = cx.focus_handle().tab_stop(false);
+        let mut current_provider = session.read(cx).state.saved.provider;
         let mut subscriptions = vec![
-            cx.observe_in(&session, window, |this, _, window, cx| {
+            cx.observe_in(&session, window, move |this, session, window, cx| {
+                let provider = session.read(cx).state.saved.provider;
+                if provider != current_provider {
+                    current_provider = provider;
+                    this.update_provider_placeholder(provider, window, cx);
+                }
                 this.validate_stop_confirmation(cx);
                 this.flush_dashboard_submission(window, cx);
                 this.sync_native_plans(window, cx);
@@ -342,6 +348,7 @@ impl CodexView {
             pending_history_jump: None,
             dashboard_tray: None,
             dashboard_pending: false,
+            dashboard_catalog_validation: None,
             dashboard_handoffs: Vec::new(),
             dashboard_status_expanded: false,
             dashboard_status_signature: Vec::new(),

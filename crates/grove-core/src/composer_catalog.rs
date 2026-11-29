@@ -85,6 +85,11 @@ impl DiscoveryInputs {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    pub fn model_fingerprint(&self) -> Option<&str> {
+        self.model_key
+            .as_ref()
+            .map(crate::model_catalog::Key::fingerprint)
+    }
     pub fn models_require_refresh(&self) -> bool {
         self.models_require_refresh
     }
@@ -211,6 +216,7 @@ impl Cache {
             entries.remove(scope);
         }
     }
+    #[cfg(test)]
     fn invalidate_automatic(&self, scope: &Scope) -> Result<(), String> {
         let mut entries = self
             .0
@@ -248,6 +254,7 @@ impl Cache {
     ) -> Result<Snapshot, String> {
         self.discover_at_policy(scope, skills_revision, false, load)
     }
+    #[cfg(test)]
     fn discover_at_policy(
         &self,
         scope: Scope,
@@ -255,11 +262,22 @@ impl Cache {
         automatic: bool,
         load: impl FnOnce() -> Result<Snapshot, String>,
     ) -> Result<Snapshot, String> {
+        self.discover_with_refresh(scope, skills_revision, automatic, || false, load)
+    }
+    fn discover_with_refresh(
+        &self,
+        scope: Scope,
+        skills_revision: u64,
+        automatic: bool,
+        renew: impl FnOnce() -> bool,
+        load: impl FnOnce() -> Result<Snapshot, String>,
+    ) -> Result<Snapshot, String> {
         let (entry, owner) = {
             let mut entries = self
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let renew = renew();
             if automatic {
                 if let Some(entry) = entries.get(&scope) {
                     let state = entry
@@ -272,7 +290,7 @@ impl Cache {
                             "Metadata discovery is already running; refresh will retry.".into()
                         );
                     }
-                    if matches!(&*state, State::Finished(result, _) if result.is_err() || entry.skills_revision != skills_revision)
+                    if matches!(&*state, State::Finished(result, _) if renew || result.is_err() || entry.skills_revision != skills_revision)
                         && entry.started.elapsed() < AUTOMATIC_REFRESH_INTERVAL
                     {
                         return Err("Automatic metadata refresh is cooling down; explicit Retry bypasses this limit.".into());
@@ -287,7 +305,7 @@ impl Cache {
                 {
                     State::Loading => !automatic && entry.skills_revision != skills_revision,
                     State::Finished(result, _) => {
-                        result.is_err() || entry.skills_revision != skills_revision
+                        renew || result.is_err() || entry.skills_revision != skills_revision
                     }
                 }
             }) {
@@ -397,13 +415,27 @@ pub fn hydrate_models(
     saved: &SavedSession,
     args: &[String],
 ) -> Option<(Vec<serde_json::Value>, bool)> {
-    let key = crate::model_catalog::Key::new(saved, args)?;
-    if let Some(models) = crate::model_catalog::load(&key) {
-        return Some((models, true));
-    }
-    crate::model_catalog::cached(saved, args).map(|models| (models, false))
+    matching_models(saved, args)?.rows
 }
 
+pub struct MatchingModels {
+    pub fingerprint: String,
+    pub rows: Option<(Vec<serde_json::Value>, bool)>,
+}
+
+pub fn model_fingerprint(saved: &SavedSession, args: &[String]) -> Option<String> {
+    crate::model_catalog::Key::new(saved, args).map(|key| key.fingerprint().to_owned())
+}
+
+/// Verify the model fingerprint before showing remembered rows or a shared
+/// picker failure. Returning no identity is distinct from a verified cache miss.
+pub fn matching_models(saved: &SavedSession, args: &[String]) -> Option<MatchingModels> {
+    let key = crate::model_catalog::Key::new(saved, args)?;
+    Some(MatchingModels {
+        fingerprint: key.fingerprint().to_owned(),
+        rows: crate::model_catalog::hydrate(&key),
+    })
+}
 /// Model browsing does not need checkout skills or configured defaults. Disk hydration is
 /// deliberately on the caller's background thread; only a missing catalog starts discovery.
 pub fn discover_models(
@@ -421,8 +453,19 @@ pub fn discover_models(
 
 /// Background callers join one metadata handshake per scope. Failures remain retryable.
 pub fn discover(saved: SavedSession, args: Vec<String>) -> Result<Snapshot, String> {
-    let inputs = inputs(&saved, &args);
+    // An explicit checkout/browse request always verifies the model identity.
+    // Only background skill watchers use the interval-memoized source inputs.
+    let inputs = scan_inputs(&saved, &args);
     discover_with_inputs(saved, args, inputs)
+}
+
+/// Refresh models and checkout metadata together. Only the admitted owner
+/// invalidates model freshness, so a retry can join a compatible handshake.
+pub fn retry(saved: SavedSession, args: Vec<String>) -> Result<Snapshot, String> {
+    shared_fingerprints().clear();
+    revisions().invalidate(&Scope::new(&saved, &args));
+    let inputs = scan_inputs(&saved, &args);
+    discover_with_policy(saved, args, inputs, false, true)
 }
 /// Reuse the watcher's input snapshot rather than scanning configuration twice.
 pub fn discover_with_inputs(
@@ -430,7 +473,7 @@ pub fn discover_with_inputs(
     args: Vec<String>,
     inputs: DiscoveryInputs,
 ) -> Result<Snapshot, String> {
-    discover_with_policy(saved, args, inputs, false)
+    discover_with_policy(saved, args, inputs, false, false)
 }
 /// Watchers are rate limited; explicit user refresh retains the immediate path.
 pub fn discover_automatically_with_inputs(
@@ -438,13 +481,14 @@ pub fn discover_automatically_with_inputs(
     args: Vec<String>,
     inputs: DiscoveryInputs,
 ) -> Result<Snapshot, String> {
-    discover_with_policy(saved, args, inputs, true)
+    discover_with_policy(saved, args, inputs, true, false)
 }
 fn discover_with_policy(
     mut saved: SavedSession,
     args: Vec<String>,
     inputs: DiscoveryInputs,
     automatic: bool,
+    force: bool,
 ) -> Result<Snapshot, String> {
     let inputs = if inputs.scope == Scope::new(&saved, &args) {
         inputs
@@ -456,20 +500,30 @@ fn discover_with_policy(
     }
     let scope = Scope::new(&saved, &args);
     let model_key = inputs.model_key;
-    let current_models = model_key.as_ref().and_then(crate::model_catalog::load);
-    if model_key.is_some() && current_models.is_none() {
-        // Another workspace's ready snapshot cannot satisfy a missing/explicitly
-        // invalidated model catalog. Keep coalescing an already-running handshake.
-        if automatic {
-            cache().invalidate_automatic(&scope)?;
-        } else {
-            cache().invalidate(&scope);
-        }
+    if let Some(key) = &model_key {
+        // Hydrate before admission so the shared registry never does filesystem work.
+        crate::model_catalog::hydrate(key);
     }
     saved = metadata_request(saved);
-    let mut snapshot = cache().discover_at_policy(scope, inputs.revision, automatic, || {
-        codex::discover_composer(saved, args)
-    })?;
+    let mut snapshot = cache().discover_with_refresh(
+        scope,
+        inputs.revision,
+        automatic,
+        || {
+            force
+                || model_key
+                    .as_ref()
+                    .is_some_and(|key| !crate::model_catalog::is_fresh(key))
+        },
+        || {
+            if force {
+                if let Some(key) = &model_key {
+                    crate::model_catalog::invalidate_key(key);
+                }
+            }
+            codex::discover_composer(saved, args)
+        },
+    )?;
     if let Some(models) = model_key.as_ref().and_then(crate::model_catalog::load) {
         snapshot.models = models.into();
     }
@@ -898,6 +952,58 @@ mod tests {
         cache
             .discover_at_policy(scope, 3, true, || Ok(result()))
             .unwrap();
+    }
+
+    #[test]
+    fn explicit_refresh_joins_an_in_flight_checkout_then_can_retry() {
+        let cache = Arc::new(Cache::default());
+        let scope = Scope::new(&saved(), &[]);
+        let (started, start) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let checkout = std::thread::spawn({
+            let cache = cache.clone();
+            let scope = scope.clone();
+            move || {
+                cache.discover_at_policy(scope, 4, false, || {
+                    started.send(()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Err("offline".into())
+                })
+            }
+        });
+        start.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let (joining, join) = std::sync::mpsc::channel();
+        let refresh = std::thread::spawn({
+            let cache = cache.clone();
+            let scope = scope.clone();
+            move || {
+                cache.discover_with_refresh(
+                    scope,
+                    4,
+                    false,
+                    || {
+                        joining.send(()).unwrap();
+                        true
+                    },
+                    || panic!("compatible checkout already owns this lookup"),
+                )
+            }
+        });
+        join.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The renew predicate runs under admission lock. Observe the registered
+        // entry being held by both the owner and waiter before releasing it.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&cache.0.lock().unwrap()[&scope]) < 3 {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        release.send(()).unwrap();
+        assert_eq!(checkout.join().unwrap().unwrap_err(), "offline");
+        assert_eq!(refresh.join().unwrap().unwrap_err(), "offline");
+        assert!(cache
+            .discover_with_refresh(scope, 4, false, || true, || Ok(result()))
+            .is_ok());
     }
 
     #[test]

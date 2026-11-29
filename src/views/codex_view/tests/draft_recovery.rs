@@ -458,6 +458,7 @@ fn codex_and_claude_snippet_run_stays_inline_and_preserves_draft(cx: &mut gpui::
                         scripts: grove_core::storage::ProjectScripts::default(),
                         archived: false,
                         worktree_dir: None,
+                        dashboard_model: None,
                     }],
                     ..Default::default()
                 },

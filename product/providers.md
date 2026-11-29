@@ -19,6 +19,15 @@ The Dashboard discovers only its selected provider. Model browsing discovers the
 visible provider, or providers with saved favorites in the available scope.
 Browsing never changes the launch provider or creates a conversation.
 
+The registered project's optional Dashboard provider/model pair is a user
+preference, not a catalog or readiness signal. Worktrees share the preference
+but validate independently. The Dashboard and its picker derive discovery from
+the same checkout, provider, context roots and launch options. A model-only
+request with a fresh matching fingerprint can show rows without waiting for
+checkout discovery. On a miss it joins a compatible metadata handshake rather
+than starting a duplicate one. A generation or fingerprint change must not
+publish stale rows, errors or readiness in the current destination.
+
 Last successful model lists are stored separately from workspace skills and
 configured defaults under `provider-models` in Grove's configuration directory.
 Only model metadata, its fetch timestamp and a versioned fingerprint are persisted, using private
@@ -64,7 +73,10 @@ while refreshing; failure retains them and exposes Retry. Refreshed capabilities
 reach the owning session and transport without reconfiguring its model, access or
 conversation. Successful refresh replaces the shared model catalog. The last
 successful disk record survives a failed refresh; it does not turn that refresh
-into a success.
+into a success. Only matching rows can be kept across a failed refresh.
+Model-only cache hydration never authorizes a dashboard launch. Launch requires
+checkout readiness and validation of any explicit model against the advertised
+list. An unavailable choice is replaced only by an explicit action.
 
 For a Dashboard draft, Grove checks executable availability separately from model
 freshness. Pickers share a short-lived availability check on a background thread.

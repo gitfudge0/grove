@@ -133,7 +133,14 @@ fn dashboard_scope_codex_and_claude_arguments_exclude_the_chosen_working_directo
             target(1, "Second", "/second", "/second/other"),
         ];
         for provider in [Provider::Codex, Provider::Claude] {
-            let args = dashboard_launch_args(provider, &scope, "/second/main", cx);
+            let mut saved = SavedSession::empty(
+                "fixture".into(),
+                provider,
+                "Second".into(),
+                "/second/main".into(),
+            );
+            saved.roots = scope_roots(&scope);
+            let args = dashboard_launch_args(&saved, provider, cx);
             let additional = args
                 .windows(2)
                 .filter(|pair| pair[0] == "--add-dir")
@@ -142,7 +149,8 @@ fn dashboard_scope_codex_and_claude_arguments_exclude_the_chosen_working_directo
             assert_eq!(additional, ["/first/topic", "/second/other"]);
             assert!(!args.iter().any(|arg| arg == "/second/main"));
             provider.launch_options(&args).unwrap();
-            let single = dashboard_launch_args(provider, &scope[1..2], "/second/main", cx);
+            saved.roots = scope_roots(&scope[1..2]);
+            let single = dashboard_launch_args(&saved, provider, cx);
             assert!(!single.iter().any(|arg| arg == "--add-dir"));
         }
     });
@@ -176,6 +184,7 @@ fn dashboard_scope_changed_preserves_codex_and_claude_drafts_and_blocks_missing_
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             });
             store.assign_project_to_active_workspace(path);
         }
@@ -192,11 +201,20 @@ fn dashboard_scope_changed_preserves_codex_and_claude_drafts_and_blocks_missing_
     for provider in [Provider::Codex, Provider::Claude] {
         let session = cx.update(|window, cx| {
             sidebar.update(cx, |sidebar, cx| {
-                sidebar.open_dashboard(window, cx);
+                cx.global_mut::<SettingsState>().store.projects[1].dashboard_model =
+                    Some(grove_core::storage::DashboardModel {
+                        provider,
+                        model: "checkout-choice".into(),
+                    });
+                assert!(sidebar.open_dashboard_for_project(0, &first, window, cx));
                 let dashboard = sidebar.dashboard.as_ref().unwrap();
                 let session = dashboard.session.clone();
                 session.update(cx, |s, _| {
-                    s.state.saved.provider = provider;
+                    s.state.saved.provider = if provider == Provider::Codex {
+                        Provider::Claude
+                    } else {
+                        Provider::Codex
+                    };
                     s.state.saved.draft = "Retain this exact task".into();
                     s.state.saved.draft_images = vec!["fixture-image".into()];
                     s.state.saved.composer.model = Some("fixture-model".into());
@@ -225,9 +243,9 @@ fn dashboard_scope_changed_preserves_codex_and_claude_drafts_and_blocks_missing_
                 assert_eq!(saved.provider, provider);
                 assert_eq!(saved.draft, "Retain this exact task");
                 assert_eq!(saved.draft_images, ["fixture-image"]);
-                assert_eq!(saved.composer.model.as_deref(), Some("fixture-model"));
-                assert_eq!(saved.composer.effort.as_deref(), Some("high"));
-                assert_eq!(saved.config_args, ["fixture-config"]);
+                assert_eq!(saved.composer.model.as_deref(), Some("checkout-choice"));
+                assert!(saved.composer.effort.is_none());
+                assert!(saved.config_args.is_empty());
                 sidebar.launch_dashboard(false, window, cx);
                 assert!(sidebar
                     .content_error
@@ -269,6 +287,7 @@ fn dashboard_scope_replacement_preserves_same_project_worktrees_and_chosen_cwd(
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         });
         store.assign_project_to_active_workspace(&main);
         cx.set_global(SettingsState::new(store));
@@ -306,7 +325,7 @@ fn dashboard_scope_replacement_preserves_same_project_worktrees_and_chosen_cwd(
                 saved.roots = scope_roots(&scope);
                 saved.draft = "First independent task".into();
                 saved.composer.model = Some("fixture-model".into());
-                saved.config_args = dashboard_launch_args(provider, &scope, &topic, cx);
+                saved.config_args = dashboard_launch_args(&saved, provider, cx);
                 let session = cx.new(|cx| {
                     CodexSession::from_connection(
                         grove_core::codex::Snapshot::new(saved),
@@ -318,6 +337,11 @@ fn dashboard_scope_replacement_preserves_same_project_worktrees_and_chosen_cwd(
                     )
                 });
                 let view = cx.new(|cx| CodexView::new(session.clone(), window, cx));
+                cx.global_mut::<SettingsState>().store.projects[0].dashboard_model =
+                    Some(grove_core::storage::DashboardModel {
+                        provider,
+                        model: "fixture-model".into(),
+                    });
                 sidebar.adopt_dashboard_launch(0, session.clone(), view, false, window, cx);
                 let next = sidebar.dashboard.as_ref().unwrap();
                 assert_ne!(next.session, session);

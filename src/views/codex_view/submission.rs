@@ -2,9 +2,10 @@
 
 use super::{
     active_turn_redirect_available, codex, Action, BubbleEntrance, CodexView, CodexViewEvent,
-    StopConfirmation, SubmissionMode, STOP_CONFIRMATION_TIMEOUT,
+    ComposerMenu, StopConfirmation, SubmissionMode, STOP_CONFIRMATION_TIMEOUT,
 };
-use gpui::{Context, Entity, Window};
+use crate::views::sidebar::dashboard::dashboard_launch_args;
+use gpui::{AppContext as _, Context, Entity, Window};
 
 impl CodexView {
     pub(crate) fn attach_dashboard_tray(
@@ -21,6 +22,7 @@ impl CodexView {
     pub(crate) fn launch_dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dashboard_tray = None;
         self.dashboard_tray_observer = None;
+        self.dashboard_catalog_validation = None;
         self.dashboard_handoffs.clear();
         self.input
             .update(cx, |input, cx| input.set_auto_grow(3, 10, cx));
@@ -61,16 +63,72 @@ impl CodexView {
         if self.dashboard_tray.is_none() || !self.session.read(cx).is_deferred() {
             return;
         }
-        let settings = &cx.global::<crate::settings::SettingsState>().store;
-        let provider = self.session.read(cx).state.saved.provider;
-        let args = provider.agent().launch_args_for_backend(
-            true,
-            settings.yolo_enabled,
-            settings.chrome_enabled.unwrap_or(false),
-        );
+        let state = &self.session.read(cx).state;
+        let args = dashboard_launch_args(&state.saved, state.saved.provider, cx);
         self.session.update(cx, |session, cx| {
             session.retry_catalog(args, cx);
         });
+    }
+
+    fn check_dashboard_launch(&mut self, open_transcript: bool, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let saved = &session.state.saved;
+        let args = dashboard_launch_args(saved, saved.provider, cx);
+        let token = match session.dashboard_catalog_token(&args) {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                // Settled test fixtures have no provider-bound fingerprint.
+                cx.emit(CodexViewEvent::DashboardSubmit { open_transcript });
+                return;
+            }
+            Err(()) => {
+                self.session.update(cx, |session, cx| {
+                    session.refresh_catalog(session.state.saved.cwd.clone(), args, cx);
+                });
+                return;
+            }
+        };
+        let request = saved.clone();
+        let check = cx.background_spawn(async move {
+            grove_core::composer_catalog::model_fingerprint(&request, &args)
+        });
+        let draft = self.input.read(cx).value();
+        let images = self.images.clone();
+        let reference = self.reference.clone();
+        let model = saved.composer.model.clone();
+        self.dashboard_catalog_validation = Some(cx.spawn(async move |this, cx| {
+            let fingerprint = check.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.dashboard_tray.is_none() || this.draft_action_pending(cx) {
+                    return;
+                }
+                let session = this.session.read(cx);
+                let saved = &session.state.saved;
+                let args = dashboard_launch_args(saved, saved.provider, cx);
+                if session
+                    .dashboard_catalog_token(&args)
+                    .ok()
+                    .flatten()
+                    .as_ref()
+                    != Some(&token)
+                {
+                    return;
+                }
+                if fingerprint.as_ref() != Some(&token.1) {
+                    this.session.update(cx, |session, cx| {
+                        session.refresh_catalog(session.state.saved.cwd.clone(), args, cx);
+                    });
+                    return;
+                }
+                if saved.composer.model == model
+                    && this.input.read(cx).value() == draft
+                    && this.images == images
+                    && this.reference == reference
+                {
+                    cx.emit(CodexViewEvent::DashboardSubmit { open_transcript });
+                }
+            });
+        }));
     }
 
     pub(super) fn submit_modified_enter(
@@ -117,11 +175,15 @@ impl CodexView {
                 return;
             }
             let session = self.session.read(cx);
+            if session.unavailable_dashboard_model() {
+                self.open_menu(ComposerMenu::Model, window, cx);
+                return;
+            }
             if session.catalog_loading || session.catalog_error.is_some() {
                 return;
             }
             if !self.input.read(cx).value().trim().is_empty() || !self.images.is_empty() {
-                cx.emit(CodexViewEvent::DashboardSubmit { open_transcript });
+                self.check_dashboard_launch(open_transcript, cx);
             }
             return;
         }

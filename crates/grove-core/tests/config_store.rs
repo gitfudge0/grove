@@ -79,6 +79,7 @@ fn store_round_trips_through_write_atomic_and_manual_read() {
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             },
             Project {
                 name: "other".into(),
@@ -86,6 +87,7 @@ fn store_round_trips_through_write_atomic_and_manual_read() {
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             },
         ],
         default_agent: Some(Agent::Claude),
@@ -177,6 +179,60 @@ fn malformed_json_on_disk_fails_to_parse_as_store() {
     );
 }
 
+#[test]
+fn project_model_defaults_round_trip_independently_and_survive_rename() {
+    use grove_core::codex::Provider::{Claude, Codex};
+    use grove_core::storage::DashboardModel;
+
+    let old = r#"{"projects":[{"name":"one","path":"/one"},{"name":"two","path":"/two"}]}"#;
+    let mut settings: Store = serde_json::from_str(old).unwrap();
+    assert!(settings
+        .projects
+        .iter()
+        .all(|project| project.dashboard_model.is_none()));
+
+    for (project, provider, model) in [
+        (&settings.projects[0].path.clone(), Claude, "claude-choice"),
+        (&settings.projects[1].path.clone(), Codex, "codex-choice"),
+    ] {
+        settings
+            .projects
+            .iter_mut()
+            .find(|p| &p.path == project)
+            .unwrap()
+            .dashboard_model = Some(DashboardModel {
+            provider,
+            model: model.into(),
+        });
+    }
+    let project = &mut settings.projects[0];
+    storage::pin_worktree_dir_on_rename(project, "one");
+    project.name = "renamed".into();
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.json");
+    write_atomic(&path, &serde_json::to_vec(&settings).unwrap()).unwrap();
+    let after: Store = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(after.projects[0].name, "renamed");
+    assert_eq!(after.projects[0].worktree_dir(), "one");
+    assert_eq!(
+        after.projects[0].dashboard_model.as_ref().unwrap().provider,
+        Claude
+    );
+    assert_eq!(
+        after.projects[0].dashboard_model.as_ref().unwrap().model,
+        "claude-choice"
+    );
+    assert_eq!(
+        after.projects[1].dashboard_model.as_ref().unwrap().provider,
+        Codex
+    );
+    assert_eq!(
+        after.projects[1].dashboard_model.as_ref().unwrap().model,
+        "codex-choice"
+    );
+}
+
 /// End-to-end `save` -> `load` round trip, made possible by the `GROVE_CONFIG_DIR` override.
 #[test]
 fn save_then_load_round_trips_through_real_paths() {
@@ -194,6 +250,7 @@ fn save_then_load_round_trips_through_real_paths() {
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         }],
         default_agent: Some(Agent::Codex),
         theme: Some("tokyonight".into()),

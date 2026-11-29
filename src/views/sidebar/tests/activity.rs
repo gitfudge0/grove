@@ -277,6 +277,7 @@ fn activity_file_links_open_the_owning_codex_and_claude_transcript(cx: &mut gpui
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
