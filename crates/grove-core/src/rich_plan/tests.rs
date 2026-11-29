@@ -849,6 +849,93 @@ fn persisted_encoded_error_retries_without_changing_source_identity() {
 }
 
 #[test]
+fn sandbox_plan_links_import_and_retry_with_original_source_for_both_providers() {
+    let (dir, _) = fixture();
+    let nested = dir.path().join("Plan %20 space");
+    fs_err::create_dir(&nested).unwrap();
+    let path = nested.join("plan.grove-plan.json");
+    let doc = document();
+    fs_err::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let absolute = path.to_str().unwrap();
+    #[cfg(windows)]
+    let absolute = absolute.replace('\\', "/");
+    let source = format!(
+        "sandbox:{}",
+        absolute.replace('%', "%25").replace(' ', "%20")
+    );
+
+    for provider in ["codex", "claude"] {
+        let mut saved: SavedSession = serde_json::from_value(serde_json::json!({
+            "key":"sandbox-plan", "provider":provider, "project":"Test", "cwd":dir.path(), "label":"Test", "roots":[], "thread_id":null,
+            "items":[{"id":"answer","type":"agentMessage","status":"completed","text":format!("[Plan]({source})")}]
+        })).unwrap();
+        let mut stale = saved.clone();
+        stale.items[0]["grovePlanImported"] = true.into();
+        stale.rich_plans.errors = serde_json::from_value(serde_json::json!([{
+            "message_id":"answer", "source":source, "error":"Plan links must be local paths, not URL schemes"
+        }])).unwrap();
+
+        import_completed(&mut saved);
+        assert!(
+            saved.rich_plans.errors.is_empty(),
+            "{provider}: {:?}",
+            saved.rich_plans.errors
+        );
+        assert_eq!(saved.rich_plans.revisions[0].document, doc);
+        assert!(saved.rich_plans.reference("answer", &source).is_some());
+
+        let mut restored: SavedSession =
+            serde_json::from_slice(&serde_json::to_vec(&stale).unwrap()).unwrap();
+        import_completed(&mut restored);
+        assert!(restored.rich_plans.revisions.is_empty());
+        retry_import(&mut restored, "answer", &source).unwrap();
+        assert!(restored.rich_plans.errors.is_empty());
+        assert_eq!(restored.rich_plans.revisions[0].source, source);
+        assert_eq!(restored.rich_plans.revisions[0].document, doc);
+        assert!(restored.rich_plans.reference("answer", &source).is_some());
+    }
+}
+
+#[test]
+fn sandbox_plan_links_keep_local_path_guards() {
+    let (dir, _) = fixture();
+    let root = dir.path();
+    let path = root.join("plan.grove-plan.json");
+    let outside = tempfile::tempdir().unwrap();
+    let outside_path = outside.path().join("plan.grove-plan.json");
+    fs_err::copy(&path, &outside_path).unwrap();
+    let destination = |path: &Path| {
+        path.to_str()
+            .unwrap()
+            .replace('%', "%25")
+            .replace(' ', "%20")
+    };
+    for source in [
+        "sandbox:plan.grove-plan.json".to_owned(),
+        "sandbox://server/plan.grove-plan.json".to_owned(),
+        "sandbox:%2F%2Fserver/plan.grove-plan.json".to_owned(),
+        "sandbox:https://server/plan.grove-plan.json".to_owned(),
+        "sandbox:".to_owned(),
+        format!("sandbox:{}/%2e%2e/plan.grove-plan.json", destination(root)),
+        format!("sandbox:{}", destination(&outside_path)),
+        format!("sandbox%3A{}", destination(&path)),
+        format!("file:{}", destination(&path)),
+    ] {
+        assert!(
+            plan_link_path(root, &source, &[root.into()]).is_err(),
+            "{source}"
+        );
+    }
+    #[cfg(unix)]
+    {
+        let alias = root.join("alias.grove-plan.json");
+        std::os::unix::fs::symlink(&outside_path, &alias).unwrap();
+        let source = format!("sandbox:{}", destination(&alias));
+        assert!(plan_link_path(root, &source, &[root.into()]).is_err());
+    }
+}
+
+#[test]
 fn imports_only_real_markdown_links_with_full_fence_and_path_rules() {
     let (dir, mut store) = fixture();
     let nested = dir.path().join("checkout (copy)");
