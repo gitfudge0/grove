@@ -253,6 +253,7 @@ fn init(cx: &mut App) {
         scripts: grove_core::storage::ProjectScripts::default(),
         archived: false,
         worktree_dir: None,
+        dashboard_model: None,
     };
     cx.set_global(crate::settings::SettingsState::new(
         grove_core::storage::Store {

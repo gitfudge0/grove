@@ -72,6 +72,7 @@ fn sidebar_commands_follow_group_order_and_keep_process_identity(cx: &mut gpui::
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -511,6 +512,7 @@ fn restored_title_is_visible_before_terminal_attach(cx: &mut gpui::TestAppContex
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -578,6 +580,7 @@ fn background_title_change_notifies_sidebar_without_selection(cx: &mut gpui::Tes
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -707,6 +710,7 @@ fn archived_panel_dismisses_on_sidebar_navigation(cx: &mut gpui::TestAppContext)
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -765,6 +769,7 @@ fn grid_close_shortcut_confirms_selected_tile(cx: &mut gpui::TestAppContext) {
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         };
         cx.set_global(SettingsState::new(grove_core::storage::Store {
             projects: vec![project],

@@ -734,6 +734,18 @@ fn draft_activation_rejects_pending_failed_and_unadvertised_models(cx: &mut gpui
                     .activate("project".into(), cwd.clone(), Vec::new(), cx)
                     .unwrap_err();
                 assert!(error.contains("finish loading"));
+                session.state.models = vec![serde_json::json!({"model":"cached"})].into();
+                session.state.saved.composer.model = Some("cached".into());
+                assert_eq!(
+                    session
+                        .activate("project".into(), cwd.clone(), Vec::new(), cx)
+                        .unwrap_err(),
+                    "Checking provider settings for this checkout"
+                );
+                assert!(
+                    session.is_deferred(),
+                    "cached rows alone cannot launch a draft"
+                );
                 session.catalog_loading = false;
                 session.catalog_error = Some("Provider metadata failed".into());
                 let error = session

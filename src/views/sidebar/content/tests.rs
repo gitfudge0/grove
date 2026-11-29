@@ -90,6 +90,7 @@ fn grid_header_drag_swaps_tiles_and_cancels_without_affecting_controls(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -376,6 +377,7 @@ fn native_header_title_edit_fixture(
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -578,6 +580,7 @@ fn header_layout_store() -> grove_core::storage::Store {
             scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         }],
         ..Default::default()
     }
@@ -733,6 +736,7 @@ fn grid_header_compacts_tasks_and_discloses_them_without_grid_drag(cx: &mut gpui
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -926,6 +930,7 @@ fn metadata_without_attached_terminal_renders_loading_header(cx: &mut gpui::Test
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));
@@ -1029,6 +1034,7 @@ fn start_panel_scrolls_overflow_and_centers_on_desktop(cx: &mut gpui::TestAppCon
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             sidebar_collapsed: true,
             default_landing_page: grove_core::storage::LandingPage::Projects,
@@ -1225,6 +1231,7 @@ fn worktree_form_fields_stay_within_narrow_and_desktop_canvas(cx: &mut gpui::Tes
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));

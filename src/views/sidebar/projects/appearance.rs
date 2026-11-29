@@ -307,6 +307,7 @@ mod tests {
                     scripts: ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 }],
                 ..Default::default()
             }));
@@ -513,6 +514,7 @@ mod persistence_tests {
                     scripts: ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 }],
                 ..Default::default()
             }));
@@ -697,6 +699,7 @@ mod native_qa {
                         scripts: ProjectScripts::default(),
                         archived: false,
                         worktree_dir: None,
+                        dashboard_model: None,
                     });
                 }
                 cx.set_global(SettingsState::new(store));

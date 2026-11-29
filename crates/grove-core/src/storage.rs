@@ -124,6 +124,14 @@ pub struct Project {
     /// Pinned on the FIRST rename and never changed after, so renaming can't orphan existing worktrees; `None` means "same as `name`".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboard_model: Option<DashboardModel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DashboardModel {
+    pub provider: crate::codex::Provider,
+    pub model: String,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -592,6 +600,7 @@ impl Store {
                     .unwrap_or_default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             })
     }
 
@@ -872,6 +881,7 @@ pub(crate) mod tests {
                     scripts: ProjectScripts::default(),
                     archived: false,
                     worktree_dir: None,
+                    dashboard_model: None,
                 },
                 Project {
                     name: "other".into(),
@@ -879,6 +889,7 @@ pub(crate) mod tests {
                     scripts: ProjectScripts::default(),
                     archived: true,
                     worktree_dir: None,
+                    dashboard_model: None,
                 },
             ],
             default_agent: Some(Agent::Claude),
@@ -1287,6 +1298,7 @@ pub(crate) mod tests {
                     scripts: ProjectScripts::default(),
                     archived: archived.contains(&i),
                     worktree_dir: None,
+                    dashboard_model: None,
                 })
                 .collect(),
             ..Store::default()
@@ -1445,6 +1457,7 @@ pub(crate) mod tests {
             scripts: ProjectScripts::default(),
             archived: true,
             worktree_dir: None,
+            dashboard_model: None,
         };
         let json = serde_json::to_string(&project).expect("serialize project");
         let recovered: Project = serde_json::from_str(&json).expect("deserialize project");
@@ -1467,6 +1480,7 @@ pub(crate) mod tests {
             scripts: ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
+            dashboard_model: None,
         }
     }
 

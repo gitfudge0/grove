@@ -90,6 +90,16 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_destination_at(destination, None, window, cx);
+    }
+
+    pub(super) fn open_destination_at(
+        &mut self,
+        destination: Destination,
+        checkout: Option<(usize, &str)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.settings_navigation_blocked(cx) {
             return;
         }
@@ -124,7 +134,7 @@ impl Sidebar {
             self.load_session_history(cx);
             self.focus.focus(window, cx);
         } else if destination == Destination::Home {
-            self.open_dashboard(window, cx);
+            self.open_dashboard_at(checkout, window, cx);
         } else {
             self.destination = destination;
             self.dashboard_open = false;
@@ -811,6 +821,7 @@ mod tests {
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived: false,
                 worktree_dir: None,
+                dashboard_model: None,
             }],
             ..Default::default()
         }));

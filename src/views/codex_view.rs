@@ -343,13 +343,19 @@ fn effort_fraction(index: usize, count: usize) -> f32 {
 
 fn composer_scope(state: &codex::Snapshot) -> String {
     format!(
-        "{:?}:{}:{:?}:{}:{:?}:{}",
+        "{:?}:{}:{:?}:{}:{:?}:{}:{:?}",
         state.saved.provider,
         state.saved.key,
         state.saved.thread_id,
         state.saved.cwd,
         state.saved.config_args,
-        state.saved.native_config_version
+        state.saved.native_config_version,
+        state
+            .saved
+            .roots
+            .iter()
+            .map(|root| &root.wt_path)
+            .collect::<Vec<_>>()
     )
 }
 
@@ -760,6 +766,7 @@ impl gpui::EventEmitter<CodexViewEvent> for CodexView {}
 pub struct CodexView {
     pub(crate) dashboard_tray: Option<Entity<super::sidebar::dashboard::DestinationTray>>,
     dashboard_pending: bool,
+    dashboard_catalog_validation: Option<gpui::Task<()>>,
     dashboard_handoffs: Vec<(gpui::WeakEntity<CodexSession>, Subscription)>,
     dashboard_status_expanded: bool,
     dashboard_status_signature: Vec<dashboard_status::Preparation>,

@@ -23,6 +23,7 @@ impl CodexSession {
             deferred: None,
             catalog_generation: 0,
             catalog_scope: None,
+            catalog_fingerprint: None,
             catalog_loading: false,
             catalog_error: None,
             catalog_missing_executable: None,

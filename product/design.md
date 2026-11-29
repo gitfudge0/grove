@@ -721,6 +721,22 @@ available group when one exists. Refresh rechecks provider availability.
 A missing CLI for the selected draft provider appears in the Dashboard
 preparation slot with install guidance and Retry and blocks ordinary Send.
 Switching providers preserves the draft and destination.
+
+An explicit Dashboard model pick remembers the provider and model for that
+registered project, across its worktrees and restarts. Across worktrees uses
+the project of the starting checkout. Selecting another project preserves
+the draft, images and references and restores that project's pick or the normal
+configured default. No project and existing conversations never change a
+registered project's pick. Restore defaults clears the current project's pick.
+Browsing, favoriting, refresh and automatic selection do not save a preference.
+
+Matching model rows remain browsable while checkout settings are still loading.
+When rows are usable, the preparation slot says “Checking provider settings for
+this checkout.” An unavailable remembered model stays selected and disables
+ordinary Send. The preparation slot explains why and opens the model picker to
+choose a replacement without clearing the draft. A healthy picker does not
+duplicate checkout discovery errors.
+
 When a focused preparation disclosure or Retry action disappears after async
 completion, focus returns to the writing field. Completion never steals focus
 from another control. Dashboard handoff observation does not extend a launched

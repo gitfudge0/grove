@@ -418,6 +418,7 @@ fn new_skips_an_archived_first_project_when_seeding_proj_idx() {
         scripts: grove_core::storage::ProjectScripts::default(),
         archived,
         worktree_dir: None,
+        dashboard_model: None,
     };
     let store = Store {
         projects: vec![project("alpha", "/a", true), project("beta", "/b", false)],

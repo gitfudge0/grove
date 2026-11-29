@@ -40,6 +40,7 @@ fn projects_settings_filters_workspace_and_returns_from_editor(cx: &mut gpui::Te
                 scripts: grove_core::storage::ProjectScripts::default(),
                 archived,
                 worktree_dir: None,
+                dashboard_model: None,
             });
             store.project_workspaces.insert(path, workspace);
         }

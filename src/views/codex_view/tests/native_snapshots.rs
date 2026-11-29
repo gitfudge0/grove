@@ -380,6 +380,7 @@ fn snippet_copy_native_snapshots() {
                             scripts: grove_core::storage::ProjectScripts::default(),
                             archived: false,
                             worktree_dir: None,
+                            dashboard_model: None,
                         }]
                     } else {
                         vec![]
