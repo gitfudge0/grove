@@ -312,8 +312,7 @@ fn local_html_url(target: &str, cwd: &Path) -> Option<gpui::http_client::Url> {
         return None;
     }
     let path = url.to_file_path().ok()?;
-    let extension = path.extension()?.to_str()?;
-    (extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")).then_some(url)
+    crate::platform::inline_html::is_html_path(&path).then_some(url)
 }
 
 fn local_html_path(target: &str, cwd: &Path) -> Option<PathBuf> {

@@ -189,8 +189,7 @@ impl HtmlSession {
                 links
                     .update(cx, |session, cx| {
                         let file = local_target(target, &session.cwd)?;
-                        let browser = browser_link_label(label)
-                            && crate::platform::inline_html::browser_supported_path(&file.path);
+                        let browser = file.is_html() && browser_link_label(label);
                         Some(session.file_link_control(
                             &format!("{paragraph}:{occurrence}:{target}"),
                             (link_owner.clone(), format!("{paragraph}:{target}")),
@@ -282,16 +281,11 @@ impl HtmlSession {
             };
             let key = (message.to_owned(), format!("{paragraph}:{target}"));
             let error = self.browser_errors.get(&key).cloned();
-            let explicit = browser_link_label(label)
-                && crate::platform::inline_html::browser_supported_path(&file.path);
-            let html = file
-                .path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
-                });
-            if ((!explicit && html) || error.is_some())
+            if !file.is_html() {
+                continue;
+            }
+            let explicit = browser_link_label(label);
+            if (!explicit || error.is_some())
                 && !targets.iter().any(|existing| {
                     existing.file.path == file.path && existing.explicit == explicit
                 })
