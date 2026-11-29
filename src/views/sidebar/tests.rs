@@ -74,8 +74,8 @@ impl Render for NavigationComponentFixture {
             } else {
                 sidebar.project_tree(None, window, cx)
             };
-            let hide_component = sidebar.project_panel.is_some()
-                && Sidebar::logical_window_width(window) < 640.0;
+            let hide_component =
+                sidebar.project_panel.is_some() && Sidebar::logical_window_width(window) < 640.0;
             let component = div()
                 .id("sidebar-rail")
                 .debug_selector(|| "sidebar-rail".into())

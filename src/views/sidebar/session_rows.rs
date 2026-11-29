@@ -11,8 +11,8 @@ use super::{
 };
 use crate::views::tokens::{
     CHROME_CONTROL_H, CONTROL_H, ICON_LG, ICON_MD, ICON_SM, ICON_XS, MOTION_FAST_MS, RADIUS_GROUP,
-    SIDEBAR_CONTENT_INSET, SIDEBAR_ICON_SLOT, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM,
-    SPACE_XS, TEXT_MICRO, TEXT_SMALL, TEXT_TITLE,
+    SIDEBAR_CONTENT_INSET, SIDEBAR_ICON_SLOT, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS,
+    TEXT_MICRO, TEXT_SMALL, TEXT_TITLE,
 };
 use gpui::prelude::{FluentBuilder, InteractiveElement, IntoElement, ParentElement, Styled};
 use gpui::{div, AnyElement, App, Context, Window};

@@ -91,7 +91,9 @@ mod tests {
                 .success());
         }
         let path = repo.path().to_str().unwrap();
-        assert!(resolved_source(path, "HEAD").unwrap().starts_with("actual-source · "));
+        assert!(resolved_source(path, "HEAD")
+            .unwrap()
+            .starts_with("actual-source · "));
         assert!(resolved_source(path, "not-a-revision").is_none());
         assert!(Command::new("git")
             .current_dir(repo.path())
@@ -99,6 +101,8 @@ mod tests {
             .status()
             .unwrap()
             .success());
-        assert!(resolved_source(path, "HEAD").unwrap().starts_with("Detached HEAD · "));
+        assert!(resolved_source(path, "HEAD")
+            .unwrap()
+            .starts_with("Detached HEAD · "));
     }
 }

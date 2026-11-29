@@ -74,8 +74,7 @@ impl SettingsPanel {
             CreationPanel::Worktree(panel)
         } else {
             let workspace = cx.global::<SettingsState>().store.workspaces.active;
-            let panel =
-                cx.new(|cx| ProjectSetup::new(window, cx, workspace, service, compact));
+            let panel = cx.new(|cx| ProjectSetup::new(window, cx, workspace, service, compact));
             self.creation_subscription =
                 Some(
                     cx.subscribe_in(&panel, window, |this, _, event, window, cx| match event {

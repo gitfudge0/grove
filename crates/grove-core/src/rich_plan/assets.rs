@@ -24,8 +24,24 @@ fn decode_plan_destination(source: &str) -> Result<String, String> {
 
 /// Resolve a local Markdown destination without changing its stored identity.
 pub fn plan_link_path(base: &Path, source: &str, roots: &[PathBuf]) -> Result<PathBuf, String> {
-    let destination = decode_plan_destination(source)?;
-    // URL schemes are not filesystem paths. Keep native Windows drive paths.
+    // The artifact-link wrapper is not a URL to fetch. Only unwrap its literal
+    // prefix, and require an absolute local path before applying the usual guards.
+    let wrapped = source.strip_prefix("sandbox:");
+    let destination = decode_plan_destination(wrapped.unwrap_or(source))?;
+    if wrapped.is_some() {
+        let path = Path::new(&destination);
+        if !path.is_absolute() {
+            return Err("Sandbox plan links must contain an absolute local path".into());
+        }
+        #[cfg(windows)]
+        if !matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_))
+        ) {
+            return Err("Sandbox plan links must contain a local drive path".into());
+        }
+    }
+    // Other URL schemes are not filesystem paths. Keep native Windows drive paths.
     if let Some((scheme, _)) = destination.split_once(':') {
         let drive =
             cfg!(windows) && scheme.len() == 1 && scheme.as_bytes()[0].is_ascii_alphabetic();

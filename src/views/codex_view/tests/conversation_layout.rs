@@ -1187,7 +1187,8 @@ fn provider_failures_group_and_expand_for_both_providers(cx: &mut gpui::TestAppC
     let _subscription = cx.update(|_, cx| {
         cx.subscribe(&view, move |_, event, _| {
             if let CodexViewEvent::OpenConnections(provider, cwd, args, focus) = event {
-                *observed.borrow_mut() = Some((*provider, cwd.clone(), args.clone(), focus.clone()));
+                *observed.borrow_mut() =
+                    Some((*provider, cwd.clone(), args.clone(), focus.clone()));
             }
         })
     });
@@ -1249,7 +1250,10 @@ fn provider_failures_group_and_expand_for_both_providers(cx: &mut gpui::TestAppC
                 }),
                 cx,
             );
-            window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                cx,
+            );
         });
         draw(cx);
         let (opened_provider, cwd, args, focus) = opened.borrow_mut().take().unwrap();

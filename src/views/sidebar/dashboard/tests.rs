@@ -98,7 +98,10 @@ fn activity_triage_shows_mixed_session_facts_and_routes_the_pending_request(
             "dashboard-section-Working",
             "dashboard-section-Ready",
         ]
-        .map(|selector| cx.debug_bounds(selector).expect("Activity heading is visible"));
+        .map(|selector| {
+            cx.debug_bounds(selector)
+                .expect("Activity heading is visible")
+        });
         for bounds in headings {
             assert!(bounds.left() >= activity.left() && bounds.right() <= activity.right());
         }
@@ -106,7 +109,10 @@ fn activity_triage_shows_mixed_session_facts_and_routes_the_pending_request(
             assert_eq!(pair[0].right(), pair[1].right());
             assert!(pair[0].bottom() < pair[1].top());
         }
-        assert!(cx.debug_bounds("summary-disclosure").is_none(), "short reviews are static");
+        assert!(
+            cx.debug_bounds("summary-disclosure").is_none(),
+            "short reviews are static"
+        );
         for selector in [
             format!("dashboard-review-request-{}", request.raw()),
             format!("dashboard-review-summary-{}-link-0", deliverable.raw()),
@@ -1148,7 +1154,10 @@ fn worktree_round_trip(cx: &mut gpui::TestAppContext, provider: grove_core::code
             if cx.debug_bounds("worktree-name-field").is_some() {
                 break;
             }
-            assert!(std::time::Instant::now() < deadline, "worktree form did not open");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "worktree form did not open"
+            );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         cx.simulate_input(if cancel {
@@ -1161,7 +1170,8 @@ fn worktree_round_trip(cx: &mut gpui::TestAppContext, provider: grove_core::code
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while sidebar.read_with(cx, |sidebar, cx| {
             sidebar.settings_panel.as_ref().unwrap().read(cx).is_open()
-        }) && std::time::Instant::now() < deadline {
+        }) && std::time::Instant::now() < deadline
+        {
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }

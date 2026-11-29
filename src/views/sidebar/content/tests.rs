@@ -1240,7 +1240,10 @@ fn worktree_form_fields_stay_within_narrow_and_desktop_canvas(cx: &mut gpui::Tes
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while cx.debug_bounds("worktree-name-field").is_none() {
-        assert!(std::time::Instant::now() < deadline, "worktree form did not open");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worktree form did not open"
+        );
         draw(cx);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

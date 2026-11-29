@@ -145,7 +145,8 @@ fn sidebar_worktree_name(name: &str, is_main: bool) -> &str {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Selection {
     Project(usize),
-    #[cfg_attr(not(test), allow(dead_code))] // Retained checkout navigation fixtures construct this.
+    #[cfg_attr(not(test), allow(dead_code))]
+    // Retained checkout navigation fixtures construct this.
     Worktree(usize, String),
     Session(SessionId),
     Home(SessionId),
