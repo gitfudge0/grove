@@ -429,7 +429,9 @@ fn html_transcript_links_keep_viewer_and_browser_actions(cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
-fn html_transcript_link_footer_follows_prose_and_owns_repeated_targets(cx: &mut gpui::TestAppContext) {
+fn html_transcript_link_footer_follows_prose_and_owns_repeated_targets(
+    cx: &mut gpui::TestAppContext,
+) {
     let (fixture, cx) = link_fixture(cx);
     fixture.update(cx, |fixture, cx| {
         fixture.text = "The [revised mock](mock.html) puts an update icon in the sidebar.".into();
@@ -483,10 +485,8 @@ fn html_transcript_link_activation_and_missing_file_feedback(cx: &mut gpui::Test
         draw_links(cx);
         fixture.read_with(cx, |fixture, cx| {
             assert_eq!(fixture.opened.borrow().len(), 1);
-            assert!(fixture.session.read(cx).browser_errors[&(
-                "saved-message".into(),
-                format!("0:{}", missing.display())
-            )]
+            assert!(fixture.session.read(cx).browser_errors
+                [&("saved-message".into(), format!("0:{}", missing.display()))]
                 .contains("File unavailable"));
         });
     }
