@@ -1,8 +1,8 @@
 //! Session destination selection and focus routing from the Sidebar.
 
 use super::{
-    group_sessions_for_list, session_display_title, step_session, ActivityState, HashSet, Instant,
-    Selection, SessionId, SessionListEntry, Sidebar, ViewMode,
+    group_sessions_for_list, session_display_title, step_session, ActivityState, HashMap, HashSet,
+    Instant, Selection, SessionId, SessionListEntry, SettingsState, Sidebar, ViewMode,
 };
 use gpui::{App, Context, Focusable, Window};
 
@@ -63,18 +63,69 @@ impl Sidebar {
             .collect()
     }
 
-    pub(crate) fn visible_session_targets(&self, cx: &App) -> Vec<(SessionId, String)> {
+    /// Read workspace ownership without switching the sidebar or disturbing its selection.
+    /// Projectless sessions are shared. A global query lists each once in the active workspace.
+    pub(crate) fn switcher_session_targets(
+        &self,
+        workspace: Option<u64>,
+        cx: &App,
+    ) -> Vec<(u64, SessionId, String)> {
+        let store = &cx.global::<SettingsState>().store;
+        let active = store.workspaces.active;
+        if workspace.is_some_and(|id| !store.workspaces.rows.iter().any(|row| row.id == id)) {
+            return Vec::new();
+        }
+        let owners: HashMap<_, _> = store
+            .active_projects()
+            .map(|(_, p)| (p.name.as_str(), store.project_workspace_id(&p.path)))
+            .collect();
         let registry = self.runtime.read(cx).registry.read(cx);
-        self.visible_session_order(cx)
-            .into_iter()
-            .filter_map(|id| {
-                let meta = registry.meta(id)?;
+        let mut targets: Vec<_> = registry
+            .all()
+            .iter()
+            .filter_map(|meta| {
+                let owner = if meta.project.is_empty() {
+                    workspace.unwrap_or(active)
+                } else {
+                    *owners.get(meta.project.as_str())?
+                };
+                if workspace.is_some_and(|id| id != owner) {
+                    return None;
+                }
                 let title = session_display_title(
                     meta,
                     registry
-                        .session(id)
+                        .session(meta.id)
                         .and_then(|session| session.read(cx).title()),
                 );
+                Some((owner, meta.id, title))
+            })
+            .collect();
+        if workspace.is_none_or(|id| id == active) {
+            let positions: HashMap<_, _> = self
+                .visible_session_order(cx)
+                .into_iter()
+                .enumerate()
+                .map(|(position, id)| (id, position))
+                .collect();
+            targets.sort_by_key(|(owner, id, _)| {
+                (
+                    *owner != active,
+                    positions.get(id).copied().unwrap_or(usize::MAX),
+                )
+            });
+        }
+        targets
+    }
+
+    #[cfg(test)]
+    pub(crate) fn visible_session_targets(&self, cx: &App) -> Vec<(SessionId, String)> {
+        let active = cx.global::<SettingsState>().store.workspaces.active;
+        let registry = self.runtime.read(cx).registry.read(cx);
+        self.switcher_session_targets(Some(active), cx)
+            .into_iter()
+            .filter_map(|(_, id, title)| {
+                let meta = registry.meta(id)?;
                 Some((id, format!("{title} · {}", meta.project)))
             })
             .collect()

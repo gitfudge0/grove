@@ -37,7 +37,16 @@ enum SwitchTarget {
     Session(SessionId),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SwitcherSection {
+    MatchingTitles,
+    Workspaces,
+    Sessions,
+}
+
 struct SwitcherRow {
+    section: SwitcherSection,
+    workspace: u64,
     target: SwitchTarget,
     title: String,
     context: Option<String>,
@@ -53,10 +62,12 @@ fn switcher_default_index(rows: &[SwitcherRow]) -> usize {
 }
 
 fn switcher_matches(query: &str, title: &str, context: Option<&str>) -> bool {
-    let query = query.trim().to_lowercase();
-    query.is_empty()
-        || title.to_lowercase().contains(&query)
-        || context.is_some_and(|context| context.to_lowercase().contains(&query))
+    let title = title.to_lowercase();
+    let context = context.unwrap_or_default().to_lowercase();
+    query.split_whitespace().all(|term| {
+        let term = term.to_lowercase();
+        title.contains(&term) || context.contains(&term)
+    })
 }
 
 actions!(
@@ -118,6 +129,7 @@ pub struct Shell {
     switcher_input: Entity<InputState>,
     _switcher_input_events: gpui::Subscription,
     switcher_query: String,
+    switcher_preview_workspace: Option<u64>,
     switcher_error: Option<String>,
     switcher_scroll: gpui::ScrollHandle,
     backend_choice_open: bool,
@@ -165,8 +177,16 @@ impl Shell {
         let switcher_input_events =
             cx.subscribe_in(&switcher_input, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.switcher_query = this.switcher_input.read(cx).value().to_string();
-                    this.switcher_index = switcher_default_index(&this.switcher_rows(cx));
+                    let query = this.switcher_input.read(cx).value().to_string();
+                    if this.switcher_query == query {
+                        return;
+                    }
+                    this.switcher_query = query;
+                    this.switcher_index = if this.switcher_query.trim().is_empty() {
+                        switcher_default_index(&this.switcher_rows(cx))
+                    } else {
+                        0
+                    };
                     this.switcher_scroll.set_offset(gpui::Point::default());
                     this.switcher_error = None;
                     cx.notify();
@@ -284,6 +304,7 @@ impl Shell {
             switcher_input,
             _switcher_input_events: switcher_input_events,
             switcher_query: String::new(),
+            switcher_preview_workspace: None,
             switcher_error: None,
             switcher_scroll: gpui::ScrollHandle::new(),
             backend_choice_open: false,
