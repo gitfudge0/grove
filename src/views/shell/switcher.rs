@@ -2,7 +2,8 @@
 
 use super::{
     c, icon, motion, rpx, switcher_default_index, switcher_matches, ActivityState, Agent, Input,
-    Shell, SwitchTarget, SwitcherRow, SWITCHER_MAX_H, SWITCHER_MIN_H, SWITCHER_TOP,
+    Shell, SwitchTarget, SwitcherRow, SwitcherSection, SWITCHER_MAX_H, SWITCHER_MIN_H,
+    SWITCHER_TOP,
 };
 use crate::views::tokens::{
     APPBAR_H, ICON_MD, ICON_SM, MODAL_W_LG, MOTION_FAST_MS, RADIUS_GROUP, RADIUS_PANEL, ROW_PX,
@@ -15,6 +16,16 @@ use gpui::prelude::{
 use gpui::{div, App, Context, Focusable, FontWeight, MouseButton, Window};
 
 impl Shell {
+    fn preview_workspace(&self, cx: &App) -> u64 {
+        let workspaces = &cx
+            .global::<crate::settings::SettingsState>()
+            .store
+            .workspaces;
+        self.switcher_preview_workspace
+            .filter(|id| workspaces.rows.iter().any(|row| row.id == *id))
+            .unwrap_or(workspaces.active)
+    }
+
     pub(super) fn switcher_rows(&self, cx: &App) -> Vec<SwitcherRow> {
         let workspaces = &cx
             .global::<crate::settings::SettingsState>()
@@ -25,6 +36,8 @@ impl Shell {
             .iter()
             .filter(|workspace| switcher_matches(&self.switcher_query, &workspace.name, None))
             .map(|workspace| SwitcherRow {
+                section: SwitcherSection::Workspaces,
+                workspace: workspace.id,
                 target: SwitchTarget::Workspace(workspace.id),
                 title: workspace.name.clone(),
                 context: None,
@@ -33,21 +46,32 @@ impl Shell {
                 current: workspace.id == workspaces.active,
             })
             .collect();
-        let targets = self.sidebar.read(cx).visible_session_targets(cx);
+        let searching = !self.switcher_query.trim().is_empty();
+        let scope = (!searching).then(|| self.preview_workspace(cx));
+        let targets = self.sidebar.read(cx).switcher_session_targets(scope, cx);
         let runtime = self.runtime.read(cx);
         let registry = runtime.registry.read(cx);
         let activity = runtime.activity.read(cx);
-        for (id, label) in targets {
+        for (workspace, id, title) in targets {
             let Some(meta) = registry.meta(id) else {
                 continue;
             };
-            let (title, _) = label.rsplit_once(" · ").unwrap_or((&label, ""));
             let worktree = std::path::Path::new(&meta.wt_path)
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or(&meta.wt_path);
-            let context = format!("{} / {worktree}", meta.project);
-            if !switcher_matches(&self.switcher_query, title, Some(&context)) {
+            let mut path = Vec::new();
+            if searching {
+                path.push(workspaces.name(workspace));
+            }
+            if !meta.project.is_empty() {
+                path.push(&meta.project);
+            }
+            if !worktree.is_empty() {
+                path.push(worktree);
+            }
+            let context = path.join(" / ");
+            if !switcher_matches(&self.switcher_query, &title, Some(&context)) {
                 continue;
             }
             let status = if let Some(session) = registry.codex(id) {
@@ -89,13 +113,22 @@ impl Shell {
                 Agent::Terminal => "terminal",
             };
             rows.push(SwitcherRow {
+                section: if searching && switcher_matches(&self.switcher_query, &title, None) {
+                    SwitcherSection::MatchingTitles
+                } else {
+                    SwitcherSection::Sessions
+                },
+                workspace,
                 target: SwitchTarget::Session(id),
-                title: title.to_string(),
+                title,
                 context: Some(context),
                 icon,
                 status: Some(status),
                 current: false,
             });
+        }
+        if searching {
+            rows.sort_by_key(|row| row.section);
         }
         rows
     }
@@ -108,6 +141,7 @@ impl Shell {
         }
         self.switcher_return_focus = window.focused(cx);
         self.switcher_query.clear();
+        self.switcher_preview_workspace = None;
         self.switcher_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -127,65 +161,76 @@ impl Shell {
         cx.notify();
     }
 
-    fn select_switcher_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.switcher_rows(cx).get(index).map(|row| row.target) else {
-            return;
-        };
-        match target {
-            SwitchTarget::Workspace(id) => {
-                let workspaces = &cx
-                    .global::<crate::settings::SettingsState>()
-                    .store
-                    .workspaces;
-                if !workspaces.rows.iter().any(|row| row.id == id) {
-                    self.switcher_error = Some("Workspace is no longer available.".into());
-                    self.switcher_index = switcher_default_index(&self.switcher_rows(cx));
-                    cx.notify();
-                    return;
+    fn activate_switcher_workspace(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let workspaces = &cx
+            .global::<crate::settings::SettingsState>()
+            .store
+            .workspaces;
+        if !workspaces.rows.iter().any(|row| row.id == id) {
+            self.switcher_error = Some("Workspace is no longer available.".into());
+        } else if workspaces.active == id {
+            return true;
+        } else {
+            let (_, saved) =
+                crate::settings::SettingsState::update_and_flush_checked(cx, |store| {
+                    store.workspaces.select(id);
+                });
+            match saved {
+                Ok(()) => return true,
+                Err(error) => {
+                    self.switcher_error = Some(format!("Could not save workspace: {error}"))
                 }
-                let current = workspaces.active;
-                if id != current {
-                    let ((), saved) =
-                        crate::settings::SettingsState::update_and_flush_checked(cx, |store| {
-                            store.workspaces.select(id);
-                        });
-                    if let Err(error) = saved {
-                        self.switcher_error = Some(format!("Could not save workspace: {error}"));
-                        cx.notify();
-                        return;
-                    }
-                }
-                self.close_switcher(window, cx);
-                if id != current {
-                    self.sidebar.update(cx, |sidebar, cx| {
-                        sidebar.focus_grid_workspace_after_switch(window, cx);
-                    });
-                }
-            }
-            SwitchTarget::Session(id) => {
-                if !self
-                    .sidebar
-                    .read(cx)
-                    .visible_session_targets(cx)
-                    .iter()
-                    .any(|(visible, _)| *visible == id)
-                {
-                    self.switcher_error =
-                        Some("Session is no longer available in this workspace.".into());
-                    self.switcher_index = switcher_default_index(&self.switcher_rows(cx));
-                    cx.notify();
-                    return;
-                }
-                self.close_switcher(window, cx);
-                self.sidebar
-                    .update(cx, |sidebar, cx| sidebar.select_session_id(id, window, cx));
             }
         }
+        cx.notify();
+        false
+    }
+
+    fn open_switcher_target(
+        &mut self,
+        target: SwitchTarget,
+        workspace: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active = cx
+            .global::<crate::settings::SettingsState>()
+            .store
+            .workspaces
+            .active;
+        if let SwitchTarget::Session(id) = target {
+            if !self
+                .sidebar
+                .read(cx)
+                .switcher_session_targets(Some(workspace), cx)
+                .iter()
+                .any(|(_, visible, _)| *visible == id)
+            {
+                self.switcher_error =
+                    Some("Session is no longer available in this workspace.".into());
+                cx.notify();
+                return;
+            }
+        }
+        if !self.activate_switcher_workspace(workspace, cx) {
+            return;
+        }
+        self.close_switcher(window, cx);
+        self.sidebar.update(cx, |sidebar, cx| match target {
+            SwitchTarget::Session(id) => sidebar.select_session_id(id, window, cx),
+            SwitchTarget::Workspace(id) if id != active => {
+                sidebar.focus_grid_workspace_after_switch(window, cx)
+            }
+            _ => {}
+        });
     }
 
     fn new_session_from_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_switcher(window, cx);
-        self.open_new_session(window, cx);
+        let workspace = self.preview_workspace(cx);
+        self.open_switcher_target(SwitchTarget::Workspace(workspace), workspace, window, cx);
+        if !self.switcher_open {
+            self.open_new_session(window, cx);
+        }
     }
 
     pub(super) fn switcher_key(
@@ -196,38 +241,58 @@ impl Shell {
     ) {
         let rows = self.switcher_rows(cx);
         let count = rows.len();
-        let heading_offset = usize::from(
-            rows.iter()
-                .any(|row| matches!(row.target, SwitchTarget::Workspace(_))),
-        );
         match event.keystroke.key.as_str() {
             "escape" => self.close_switcher(window, cx),
-            "up" if count > 0 => {
-                self.switcher_index = (self.switcher_index + count - 1) % count;
-                self.switcher_scroll
-                    .scroll_to_item(self.switcher_index + heading_offset);
-                cx.notify();
-            }
-            "down" if count > 0 => {
-                self.switcher_index = (self.switcher_index + 1) % count;
-                self.switcher_scroll
-                    .scroll_to_item(self.switcher_index + heading_offset);
+            "up" | "down" if count > 0 => {
+                self.switcher_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+                let step = if event.keystroke.key == "up" {
+                    count - 1
+                } else {
+                    1
+                };
+                self.switcher_index = (self.switcher_index + step) % count;
+                self.switcher_scroll.scroll_to_item(self.switcher_index);
                 cx.notify();
             }
             "tab" => {
-                let has_new_session = self.switcher_query.trim().is_empty()
-                    && self.sidebar.read(cx).visible_session_targets(cx).is_empty();
-                if has_new_session && !self.switcher_new_session_focus.is_focused(window) {
-                    self.switcher_new_session_focus.focus(window, cx);
-                } else {
+                if self.switcher_new_session_focus.is_focused(window) {
                     self.switcher_input
                         .update(cx, |input, cx| input.focus(window, cx));
+                } else if let Some(row) = rows.get(self.switcher_index) {
+                    if let SwitchTarget::Workspace(id) = row.target {
+                        self.switcher_preview_workspace = Some(id);
+                        self.switcher_query.clear();
+                        self.switcher_input
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        self.switcher_error = None;
+                        let preview = self.switcher_rows(cx);
+                        if let Some(index) = preview
+                            .iter()
+                            .position(|row| matches!(row.target, SwitchTarget::Session(_)))
+                        {
+                            self.switcher_index = index;
+                            self.switcher_scroll.scroll_to_item(index);
+                        } else {
+                            self.switcher_index = preview
+                                .iter()
+                                .position(|row| row.target == SwitchTarget::Workspace(id))
+                                .unwrap_or(0);
+                            self.switcher_scroll.scroll_to_item(preview.len());
+                            self.switcher_new_session_focus.focus(window, cx);
+                        }
+                        cx.notify();
+                    }
                 }
             }
             "enter" if self.switcher_new_session_focus.is_focused(window) => {
                 self.new_session_from_switcher(window, cx);
             }
-            "enter" => self.select_switcher_row(self.switcher_index, window, cx),
+            "enter" => {
+                if let Some(row) = rows.get(self.switcher_index) {
+                    self.open_switcher_target(row.target, row.workspace, window, cx);
+                }
+            }
             _ => return,
         }
         window.prevent_default();
@@ -243,6 +308,7 @@ impl Shell {
         let selected = index == self.switcher_index;
         let debug_id = format!("session-switcher-row-{index}");
         let target = row.target;
+        let workspace = row.workspace;
         let status = row.status;
         let overlay = div()
             .id(("session-switcher-row", index))
@@ -260,9 +326,9 @@ impl Shell {
             .text_color(if selected { c::FG() } else { c::FG_DIM() })
             .when(selected, |item| item.bg(c::BG_HL()))
             .hover(|item| item.bg(c::BG_HOVER()).text_color(c::FG()))
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.select_switcher_row(index, window, cx)),
-            );
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_switcher_target(target, workspace, window, cx)
+            }));
         let row = overlay
             .child(icon(
                 row.icon,
@@ -344,19 +410,17 @@ impl Shell {
             .global::<crate::settings::SettingsState>()
             .store
             .workspaces
-            .name(
-                cx.global::<crate::settings::SettingsState>()
-                    .store
-                    .workspaces
-                    .active,
-            )
-            .to_string();
-        let workspace_count = rows
+            .name(self.preview_workspace(cx))
+            .to_owned();
+        let searching = !self.switcher_query.trim().is_empty();
+        let has_any_sessions = rows
             .iter()
-            .filter(|row| matches!(row.target, SwitchTarget::Workspace(_)))
-            .count();
-        let session_count = rows.len() - workspace_count;
-        let has_any_sessions = !self.sidebar.read(cx).visible_session_targets(cx).is_empty();
+            .any(|row| matches!(row.target, SwitchTarget::Session(_)));
+        let no_matches = rows.is_empty();
+        let has_title_matches = rows
+            .first()
+            .is_some_and(|row| row.section == SwitcherSection::MatchingTitles);
+        let mut last_section = None;
         let scale = f32::from(window.rem_size()) / crate::zoom::REM_BASE;
         let viewport_w = f32::from(window.viewport_size().width) / scale;
         let viewport_h = f32::from(window.viewport_size().height) / scale;
@@ -520,28 +584,30 @@ impl Shell {
                         .track_scroll(&self.switcher_scroll)
                         .px(rpx(SPACE_LG))
                         .pb(rpx(SPACE_LG))
-                        .when(workspace_count > 0, |list| {
-                            list.child(
-                                div()
-                                    .py(rpx(SPACE_LG))
-                                    .px(rpx(ROW_PX))
-                                    .text_size(rpx(TEXT_SMALL))
-                                    .text_color(c::FG_MUTE())
-                                    .child("Workspaces"),
-                            )
-                        })
                         .children(rows.into_iter().enumerate().map(|(index, row)| {
-                            let is_session = matches!(row.target, SwitchTarget::Session(_));
+                            let section = row.section;
+                            let new_section = last_section.replace(section) != Some(section);
                             div()
-                                .when(is_session && index == workspace_count, |item| {
+                                .when(new_section, |item| {
+                                    let heading = match section {
+                                        SwitcherSection::Workspaces => "Workspaces".to_owned(),
+                                        SwitcherSection::MatchingTitles => "Sessions".to_owned(),
+                                        SwitcherSection::Sessions if !searching => {
+                                            format!("Sessions in {workspace_name}")
+                                        }
+                                        SwitcherSection::Sessions if has_title_matches => {
+                                            "More matching sessions".to_owned()
+                                        }
+                                        SwitcherSection::Sessions => "Sessions".to_owned(),
+                                    };
                                     item.child(
                                         div()
-                                            .pt(rpx(SPACE_3XL))
+                                            .pt(rpx(if index == 0 { SPACE_LG } else { SPACE_3XL }))
                                             .pb(rpx(SPACE_LG))
                                             .px(rpx(ROW_PX))
                                             .text_size(rpx(TEXT_SMALL))
                                             .text_color(c::FG_MUTE())
-                                            .child(format!("Sessions in {workspace_name}")),
+                                            .child(heading),
                                     )
                                 })
                                 .child(self.switcher_row(index, row, cx))
@@ -550,7 +616,7 @@ impl Shell {
                             !has_any_sessions && self.switcher_query.trim().is_empty(),
                             |list| list.child(empty_state),
                         )
-                        .when(workspace_count + session_count == 0, |list| {
+                        .when(no_matches, |list| {
                             list.child(
                                 div()
                                     .p(rpx(SPACE_3XL))
@@ -581,7 +647,7 @@ impl Shell {
                         .border_color(c::BORDER_SOFT())
                         .text_size(rpx(TEXT_SMALL))
                         .text_color(c::FG_MUTE())
-                        .child("↑ ↓ navigate    Enter open    Esc close"),
+                        .child("↑ ↓ navigate    Tab show sessions    Enter open    Esc close"),
                 ),
         );
         motion::slow(overlay, "session-switcher-enter", cx)
