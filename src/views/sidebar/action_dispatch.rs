@@ -13,6 +13,7 @@ use gpui::{Context, Focusable, Window};
 #[derive(Clone)]
 pub(super) enum Action {
     Destination(global_navigation::Destination),
+    NewBot,
     Select(Selection),
     #[cfg(test)]
     ToggleProject(String),
@@ -294,6 +295,16 @@ impl Sidebar {
                             self.update_button_focus.focus(window, cx);
                         }
                         settings.update(cx, |settings, cx| settings.open_updates(window, cx));
+                    }
+                }
+            }
+            Action::NewBot => {
+                self.open_destination(global_navigation::Destination::Home, window, cx);
+                if self.dashboard_open {
+                    if let Some(dashboard) = &self.dashboard {
+                        dashboard
+                            .view
+                            .update(cx, |view, cx| view.set_bot_creation(true, window, cx));
                     }
                 }
             }

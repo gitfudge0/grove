@@ -651,6 +651,9 @@ impl Sidebar {
         {
             return self.render_session_history(window, cx);
         }
+        if self.destination == super::global_navigation::Destination::Bots {
+            return self.bot_directory(cx);
+        }
         if self.dashboard_open {
             return self.render_dashboard(window, cx);
         }

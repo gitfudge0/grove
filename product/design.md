@@ -231,7 +231,7 @@ Zero supported efforts show an unavailable label with no stops; one supported ef
 
 ## Bot conversations
 
-New bot starts in the new-session composer. Changing creation mode preserves the draft and selected checkout. A bot returns through its named retained conversation. The chat shows one status line and an About control. About shows standing instructions, watched sources, tool requirements, host coverage and pause or resume. Routine checks with no findings stay quiet. A relevant update explains its trigger and result. Watching requires a running Grove host and an accessible checkout.
+Bots is a permanent sidebar destination. Its workspace directory shows each bot’s name and status and opens its retained chat. New bot opens the new-session composer in bot creation mode. Changing creation mode preserves the draft and selected checkout. A bot returns through its named retained conversation. The chat shows one status line and an About control. About shows standing instructions, watched sources, tool requirements, host coverage and pause or resume. Routine checks with no findings stay quiet. A relevant update explains its trigger and result. Watching requires a running Grove host and an accessible checkout.
 
 ## Conversation, tasks, and composer
 

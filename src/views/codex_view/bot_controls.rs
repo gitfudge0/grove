@@ -9,6 +9,25 @@ fn glyph(name: &str) -> gpui_component::Icon {
 }
 
 impl CodexView {
+    pub(crate) fn set_bot_creation(
+        &mut self,
+        creating: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.creating_bot = creating;
+        let placeholder = if creating {
+            "Describe the job…"
+        } else {
+            composer_placeholder(self.session.read(cx).state.saved.provider)
+        };
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
+        self.input.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn bot_controls(
         &self,
         window: &mut Window,
@@ -38,19 +57,7 @@ impl CodexView {
                                 transcript_action("new-bot", label, false, window, cx)
                                     .icon(glyph(if creating { "close" } else { "plus" }))
                                     .on_click(cx.listener(|view, _, window, cx| {
-                                        view.creating_bot = !view.creating_bot;
-                                        let placeholder = if view.creating_bot {
-                                            "Describe the job…"
-                                        } else {
-                                            composer_placeholder(
-                                                view.session.read(cx).state.saved.provider,
-                                            )
-                                        };
-                                        view.input.update(cx, |input, cx| {
-                                            input.set_placeholder(placeholder, window, cx)
-                                        });
-                                        view.input.focus_handle(cx).focus(window, cx);
-                                        cx.notify();
+                                        view.set_bot_creation(!view.creating_bot, window, cx);
                                     })),
                             ),
                     )

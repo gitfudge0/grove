@@ -445,7 +445,7 @@ pub struct Sidebar {
     history_canvas_destination: global_navigation::Destination,
     navigation_transition: Option<(Instant, f32, f32)>,
     navigation_width_override: Option<f32>,
-    navigation_focus: [FocusHandle; 2],
+    navigation_focus: [FocusHandle; 3],
     session_grid_focus: FocusHandle,
     grid_blocked_by_shell: bool,
     settings_button_focus: FocusHandle,
