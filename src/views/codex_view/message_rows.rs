@@ -310,6 +310,16 @@ impl CodexView {
                 &data.text,
             )
             .into()
+        } else if self.session.read(cx).bot.is_some()
+            || data.text.starts_with("Grove captured bot setup request.")
+        {
+            let name = if data.text.starts_with("Grove captured bot run request.") {
+                "bot run"
+            } else {
+                "bot setup"
+            };
+            grove_core::conversation_result::display_text(name, "grove-bot", kind, &data.text)
+                .into()
         } else if self.description_scope.is_some() {
             description_conversation_text(self.description_scope.as_ref(), kind, &data.text).into()
         } else {

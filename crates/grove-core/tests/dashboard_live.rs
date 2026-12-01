@@ -359,3 +359,82 @@ fn dashboard_live_codex_structured_progress() {
 fn dashboard_live_claude_structured_progress() {
     live_dashboard_progress(Provider::Claude);
 }
+
+fn live_bot_job(provider: Provider) -> Result<(), String> {
+    use grove_core::bots::{creation, RunOutcome};
+    let _guard = LIVE_PROGRESS_ENV
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let _environment = LiveEnvironment::set(&dir.path().join("isolated-config"));
+    let root = dir.path().join("checkout");
+    fs_err::create_dir(&root).unwrap();
+    assert!(Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&root)
+        .status()
+        .unwrap()
+        .success());
+    let mut saved = draft(provider, root.to_str().unwrap());
+    saved.composer.access = Some(
+        if provider == Provider::Codex {
+            "read-only"
+        } else {
+            "plan"
+        }
+        .into(),
+    );
+    let args = provider.agent().launch_args_for_backend(true, false, false);
+    let connection = codex::connect(saved, args);
+    let outcome = (|| {
+        await_state(&connection, 60, |s| {
+            s.status == Status::Idle
+                && (provider == Provider::Claude || s.saved.thread_id.is_some())
+        })?;
+        let request = creation::creation_request("When ready.txt first appears in this checkout, tell me the report is ready and stop watching. No external messages or edits.");
+        let turn = |prompt: String| -> Result<String, String> {
+            let id = connection.handle.submit(prompt.clone(), Vec::new())?;
+            let snapshot = await_state(&connection, 120, |s| {
+                s.accepted_submissions.contains(&id)
+                    && grove_core::conversation_result::completed_prompt_text(s, &prompt, 0, false)
+                        .is_some()
+            })?;
+            grove_core::conversation_result::completed_prompt_text(&snapshot, &prompt, 0, false)
+                .unwrap()
+        };
+        let reply = turn(request)?;
+        let mut job = creation::from_reply(&reply, 1)?;
+        assert!(job.stop_after_success);
+        assert!(job.observe(&root, 1).is_empty());
+        let path = dir.path().join("bot.json");
+        assert_eq!(job.claim(&path, 1).unwrap(), None);
+        fs_err::write(root.join("ready.txt"), "ready").unwrap();
+        assert!(job.observe(&root, 2).is_empty());
+        let id = job
+            .claim(&path, 2)
+            .unwrap()
+            .ok_or("Source did not trigger")?;
+        let outcome = RunOutcome::from_response(Ok(turn(job.runs[id].prompt.clone())?));
+        assert!(matches!(outcome, RunOutcome::Completed { .. }));
+        assert!(job.settle(&path, id, outcome).unwrap());
+        assert!(job.finished);
+        Ok(())
+    })();
+    let _ = connection
+        .handle
+        .stop_completion(false)
+        .recv_timeout(Duration::from_secs(3));
+    outcome
+}
+
+#[test]
+#[ignore = "Consumes two authenticated provider turns in an isolated checkout"]
+fn codex_live_bot_condition_job() {
+    live_bot_job(Provider::Codex).unwrap();
+}
+
+#[test]
+#[ignore = "Consumes two authenticated provider turns in an isolated checkout"]
+fn claude_live_bot_condition_job() {
+    live_bot_job(Provider::Claude).unwrap();
+}

@@ -28,6 +28,11 @@ pub enum Action {
     UpdateModels(Vec<Value>),
     /// Explicitly chosen title; automatic generation must preserve it.
     SetTitle(String),
+    /// A host-owned bot update independent of provider execution.
+    BotNotice {
+        title: String,
+        text: String,
+    },
     /// Regenerate from bounded conversation context and resume automatic naming.
     RegenerateTitle,
     /// A receipt for the exact completed result displayed by the native UI.

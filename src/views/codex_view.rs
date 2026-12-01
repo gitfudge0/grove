@@ -45,6 +45,7 @@ use std::{
     sync::Arc,
 };
 
+mod bot_controls;
 mod activity_request;
 mod approval_cards;
 mod elicitation_cards;
@@ -764,6 +765,8 @@ pub(crate) enum CodexViewEvent {
 impl gpui::EventEmitter<CodexViewEvent> for CodexView {}
 
 pub struct CodexView {
+    creating_bot: bool,
+    bot_about: bool,
     pub(crate) dashboard_tray: Option<Entity<super::sidebar::dashboard::DestinationTray>>,
     dashboard_pending: bool,
     dashboard_catalog_validation: Option<gpui::Task<()>>,

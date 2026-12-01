@@ -1,4 +1,5 @@
 //! UI observable projection of the background Codex actor.
+mod bot_watch;
 mod restore;
 mod skill_clock;
 
@@ -79,6 +80,10 @@ pub struct CodexSession {
     pub(crate) catalog_missing_executable: Option<grove_core::agent::MissingExecutable>,
     pub handle: Handle,
     updates_task: Task<()>,
+    pub(crate) bot: Option<grove_core::bots::Job>,
+    pub(crate) bot_status: String,
+    bot_watch: Option<Task<()>>,
+    bot_creation: Option<(usize, String)>,
     skill_watch: Option<Task<()>>,
     refreshed_skills: Option<Vec<serde_json::Value>>,
     deferred: Option<std::sync::mpsc::Receiver<Action>>,
@@ -90,6 +95,25 @@ pub struct CodexSession {
     dashboard_launch: Option<DashboardLaunch>,
 }
 impl CodexSession {
+    pub(crate) fn is_bot_conversation(&self) -> bool {
+        self.bot.is_some()
+            || self.bot_creation.is_some()
+            || self.state.saved.items.iter().any(|item| {
+                item["type"] == "userMessage"
+                    && item["content"].as_array().is_some_and(|parts| {
+                        parts.iter().any(|part| {
+                            part["text"].as_str().is_some_and(|s| {
+                                s.starts_with("Grove captured bot setup request.\n")
+                            })
+                        })
+                    })
+            })
+    }
+
+    pub(crate) fn expect_bot_configuration(&mut self, prompt: String) {
+        self.bot_creation = Some((self.state.saved.items.len(), prompt));
+    }
+
     pub fn has_transport(&self) -> bool {
         self.has_transport
     }
@@ -129,6 +153,10 @@ impl CodexSession {
             state: state.into(),
             handle,
             updates_task: poll,
+            bot: None,
+            bot_status: String::new(),
+            bot_watch: None,
+            bot_creation: None,
             skill_watch: None,
             refreshed_skills: None,
             deferred: Some(receiver),
@@ -579,7 +607,11 @@ impl CodexSession {
             if let Some(state) = latest {
                 if this
                     .update(cx, |this, cx| {
+                        let creating = this.bot_creation.is_some();
                         this.accept_snapshot(state);
+                        if creating && this.bot_creation.is_none() {
+                            this.start_bot_watch(cx);
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -596,6 +628,10 @@ impl CodexSession {
             state: state.into(),
             handle,
             updates_task: poll,
+            bot: None,
+            bot_status: String::new(),
+            bot_watch: None,
+            bot_creation: None,
             skill_watch: None,
             refreshed_skills: None,
             deferred: None,
@@ -799,6 +835,46 @@ impl CodexSession {
                 state.title_generation_pending = true;
                 if state.saved.title.is_none() {
                     state.saved.title = Some(title.clone());
+                }
+            }
+        }
+        if let Some((start, prompt)) = &self.bot_creation {
+            if let Some(result) = grove_core::conversation_result::completed_prompt_text(
+                &state, prompt, *start, false,
+            ) {
+                self.bot_creation = None;
+                if let Err(error) = result.and_then(|reply| {
+                    if !reply.contains("```grove-bot") {
+                        return Ok(());
+                    }
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    let mut job = grove_core::bots::creation::from_reply(&reply, now)?;
+                    let path = grove_core::bots::job_path(&state.saved.key)?;
+                    if path.is_file() {
+                        job.retain_progress_from(
+                            grove_core::bots::Job::load(&path).map_err(|e| e.to_string())?,
+                        );
+                    }
+                    job.save(&path).map_err(|e| e.to_string())?;
+                    self.handle.send(Action::SetTitle(job.name))?;
+                    if self.bot.is_none() {
+                        let access = if state.saved.provider == codex::Provider::Claude {
+                            "plan"
+                        } else {
+                            "read-only"
+                        };
+                        self.handle.send(Action::Configure {
+                            model: None,
+                            effort: None,
+                            access: Some(access.into()),
+                        })?;
+                    }
+                    Ok(())
+                }) {
+                    state.error = Some(format!("Bot setup needs attention: {error}"));
                 }
             }
         }

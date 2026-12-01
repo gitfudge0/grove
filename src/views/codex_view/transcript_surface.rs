@@ -48,6 +48,38 @@ impl CodexView {
             elapsed,
         } = follow;
         let state = &transcript.state;
+        let concealed = self
+            .session
+            .read(cx)
+            .bot
+            .as_ref()
+            .map(|job| {
+                let prompts: HashSet<&str> =
+                    job.runs.iter().map(|run| run.prompt.as_str()).collect();
+                let mut automated = false;
+                state
+                    .saved
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| {
+                        if item["type"] == "userMessage" {
+                            automated = item["content"].as_array().is_some_and(|parts| {
+                                parts.iter().any(|part| {
+                                    part["text"].as_str().is_some_and(|s| prompts.contains(s))
+                                })
+                            });
+                        }
+                        let report = item["type"] == "agentMessage"
+                            && item["phase"] != "commentary"
+                            && item["text"].as_str().is_some_and(|text| {
+                                !text.trim().is_empty() && text.trim() != "GROVE_BOT_QUIET"
+                            });
+                        (automated && !report).then_some(index)
+                    })
+                    .collect::<HashSet<_>>()
+            })
+            .unwrap_or_default();
         let history_start = {
             let following = near_bottom
                 && !self.composer_collapsed
@@ -145,7 +177,13 @@ impl CodexView {
         {
             // Flush before inspecting the next source item: the previous final item
             // may be hidden commentary, a checklist, or a collapsed tool.
-            if let Some(group_index) = response_ends[index].filter(|_| index > history_start) {
+            if let Some(group_index) = response_ends[index].filter(|group| {
+                index > history_start
+                    && response_groups[*group]
+                        .prose
+                        .iter()
+                        .any(|i| !concealed.contains(i))
+            }) {
                 let group = &response_groups[group_index];
                 let footer = if window.is_a11y_active()
                     || measured_slot::force_eager()
@@ -173,6 +211,9 @@ impl CodexView {
                 let blocks = self.question_blocks_at(index, state, question_width, window, cx);
                 message_child += blocks.len();
                 messages = messages.children(blocks);
+            }
+            if concealed.contains(&index) {
+                continue;
             }
             // Group only adjacent notices; never cross a question or another message.
             // Skip before work headers so grouped diagnostics do not leave empty work rows.

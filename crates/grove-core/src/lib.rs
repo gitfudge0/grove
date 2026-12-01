@@ -7,6 +7,7 @@ pub mod agent;
 mod agent_guidance;
 pub mod app_theme;
 pub mod attention;
+pub mod bots;
 pub mod change_description;
 pub mod change_description_store;
 pub mod change_review;
