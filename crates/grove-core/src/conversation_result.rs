@@ -18,6 +18,15 @@ pub fn completed_text(
     start_item: usize,
     recovered: bool,
 ) -> Option<Result<String, String>> {
+    completed_prompt_text(state, &request.prompt, start_item, recovered)
+}
+
+pub fn completed_prompt_text(
+    state: &Session,
+    prompt: &str,
+    start_item: usize,
+    recovered: bool,
+) -> Option<Result<String, String>> {
     let index = state
         .saved
         .items
@@ -30,7 +39,7 @@ pub fn completed_text(
                 && item["content"].as_array().is_some_and(|parts| {
                     parts
                         .iter()
-                        .any(|part| part["text"].as_str() == Some(request.prompt.as_str()))
+                        .any(|part| part["text"].as_str() == Some(prompt))
                 })
         })
         .map(|(i, _)| i);

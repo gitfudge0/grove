@@ -2961,3 +2961,9 @@ draft text, no implicit submission, and removal and reattachment. Isolated
 native X11 captures showed the output excerpt above the unchanged draft in
 both appearances. Live provider submission of an output reference was not
 exercised.
+
+## Grove Bots
+
+The Linux native capture test exercises the creation composer and expanded About view using an isolated Grove configuration. The GPUI interaction tests cover draft preservation and quiet transcript rows. The watcher tests exercise deduplication, missing access, request withdrawal, and reconnection with Codex and Claude session fixtures. Host coverage requires a running Grove process and a retained bot session.
+
+The opt-in Codex tests exercise real local commits and a recurring schedule through restored session entities without mounting a chat. The separate live provider condition test exercises plain-language configuration, file appearance, a provider response and stop-after-success. The Claude version reached its provider but required login. Repeat the Claude live condition test after authentication. Linux capture evidence does not establish macOS appearance.

@@ -203,6 +203,8 @@ impl CodexView {
             grove_core::next_reply::Request::capture(&session.read(cx).state).map(|r| r.key);
         let composer_rail_scroll = gpui::ScrollHandle::new();
         let mut view = Self {
+            creating_bot: false,
+            bot_about: false,
             preview_child: None,
             history_readonly,
             session,

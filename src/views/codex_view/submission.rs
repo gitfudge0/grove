@@ -371,9 +371,32 @@ impl CodexView {
                 .saved
                 .draft_reference
                 .clone_from(&self.reference);
-            session.submit_with_mode(text.clone(), self.images.clone(), mode, cx)
+            let setup = if let Some(job) = self
+                .creating_bot
+                .then_some(text.as_str())
+                .or_else(|| text.strip_prefix("/new-bot "))
+                .filter(|job| !job.trim().is_empty())
+            {
+                Some(grove_core::bots::creation::creation_request(job.trim()))
+            } else if session.is_bot_conversation() {
+                Some(grove_core::bots::creation::conversation_request(
+                    &text,
+                    session.bot.as_ref(),
+                ))
+            } else {
+                None
+            };
+            if let Some(prompt) = setup {
+                let receipt =
+                    session.submit_with_mode(prompt.clone(), self.images.clone(), mode, cx)?;
+                session.expect_bot_configuration(prompt);
+                Ok(receipt)
+            } else {
+                session.submit_with_mode(text.clone(), self.images.clone(), mode, cx)
+            }
         });
         if let Ok(submission) = result {
+            self.creating_bot = false;
             self.dismiss_next_reply(cx);
             if mode != SubmissionMode::Queue {
                 self.record_submission_bubble(

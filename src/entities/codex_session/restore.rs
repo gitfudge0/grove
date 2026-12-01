@@ -18,6 +18,10 @@ impl CodexSession {
             state: state.into(),
             handle,
             updates_task: Task::ready(()),
+            bot: None,
+            bot_status: String::new(),
+            bot_watch: None,
+            bot_creation: None,
             skill_watch: None,
             refreshed_skills: None,
             deferred: None,
@@ -71,6 +75,7 @@ impl CodexSession {
                 }
             }
         });
+        session.start_bot_watch(cx);
         session
     }
 
@@ -140,7 +145,13 @@ impl CodexSession {
         let (inert, receiver) = Handle::channel();
         drop(receiver);
         self.handle = inert;
+        let watch = self.bot_watch.take();
+        let job = self.bot.take();
+        let status = std::mem::take(&mut self.bot_status);
         *self = replacement;
+        self.bot_watch = watch;
+        self.bot = job;
+        self.bot_status = status;
     }
 
     pub(super) fn restore_failed(&mut self, error: String) {

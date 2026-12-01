@@ -101,7 +101,11 @@ pub(super) fn message_minimap_entries_from<T: std::borrow::Borrow<serde_json::Va
     inputs
         .iter()
         .enumerate()
-        .map(|(turn, &index)| {
+        .filter_map(|(turn, &index)| {
+            let prompt = prepared_item_text(items, prepared, index);
+            if prompt.starts_with("Grove captured bot run request.\n") {
+                return None;
+            }
             let end = inputs.get(turn + 1).copied().unwrap_or(items.len());
             let mut latest = None;
             let mut final_answer = None;
@@ -119,13 +123,12 @@ pub(super) fn message_minimap_entries_from<T: std::borrow::Borrow<serde_json::Va
                 || "No response yet".into(),
                 |reply| minimap_source_excerpt(&prepared_item_text(items, prepared, reply)),
             );
-            let prompt = prepared_item_text(items, prepared, index);
             let prompt = if prompt.trim().is_empty() {
                 "Image attachment".into()
             } else {
                 minimap_source_excerpt(&prompt)
             };
-            MessageMinimapEntry {
+            Some(MessageMinimapEntry {
                 item_index: index,
                 prompt_preview: minimap_excerpt(&prompt).into(),
                 response_preview: minimap_excerpt(&response).into(),
@@ -133,7 +136,7 @@ pub(super) fn message_minimap_entries_from<T: std::borrow::Borrow<serde_json::Va
                 description: format!("Response: {response}").into(),
                 prompt,
                 response,
-            }
+            })
         })
         .collect()
 }

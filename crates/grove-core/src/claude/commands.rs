@@ -47,6 +47,7 @@ impl Actor {
                     | Action::UpdateSkills(_)
                     | Action::UpdateModels(_)
                     | Action::Draft(_)
+                    | Action::BotNotice { .. }
                     | Action::SetTitle(_)
                     | Action::RegenerateTitle
                     | Action::SideChat { .. }
@@ -329,6 +330,7 @@ impl Actor {
                 self.title_generator.cancel();
                 crate::session_title::request_regeneration(&mut self.state.saved);
             }
+            Action::BotNotice { title, text } => self.state.provider_warning(&title, &text),
             Action::SetTitle(title) => {
                 if !crate::session_title::set_manual_title(&mut self.state.saved, &title) {
                     return Err("Title must contain 1–80 characters".into());

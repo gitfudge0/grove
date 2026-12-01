@@ -63,6 +63,7 @@ impl CodexView {
         let busy = state.status.busy();
         let stopping = busy && self.interrupt_requested_for_turn.is_some();
         self.sync_status_cards(state);
+        let bot_controls = self.bot_controls(window, cx);
         let session_notice = self.session_notice(false, state, window, cx);
         let (notice_above, notice_below) = if self.dashboard_tray.is_some() {
             (None, session_notice)
@@ -649,6 +650,7 @@ impl CodexView {
                             .gap(rpx(SPACE_MD))
                             .when(has_review, gpui::Styled::gap_0)
 
+                            .when_some(bot_controls, gpui::ParentElement::child)
                             .when_some(notice_above, gpui::ParentElement::child)
                             .when_some(agent_controls, gpui::ParentElement::child)
                             .when_some(session_review, gpui::ParentElement::child)
