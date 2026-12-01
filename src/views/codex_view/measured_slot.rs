@@ -764,7 +764,8 @@ impl Element for MeasuredResponseFooter {
             .on_key_down(move |event, _, cx| {
                 if action_key(event) {
                     let _ = view.update(cx, |view, cx| {
-                        let text = view.response_copy_text(&prepared.response_groups[group_index]);
+                        let text =
+                            view.response_copy_text(&prepared.response_groups[group_index], cx);
                         view.copy_message(key.clone(), text, cx);
                     });
                     cx.stop_propagation();

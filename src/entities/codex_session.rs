@@ -1,4 +1,5 @@
 //! UI observable projection of the background Codex actor.
+mod bot_profile;
 mod bot_watch;
 mod restore;
 mod skill_clock;
@@ -83,7 +84,9 @@ pub struct CodexSession {
     pub(crate) bot: Option<grove_core::bots::Job>,
     pub(crate) bot_status: String,
     bot_watch: Option<Task<()>>,
-    bot_creation: Option<(usize, String)>,
+    bot_creation: Vec<bot_profile::PendingReply>,
+    bot_identity: bool,
+    bot_inbox: Option<grove_core::bots::inbox::Message>,
     skill_watch: Option<Task<()>>,
     refreshed_skills: Option<Vec<serde_json::Value>>,
     deferred: Option<std::sync::mpsc::Receiver<Action>>,
@@ -96,22 +99,7 @@ pub struct CodexSession {
 }
 impl CodexSession {
     pub(crate) fn is_bot_conversation(&self) -> bool {
-        self.bot.is_some()
-            || self.bot_creation.is_some()
-            || self.state.saved.items.iter().any(|item| {
-                item["type"] == "userMessage"
-                    && item["content"].as_array().is_some_and(|parts| {
-                        parts.iter().any(|part| {
-                            part["text"].as_str().is_some_and(|s| {
-                                s.starts_with("Grove captured bot setup request.\n")
-                            })
-                        })
-                    })
-            })
-    }
-
-    pub(crate) fn expect_bot_configuration(&mut self, prompt: String) {
-        self.bot_creation = Some((self.state.saved.items.len(), prompt));
+        self.bot.is_some() || self.bot_identity
     }
 
     pub fn has_transport(&self) -> bool {
@@ -156,7 +144,9 @@ impl CodexSession {
             bot: None,
             bot_status: String::new(),
             bot_watch: None,
-            bot_creation: None,
+            bot_creation: Vec::new(),
+            bot_inbox: None,
+            bot_identity: false,
             skill_watch: None,
             refreshed_skills: None,
             deferred: Some(receiver),
@@ -576,6 +566,7 @@ impl CodexSession {
         let mut session = Self::from_connection(state, connection, cx);
         session.skill_startup_ready = Some(ready);
         session.start_skill_watch(args, cx);
+        session.start_bot_watch(cx);
         session
     }
     pub(crate) fn from_connection(
@@ -607,9 +598,9 @@ impl CodexSession {
             if let Some(state) = latest {
                 if this
                     .update(cx, |this, cx| {
-                        let creating = this.bot_creation.is_some();
+                        let pending = this.bot_creation.len();
                         this.accept_snapshot(state);
-                        if creating && this.bot_creation.is_none() {
+                        if pending > this.bot_creation.len() {
                             this.start_bot_watch(cx);
                         }
                         cx.notify();
@@ -631,7 +622,9 @@ impl CodexSession {
             bot: None,
             bot_status: String::new(),
             bot_watch: None,
-            bot_creation: None,
+            bot_creation: Vec::new(),
+            bot_inbox: None,
+            bot_identity: false,
             skill_watch: None,
             refreshed_skills: None,
             deferred: None,
@@ -838,45 +831,8 @@ impl CodexSession {
                 }
             }
         }
-        if let Some((start, prompt)) = &self.bot_creation {
-            if let Some(result) = grove_core::conversation_result::completed_prompt_text(
-                &state, prompt, *start, false,
-            ) {
-                self.bot_creation = None;
-                if let Err(error) = result.and_then(|reply| {
-                    if !reply.contains("```grove-bot") {
-                        return Ok(());
-                    }
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs();
-                    let mut job = grove_core::bots::creation::from_reply(&reply, now)?;
-                    let path = grove_core::bots::job_path(&state.saved.key)?;
-                    if path.is_file() {
-                        job.retain_progress_from(
-                            grove_core::bots::Job::load(&path).map_err(|e| e.to_string())?,
-                        );
-                    }
-                    job.save(&path).map_err(|e| e.to_string())?;
-                    self.handle.send(Action::SetTitle(job.name))?;
-                    if self.bot.is_none() {
-                        let access = if state.saved.provider == codex::Provider::Claude {
-                            "plan"
-                        } else {
-                            "read-only"
-                        };
-                        self.handle.send(Action::Configure {
-                            model: None,
-                            effort: None,
-                            access: Some(access.into()),
-                        })?;
-                    }
-                    Ok(())
-                }) {
-                    state.error = Some(format!("Bot setup needs attention: {error}"));
-                }
-            }
+        if self.is_bot_conversation() {
+            self.accept_bot_snapshot(&mut state);
         }
         self.state = state.into();
     }

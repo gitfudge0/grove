@@ -59,7 +59,10 @@ impl CodexView {
         } = frame.placement;
         let composer_disabled = frame.input_locked;
         let measured_glow_bounds = frame.glow_bounds.clone();
-        let provider = state.saved.provider.label();
+        let message_recipient = self.session.read(cx).bot.as_ref().map_or_else(
+            || state.saved.provider.label().to_owned(),
+            |job| job.name.clone(),
+        );
         let busy = state.status.busy();
         let stopping = busy && self.interrupt_requested_for_turn.is_some();
         self.sync_status_cards(state);
@@ -508,7 +511,7 @@ impl CodexView {
                                     })
                                     .disabled(composer_disabled)
                                     .aria_label(self.plan_answer.as_ref().map_or_else(
-                                        || format!("Message {provider}"),
+                                        || format!("Message {message_recipient}"),
                                         |answer| format!("Your answer: {}", answer.prompt),
                                     ))
                                     .appearance(false)
@@ -575,8 +578,15 @@ impl CodexView {
                                                     },
                                                 )
                                                 .child(if self.input.read(cx).value().is_empty() {
-                                                    composer_placeholder(state.saved.provider)
-                                                        .to_owned()
+                                                    self.session.read(cx).bot.as_ref().map_or_else(
+                                                        || {
+                                                            composer_placeholder(
+                                                                state.saved.provider,
+                                                            )
+                                                            .to_owned()
+                                                        },
+                                                        |job| format!("Message {}…", job.name),
+                                                    )
                                                 } else {
                                                     collapsed_draft_preview(
                                                         &self.input.read(cx).value(),
@@ -610,7 +620,13 @@ impl CodexView {
             || rewind_drafts.is_some()
             || choices.is_some()
             || !self.queue_motion_rows.is_empty();
-        let mut options = self.option_triggers(state, window, cx).into_iter();
+        let is_bot = self.session.read(cx).is_bot_conversation();
+        let mut options = if is_bot {
+            Vec::new()
+        } else {
+            self.option_triggers(state, window, cx)
+        }
+        .into_iter();
         let access_control = options.next();
         let model_control = options.next();
         let add_bounds = self.option_bounds[3].clone();
@@ -676,6 +692,12 @@ impl CodexView {
                                     .flex_wrap()
                                     .items_center()
                                     .gap(rpx(SPACE_LG))
+                                    .when(is_bot, |row| row.child(
+                                        div().flex().items_center().gap(rpx(SPACE_SM)).min_w_0()
+                                            .text_size(rpx(TEXT_SMALL)).text_color(c::FG_DIM())
+                                            .child(crate::icons::icon("session-link", ICON_SM, c::FG_DIM()))
+                                            .child(div().min_w_0().truncate().child(message_recipient.clone()))
+                                    ))
                                     .when_some(model_control, gpui::ParentElement::child)
                                     .when_some(access_control, gpui::ParentElement::child)
                                     .child(div().flex_1())

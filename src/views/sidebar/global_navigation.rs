@@ -44,92 +44,6 @@ const NAVIGATION_ITEMS: [(Destination, &str, &str); 3] = [
 ];
 
 impl Sidebar {
-    pub(super) fn bot_directory(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::views::components::{content_header, content_header_title};
-        let create = self
-            .control("directory-new-bot", "New bot", Action::NewBot, cx)
-            .debug_selector(|| "directory-new-bot".into())
-            .w_auto()
-            .gap(rpx(SPACE_SM))
-            .px(rpx(SPACE_LG))
-            .child(icon("plus", ICON_SM, c::FG_DIM()))
-            .child("New bot");
-        let header = content_header()
-            .child(content_header_title("Bots"))
-            .child(create);
-        let registry = self.runtime.read(cx).registry.read(cx);
-        let mut entries = Vec::new();
-        for (_, ids) in self.list_session_groups(cx) {
-            for id in ids {
-                let Some(session) = registry.codex(id) else {
-                    continue;
-                };
-                let session = session.read(cx);
-                if !session.is_bot_conversation() {
-                    continue;
-                }
-                let name = session
-                    .bot
-                    .as_ref()
-                    .map(|job| job.name.clone())
-                    .or_else(|| session.state.saved.title.clone())
-                    .unwrap_or_else(|| "Bot setup".into());
-                let status = if session.bot_status.is_empty() {
-                    "Setting up".into()
-                } else {
-                    session.bot_status.clone()
-                };
-                entries.push((name, id, status));
-            }
-        }
-        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.raw().cmp(&b.1.raw())));
-        let mut list = div()
-            .id("bot-directory-list")
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0();
-        if entries.is_empty() {
-            list = list.child(
-                div()
-                    .text_color(c::FG_DIM())
-                    .child("No bots in this workspace yet."),
-            );
-        }
-        for (name, id, status) in entries {
-            list = list.child(
-                self.row(
-                    format!("directory-bot-{}", id.raw()),
-                    format!("Open {name} · {status}"),
-                    false,
-                    Action::Select(Selection::Session(id)),
-                    cx,
-                )
-                .debug_selector(move || format!("directory-bot-{}", id.raw()))
-                .w_full()
-                .h(rpx(HEAD_H))
-                .gap(rpx(SPACE_LG))
-                .px(rpx(SPACE_LG))
-                .child(icon("session-link", ICON_SM, c::FG_DIM()))
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(status),
-                ),
-            );
-        }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .p(rpx(SPACE_3XL))
-            .gap(rpx(SPACE_2XL))
-            .child(header)
-            .child(list)
-            .into_any_element()
-    }
-
     pub(super) fn update_footer_action(&self, cx: &App) -> Option<(&'static str, &'static str)> {
         let upgrade = self.runtime.read(cx).upgrade.read(cx);
         if restart_available(upgrade.state()) {
@@ -208,10 +122,17 @@ impl Sidebar {
         }
         self.dismiss_project_panel_for_navigation();
         self.dismiss_project_context(cx);
-        self.zen_return = None;
         self.pending_canvas_focus = None;
         self.pending_grid_workspace_focus = None;
         self.initial_selection_pending = false;
+        if destination == Destination::Bots {
+            self.show_bot_list(window, cx);
+            return;
+        }
+        if self.destination == Destination::Bots {
+            self.restore_session_list(window, cx);
+        }
+        self.zen_return = None;
         if destination == Destination::History {
             if self.destination != Destination::History {
                 self.history_canvas_destination = self.destination;
@@ -279,7 +200,10 @@ impl Sidebar {
             let selected = !settings
                 && self.destination == destination
                 && (self.selection.is_none()
-                    || matches!(destination, Destination::Home | Destination::History));
+                    || matches!(
+                        destination,
+                        Destination::Home | Destination::History | Destination::Bots
+                    ));
             let id = match destination {
                 Destination::NewSession => "global-nav-new-session".to_owned(),
                 Destination::Home => "global-nav-home".to_owned(),
@@ -347,27 +271,7 @@ impl Sidebar {
             .items_center()
             .gap(rpx(SPACE_SM));
         {
-            heading = heading.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(rpx(if showing_history {
-                        TEXT_SMALL
-                    } else {
-                        TEXT_TITLE
-                    }))
-                    .text_color(if showing_history {
-                        c::FG_DIM()
-                    } else {
-                        c::FG()
-                    })
-                    .truncate()
-                    .child(if showing_history {
-                        "History"
-                    } else {
-                        "Sessions"
-                    }),
-            );
+            heading = heading.child(self.sidebar_list_picker(cx));
             let mut group = div().flex().flex_shrink_0().gap(rpx(SPACE_XS));
             for (choice, label, glyph, key) in [
                 (SessionGrouping::Activity, "Activity", "list", "false"),
@@ -403,7 +307,7 @@ impl Sidebar {
                     )),
                 );
             }
-            if !showing_history {
+            if !showing_history && self.destination != Destination::Bots {
                 group = group.child(
                     self.control("sidebar-grid", "Grid view", Action::ToggleGrid, cx)
                         .debug_selector(|| "sidebar-grid".into())
@@ -437,18 +341,20 @@ impl Sidebar {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .px(rpx(SPACE_LG));
-        let mut groups = if showing_history {
+        let showing_bots = self.destination == Destination::Bots;
+        let mut groups = if showing_history || showing_bots {
             Vec::new()
         } else {
             self.sidebar_session_groups(cx)
         };
-        self.sync_session_motion(&groups, !showing_history, window, cx);
+        self.sync_session_motion(&groups, !showing_history && !showing_bots, window, cx);
         self.session_motion_groups(&mut groups);
-        let mut references = if showing_history || grouping != SessionGrouping::Worktrees {
-            Vec::new()
-        } else {
-            self.worktree_reference_groups(cx)
-        };
+        let mut references =
+            if showing_bots || showing_history || grouping != SessionGrouping::Worktrees {
+                Vec::new()
+            } else {
+                self.worktree_reference_groups(cx)
+            };
         // Reference-only worktree groups follow the last group of their project.
         for (label, _) in &references {
             if groups.iter().any(|(existing, _)| existing == label) {
@@ -508,7 +414,7 @@ impl Sidebar {
                 }
             }
         }
-        if count == 0 && !showing_history {
+        if count == 0 && !showing_history && !showing_bots {
             sessions = sessions.child(
                 div()
                     .p(rpx(SPACE_LG))
@@ -550,11 +456,16 @@ impl Sidebar {
                 .absolute()
                 .inset_0(),
             )
+            .when_some(self.bot_list_menu_overlay(window), |rail, menu| {
+                rail.child(menu)
+            })
             .child(nav)
             .child(terminal_section)
             .when(!showing_history, |rail| rail.child(heading))
             .child(if showing_history {
                 self.render_history_sidebar(window, cx)
+            } else if showing_bots {
+                self.bot_list(cx)
             } else {
                 sessions.into_any_element()
             })
@@ -685,7 +596,7 @@ impl Sidebar {
                             .map(|meta| &meta.id),
                     )
                 {
-                    if !seen.insert(*id) {
+                    if !seen.insert(*id) || self.is_bot_id(*id, cx) {
                         continue;
                     }
                     let Some(meta) = registry.meta(*id) else {
@@ -754,7 +665,7 @@ impl Sidebar {
             .iter()
             .flat_map(|project| project.sessions.iter())
         {
-            if !seen.insert(*id) {
+            if !seen.insert(*id) || self.is_bot_id(*id, cx) {
                 continue;
             }
             let Some(meta) = registry.meta(*id) else {
@@ -939,7 +850,7 @@ mod tests {
         };
         click("global-nav-bots", cx);
         click("directory-new-bot", cx);
-        assert!(cx.debug_bounds("new-bot-button").is_some());
+        assert!(cx.debug_bounds("bot-setup").is_some());
         for (provider, selector) in [
             (Provider::Codex, "directory-bot-1"),
             (Provider::Claude, "directory-bot-2"),
@@ -977,6 +888,210 @@ mod tests {
             );
             assert!(cx.debug_bounds("codex-composer").is_some());
         }
+    }
+
+    #[gpui::test]
+    fn list_picker_preserves_session_views_and_scopes_bots(cx: &mut gpui::TestAppContext) {
+        use crate::entities::codex_session::CodexSession;
+        use grove_core::codex::{Handle, Provider, SavedSession};
+        cx.update(init);
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            let runtime = cx.new(Runtime::new);
+            let registry = runtime.read(cx).registry.clone();
+            let regular = registry.update(cx, |registry, _| {
+                registry.insert_meta(String::new(), "/tmp".into(), Agent::Terminal)
+            });
+            for (key, provider, workspace) in
+                [("mine", Provider::Codex, 1), ("other", Provider::Claude, 2)]
+            {
+                let saved = SavedSession::empty(key.into(), provider, String::new(), "/tmp".into());
+                let bot = cx.new(|cx| CodexSession::draft_pending(saved, cx));
+                bot.update(cx, |bot, _| {
+                    let mut job =
+                        grove_core::bots::Job::from_brief(key, "Write a newsletter", "").unwrap();
+                    job.workspace_id = Some(workspace);
+                    bot.bot = Some(job);
+                });
+                let (handle, _rx) = Handle::channel();
+                registry.update(cx, |reg, _| {
+                    let id = reg.insert_meta(String::new(), "/tmp".into(), provider.agent());
+                    reg.attach_codex(id, bot, handle)
+                });
+            }
+            let mut sidebar = Sidebar::new(runtime, window, cx);
+            sidebar.initial_selection_pending = false;
+            sidebar.destination = Destination::Sessions;
+            sidebar.selection = Some(Selection::Session(regular));
+            sidebar.mode = ViewMode::List;
+            sidebar
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(800.)));
+        draw(cx);
+        let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+            let bounds = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            draw(cx);
+        };
+        assert!(cx.debug_bounds("session-group-false").is_some());
+        click("session-group-worktrees", cx);
+        click("sidebar-grid", cx);
+        let parked = sidebar.read_with(cx, |s, _| s.selection.clone());
+        assert!(sidebar.read_with(cx, |s, _| s.is_grid()));
+        click("sidebar-list-picker", cx);
+        cx.simulate_keystrokes("down down enter");
+        draw(cx);
+        assert!(cx.debug_bounds("sidebar-grid").is_none());
+        assert!(cx.debug_bounds("directory-bot-2").is_some());
+        assert!(cx.debug_bounds("directory-bot-3").is_none());
+        click("bot-unread-filter", cx);
+        assert!(cx.debug_bounds("directory-bot-2").is_none());
+        click("sidebar-list-picker", cx);
+        cx.simulate_keystrokes("down enter");
+        draw(cx);
+        sidebar.read_with(cx, |s, cx| {
+            assert!(s.is_grid());
+            assert_eq!(s.selection, parked);
+            assert_eq!(
+                SessionGrouping::current(&cx.global::<SettingsState>().store),
+                SessionGrouping::Worktrees
+            );
+            assert_eq!(s.active_canvas_sessions(cx).len(), 1);
+            assert_eq!(
+                s.sidebar_session_groups(cx)
+                    .iter()
+                    .map(|(_, ids)| ids.len())
+                    .sum::<usize>(),
+                1
+            );
+        });
+        click("global-nav-bots", cx);
+        assert!(cx.debug_bounds("directory-bot-2").is_none());
+        click("bot-unread-filter", cx);
+        cx.update(|window, cx| {
+            sidebar.update(cx, |s, cx| {
+                cx.global_mut::<SettingsState>()
+                    .store
+                    .workspaces
+                    .create("Other")
+                    .unwrap();
+                s.sync(window, cx);
+            })
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("directory-bot-3").is_some());
+        assert!(cx.debug_bounds("directory-bot-2").is_none());
+        cx.update(|window, cx| {
+            sidebar.update(cx, |s, cx| {
+                let bots = s.visible_bot_order(cx);
+                assert_eq!(bots.len(), 1);
+                s.select_numbered_session(1, window, cx);
+                assert_eq!(s.selection, Some(Selection::Session(bots[0])));
+                for scope in [None, Some(1), Some(2)] {
+                    let targets = s.switcher_session_targets(scope, cx);
+                    assert_eq!(targets.len(), 1);
+                    assert!(!s.is_bot_id(targets[0].1, cx));
+                }
+                let target = s.switcher_session_targets(Some(2), cx)[0].1;
+                s.select_session_id(target, window, cx);
+                assert_eq!(s.destination, Destination::Projects);
+                assert!(s.is_grid());
+                assert_eq!(s.selection, Some(Selection::Session(target)));
+                s.show_bot_list(window, cx);
+                assert_eq!(s.selection, Some(Selection::Session(bots[0])));
+
+                s.open_destination(Destination::Sessions, window, cx);
+                s.show_bot_list(window, cx);
+                s.select_session_id(target, window, cx);
+                assert_eq!(s.destination, Destination::Sessions);
+                assert!(!s.is_grid());
+                assert_eq!(s.selection, Some(Selection::Session(target)));
+                s.show_bot_list(window, cx);
+                assert_eq!(s.selection, Some(Selection::Session(bots[0])));
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn bot_read_receipt_requires_visible_chat_in_active_window(cx: &mut gpui::TestAppContext) {
+        use crate::entities::codex_session::CodexSession;
+        use grove_core::{
+            bots,
+            codex::{Handle, Provider, SavedSession},
+        };
+        cx.update(init);
+        let mut other_app = cx.clone();
+        let other = other_app.add_empty_window();
+        let key = grove_core::identity::random_id().unwrap();
+        let path = bots::job_path(&key).unwrap();
+        let job = bots::Job::from_brief("News", "Summarize local news", "").unwrap();
+        job.save(&path).unwrap();
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            let runtime = cx.new(Runtime::new);
+            let registry = runtime.read(cx).registry.clone();
+            let mut saved =
+                SavedSession::empty(key.clone(), Provider::Claude, String::new(), "/tmp".into());
+            saved.items.push(serde_json::json!({
+                "type": "agentMessage",
+                "id": "result",
+                "text": "News ready.",
+                "groveReceivedAt": 10000
+            }));
+            let bot = cx.new(|cx| CodexSession::history(saved, cx));
+            bot.update(cx, |session, cx| {
+                bots::inbox::Message::from_transcript(&session.state, None)
+                    .unwrap()
+                    .save(&key)
+                    .unwrap();
+                session.attach_bot(job, cx);
+            });
+            let (handle, _rx) = Handle::channel();
+            registry.update(cx, |registry, _| {
+                let id = registry.insert_meta(String::new(), "/tmp".into(), Agent::Claude);
+                registry.attach_codex(id, bot, handle);
+            });
+            let mut sidebar = Sidebar::new(runtime, window, cx);
+            sidebar.initial_selection_pending = false;
+            sidebar
+        });
+        other.update(|window, _| window.activate_window());
+        draw(cx);
+        cx.update(|window, cx| {
+            sidebar.update(cx, |s, cx| {
+                assert!(!window.is_window_active());
+                s.open_destination(Destination::Bots, window, cx);
+                assert!(
+                    s.selection.is_none(),
+                    "opening the inbox preserves unread messages"
+                );
+                let id = s.visible_bot_order(cx)[0];
+                s.navigate_to_session(id, window, cx);
+            })
+        });
+        draw(cx);
+        assert!(bots::inbox::Message::load(&key).unwrap().unread);
+        cx.update(|window, cx| {
+            sidebar.update(cx, |s, cx| {
+                let id = s.visible_bot_order(cx)[0];
+                s.codex_views[&id].update(cx, |v, cx| v.toggle_bot_profile(window, cx));
+                window.activate_window();
+            })
+        });
+        draw(cx);
+        assert!(bots::inbox::Message::load(&key).unwrap().unread);
+        cx.update(|window, cx| {
+            sidebar.update(cx, |s, cx| {
+                assert!(window.is_window_active());
+                let id = s.visible_bot_order(cx)[0];
+                s.codex_views[&id].update(cx, |v, cx| v.toggle_bot_profile(window, cx));
+            })
+        });
+        draw(cx);
+        assert!(!bots::inbox::Message::load(&key).unwrap().unread);
+        assert!(cx.debug_bounds("side-container-controls").is_none());
+        fs_err::remove_file(path.with_extension("inbox.json")).unwrap();
+        fs_err::remove_file(path).unwrap();
     }
 
     #[gpui::test]

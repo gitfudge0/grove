@@ -3,6 +3,8 @@ mod action_dispatch;
 mod action_feedback;
 mod activity_reply;
 mod agent_preview;
+mod bot_navigation;
+mod bot_setup;
 mod branch_history;
 mod branch_preview;
 mod canvas_navigation;
@@ -439,14 +441,17 @@ pub struct Sidebar {
     diff_observer: Option<gpui::Subscription>,
     terminal_views: HashMap<SessionId, Entity<TerminalView>>,
     worktree_terminal: worktree_terminal::WorktreeTerminal,
+    bot_setups: HashMap<u64, bot_setup::BotForm>,
     dashboard: Option<dashboard::Dashboard>,
     dashboard_open: bool,
     destination: global_navigation::Destination,
+    bot_navigation: bot_navigation::BotNavigation,
     history_canvas_destination: global_navigation::Destination,
     navigation_transition: Option<(Instant, f32, f32)>,
     navigation_width_override: Option<f32>,
     navigation_focus: [FocusHandle; 3],
     session_grid_focus: FocusHandle,
+    list_picker_focus: FocusHandle,
     grid_blocked_by_shell: bool,
     settings_button_focus: FocusHandle,
     update_button_focus: FocusHandle,
@@ -580,6 +585,11 @@ impl Sidebar {
         let history_search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions and transcripts"));
         let observers = vec![
+            cx.observe_window_activation(window, |this, _, cx| {
+                if this.destination == global_navigation::Destination::Bots {
+                    cx.notify();
+                }
+            }),
             cx.observe(&runtime, |this, _, cx| {
                 this.sync_dirty = true;
                 this.list_groups_cache.borrow_mut().take();
@@ -721,14 +731,17 @@ impl Sidebar {
             diff_observer: None,
             terminal_views: HashMap::new(),
             worktree_terminal: worktree_terminal::WorktreeTerminal::default(),
+            bot_setups: HashMap::new(),
             dashboard: None,
             dashboard_open: false,
             destination: global_navigation::Destination::Home,
+            bot_navigation: bot_navigation::BotNavigation::default(),
             history_canvas_destination: global_navigation::Destination::Home,
             navigation_transition: None,
             navigation_width_override: None,
             navigation_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             session_grid_focus: cx.focus_handle().tab_stop(true),
+            list_picker_focus: cx.focus_handle().tab_stop(true),
             grid_blocked_by_shell: false,
             settings_button_focus: cx.focus_handle().tab_stop(true),
             update_button_focus: cx.focus_handle().tab_stop(true),

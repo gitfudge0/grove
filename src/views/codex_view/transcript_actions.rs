@@ -220,7 +220,16 @@ impl CodexView {
             .into_any_element()
     }
 
-    pub(super) fn response_copy_text(&self, group: &ResponseGroup) -> String {
+    pub(super) fn response_copy_text(&self, group: &ResponseGroup, cx: &App) -> String {
+        if self.session.read(cx).is_bot_conversation() {
+            return group
+                .copy_sources
+                .iter()
+                .map(|source| grove_core::bots::display_message("agentMessage", source))
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+        }
         let text = group.copy_text();
         if self.review_scope.is_some() {
             grove_core::conversation_result::display_text(
@@ -308,13 +317,13 @@ impl CodexView {
         ))
         .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
             if action_key(event) {
-                let text = this.response_copy_text(&keyboard_group);
+                let text = this.response_copy_text(&keyboard_group, cx);
                 this.copy_message(keyboard_key.clone(), text, cx);
                 cx.stop_propagation();
             }
         }))
         .on_click(cx.listener(move |this, _, _, cx| {
-            let text = this.response_copy_text(&copy_group);
+            let text = this.response_copy_text(&copy_group, cx);
             this.copy_message(key.clone(), text, cx);
         }));
         if copied {
@@ -425,7 +434,7 @@ impl CodexView {
     }
 
     pub(super) fn fork_boundary(&self, id: &str, restore_user: bool, cx: &App) -> Option<usize> {
-        if self.transcript_only() {
+        if self.transcript_only() || self.session.read(cx).is_bot_conversation() {
             return None;
         }
         let boundary = self.source_item_index(id, cx)? + usize::from(!restore_user);

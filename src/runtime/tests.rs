@@ -45,6 +45,42 @@ fn native_codex_requires_opt_in_and_respects_tmux_override() {
 }
 
 #[test]
+fn terminal_preference_allows_only_retained_bot_jobs_on_supported_platforms() {
+    let _guard = crate::settings::lock_test_config();
+    let store = grove_core::storage::Store::default();
+    for provider in [
+        grove_core::codex::Provider::Codex,
+        grove_core::codex::Provider::Claude,
+    ] {
+        let key = grove_core::identity::random_id().unwrap();
+        let cwd = grove_core::bots::workspace_path(&key).unwrap();
+        let saved = grove_core::codex::SavedSession::empty(
+            key.clone(),
+            provider,
+            "".into(),
+            cwd.to_string_lossy().into_owned(),
+        );
+        assert!(!super::managed_sessions::retained_conversation_enabled(
+            &store, &key
+        ));
+        let job = grove_core::bots::Job::from_brief("Bot", "Draft a newsletter", "").unwrap();
+        job.create_for_session(&saved).unwrap();
+        let ordinary = saved.independent_conversation(grove_core::identity::random_id().unwrap());
+        ordinary.persist_recovery().unwrap();
+        let eligible = grove_core::codex::load_bot_sessions_metadata().unwrap();
+        assert!(eligible
+            .sessions
+            .iter()
+            .any(|s| s.key == key && s.project.is_empty()));
+        assert!(!eligible.sessions.iter().any(|s| s.key == ordinary.key));
+        assert_eq!(
+            super::managed_sessions::retained_conversation_enabled(&store, &key),
+            !cfg!(windows)
+        );
+    }
+}
+
+#[test]
 fn managed_launch_requires_explicit_tmux_preference() {
     assert!(!saved_tmux_preference_enabled(None));
     assert!(!saved_tmux_preference_enabled(Some(false)));

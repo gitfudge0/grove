@@ -94,6 +94,8 @@ impl CodexView {
         let response_groups = &transcript.response_groups;
         let response_ends = &transcript.response_ends;
         let minimap_entries = &transcript.minimap_entries;
+        let bot_chat = self.session.read(cx).is_bot_conversation();
+        let has_minimap = !bot_chat && !minimap_entries.is_empty();
         let mut minimap_anchors = Vec::new();
         // The first rendered child at or after each item, for jump-to-start.
         let mut item_children = vec![0; state.saved.items.len() - history_start];
@@ -158,7 +160,8 @@ impl CodexView {
             messages = messages.child(self.render_history_disclosure(hidden, cx));
             message_child += 1;
         }
-        let focused_launch = state.saved.items.is_empty()
+        let focused_launch = !self.session.read(cx).is_bot_conversation()
+            && state.saved.items.is_empty()
             && state.questions.is_empty()
             && self.question_receipts.is_empty()
             && state.approvals.is_empty()
@@ -225,8 +228,14 @@ impl CodexView {
             {
                 continue;
             }
-            if let Some((key, label, active)) =
-                transcript.work.header(state, &transcript.prepared, index)
+            if let Some((key, label, active)) = transcript
+                .work
+                .header(state, &transcript.prepared, index)
+                .filter(|(_, _, active)| {
+                    *active
+                        || !self.session.read(cx).is_bot_conversation()
+                        || transcript.work.parent_activity[index]
+                })
             {
                 message_child += 1;
                 let expanded = self.expanded.contains(&key);
@@ -599,6 +608,7 @@ impl CodexView {
                         .is_some_and(|bubble| bubble["id"] == item["id"])
                 });
             let row = if matches!(kind, "userMessage" | "agentMessage")
+                && !bot_chat
                 && !receipt
                 && !tail_stream
                 && !entrance
@@ -704,8 +714,12 @@ impl CodexView {
             .retain(|key, _| rendered_tool_keys.contains(key));
         self.work_header_slots
             .retain(|key, _| rendered_header_keys.contains(key));
-        let minimap =
-            self.render_message_minimap(transcript.prepared.clone(), &minimap_anchors, window, cx);
+        let minimap = if has_minimap {
+            self.render_message_minimap(transcript.prepared.clone(), &minimap_anchors, window, cx)
+        } else {
+            self.minimap_view = None;
+            div().into_any_element()
+        };
         let selection_overlay = self.render_selection_actions(state, window, cx);
         let transcript_bounds = self.transcript_bounds.clone();
         let bounds_owner = cx.entity().downgrade();
@@ -744,7 +758,7 @@ impl CodexView {
             .min_h_0()
             .min_w_0()
             .flex()
-            .when(!minimap_entries.is_empty(), |transcript| {
+            .when(has_minimap, |transcript| {
                 transcript.pl(rpx(CHROME_CONTROL_H))
             })
             .child(messages)
@@ -754,7 +768,7 @@ impl CodexView {
             minimap,
             placement: ComposerPlacement {
                 content_inset,
-                has_minimap: !minimap_entries.is_empty(),
+                has_minimap,
                 focused_launch,
             },
         })

@@ -2964,6 +2964,8 @@ exercised.
 
 ## Grove Bots
 
-The Linux native capture test exercises the creation composer and expanded About view using an isolated Grove configuration. The GPUI interaction tests cover draft preservation and quiet transcript rows. The watcher tests exercise deduplication, missing access, request withdrawal, and reconnection with Codex and Claude session fixtures. Host coverage requires a running Grove process and a retained bot session.
+Live Codex and Claude checks each exercised a project-free bot, an openable draft and a follow-up using newly saved memory. Both providers also completed a local file-condition check and stopped watching. Recurring checks require a running Grove host and a retained bot session. Access to external news feeds was not tested.
 
-The opt-in Codex tests exercise real local commits and a recurring schedule through restored session entities without mounting a chat. The separate live provider condition test exercises plain-language configuration, file appearance, a provider response and stop-after-success. The Claude version reached its provider but required login. Repeat the Claude live condition test after authentication. Linux capture evidence does not establish macOS appearance.
+The macOS native checks cover the sidebar picker, compact sidebar access, separate session and bot lists, and project-free creation. GPUI conversation fixtures cover both providers, including reading an older attachment, opening its cited URL, saving memory and asking a quick question with a draft in progress. The earlier Linux capture covered the previous creation and About views. The new Linux layout remains unverified. Windows lacks native bot conversations.
+
+Five broader Dashboard tests failed on macOS at the same assertions on the original checkout at `5f8cca9`. They cover Codex and Claude fork routing, initial composer placement, Dashboard viewport positioning and startup grouping. Strict Clippy reported nine diagnostics in three files identical to that checkout, in the shell, snippets and branch history. The 99 focused regression tests passed.

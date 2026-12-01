@@ -281,7 +281,9 @@ impl Sidebar {
                     cache.title_generation_pending != state.title_generation_pending;
                 cache.title_generation_pending = state.title_generation_pending;
                 let activity_changed = visible && cache.refresh_dashboard_snapshot(state);
-                if changed
+                if (this.destination == super::global_navigation::Destination::Bots
+                    && session.read(cx).is_bot_conversation())
+                    || changed
                     || lifecycle_changed
                     || activity_changed
                     || title_pending_changed

@@ -288,7 +288,10 @@ impl CodexView {
         let item = state.saved.items[index].as_ref();
         let kind = item["type"].as_str().unwrap_or("tool");
         let tool = is_tool_item(item);
-        let provider = state.saved.provider.label();
+        let provider = self.session.read(cx).bot.as_ref().map_or_else(
+            || state.saved.provider.label().to_owned(),
+            |job| job.name.clone(),
+        );
         let initial_transcript = frame.initial_transcript;
         let near_bottom = frame.near_bottom;
         let elapsed = frame.elapsed;
@@ -310,16 +313,8 @@ impl CodexView {
                 &data.text,
             )
             .into()
-        } else if self.session.read(cx).bot.is_some()
-            || data.text.starts_with("Grove captured bot setup request.")
-        {
-            let name = if data.text.starts_with("Grove captured bot run request.") {
-                "bot run"
-            } else {
-                "bot setup"
-            };
-            grove_core::conversation_result::display_text(name, "grove-bot", kind, &data.text)
-                .into()
+        } else if self.session.read(cx).is_bot_conversation() {
+            grove_core::bots::display_message(kind, &data.text).into()
         } else if self.description_scope.is_some() {
             description_conversation_text(self.description_scope.as_ref(), kind, &data.text).into()
         } else {
@@ -330,7 +325,7 @@ impl CodexView {
             .flatten();
         let role = match kind {
             "userMessage" => "You",
-            "agentMessage" => provider,
+            "agentMessage" => provider.as_str(),
             "plan" => "Plan",
             "commandExecution" => "Command",
             "fileChange" => "File changes",
@@ -427,7 +422,9 @@ impl CodexView {
             text
         };
         let toggle = id.clone();
-        if kind != "agentMessage" {
+        if kind != "agentMessage"
+            || (self.session.read(cx).is_bot_conversation() && item["phase"] != "commentary")
+        {
             row = row.child(
                 div()
                     .flex()
@@ -450,6 +447,11 @@ impl CodexView {
                                     })
                                 {
                                     "You · Steering…".to_owned()
+                                } else if kind == "agentMessage" {
+                                    item["groveReceivedAt"].as_u64().map_or_else(
+                                        || role.to_owned(),
+                                        |time| format!("{role} · {}", relative_message_time(time)),
+                                    )
                                 } else if tool {
                                     tool_summary(item)
                                 } else {
@@ -495,7 +497,7 @@ impl CodexView {
                             )),
                         )
                     })
-                    .when(kind != "userMessage", |row| {
+                    .when(kind != "userMessage" && kind != "agentMessage", |row| {
                         row.child(copy_control("codex-copy", "Copy message", copy.clone()))
                     }),
             );
@@ -1020,6 +1022,17 @@ impl CodexView {
             );
         }
         if kind == "agentMessage" {
+            if self.session.read(cx).is_bot_conversation() && item["phase"] != "commentary" {
+                if let Some(links) = self.bot_output_links(
+                    &data.text,
+                    index,
+                    item["groveReceivedAt"].as_u64(),
+                    window,
+                    cx,
+                ) {
+                    row = row.child(links);
+                }
+            }
             if let Some(group_index) = response_prose[index] {
                 let group = &response_groups[group_index];
                 let key = group.key.clone();

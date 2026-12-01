@@ -24,11 +24,16 @@ impl Sidebar {
         &mut self,
         id: crate::entities::session_registry::SessionId,
         view: &gpui::Entity<crate::views::codex_view::CodexView>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use crate::views::codex_view::CodexViewEvent;
-        self.observers.push(cx.subscribe(view, move |this, _, event, cx| {
+        self.observers.push(cx.subscribe_in(view, window, move |this, _, event, window, cx| {
             match event {
+                CodexViewEvent::NewBot(brief) => {
+                    this.act(Action::NewBot, window, cx);
+                    this.seed_bot_responsibility(brief, window, cx);
+                }
                 CodexViewEvent::OpenConnections(provider,cwd,args,focus) => {
                     if let Some(settings)=&this.settings_panel {settings.update(cx,|panel,cx|panel.request_connections(*provider,cwd.clone(),args.clone(),focus.clone(),cx));}
                     cx.notify();
@@ -95,7 +100,7 @@ impl Sidebar {
                 // The tools section precedes the canvas in render order. Publish the
                 // newly constructed plan entities on the next parent render.
                 cx.notify();
-                self.observe_session_view_events(id, &view, cx);
+                self.observe_session_view_events(id, &view, window, cx);
             }
             let description_scope = self.description_scope_for_session(id);
             let review_scope = self.review_scope_for_session(id);
@@ -136,6 +141,12 @@ impl Sidebar {
         } else {
             None
         };
+        if native
+            .as_ref()
+            .is_some_and(|session| session.read(cx).is_bot_conversation())
+        {
+            return native_view.map(IntoElement::into_any_element);
+        }
         let registry = self.runtime.read(cx).registry.read(cx);
         let (meta, session) = if home {
             let index = registry

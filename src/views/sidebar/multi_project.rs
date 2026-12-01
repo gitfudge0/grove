@@ -73,6 +73,7 @@ impl Sidebar {
             .iter()
             .flat_map(|project| &project.sessions)
             .filter(|id| seen.insert(**id))
+            .filter(|id| !self.is_bot_id(**id, cx))
             .filter_map(|id| registry.meta(*id))
             .filter(|meta| project_names(meta).is_some())
             .cloned()
@@ -87,9 +88,13 @@ impl Sidebar {
             .collect();
         let mut snapshot = self.snapshot.clone();
         for project in &mut snapshot.projects {
-            project.sessions.retain(|id| !multi.contains(id));
+            project
+                .sessions
+                .retain(|id| !multi.contains(id) && !self.is_bot_id(*id, cx));
             for worktree in &mut project.worktrees {
-                worktree.sessions.retain(|id| !multi.contains(id));
+                worktree
+                    .sessions
+                    .retain(|id| !multi.contains(id) && !self.is_bot_id(*id, cx));
             }
         }
         snapshot

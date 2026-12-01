@@ -14,17 +14,19 @@ impl Sidebar {
         self.session_history_loading = true;
         self.session_history_error = None;
         let load = cx.background_spawn(async move {
-            (
-                grove_core::codex::load_session_history_metadata(),
-                grove_core::session_meta::load_cli_session_history(),
-            )
+            let native = grove_core::codex::load_session_history_metadata().map(|mut records| {
+                let bots = take_archived_bots(&mut records.sessions);
+                (records, bots)
+            });
+            (native, grove_core::session_meta::load_cli_session_history())
         });
         cx.spawn(async move |this, cx| {
             let (result, cli) = load.await;
             let _ = this.update(cx, |this, cx| {
                 this.session_history_loading = false;
                 match result {
-                    Ok(records) => {
+                    Ok((records, closed_bots)) => {
+                        this.bot_navigation.closed = closed_bots;
                         this.session_history = records.sessions;
                         if !records.warnings.is_empty() {
                             this.session_history_error = Some(records.warnings.join("\n"));
@@ -949,6 +951,42 @@ mod history_filter_tests {
     }
 }
 
+/// Partition metadata on the history loader's background task. A malformed job
+/// still belongs in Bots, where its saved conversation remains recoverable.
+fn take_archived_bots(
+    sessions: &mut Vec<grove_core::codex::SavedSession>,
+) -> Vec<super::bot_navigation::ClosedBot> {
+    let mut bots = Vec::new();
+    sessions.retain(|session| {
+        let Ok(path) = grove_core::bots::job_path(&session.key) else {
+            return true;
+        };
+        if !path.is_file() {
+            return true;
+        }
+        let job = grove_core::bots::Job::load(&path).ok();
+        let workspace = job.as_ref().and_then(|j| j.workspace_id);
+        let (name, instructions) = match job {
+            Some(job) => (job.name, job.instructions),
+            None => (
+                session.title.clone().unwrap_or_else(|| "Bot".into()),
+                "Unable to load bot settings".into(),
+            ),
+        };
+        bots.push(super::bot_navigation::ClosedBot {
+            key: session.key.clone(),
+            project: session.project.clone(),
+            cwd: session.cwd.clone(),
+            workspace,
+            name,
+            instructions,
+            message: grove_core::bots::inbox::Message::load(&session.key),
+        });
+        false
+    });
+    bots
+}
+
 fn history_in_scope(
     store: &grove_core::storage::Store,
     workspace: u64,
@@ -969,6 +1007,40 @@ fn history_in_scope(
 
 #[cfg(test)]
 mod projectless_history_tests {
+    #[test]
+    fn bot_history_keeps_valid_and_damaged_jobs_out_of_sessions() {
+        use grove_core::{
+            bots,
+            codex::{Provider, SavedSession},
+        };
+        let mut records = (0..3)
+            .map(|_| {
+                SavedSession::empty(
+                    grove_core::identity::random_id().unwrap(),
+                    Provider::Codex,
+                    String::new(),
+                    "/tmp".into(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let normal_key = records[0].key.clone();
+        let path = bots::job_path(&records[1].key).unwrap();
+        let corrupt = bots::job_path(&records[2].key).unwrap();
+        let mut job = bots::Job::from_brief("Marketing", "Draft newsletter editions", "").unwrap();
+        job.workspace_id = Some(3);
+        job.save(&path).unwrap();
+        fs_err::write(&corrupt, "{").unwrap();
+        let bots = super::take_archived_bots(&mut records);
+        fs_err::remove_file(path).unwrap();
+        fs_err::remove_file(corrupt).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, normal_key);
+        assert_eq!(bots.len(), 2);
+        assert_eq!(bots[0].workspace, Some(3));
+        assert_eq!(bots[0].name, "Marketing");
+        assert_eq!(bots[1].instructions, "Unable to load bot settings");
+    }
+
     #[test]
     fn projectless_history_is_global_but_excluded_by_project_filter() {
         let store = grove_core::storage::Store::default();

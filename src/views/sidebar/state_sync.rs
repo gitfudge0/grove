@@ -88,6 +88,7 @@ impl Sidebar {
         }
         if self.project_paths != paths {
             remap_selection(&mut self.selection, &mapping);
+            self.bot_navigation.remap_sessions(&mapping);
             for saved in self.saved.values_mut() {
                 remap_selection(&mut saved.selection, &mapping);
             }
@@ -106,6 +107,8 @@ impl Sidebar {
         }
         let active = cx.global::<SettingsState>().store.workspaces.active;
         let switched = active != self.active_workspace;
+        let switching_bot_workspace =
+            switched && self.destination == super::global_navigation::Destination::Bots;
         if self
             .project_panel
             .as_ref()
@@ -119,6 +122,10 @@ impl Sidebar {
             self.focus.focus(window, cx);
         }
         if active != self.active_workspace {
+            self.bot_navigation.reset_transient_menu();
+            if switching_bot_workspace {
+                self.restore_session_list(window, cx);
+            }
             self.session_history_selected = None;
             self.session_history_view = None;
             self.history_project_filter = None;
@@ -446,6 +453,9 @@ impl Sidebar {
             self.pending_canvas_focus = None;
             self.pending_grid_workspace_focus = None;
             self.open_landing_page(window, cx);
+            if switching_bot_workspace {
+                self.show_bot_list(window, cx);
+            }
         }
         let checked_indices = [
             match &self.selection {

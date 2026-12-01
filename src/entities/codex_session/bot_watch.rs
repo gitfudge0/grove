@@ -8,6 +8,7 @@ impl CodexSession {
     pub(crate) fn toggle_bot_pause(&mut self, cx: &mut Context<Self>) {
         let update = (|| -> Result<Job, String> {
             let path = bots::job_path(&self.state.saved.key)?;
+            let _guard = bots::edit_guard(&path).map_err(|error| error.to_string())?;
             let mut job = Job::load(&path).map_err(|error| error.to_string())?;
             job.paused = !job.paused;
             job.save(&path).map_err(|error| error.to_string())?;
@@ -15,7 +16,16 @@ impl CodexSession {
         })();
         match update {
             Ok(job) => {
-                self.bot_status = if job.paused { "Paused" } else { "Watching" }.into();
+                self.bot_status = if job.finished {
+                    "Finished"
+                } else if job.paused {
+                    "Paused"
+                } else if job.watches.is_empty() {
+                    "Available in chat"
+                } else {
+                    "Watching"
+                }
+                .into();
                 self.bot = Some(job);
             }
             Err(error) => self.state.error = Some(error),
@@ -27,13 +37,47 @@ impl CodexSession {
         if self.bot_watch.is_some() {
             return;
         }
-        let Ok(path) = bots::job_path(&self.state.saved.key) else {
+        let Some(path) = bots::existing_job_path(&self.state.saved.key) else {
             return;
         };
-        if !path.is_file() {
+        let Ok(job) = Job::load(&path) else {
+            self.bot_identity = true;
+            self.bot_status = "Unable to load bot".into();
+            return;
+        };
+        let idle = job.watches.is_empty()
+            && !job
+                .runs
+                .last()
+                .is_some_and(|run| run.outcome == RunOutcome::Running);
+        if idle {
+            self.bot_status = if job.finished {
+                "Finished"
+            } else if job.paused {
+                "Paused"
+            } else {
+                "Available in chat"
+            }
+            .into();
+        }
+        self.bot = Some(job);
+        if self.bot_inbox.is_none() {
+            self.bot_inbox = bots::inbox::Message::load(&self.state.saved.key);
+            if self.bot_inbox.is_none() && !self.state.saved.items.is_empty() {
+                self.bot_inbox = bots::inbox::Message::from_transcript(&self.state, None);
+                if let Some(message) = &mut self.bot_inbox {
+                    // Migration does not turn old results into new notifications.
+                    message.unread = false;
+                    if let Err(error) = message.save(&self.state.saved.key) {
+                        self.state.error =
+                            Some(format!("Unable to save bot message preview: {error}"));
+                    }
+                }
+            }
+        }
+        if idle {
             return;
         }
-        self.bot = Job::load(&path).ok();
         self.bot_status = "Checking sources".into();
         let root = std::path::PathBuf::from(&self.state.saved.cwd);
         self.bot_watch = Some(cx.spawn(async move |this, cx| {
@@ -93,11 +137,7 @@ impl CodexSession {
                                     );
                                 }
                                 let changed = session.bot_status != status
-                                    || session.bot.as_ref().is_none_or(|old| {
-                                        old.name != job.name
-                                            || old.instructions != job.instructions
-                                            || old.runs.len() != job.runs.len()
-                                    });
+                                    || session.bot.as_ref() != Some(&job);
                                 session.bot = Some(job);
                                 session.bot_status = status.into();
                                 if session
@@ -157,6 +197,11 @@ impl CodexSession {
             now,
             source_errors,
         } = observed;
+        let _guard = match bots::edit_guard(path) {
+            Ok(guard) => guard,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
         // Polling never overwrites changes made by pause or configuration edits.
         if fs_err::read(path).map_err(|e| e.to_string())? != before {
             return Ok(None);
@@ -252,14 +297,14 @@ impl CodexSession {
             job.settle(path, id, outcome).map_err(|e| e.to_string())?;
             *live_run = None;
         }
-        if !std::path::Path::new(&self.state.saved.cwd).is_dir() && !job.finished && !job.paused {
-            return Ok(Some((job, "Unable to watch")));
-        }
         if job.finished {
             return Ok(Some((job, "Finished")));
         }
         if job.paused {
             return Ok(Some((job, "Paused")));
+        }
+        if job.watches.is_empty() {
+            return Ok(Some((job, "Available in chat")));
         }
         if !job.watches.iter().any(|w| w.pending.is_some()) {
             let status = if source_errors {
@@ -486,6 +531,10 @@ mod tests {
         let key = grove_core::identity::random_id().unwrap();
         let file = bots::job_path(&key).unwrap();
         let mut job = Job {
+            workspace_id: None,
+            sources: String::new(),
+            standing_rule: String::new(),
+            memory: String::new(),
             name: "Commit summaries".into(),
             instructions: "Report the new Git commit subject and revision in this chat.".into(),
             required_tools: vec![],

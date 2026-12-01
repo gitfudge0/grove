@@ -510,3 +510,9 @@ show **Out of date** and remain readable. Regeneration preserves the previous
 result on failure/cancellation; Saving review rejects cancellation until its
 atomic save finishes. Review does not automatically publish GitHub comments or
 apply fixes.
+
+## Bots
+
+Choose **Bots** from the sidebar heading or the Bots destination. The list shows recent bot messages, with an Unread filter. **New bot** starts a separate conversation with a name and responsibility. You may add sources such as publications, links, notes or files, and optionally connect a project. Project-free bots run from a private working directory.
+
+Open a bot to read its updates and ask follow-up questions. A response can include a draft, a brief, or supporting evidence. Open the attachment to read it, then return to its message. **Profile** shows the responsibility, sources, standing rule, memory and any configured checks. Save changes to apply them to future prompts. Pause or resume future checks from Profile; the composer controls a running turn. An on-demand bot replies when asked. Scheduled work depends on the running host, its provider connection and access to the requested sources.

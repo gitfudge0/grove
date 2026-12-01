@@ -14,6 +14,9 @@ use gpui::{Context, Focusable, Window};
 pub(super) enum Action {
     Destination(global_navigation::Destination),
     NewBot,
+    ReopenBot(String),
+    SidebarListMenu,
+    ToggleUnreadBots,
     Select(Selection),
     #[cfg(test)]
     ToggleProject(String),
@@ -298,15 +301,29 @@ impl Sidebar {
                     }
                 }
             }
+            Action::ReopenBot(key) => self.reopen_bot(key, window, cx),
             Action::NewBot => {
-                self.open_destination(global_navigation::Destination::Home, window, cx);
-                if self.dashboard_open {
-                    if let Some(dashboard) = &self.dashboard {
-                        dashboard
-                            .view
-                            .update(cx, |view, cx| view.set_bot_creation(true, window, cx));
-                    }
+                self.bot_navigation.opening_closed = None;
+                self.open_destination(global_navigation::Destination::Bots, window, cx);
+                if self.destination == global_navigation::Destination::Bots {
+                    self.bot_navigation
+                        .workspace
+                        .entry(self.active_workspace)
+                        .or_default()
+                        .setup = true;
+                    self.open_bot_setup(window, cx);
+                    cx.notify();
                 }
+            }
+            Action::SidebarListMenu => self.open_sidebar_list_menu(window, cx),
+            Action::ToggleUnreadBots => {
+                let lane = self
+                    .bot_navigation
+                    .workspace
+                    .entry(self.active_workspace)
+                    .or_default();
+                lane.unread_only = !lane.unread_only;
+                cx.notify();
             }
             Action::Destination(destination) => self.open_destination(destination, window, cx),
             Action::ToggleUsage => self.toggle_usage(window, cx),

@@ -30,7 +30,7 @@ fn fresh_dashboard_provider(
     }
 }
 
-fn detect_dashboard_provider() -> grove_core::codex::Provider {
+pub(super) fn detect_dashboard_provider() -> grove_core::codex::Provider {
     fresh_dashboard_provider(
         Agent::Codex.executable_available(),
         Agent::Claude.executable_available(),
@@ -410,6 +410,10 @@ impl Sidebar {
                                 });
                             }
                             cx.notify();
+                        }
+                        CodexViewEvent::NewBot(brief) => {
+                            this.act(Action::NewBot, window, cx);
+                            this.seed_bot_responsibility(brief, window, cx);
                         }
                         CodexViewEvent::DashboardSubmit { open_transcript } => {
                             this.launch_dashboard(*open_transcript, window, cx);
@@ -823,7 +827,7 @@ impl Sidebar {
             runtime.adopt_dashboard_session(session, cx)
         });
         view.update(cx, |view, cx| view.launch_dashboard(window, cx));
-        self.observe_session_view_events(id, &view, cx);
+        self.observe_session_view_events(id, &view, window, cx);
         self.codex_views.insert(id, view);
         self.dashboard = None;
         self.open_dashboard_with_defaults(Some(defaults), None, window, cx);
@@ -1043,6 +1047,7 @@ impl Sidebar {
         let sessions: Vec<_> = registry
             .all()
             .iter()
+            .filter(|meta| !self.is_bot_id(meta.id, cx))
             .filter(|meta| {
                 meta.project.is_empty()
                     || self

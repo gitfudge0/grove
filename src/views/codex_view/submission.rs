@@ -159,6 +159,19 @@ impl CodexView {
         if self.dashboard_pending {
             return;
         }
+        if !self.session.read(cx).is_bot_conversation() {
+            let value = self.input.read(cx).value();
+            if value.trim() == "/new-bot" || value.trim_start().starts_with("/new-bot ") {
+                cx.emit(CodexViewEvent::NewBot(
+                    value
+                        .trim_start()
+                        .trim_start_matches("/new-bot")
+                        .trim()
+                        .to_owned(),
+                ));
+                return;
+            }
+        }
         if self.plan_answer.is_some() {
             self.save_plan_answer(window, cx);
             return;
@@ -371,18 +384,24 @@ impl CodexView {
                 .saved
                 .draft_reference
                 .clone_from(&self.reference);
-            let setup = if let Some(job) = self
-                .creating_bot
-                .then_some(text.as_str())
-                .or_else(|| text.strip_prefix("/new-bot "))
-                .filter(|job| !job.trim().is_empty())
-            {
-                Some(grove_core::bots::creation::creation_request(job.trim()))
-            } else if session.is_bot_conversation() {
-                Some(grove_core::bots::creation::conversation_request(
-                    &text,
-                    session.bot.as_ref(),
-                ))
+            let has_project = !session.state.saved.project.is_empty();
+            let setup = if session.is_bot_conversation() {
+                Some(match &session.bot {
+                    Some(job)
+                        if text.trim() == job.instructions
+                            && session
+                                .state
+                                .saved
+                                .items
+                                .iter()
+                                .all(|item| item["type"] != "userMessage") =>
+                    {
+                        grove_core::bots::creation::first_request(job, has_project)
+                    }
+                    job => {
+                        grove_core::bots::creation::chat_request(&text, job.as_ref(), has_project)
+                    }
+                })
             } else {
                 None
             };
@@ -396,7 +415,7 @@ impl CodexView {
             }
         });
         if let Ok(submission) = result {
-            self.creating_bot = false;
+            self.first_bot_turn = false;
             self.dismiss_next_reply(cx);
             if mode != SubmissionMode::Queue {
                 self.record_submission_bubble(

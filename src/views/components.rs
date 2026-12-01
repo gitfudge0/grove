@@ -356,6 +356,29 @@ pub fn form_field(
     window: &gpui::Window,
     cx: &gpui::App,
 ) -> impl IntoElement {
+    form_input(id, label, input, error, false, window, cx)
+}
+
+pub(crate) fn form_textarea(
+    id: &'static str,
+    label: &'static str,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    error: Option<&str>,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> impl IntoElement {
+    form_input(id, label, input, error, true, window, cx)
+}
+
+fn form_input(
+    id: &'static str,
+    label: &'static str,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    error: Option<&str>,
+    multiline: bool,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> impl IntoElement {
     use gpui::Focusable as _;
     let fill = if input.read(cx).focus_handle(cx).is_focused(window) {
         c::BG_HOVER()
@@ -382,7 +405,8 @@ pub fn form_field(
         })
         .child(
             div()
-                .h(rpx(FORM_FIELD_H))
+                .h(rpx(if multiline { TEXTAREA_H } else { FORM_FIELD_H }))
+                .when(multiline, |well| well.py(rpx(SPACE_LG)))
                 .flex_shrink_0()
                 .min_w_0()
                 .px(rpx(FORM_FIELD_INSET))
@@ -407,6 +431,7 @@ pub fn form_field(
                 )
                 .child(
                     gpui_component::input::Input::new(input)
+                        .when(multiline, |field| field.flex_1().min_h_0())
                         .file_drop_overlay(crate::views::components::file_drop_overlay())
                         .aria_label(label)
                         .when_some(error, |input, error| {
