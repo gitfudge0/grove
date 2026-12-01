@@ -237,6 +237,7 @@ impl Sidebar {
             Selection::Home(_) => self.destination = global_navigation::Destination::Terminals,
             Selection::Session(_)
                 if self.destination == global_navigation::Destination::Home
+                    || self.destination == global_navigation::Destination::Bots
                     || self.destination == global_navigation::Destination::Terminals =>
             {
                 if self.mode == ViewMode::Grid {

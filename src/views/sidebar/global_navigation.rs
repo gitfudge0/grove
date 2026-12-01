@@ -9,6 +9,7 @@ pub(super) enum Destination {
     Home,
     Projects,
     History,
+    Bots,
     Sessions,
     Terminals,
 }
@@ -36,12 +37,99 @@ impl From<LandingPage> for Destination {
         }
     }
 }
-const NAVIGATION_ITEMS: [(Destination, &str, &str); 2] = [
+const NAVIGATION_ITEMS: [(Destination, &str, &str); 3] = [
     (Destination::Home, "New session", "plus"),
     (Destination::History, "History", "history"),
+    (Destination::Bots, "Bots", "session-link"),
 ];
 
 impl Sidebar {
+    pub(super) fn bot_directory(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::views::components::{content_header, content_header_title};
+        let create = self
+            .control("directory-new-bot", "New bot", Action::NewBot, cx)
+            .debug_selector(|| "directory-new-bot".into())
+            .w_auto()
+            .gap(rpx(SPACE_SM))
+            .px(rpx(SPACE_LG))
+            .child(icon("plus", ICON_SM, c::FG_DIM()))
+            .child("New bot");
+        let header = content_header()
+            .child(content_header_title("Bots"))
+            .child(create);
+        let registry = self.runtime.read(cx).registry.read(cx);
+        let mut entries = Vec::new();
+        for (_, ids) in self.list_session_groups(cx) {
+            for id in ids {
+                let Some(session) = registry.codex(id) else {
+                    continue;
+                };
+                let session = session.read(cx);
+                if !session.is_bot_conversation() {
+                    continue;
+                }
+                let name = session
+                    .bot
+                    .as_ref()
+                    .map(|job| job.name.clone())
+                    .or_else(|| session.state.saved.title.clone())
+                    .unwrap_or_else(|| "Bot setup".into());
+                let status = if session.bot_status.is_empty() {
+                    "Setting up".into()
+                } else {
+                    session.bot_status.clone()
+                };
+                entries.push((name, id, status));
+            }
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.raw().cmp(&b.1.raw())));
+        let mut list = div()
+            .id("bot-directory-list")
+            .overflow_y_scroll()
+            .flex_1()
+            .min_h_0();
+        if entries.is_empty() {
+            list = list.child(
+                div()
+                    .text_color(c::FG_DIM())
+                    .child("No bots in this workspace yet."),
+            );
+        }
+        for (name, id, status) in entries {
+            list = list.child(
+                self.row(
+                    format!("directory-bot-{}", id.raw()),
+                    format!("Open {name} · {status}"),
+                    false,
+                    Action::Select(Selection::Session(id)),
+                    cx,
+                )
+                .debug_selector(move || format!("directory-bot-{}", id.raw()))
+                .w_full()
+                .h(rpx(HEAD_H))
+                .gap(rpx(SPACE_LG))
+                .px(rpx(SPACE_LG))
+                .child(icon("session-link", ICON_SM, c::FG_DIM()))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .child(
+                    div()
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(status),
+                ),
+            );
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .p(rpx(SPACE_3XL))
+            .gap(rpx(SPACE_2XL))
+            .child(header)
+            .child(list)
+            .into_any_element()
+    }
+
     pub(super) fn update_footer_action(&self, cx: &App) -> Option<(&'static str, &'static str)> {
         let upgrade = self.runtime.read(cx).upgrade.read(cx);
         if restart_available(upgrade.state()) {
@@ -833,6 +921,64 @@ mod tests {
             let _ = window.draw(cx);
         });
     }
+    #[gpui::test]
+    fn bots_directory_opens_creation_and_retained_chats(cx: &mut gpui::TestAppContext) {
+        use crate::entities::codex_session::CodexSession;
+        use grove_core::codex::{Handle, Provider, SavedSession};
+        cx.update(init);
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            let runtime = cx.new(Runtime::new);
+            Sidebar::new(runtime, window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(800.)));
+        draw(cx);
+        let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+            let bounds = cx.debug_bounds(selector).unwrap();
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            draw(cx);
+        };
+        click("global-nav-bots", cx);
+        click("directory-new-bot", cx);
+        assert!(cx.debug_bounds("new-bot-button").is_some());
+        for (provider, selector) in [
+            (Provider::Codex, "directory-bot-1"),
+            (Provider::Claude, "directory-bot-2"),
+        ] {
+            let id = cx.update(|window, cx| {
+                sidebar.update(cx, |sidebar, cx| {
+                    let saved = SavedSession::empty(
+                        format!("bot-{provider:?}"),
+                        provider,
+                        "Reports".into(),
+                        "/tmp".into(),
+                    );
+                    let session = cx.new(|cx| CodexSession::draft_pending(saved, cx));
+                    session.update(cx, |session, _| {
+                        session.expect_bot_configuration("Monitor reports".into())
+                    });
+                    let (handle, _rx) = Handle::channel();
+                    let registry = sidebar.runtime.read(cx).registry.clone();
+                    let id = registry.update(cx, |registry, _| {
+                        let id =
+                            registry.insert_meta(String::new(), "/tmp".into(), provider.agent());
+                        registry.attach_codex(id, session, handle);
+                        id
+                    });
+                    sidebar.sync(window, cx);
+                    id
+                })
+            });
+            draw(cx);
+            click("global-nav-bots", cx);
+            click(selector, cx);
+            assert_eq!(
+                sidebar.read_with(cx, |s, _| s.selection.clone()),
+                Some(Selection::Session(id))
+            );
+            assert!(cx.debug_bounds("codex-composer").is_some());
+        }
+    }
+
     #[gpui::test]
     fn history_cards_replace_sidebar_sessions_and_open_record_in_canvas(
         cx: &mut gpui::TestAppContext,
