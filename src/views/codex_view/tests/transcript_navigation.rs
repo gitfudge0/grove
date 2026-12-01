@@ -1821,6 +1821,13 @@ fn snippet_copy_keyboard_shows_feedback(cx: &mut gpui::TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(40));
     draw(cx);
+    let source = cx.debug_bounds("inline-code-source").unwrap();
+    let copy = cx.debug_bounds("codex-copy-code").unwrap();
+    assert_eq!(source.top(), copy.top(), "Copy shares the first code line");
+    assert!(
+        source.right() < copy.left(),
+        "Copy leaves source selectable"
+    );
     cx.update(|window, cx| {
         let focus = view
             .read(cx)

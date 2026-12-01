@@ -82,6 +82,27 @@ impl PtyHandle {
         self.writer.flush()
     }
 
+    /// The physical Return key normally sends CR. Canonical line readers need
+    /// LF when the slave has disabled CR translation and has no CR delimiter.
+    pub fn enter_byte(&self) -> u8 {
+        #[cfg(unix)]
+        if let Some(mode) = self.master.get_termios() {
+            use nix::sys::termios::{InputFlags, LocalFlags, SpecialCharacterIndices as Char};
+
+            let input = mode.input_flags;
+            let cr_delimiter = mode.control_chars[Char::VEOL as usize] == b'\r'
+                || mode.control_chars[Char::VEOL2 as usize] == b'\r';
+            if mode.local_flags.contains(LocalFlags::ICANON)
+                && !input.contains(InputFlags::INLCR)
+                && (input.contains(InputFlags::IGNCR)
+                    || (!input.contains(InputFlags::ICRNL) && !cr_delimiter))
+            {
+                return b'\n';
+            }
+        }
+        b'\r'
+    }
+
     /// Raises `SIGWINCH`.
     pub fn resize(&self, rows: u16, cols: u16) -> std::io::Result<()> {
         self.master
@@ -287,6 +308,46 @@ mod tests {
             }
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn enter_reaches_canonical_readers_and_preserves_raw_and_custom_delimiters() {
+        for (settings, expected) in [
+            ("icanon icrnl", "10"),
+            ("icanon -icrnl", "10"),
+            ("icanon igncr", "10"),
+            ("icanon -icrnl eol '^M'", "13"),
+            ("raw", "13"),
+        ] {
+            let mut command = CommandBuilder::new("sh");
+            command.args([
+                "-c",
+                &format!(
+                    "stty {settings} -echo && printf 'ready' && dd bs=1 count=1 2>/dev/null | od -An -tu1"
+                ),
+            ]);
+            let mut terminal = spawn(command, 24, 80).unwrap();
+            let rx = terminal.take_receiver().unwrap();
+            let mut output = Vec::new();
+            while !output.ends_with(b"ready") {
+                output.extend(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+            }
+            terminal.write(&[terminal.enter_byte()]).unwrap();
+            output.clear();
+            loop {
+                match rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(chunk) => output.extend(chunk),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(err) => panic!("Enter did not complete the read with {settings}: {err}"),
+                }
+            }
+            assert_eq!(
+                String::from_utf8_lossy(&output).trim(),
+                expected,
+                "{settings}"
+            );
         }
     }
 

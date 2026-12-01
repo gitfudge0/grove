@@ -3250,6 +3250,7 @@ version = "1.2.2"
 dependencies = [
  "alacritty_terminal",
  "fs-err",
+ "nix 0.28.0",
  "portable-pty",
  "serde_json",
  "sysinfo",

@@ -815,6 +815,26 @@ impl CodeBlock {
         let compact = inline_actions.is_some();
         let font = cx.theme().font_family.clone();
 
+        let source_row = |source: Inline, action: AnyElement| {
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .debug_selector(|| "inline-code-source".into())
+                        .child(source),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family(font.clone())
+                        .child(action),
+                )
+        };
+
         div()
             .w_full()
             .min_w_0()
@@ -841,37 +861,11 @@ impl CodeBlock {
                                     .font_family(font.clone())
                                     .child(metadata),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_start()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .debug_selector(|| "inline-code-source".into())
-                                            .child(source),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .font_family(font.clone())
-                                            .child(action),
-                                    ),
-                            )
+                            .child(source_row(source, action))
                         } else if let Some(actions) = &node_cx.code_block_actions {
                             let actions = actions(self, window, cx);
                             if node_cx.code_block_footer.is_some() {
-                                this.child(
-                                    div()
-                                        .flex()
-                                        .justify_end()
-                                        .mb_2()
-                                        .font_family(font.clone())
-                                        .child(actions),
-                                )
-                                .child(source)
+                                this.child(source_row(source, actions))
                             } else {
                                 this.child(source).child(
                                     div()

@@ -324,6 +324,8 @@ impl Render for TerminalView {
                 }
                 let bytes = if keys::is_paste_shortcut(key) {
                     clipboard::paste().map(|text| clipboard::bracketed_paste(&text))
+                } else if key.key == "enter" && key.modifiers == gpui::Modifiers::default() {
+                    Some(vec![this.session.read(cx).enter_byte()])
                 } else {
                     keys::key_to_bytes(key, this.session.read(cx).app_cursor())
                 };
@@ -554,6 +556,46 @@ mod tests {
             assert_eq!(text, expected);
             assert_eq!(view.session.read(cx).last_input_for_test(), before);
         });
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn plain_enter_completes_a_line_prompt_in_the_terminal_view(cx: &mut gpui::TestAppContext) {
+        use std::time::{Duration, Instant};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (view, cx) = fixture(cx);
+        view.update(cx, |view, cx| {
+            view.session = cx.new(|cx| {
+                TerminalSession::spawn_script(
+                    "stty icanon -icrnl && touch ready && IFS= read -r line && printf done > accepted",
+                    directory.path().to_str().unwrap(),
+                    cx,
+                )
+            });
+        });
+        let ready = directory.path().join("ready");
+        let accepted = directory.path().join("accepted");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() || view.read_with(cx, |view, cx| view.session.read(cx).is_starting())
+        {
+            assert!(Instant::now() < deadline, "terminal prompt did not start");
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.simulate_keystrokes("enter");
+        while !accepted.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "Enter did not advance the prompt"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[gpui::test]

@@ -177,7 +177,7 @@ impl TextView {
     }
 
     /// Source-attached content below a code block. With a footer, actions occupy
-    /// their own row above the code instead of overlaying selectable source.
+    /// a trailing slot beside the selectable source.
     pub fn code_block_footer<F, E>(mut self, f: F) -> Self
     where
         F: Fn(&CodeBlock, &mut Window, &mut App) -> E + Send + Sync + 'static,

@@ -897,6 +897,10 @@ impl TerminalSession {
         self.scene_cache = Some((key, scene));
     }
 
+    pub fn enter_byte(&self) -> u8 {
+        self.pty.as_ref().map_or(b'\r', PtyHandle::enter_byte)
+    }
+
     pub fn app_cursor(&self) -> bool {
         self.model().app_cursor()
     }
