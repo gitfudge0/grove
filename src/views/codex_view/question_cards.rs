@@ -353,6 +353,7 @@ impl CodexView {
         &mut self,
         anchor: usize,
         state: &codex::Snapshot,
+        question_width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
@@ -560,8 +561,9 @@ impl CodexView {
                         .id(("inline-questions", index))
                         .debug_selector(|| "agent-questions".into())
                         .flex_shrink_0()
-                        .w_full()
-                        .max_w(rpx(CHAT_MAX_W))
+                        // Measure wrapped questions at the same width used to paint them.
+                        .w(rpx(question_width))
+                        .max_w_full()
                         .min_w_0()
                         .child(self.question_group(state, index, window, cx))
                         .into_any_element(),

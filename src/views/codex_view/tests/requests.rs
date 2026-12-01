@@ -240,6 +240,78 @@ fn codex_and_claude_question_receipts_contain_wrapped_answers(cx: &mut gpui::Tes
     cx.update(|_, cx| gpui_component::Theme::global_mut(cx).font_size = previous_rem);
 }
 
+fn wrapped_question_request() -> codex::QuestionRequest {
+    let prompt = "These repositories are used only by the product question step. ".repeat(5);
+    let options = json!([
+        {"label":"Use the new clones", "description":"Use the new server and web checkouts for the automation."},
+        {"label":"Remove the checkouts", "description":"Answer without reading any repository."}
+    ]);
+    codex::QuestionRequest::from_codex(
+        json!("wrapped"),
+        &json!({"questions":[
+            {"id":"repos", "question":prompt,"header":"Checkouts","isOther":true,"options":options},
+            {"id":"apply", "question":prompt,"header":"Apply","isOther":true,"options":options}
+        ]}),
+    )
+    .unwrap()
+}
+
+#[gpui::test]
+fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui::TestAppContext) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        for width in [1100., 520.] {
+            let (view, cx, _, _) = fixture(cx);
+            let request = wrapped_question_request();
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(670.)));
+            cx.update(|_, cx| {
+                cx.set_reduce_motion(true);
+                view.update(cx, |view, cx| {
+                    view.session.update(cx, |session, cx| {
+                        session.state.saved.provider = provider;
+                        session.state.status = Status::Waiting;
+                        session.state.questions.push(request.clone());
+                        cx.notify();
+                    })
+                });
+            });
+            draw(cx);
+            cx.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    let key = question_key(&view.session.read(cx).state, &request);
+                    for i in 0..2 {
+                        view.select_question_choice(&key, i, Some(0), false, window, cx);
+                    }
+                    view.scroll.scroll_to_bottom();
+                })
+            });
+            draw(cx);
+            for reviewing in [false, true] {
+                let card = cx.debug_bounds("agent-questions").unwrap();
+                let transcript = cx.debug_bounds("codex-messages").unwrap();
+                assert!(card.left() >= transcript.left() && card.right() <= transcript.right());
+                let submit = cx.debug_bounds("questions-submit-0").unwrap();
+                let cancel = cx.debug_bounds("questions-cancel-0").unwrap();
+                for action in [submit, cancel] {
+                    assert!(
+                        card.contains(&action.center()) && action.bottom() <= card.bottom(),
+                        "{provider:?} review={reviewing}: action {action:?} exceeds card {card:?}"
+                    );
+                    assert!(action.top() >= transcript.top() && action.bottom() <= transcript.bottom(),
+                        "{provider:?} review={reviewing}: action {action:?} exceeds transcript {transcript:?}");
+                }
+                assert!(view.read_with(cx, |view, cx| {
+                    let key = question_key(&view.session.read(cx).state, &request);
+                    view.question_drafts[&key].reviewing == reviewing
+                }));
+                if !reviewing {
+                    cx.simulate_click(submit.center(), gpui::Modifiers::default());
+                    draw(cx);
+                }
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn long_question_actions_and_receipts_stay_above_the_composer(cx: &mut gpui::TestAppContext) {
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {

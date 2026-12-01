@@ -397,7 +397,7 @@ fn snippet_copy_native_snapshots() {
                 state.saved.provider = provider;
                 state.saved.cwd = cwd.clone();
                 state.saved.items = vec![
-                    json!({"type":"agentMessage", "id":"snippet", "text":"Copy this code:\n\n```sh\n  cargo test --workspace\n```", "groveCompleted":true}),
+                    json!({"type":"agentMessage", "id":"snippet", "text":"Copy this code:\n\n```sh\n  cargo test --workspace\n```\n\n```\nProvider → ProviderOrganisationAssociation → Organisation → PacsConnection\nPatient → PatientOrganisationAssociation → Organisation\n```", "groveCompleted":true}),
                 ].into();
                 let thread = state.saved.thread_id.clone().unwrap_or_default();
                 let (handle, _actions) = Handle::channel();

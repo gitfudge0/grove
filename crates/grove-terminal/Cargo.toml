@@ -13,6 +13,9 @@ alacritty_terminal.workspace = true
 portable-pty.workspace = true
 sysinfo = "0.31.4"
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.28", features = ["term"] }
+
 [dev-dependencies]
 serde_json.workspace = true
 # Project convention (clippy.toml disallowed_methods): fs_err over std::fs, so
