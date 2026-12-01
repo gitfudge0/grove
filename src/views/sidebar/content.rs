@@ -652,7 +652,20 @@ impl Sidebar {
             return self.render_session_history(window, cx);
         }
         if self.destination == super::global_navigation::Destination::Bots {
-            return self.bot_directory(cx);
+            if self.bot_setup_is_open() {
+                return self.bot_setup_panel(window, cx);
+            }
+            if self.selection.is_none() {
+                return self.bot_empty_canvas(cx);
+            }
+            if let Some(Selection::Session(id)) = self.selection {
+                if let Some(chat) = self.terminal_content(id, false, window, cx) {
+                    self.observe_visible_bot(id, window, cx);
+                    self.acknowledge_visible_bot(window, cx);
+                    return chat;
+                }
+            }
+            return self.bot_empty_canvas(cx);
         }
         if self.dashboard_open {
             return self.render_dashboard(window, cx);

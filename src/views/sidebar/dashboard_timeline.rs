@@ -333,6 +333,9 @@ impl Sidebar {
             .any(|project| project.sessions.contains(&id))
     }
     pub(super) fn dashboard_renders_session(&self, id: SessionId, cx: &App) -> bool {
+        if self.is_bot_id(id, cx) {
+            return false;
+        }
         self.dashboard_owns_session(id)
             || self
                 .runtime

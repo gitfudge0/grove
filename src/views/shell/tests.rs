@@ -699,6 +699,29 @@ fn sidebar_collapse_shortcut_toggles_and_respects_blocking(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn compact_header_reveals_both_sidebar_lists(cx: &mut gpui::TestAppContext) {
+    cx.update(init);
+    let (_, cx) = cx.add_window_view(Shell::new);
+    cx.simulate_resize(gpui::size(gpui::px(620.), gpui::px(720.)));
+    draw(cx);
+    assert!(cx.debug_bounds("global-navigation").is_none());
+    let reveal = cx.debug_bounds("sidebar-toggle").unwrap();
+    cx.simulate_click(reveal.center(), gpui::Modifiers::default());
+    draw(cx);
+    for (keys, selector) in [
+        ("down down enter", "bot-unread-filter"),
+        ("down enter", "sidebar-grid"),
+    ] {
+        let picker = cx.debug_bounds("sidebar-list-picker").unwrap();
+        cx.simulate_click(picker.center(), gpui::Modifiers::default());
+        draw(cx);
+        cx.simulate_keystrokes(keys);
+        draw(cx);
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+}
+
+#[gpui::test]
 fn sidebar_collapse_restores_width_and_header_controls(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         init_projects(cx);

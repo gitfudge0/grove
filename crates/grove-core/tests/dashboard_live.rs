@@ -415,7 +415,22 @@ fn live_bot_job(provider: Provider) -> Result<(), String> {
             .unwrap()
             .ok_or("Source did not trigger")?;
         let outcome = RunOutcome::from_response(Ok(turn(job.runs[id].prompt.clone())?));
-        assert!(matches!(outcome, RunOutcome::Completed { .. }));
+        let result = match &outcome {
+            RunOutcome::Completed {
+                summary: Some(summary),
+            } => summary,
+            RunOutcome::EndConditionMet { reason } => reason,
+            _ => {
+                return Err(format!(
+                    "Expected a user-visible success for ready.txt, got {outcome:?}"
+                ))
+            }
+        };
+        if !result.to_lowercase().contains("ready") {
+            return Err(format!(
+                "Expected a result identifying the ready report, got {result}"
+            ));
+        }
         assert!(job.settle(&path, id, outcome).unwrap());
         assert!(job.finished);
         Ok(())
@@ -437,4 +452,93 @@ fn codex_live_bot_condition_job() {
 #[ignore = "Consumes two authenticated provider turns in an isolated checkout"]
 fn claude_live_bot_condition_job() {
     live_bot_job(Provider::Claude).unwrap();
+}
+
+/// Two ordinary bot conversations using the production request, private context and profile.
+fn live_project_free_bot(provider: Provider) -> Result<(), String> {
+    use grove_core::bots::{self, creation, Job};
+    let _guard = LIVE_PROGRESS_ENV
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let _environment = LiveEnvironment::set(&dir.path().join("isolated-config"));
+    let mut saved = draft(provider, "");
+    saved.project.clear();
+    let root = bots::workspace_path(&saved.key)?;
+    saved.cwd = root.to_string_lossy().into_owned();
+    saved.composer.access = Some(
+        if provider == Provider::Codex {
+            "read-only"
+        } else {
+            "plan"
+        }
+        .into(),
+    );
+    let path = bots::job_path(&saved.key)?;
+    let mut job = Job::from_brief("Postcard editor", "Write a two-sentence postcard from a lighthouse as an openable draft attachment titled Lighthouse postcard. Include the word lighthouse in the postcard itself. No tools or schedule are needed.", "")?;
+    job.create_for_session(&saved)?;
+    let connection = codex::connect(
+        saved,
+        provider.agent().launch_args_for_backend(true, false, false),
+    );
+    let outcome = (|| {
+        await_state(&connection, 60, |s| {
+            s.status == Status::Idle
+                && (provider == Provider::Claude || s.saved.thread_id.is_some())
+        })?;
+        let turn = |prompt: String| -> Result<String, String> {
+            let id = connection.handle.submit(prompt.clone(), vec![])?;
+            let state = await_state(&connection, 120, |s| {
+                s.accepted_submissions.contains(&id)
+                    && grove_core::conversation_result::completed_prompt_text(s, &prompt, 0, false)
+                        .is_some()
+            })?;
+            assert!(state.saved.project.is_empty());
+            grove_core::conversation_result::completed_prompt_text(&state, &prompt, 0, false)
+                .unwrap()
+        };
+        let first = turn(creation::first_request(&job, false))?;
+        let output = bots::output::from_message(&first)
+            .ok_or_else(|| format!("Provider did not return a valid openable postcard: {first}"))?;
+        if !output.attachments.iter().any(|attachment| {
+            attachment.kind == bots::output::Kind::Draft
+                && attachment.title.eq_ignore_ascii_case("Lighthouse postcard")
+                && attachment.content.to_lowercase().contains("lighthouse")
+        }) {
+            return Err(format!(
+                "Missing named postcard draft or requested content: {output:?}"
+            ));
+        }
+        job.memory = "The reader's name is Rowan.".into();
+        job.save(&path).map_err(|error| error.to_string())?;
+        let restored = Job::load(&path).map_err(|error| error.to_string())?;
+        let second = turn(creation::chat_request(
+            "Use the name in your saved memory. Write a one-line greeting to the reader.",
+            Some(&restored),
+            false,
+        ))?;
+        let second = bots::display_message("agentMessage", &second);
+        if !second.contains("Rowan") {
+            return Err(format!("Follow-up did not use saved memory: {second}"));
+        }
+        assert!(restored.watches.is_empty());
+        Ok(())
+    })();
+    let _ = connection
+        .handle
+        .stop_completion(false)
+        .recv_timeout(Duration::from_secs(3));
+    outcome
+}
+
+#[test]
+#[ignore = "Consumes two authenticated Codex turns in a private bot directory"]
+fn codex_live_project_free_bot() {
+    live_project_free_bot(Provider::Codex).unwrap();
+}
+
+#[test]
+#[ignore = "Consumes two authenticated Claude turns in a private bot directory"]
+fn claude_live_project_free_bot() {
+    live_project_free_bot(Provider::Claude).unwrap();
 }

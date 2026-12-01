@@ -206,7 +206,9 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let label = label.into();
-        let source_bounds = if matches!(action, Action::ToggleUsage) {
+        let source_bounds = if matches!(action, Action::SidebarListMenu) {
+            self.bot_navigation.anchor.clone()
+        } else if matches!(action, Action::ToggleUsage) {
             self.usage_anchor.clone()
         } else {
             std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()))

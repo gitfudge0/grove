@@ -133,11 +133,17 @@ pub(crate) fn workspace_recovery_blocked_in_dirs(
 /// Load archive list metadata without replaying journal transcripts. Legacy
 /// inline archives are read compatibly and become small heads on their next save.
 pub fn load_session_history_metadata() -> Result<Recovery, String> {
-    load_metadata_from_dir(&session_history_dir()?)
+    load_metadata_from_dir(&session_history_dir()?, |_| true)
 }
 /// Restore hidden sessions without replaying their transcripts or launching actors.
 pub fn load_sessions_metadata() -> Result<Recovery, String> {
-    load_metadata_from_dir(&recovery_dir()?)
+    load_metadata_from_dir(&recovery_dir()?, |_| true)
+}
+/// Explicit bots retain their native conversation when other sessions use terminal backends.
+pub fn load_bot_sessions_metadata() -> Result<Recovery, String> {
+    load_metadata_from_dir(&recovery_dir()?, |key| {
+        crate::bots::existing_job_path(key).is_some()
+    })
 }
 pub fn load_active_session(key: &str) -> Result<SavedSession, String> {
     if !valid_key(key) {
@@ -145,7 +151,10 @@ pub fn load_active_session(key: &str) -> Result<SavedSession, String> {
     }
     load_saved_session(&recovery_dir()?.join(format!("{key}.json")))
 }
-fn load_metadata_from_dir(dir: &std::path::Path) -> Result<Recovery, String> {
+fn load_metadata_from_dir(
+    dir: &std::path::Path,
+    include: impl Fn(&str) -> bool,
+) -> Result<Recovery, String> {
     let mut recovery = Recovery {
         sessions: Vec::new(),
         warnings: Vec::new(),
@@ -158,6 +167,13 @@ fn load_metadata_from_dir(dir: &std::path::Path) -> Result<Recovery, String> {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
         if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        if !path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(&include)
+        {
             continue;
         }
         let saved = fs_err::read(&path)

@@ -19,10 +19,10 @@ pub(crate) use recovery::{
 };
 pub(crate) use recovery::{archive_closed_session, persist};
 pub use recovery::{
-    finish_history_reopen, load_active_session, load_history_session, load_saved_session,
-    load_session_history, load_session_history_metadata, load_sessions, load_sessions_metadata,
-    prepare_history_reopen, recovery_dir, session_history_dir, workspace_recovery_blocked,
-    Recovery,
+    finish_history_reopen, load_active_session, load_bot_sessions_metadata, load_history_session,
+    load_saved_session, load_session_history, load_session_history_metadata, load_sessions,
+    load_sessions_metadata, prepare_history_reopen, recovery_dir, session_history_dir,
+    workspace_recovery_blocked, Recovery,
 };
 pub use saved_session::{
     ClaudeResume, EditCheckpoint, ForkOrigin, PendingEdit, ReferenceDraft, ReferenceSource,

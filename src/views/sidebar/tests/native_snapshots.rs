@@ -569,3 +569,159 @@ fn worktree_removal_native_snapshots() {
         }
     }
 }
+
+/// Capture the production list picker and both workspace lists without provider
+/// processes or writes to the installed application. Set GROVE_BOT_UI_OUTPUT.
+#[test]
+#[ignore = "requires the macOS Metal renderer and an isolated Grove configuration"]
+fn bot_list_picker_native_snapshots() {
+    use crate::entities::codex_session::CodexSession;
+    use gpui::AppContext as _;
+    use grove_core::codex::{Handle, Provider, SavedSession};
+    let output = std::path::PathBuf::from(
+        std::env::var_os("GROVE_BOT_UI_OUTPUT").expect("capture directory"),
+    );
+    fs_err::create_dir_all(&output).unwrap();
+    let mut app = gpui::HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        std::sync::Arc::new(crate::assets::Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    app.update(|cx| {
+        gpui_component::init(cx);
+        crate::fonts::register(cx).unwrap();
+        c::sync_component_theme(cx);
+        cx.set_reduce_motion(true);
+        cx.set_global(crate::zoom::CurrentPtyDims::default());
+        cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
+    });
+    let mut owner = None;
+    let mut fixture_files = Vec::new();
+    let window = app
+        .open_window(gpui::size(gpui::px(1100.), gpui::px(720.)), |window, cx| {
+            let runtime = cx.new(Runtime::new);
+            let registry = runtime.read(cx).registry.clone();
+            let mut selection = None;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+            for (title, text, bot, provider) in [
+                (
+                    "Restore editor scroll position",
+                    "Restore the first visible line when switching files.",
+                    false,
+                    Provider::Codex,
+                ),
+                (
+                    "Campaign editor",
+                    "The waitlist email draft is ready to review.",
+                    true,
+                    Provider::Claude,
+                ),
+                (
+                    "Morning briefing",
+                    "The transit board published its updated timetable.",
+                    true,
+                    Provider::Codex,
+                ),
+            ] {
+                let mut saved = SavedSession::empty(
+                    grove_core::identity::random_id().unwrap(),
+                    provider,
+                    String::new(),
+                    "/tmp".into(),
+                );
+                saved.title = Some(title.into());
+                let age = if provider == Provider::Claude {
+                    120_000
+                } else {
+                    360_000
+                };
+                saved.items.push(serde_json::json!({
+                    "id": "reply",
+                    "type": "agentMessage",
+                    "text": text,
+                    "groveReceivedAt": now - age
+                }));
+                let session = cx.new(|cx| CodexSession::history(saved, cx));
+                if bot {
+                    session.update(cx, |session, cx| {
+                        let job = grove_core::bots::Job::from_brief(title, text, "").unwrap();
+                        let path = grove_core::bots::job_path(&session.state.saved.key).unwrap();
+                        job.save(&path).unwrap();
+                        let mut receipt =
+                            grove_core::bots::inbox::Message::from_transcript(&session.state, None)
+                                .unwrap();
+                        receipt.unread = provider == Provider::Codex;
+                        receipt.save(&session.state.saved.key).unwrap();
+                        fixture_files.push(path.with_extension("inbox.json"));
+                        fixture_files.push(path);
+                        session.attach_bot(job, cx);
+                    });
+                }
+                let (handle, _) = Handle::channel();
+                let id = registry.update(cx, |registry, _| {
+                    let id = registry.insert_meta(String::new(), "/tmp".into(), provider.agent());
+                    registry.attach_codex(id, session, handle);
+                    id
+                });
+                if !bot {
+                    selection = Some(id);
+                }
+            }
+            let sidebar = cx.new(|cx| {
+                let mut sidebar = Sidebar::new(runtime, window, cx);
+                sidebar.initial_selection_pending = false;
+                sidebar.select(Selection::Session(selection.unwrap()), cx);
+                sidebar.mode = ViewMode::List;
+                sidebar
+            });
+            owner = Some(sidebar.clone());
+            cx.new(|cx| {
+                gpui_component::Root::new(sidebar, window, cx)
+                    .bordered(false)
+                    .bg(c::BG())
+            })
+        })
+        .unwrap();
+    let sidebar = owner.unwrap();
+    for state in ["sessions", "picker", "bots", "bot-setup"] {
+        app.update_window(window.into(), |_, window, cx| {
+            sidebar.update(cx, |s, cx| match state {
+                "picker" => s.open_sidebar_list_menu(window, cx),
+                "bots" => {
+                    s.bot_navigation.reset_transient_menu();
+                    s.open_destination(
+                        super::super::global_navigation::Destination::Bots,
+                        window,
+                        cx,
+                    );
+                }
+                "bot-setup" => s.act(Action::NewBot, window, cx),
+                _ => {}
+            })
+        })
+        .unwrap();
+        for _ in 0..3 {
+            app.advance_clock(Duration::from_millis(16));
+            app.run_until_parked();
+            app.update_window(window.into(), |_, window, cx| {
+                window.simulate_next_frame(cx);
+                let _ = window.draw(cx);
+            })
+            .unwrap();
+        }
+        app.capture_screenshot(window.into())
+            .unwrap()
+            .save(output.join(format!("{state}.png")))
+            .unwrap();
+    }
+    app.update_window(window.into(), |_, w, _| w.remove_window())
+        .unwrap();
+    drop(sidebar);
+    for path in fixture_files {
+        fs_err::remove_file(path).unwrap();
+    }
+    app.run_until_parked();
+}

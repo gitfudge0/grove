@@ -5,6 +5,9 @@ use gpui::{Context, Focusable, Window};
 
 impl CodexView {
     pub(super) fn run_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.first_bot_turn {
+            return false;
+        }
         let native_command = self.input.read(cx).value().to_string();
         if grove_core::review_skill::is_invocation(&native_command) {
             if self.reference.is_some() || !self.images.is_empty() || self.pending_image_pastes > 0

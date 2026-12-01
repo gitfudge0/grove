@@ -45,9 +45,11 @@ use std::{
     sync::Arc,
 };
 
-mod bot_controls;
 mod activity_request;
 mod approval_cards;
+mod bot_controls;
+mod bot_output;
+mod bot_profile;
 mod elicitation_cards;
 mod question_cards;
 pub(crate) use activity_request::{activity_request, ActivityRequest, ActivityRequestTarget};
@@ -76,6 +78,7 @@ mod composer_rail;
 mod conversation_surface;
 mod frame_state;
 mod minimap;
+pub(super) use minimap::relative_message_time;
 mod mount;
 mod native_commands;
 mod next_reply;
@@ -96,8 +99,8 @@ use composer_rail::ComposerFrame;
 use composer_suggestions::{host_command, trailing_trigger};
 use message_rows::description_conversation_text;
 use minimap::{
-    message_minimap_entries_from, prepared_item_text, relative_message_time, transcript_item_text,
-    MessageMinimapEntry, TranscriptMinimap,
+    message_minimap_entries_from, prepared_item_text, transcript_item_text, MessageMinimapEntry,
+    TranscriptMinimap,
 };
 use optimistic_messages::{project_pending_bubbles, BubbleEntrance};
 use references::{reference_prompt, reference_prompt_copy, reference_prompt_markdown};
@@ -755,6 +758,7 @@ fn snippet_shell_supported(language: &str) -> bool {
 
 pub(crate) enum CodexViewEvent {
     DashboardSubmit { open_transcript: bool },
+    NewBot(String),
     OpenConnections(codex::Provider, String, Vec<String>, Option<FocusHandle>),
     DescribeChanges(grove_core::describe_skill::ScopePreference, FocusHandle),
     ReviewChanges(grove_core::review_skill::ScopePreference, FocusHandle),
@@ -765,8 +769,9 @@ pub(crate) enum CodexViewEvent {
 impl gpui::EventEmitter<CodexViewEvent> for CodexView {}
 
 pub struct CodexView {
-    creating_bot: bool,
-    bot_about: bool,
+    first_bot_turn: bool,
+    bot_profile: Option<bot_profile::BotProfile>,
+    bot_output: Option<bot_output::OpenBotOutput>,
     pub(crate) dashboard_tray: Option<Entity<super::sidebar::dashboard::DestinationTray>>,
     dashboard_pending: bool,
     dashboard_catalog_validation: Option<gpui::Task<()>>,
@@ -952,6 +957,14 @@ impl Focusable for CodexView {
 
 impl Render for CodexView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.session.read(cx).is_bot_conversation() && self.dashboard_tray.is_none() {
+            return self.bot_conversation(window, cx);
+        }
+        self.chat_surface(window, cx)
+    }
+}
+impl CodexView {
+    fn chat_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         #[cfg(test)]
         let _phase = measured_slot::phases::Frame::start();
         #[cfg(test)]

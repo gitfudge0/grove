@@ -2,6 +2,11 @@
 
 use super::*;
 
+pub(super) fn retained_conversation_enabled(store: &grove_core::storage::Store, key: &str) -> bool {
+    !cfg!(windows)
+        && (native_codex_enabled(store, None) || grove_core::bots::existing_job_path(key).is_some())
+}
+
 impl Runtime {
     /// Spawn by concrete project name + worktree path; the palette's target may live in a project with no cached snapshot position.
     pub fn spawn_session_in(
@@ -342,7 +347,7 @@ impl Runtime {
         mut saved: grove_core::codex::SavedSession,
         cx: &mut Context<Self>,
     ) -> Result<SessionId, String> {
-        if !native_codex_enabled(&cx.global::<SettingsState>().store, None) {
+        if !retained_conversation_enabled(&cx.global::<SettingsState>().store, &saved.key) {
             return Err("Enable native agents before reopening this session.".into());
         }
         if self.registry.read(cx).has_stopping_provider_sessions() {
@@ -613,9 +618,14 @@ impl Runtime {
     }
     pub(super) fn restore_native_codex(&mut self, cx: &mut Context<Self>) {
         let ready = crate::app::startup_ready(cx);
+        let include_sessions = native_codex_enabled(&cx.global::<SettingsState>().store, None);
         let load = cx.background_spawn(async move {
             ready.await;
-            grove_core::codex::load_sessions_metadata()
+            if include_sessions {
+                grove_core::codex::load_sessions_metadata()
+            } else {
+                grove_core::codex::load_bot_sessions_metadata()
+            }
         });
         cx.spawn(async move |this, cx| {
             let loaded = load.await;
@@ -624,9 +634,6 @@ impl Runtime {
                 runtime
                     .provider_updates
                     .update(cx, |updates, cx| updates.set_restoring(false, cx));
-                if !native_codex_enabled(&cx.global::<SettingsState>().store, None) {
-                    return;
-                }
                 match loaded {
                     Ok(recovery) => {
                         if !recovery.warnings.is_empty() {
@@ -635,8 +642,10 @@ impl Runtime {
                             });
                         }
                         for mut saved in recovery.sessions {
-                            let projects = &cx.global::<SettingsState>().store.projects;
-                            if restore_session_project(&mut saved, projects) {
+                            let store = &cx.global::<SettingsState>().store;
+                            if retained_conversation_enabled(store, &saved.key)
+                                && restore_session_project(&mut saved, &store.projects)
+                            {
                                 runtime.attach_native_codex_inner(saved, Vec::new(), true, cx);
                             }
                         }

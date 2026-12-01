@@ -1,0 +1,198 @@
+//! Native interaction coverage for the independent bot conversation.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::super::tests::{draw, fixture};
+use super::*;
+
+fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear();
+    });
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing {selector}"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    draw(cx);
+}
+
+#[gpui::test]
+fn bot_chat_reads_historical_sources_and_saves_profile_without_losing_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, actions, _updates) = fixture(cx);
+        let key = grove_core::identity::random_id().unwrap();
+        let path = grove_core::bots::job_path(&key).unwrap();
+        let job =
+            grove_core::bots::Job::from_brief("Local news", "Report local arts news", "News wires")
+                .unwrap();
+        job.save(&path).unwrap();
+        let response = |id: &str, content: &str| {
+            let output = serde_json::json!({
+                "attachments": [{
+                    "kind": "evidence",
+                    "title": "Bulletin",
+                    "content": content,
+                    "source": "https://example.com/bulletin"
+                }]
+            });
+            serde_json::json!({
+                "id": id,
+                "type": "agentMessage",
+                "phase": "final_answer",
+                "text": format!("Bulletin available.\n```grove-bot-output\n{output}\n```"),
+                "groveReceivedAt": 1720000000000u64
+            })
+        };
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, cx| {
+                    session.state.saved.key = key;
+                    session.state.saved.provider = provider;
+                    session.state.saved.project.clear();
+                    session.bot = Some(job);
+                    session.state.saved.items = vec![
+                        response("earlier", "Earlier version."),
+                        response("later", "New version."),
+                    ]
+                    .into();
+                    cx.notify();
+                });
+                view.input.update(cx, |input, cx| {
+                    input.set_value("I am still writing", window, cx);
+                });
+            });
+        });
+        draw(cx);
+        click(cx, "bot-output-0-0");
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(!view.bot_chat_visible());
+            assert_eq!(
+                view.bot_output.as_ref().unwrap().attachment.content,
+                "Earlier version."
+            );
+            assert_eq!(
+                view.bot_output.as_ref().unwrap().received,
+                Some(1720000000000)
+            );
+        });
+        click(cx, "open-bot-source");
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://example.com/bulletin")
+        );
+        click(cx, "bot-back-to-chat");
+        click(cx, "bot-profile");
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(!view.bot_chat_visible());
+                view.bot_profile
+                    .as_ref()
+                    .unwrap()
+                    .memory
+                    .update(cx, |i, cx| i.set_value("Include exhibitions", window, cx));
+            })
+        });
+        click(cx, "bot-profile-save");
+        assert_eq!(
+            grove_core::bots::Job::load(&path).unwrap().memory,
+            "Include exhibitions"
+        );
+        click(cx, "bot-memory");
+        let ask = actions
+            .try_iter()
+            .find_map(|a| {
+                if let Action::ActivityPrompt { text, .. } = a {
+                    Some(text)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert!(ask.contains("What do you remember?") && ask.contains("Include exhibitions"));
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(view.bot_chat_visible());
+            assert_eq!(view.input.read(cx).value().as_ref(), "I am still writing");
+        });
+    }
+}
+
+#[gpui::test]
+fn quiet_bot_run_leaves_no_transcript_rows(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = fixture(cx);
+    let file = tempfile::tempdir().unwrap();
+    let config = serde_json::json!({
+        "name": "Check",
+        "instructions": "Report changes",
+        "required_tools": [],
+        "triggers": [{"kind": "interval", "seconds": 10}],
+        "stop_after_success": false
+    });
+    let mut job = grove_core::bots::creation::from_reply(&config.to_string(), 0).unwrap();
+    job.observe(file.path(), 10);
+    let id = job.claim(&file.path().join("job"), 10).unwrap().unwrap();
+    let prompt = job.runs[id].prompt.clone();
+    let items = vec![
+        serde_json::json!({
+            "id": "home", "type": "agentMessage", "phase": "final_answer",
+            "text": "I will report changes."
+        }),
+        serde_json::json!({
+            "id": "check", "type": "userMessage", "content": [{"type": "text", "text": prompt}]
+        }),
+        serde_json::json!({
+            "id": "quiet", "type": "agentMessage", "phase": "final_answer", "text": "GROVE_BOT_QUIET"
+        }),
+    ];
+    cx.update(|_, cx| {
+        let session = view.read(cx).session.clone();
+        session.update(cx, |session, cx| {
+            session.bot = Some(job);
+            session.state.saved.items = items.into();
+            session.state.status = codex::Status::Done;
+            cx.notify();
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("codex-message-anchor-0").is_some());
+    assert!(cx.debug_bounds("codex-message-anchor-1").is_none());
+    assert!(cx.debug_bounds("codex-message-anchor-2").is_none());
+}
+
+#[gpui::test]
+fn new_bot_emits_setup_and_keeps_session_draft_for_both_providers(cx: &mut gpui::TestAppContext) {
+    let (view, cx, actions, _) = fixture(cx);
+    let requests = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = requests.clone();
+    let _watch = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event, _| {
+            if matches!(event, CodexViewEvent::NewBot(_)) {
+                counter.set(counter.get() + 1)
+            }
+        })
+    });
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.session
+                    .update(cx, |s, _| s.state.saved.provider = provider);
+                view.input.update(cx, |i, cx| {
+                    i.set_value("/new-bot Edit my campaign", window, cx)
+                });
+                view.submit(window, cx);
+                assert_eq!(
+                    view.input.read(cx).value().as_ref(),
+                    "/new-bot Edit my campaign"
+                );
+            })
+        });
+        draw(cx);
+    }
+    assert_eq!(requests.get(), 2);
+    assert!(!actions
+        .try_iter()
+        .any(|a| matches!(a, Action::Submit { .. })));
+}

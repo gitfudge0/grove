@@ -24,7 +24,10 @@ impl Sidebar {
         let entries: Vec<_> = registry
             .all()
             .iter()
-            .filter(|meta| meta.project.is_empty() || visible.contains(&meta.id))
+            .filter(|meta| {
+                !self.is_bot_id(meta.id, cx)
+                    && (meta.project.is_empty() || visible.contains(&meta.id))
+            })
             .map(|meta| SessionListEntry {
                 id: meta.id,
                 state: activity.state_of(meta.id),
@@ -48,6 +51,13 @@ impl Sidebar {
     }
 
     pub(super) fn visible_session_order(&self, cx: &App) -> Vec<SessionId> {
+        if self.destination == super::global_navigation::Destination::Bots {
+            return self.visible_bot_order(cx);
+        }
+        self.session_order(cx)
+    }
+
+    fn session_order(&self, cx: &App) -> Vec<SessionId> {
         if self.mode == ViewMode::Grid {
             return self
                 .active_canvas_sessions(cx)
@@ -83,6 +93,7 @@ impl Sidebar {
         let mut targets: Vec<_> = registry
             .all()
             .iter()
+            .filter(|meta| !self.is_bot_id(meta.id, cx))
             .filter_map(|meta| {
                 let owner = if meta.project.is_empty() {
                     workspace.unwrap_or(active)
@@ -103,7 +114,7 @@ impl Sidebar {
             .collect();
         if workspace.is_none_or(|id| id == active) {
             let positions: HashMap<_, _> = self
-                .visible_session_order(cx)
+                .session_order(cx)
                 .into_iter()
                 .enumerate()
                 .map(|(position, id)| (id, position))
@@ -141,7 +152,12 @@ impl Sidebar {
             return;
         }
         self.sync(window, cx);
-        if self.visible_session_order(cx).contains(&id) {
+        if self.is_bot_id(id, cx) {
+            if self.visible_session_order(cx).contains(&id) {
+                self.navigate_to_session(id, window, cx);
+            }
+        } else if self.session_order(cx).contains(&id) {
+            self.restore_session_list(window, cx);
             self.navigate_to_session(id, window, cx);
         }
     }
@@ -242,7 +258,7 @@ impl Sidebar {
                 .waiting_sessions()
                 .iter()
                 .copied()
-                .find(|id| workspace_ids.contains(id))
+                .find(|id| workspace_ids.contains(id) && !self.is_bot_id(*id, cx))
                 .or_else(|| {
                     self.multi_project_sessions(cx)
                         .into_iter()

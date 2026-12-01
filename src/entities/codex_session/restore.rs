@@ -8,6 +8,16 @@ impl CodexSession {
     pub fn history(saved: SavedSession, _: &mut Context<Self>) -> Self {
         let (handle, receiver) = Handle::channel();
         drop(receiver);
+        let bot_identity = saved.items.iter().any(|item| {
+            item["type"] == "userMessage"
+                && item["content"].as_array().is_some_and(|parts| {
+                    parts.iter().any(|part| {
+                        part["text"].as_str().is_some_and(|text| {
+                            text.starts_with("Grove captured bot setup request.\n")
+                        })
+                    })
+                })
+        });
         let mut state = Snapshot::new(saved);
         state.status = codex::Status::Done;
         Self {
@@ -21,7 +31,9 @@ impl CodexSession {
             bot: None,
             bot_status: String::new(),
             bot_watch: None,
-            bot_creation: None,
+            bot_creation: Vec::new(),
+            bot_inbox: None,
+            bot_identity,
             skill_watch: None,
             refreshed_skills: None,
             deferred: None,
@@ -76,6 +88,7 @@ impl CodexSession {
             }
         });
         session.start_bot_watch(cx);
+        session.restore_bot_history(cx);
         session
     }
 
@@ -147,10 +160,16 @@ impl CodexSession {
         self.handle = inert;
         let watch = self.bot_watch.take();
         let job = self.bot.take();
+        let inbox = self.bot_inbox.take();
+        let identity = self.bot_identity;
+        let setup = std::mem::take(&mut self.bot_creation);
         let status = std::mem::take(&mut self.bot_status);
         *self = replacement;
         self.bot_watch = watch;
         self.bot = job;
+        self.bot_identity = identity;
+        self.bot_inbox = inbox;
+        self.bot_creation = setup;
         self.bot_status = status;
     }
 

@@ -291,8 +291,8 @@ impl Runtime {
             next_script_run: 0,
             last_pty_dims: (dims.rows, dims.cols),
             pending_managed_launch: None,
-            restoring_codex: !cfg!(test)
-                && native_codex_enabled(&cx.global::<SettingsState>().store, None),
+            // Explicit bots have native transports even when ad-hoc sessions use terminals.
+            restoring_codex: !cfg!(any(test, windows)),
             native_title_observers: HashMap::new(),
             _observers: observers,
         };

@@ -20,7 +20,10 @@ impl Sidebar {
         let mut sessions: Vec<_> = registry
             .all()
             .iter()
-            .filter(|meta| meta.project.is_empty() || projects.contains(meta.project.as_str()))
+            .filter(|meta| {
+                !self.is_bot_id(meta.id, cx)
+                    && (meta.project.is_empty() || projects.contains(meta.project.as_str()))
+            })
             .map(|meta| (meta.id, false))
             .collect();
         sessions.extend(
@@ -221,6 +224,22 @@ impl Sidebar {
     }
 
     pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        let bot = matches!(selection, Selection::Session(id) if self.is_bot_id(id, cx));
+        if bot {
+            self.bot_navigation.opening_closed = None;
+            self.remember_session_list();
+            self.destination = global_navigation::Destination::Bots;
+            self.mode = ViewMode::List;
+            let lane = self
+                .bot_navigation
+                .workspace
+                .entry(self.active_workspace)
+                .or_default();
+            if let Selection::Session(id) = selection {
+                lane.selected = Some(id);
+            }
+            lane.setup = false;
+        }
         self.checkout_panel.change_tools.dismiss();
         self.dashboard_open = false;
         if self.destination == global_navigation::Destination::History {
@@ -237,7 +256,7 @@ impl Sidebar {
             Selection::Home(_) => self.destination = global_navigation::Destination::Terminals,
             Selection::Session(_)
                 if self.destination == global_navigation::Destination::Home
-                    || self.destination == global_navigation::Destination::Bots
+                    || (!bot && self.destination == global_navigation::Destination::Bots)
                     || self.destination == global_navigation::Destination::Terminals =>
             {
                 if self.mode == ViewMode::Grid {
@@ -447,7 +466,9 @@ impl Sidebar {
     }
 
     pub(super) fn grid_navigation_available(&self) -> bool {
-        self.navigation_available() && !self.grid_blocked_by_shell
+        self.navigation_available()
+            && self.destination != global_navigation::Destination::Bots
+            && !self.grid_blocked_by_shell
     }
 
     pub(crate) fn toggle_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) {

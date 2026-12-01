@@ -50,7 +50,10 @@ impl CodexView {
             .iter()
             .filter_map(|url| image_from_url(url).map(|image| (url.clone(), image)))
             .collect();
-        let placeholder = composer_placeholder(session.read(cx).state.saved.provider);
+        let placeholder = session.read(cx).bot.as_ref().map_or_else(
+            || composer_placeholder(session.read(cx).state.saved.provider).to_string(),
+            |job| format!("Message {}…", job.name),
+        );
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .auto_grow(3, 10)
@@ -203,8 +206,9 @@ impl CodexView {
             grove_core::next_reply::Request::capture(&session.read(cx).state).map(|r| r.key);
         let composer_rail_scroll = gpui::ScrollHandle::new();
         let mut view = Self {
-            creating_bot: false,
-            bot_about: false,
+            first_bot_turn: false,
+            bot_profile: None,
+            bot_output: None,
             preview_child: None,
             history_readonly,
             session,

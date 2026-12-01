@@ -103,6 +103,11 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.destination == global_navigation::Destination::Bots {
+            self.checkout_panel.narrow_content = None;
+            self.checkout_panel.toggle_available = false;
+            return self.render_content_body(window, cx);
+        }
         let body = self.render_checkout_content(window, cx);
         self.attach_worktree_terminal(body, window, cx)
     }
