@@ -385,6 +385,40 @@ fn project_prompt_preserves_composer_and_uses_native_queue() {
 
 #[test]
 #[cfg(unix)]
+fn scheduled_bot_checks_revalidate_codex_access_when_the_queue_dispatches() {
+    for (explicit, inherited, allowed) in [
+        (Some("read-only"), "full-access", true),
+        (None, "read-only", true),
+        (Some("full-access"), "read-only", false),
+        (None, "workspace-write", false),
+    ] {
+        let mut actor = actor();
+        actor.process = Some(fixture_process());
+        actor.state.status = Status::Working;
+        actor.state.turn_id = Some("busy".into());
+        let text =
+            crate::conversation_result::compose_request("bot run", "Check changes", "1", "Check");
+        actor
+            .action(Action::ProjectPrompt { id: 41, text })
+            .unwrap();
+        assert!(!actor.state.queue_editable(41));
+        assert!(actor.action(Action::SteerQueued(41)).is_err());
+        actor.state.access = explicit.map(str::to_owned);
+        actor.state.resolved_access = Some(inherited.into());
+        actor.state.turn_id = None;
+        actor.state.status = Status::Idle;
+        actor.queue_ready = true;
+        assert_eq!(actor.dispatch_queue().is_ok(), allowed);
+        assert_eq!(actor.state.queue_sending.contains(&41), allowed);
+        if !allowed {
+            assert!(actor.state.queued_prompts.is_empty());
+            assert_eq!(actor.state.rejected_submission, Some(41));
+        }
+    }
+}
+
+#[test]
+#[cfg(unix)]
 fn held_queue_head_blocks_fifo_until_released() {
     let mut actor = actor();
     actor.process = Some(fixture_process());

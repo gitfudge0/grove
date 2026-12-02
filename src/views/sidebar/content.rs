@@ -656,7 +656,7 @@ impl Sidebar {
                 return self.bot_setup_panel(window, cx);
             }
             if self.selection.is_none() {
-                return self.bot_empty_canvas(cx);
+                return self.bot_empty_canvas(window, cx);
             }
             if let Some(Selection::Session(id)) = self.selection {
                 if let Some(chat) = self.terminal_content(id, false, window, cx) {
@@ -665,7 +665,7 @@ impl Sidebar {
                     return chat;
                 }
             }
-            return self.bot_empty_canvas(cx);
+            return self.bot_empty_canvas(window, cx);
         }
         if self.dashboard_open {
             return self.render_dashboard(window, cx);

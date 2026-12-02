@@ -8,6 +8,27 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{num::NonZeroU64, path::Path, process::Command};
 
+pub const CHECK_ACCESS_MESSAGE: &str =
+    "Open the bot profile and use read-only access for Codex or Plan mode for Claude to run checks.";
+
+pub fn is_check_request(text: &str) -> bool {
+    text.starts_with("Grove captured bot run request.\n")
+}
+
+impl crate::provider::Snapshot {
+    pub fn permits_bot_check(&self) -> bool {
+        match self.saved.provider {
+            // Codex enforces explicit access on turn/start. The thread handshake reports
+            // its inherited sandbox even when every turn overrides that sandbox.
+            crate::provider::Provider::Codex => {
+                self.access.as_deref().or(self.resolved_access.as_deref()) == Some("read-only")
+            }
+            // Claude changes a process-wide mode. Wait for the provider acknowledgement.
+            crate::provider::Provider::Claude => self.resolved_access.as_deref() == Some("plan"),
+        }
+    }
+}
+
 fn storage_path(key: &str) -> Result<std::path::PathBuf, String> {
     if key.is_empty() || key.len() > 120 {
         return Err("Invalid session identity".into());
@@ -135,8 +156,25 @@ pub enum Trigger {
 }
 
 impl RunOutcome {
+    fn from_marker(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (marker, detail) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        let reason = detail.trim();
+        match marker {
+            "GROVE_BOT_QUIET" if reason.is_empty() => Some(Self::Quiet),
+            "GROVE_BOT_FINISHED" => Some(Self::EndConditionMet {
+                reason: reason.to_owned(),
+            }),
+            "GROVE_BOT_BLOCKED" => Some(Self::NeedsAttention {
+                reason: reason.to_owned(),
+            }),
+            _ => None,
+        }
+    }
+
     pub fn from_response(response: Result<String, String>) -> Self {
         let response = response.map(|raw| {
+            let raw = crate::review_brief::display_text(&raw);
             if let Some(output) = output::from_message(&raw) {
                 let answer = crate::conversation_result::display_text(
                     "bot run",
@@ -159,28 +197,11 @@ impl RunOutcome {
             }
         });
         match response {
-            Ok(text) if text.trim_start().starts_with("GROVE_BOT_FINISHED ") => {
-                Self::EndConditionMet {
-                    reason: text
-                        .trim_start()
-                        .trim_start_matches("GROVE_BOT_FINISHED ")
-                        .trim()
-                        .to_string(),
-                }
+            Ok(text) if !text.trim().is_empty() => {
+                Self::from_marker(&text).unwrap_or(Self::Completed {
+                    summary: Some(text),
+                })
             }
-            Ok(text) if text.trim() == "GROVE_BOT_QUIET" => Self::Quiet,
-            Ok(text) if text.trim_start().starts_with("GROVE_BOT_BLOCKED") => {
-                Self::NeedsAttention {
-                    reason: text
-                        .trim_start()
-                        .trim_start_matches("GROVE_BOT_BLOCKED")
-                        .trim()
-                        .to_owned(),
-                }
-            }
-            Ok(text) if !text.trim().is_empty() => Self::Completed {
-                summary: Some(text),
-            },
             Err(reason) => Self::NeedsAttention { reason },
             _ => Self::NeedsAttention {
                 reason: "The provider did not confirm completion.".into(),
@@ -190,13 +211,31 @@ impl RunOutcome {
 }
 
 impl Job {
+    pub fn name_error(name: &str) -> Option<&'static str> {
+        let name = name.trim();
+        if name.is_empty() {
+            Some("Enter a name for this bot.")
+        } else if name.chars().count() > 80 {
+            Some("Use 80 characters or fewer.")
+        } else {
+            None
+        }
+    }
+
+    pub fn responsibility_error(responsibility: &str) -> Option<&'static str> {
+        responsibility
+            .trim()
+            .is_empty()
+            .then_some("Enter a responsibility for this bot.")
+    }
+
     pub fn from_brief(name: &str, responsibility: &str, sources: &str) -> Result<Self, String> {
         let name = name.trim();
         let instructions = responsibility.trim();
-        if name.is_empty() || name.chars().count() > 80 || instructions.is_empty() {
-            return Err(
-                "Enter a name of up to 80 characters and a responsibility for this bot.".into(),
-            );
+        if let Some(message) =
+            Self::name_error(name).or_else(|| Self::responsibility_error(instructions))
+        {
+            return Err(message.into());
         }
         Ok(Self {
             name: name.into(),
@@ -249,7 +288,21 @@ impl Job {
                         watch.pending = None;
                     }
                 }
-                Err(error) => errors.push(error),
+                Err(error) => {
+                    let context = match &watch.trigger {
+                        Trigger::GitHead { .. } => {
+                            format!("Check access to the checkout at {}", root.display())
+                        }
+                        Trigger::FileExists { relative_path, .. } => {
+                            format!("Check access to {}", root.join(relative_path).display())
+                        }
+                        Trigger::Interval { .. } => "Cannot read the schedule".into(),
+                    };
+                    errors.push(std::io::Error::new(
+                        error.kind(),
+                        format!("{context}. {error}"),
+                    ));
+                }
             }
         }
         errors
@@ -433,14 +486,18 @@ mod tests {
         fs_err::write(root.path().join("report"), []).unwrap();
         assert!(job.observe(root.path(), 10).is_empty());
         assert!(job.watches.iter().all(|w| w.pending.is_some()));
-        assert_eq!(job.observe(&root.path().join("offline"), 11).len(), 1);
+        let errors = job.observe(&root.path().join("offline"), 11);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].to_string().contains("offline/report"));
         assert!(job.watches[0].pending.is_some());
         fs_err::remove_file(root.path().join("report")).unwrap();
         assert!(job.observe(root.path(), 12).is_empty());
         assert!(job.watches[0].pending.is_none());
         assert!(job.watches[1].pending.is_some());
         assert_eq!(
-            RunOutcome::from_response(Ok("GROVE_BOT_QUIET".into())),
+            RunOutcome::from_response(Ok(
+                "GROVE_BOT_QUIET\n<grove-review-summary>Quiet</grove-review-summary>".into()
+            )),
             RunOutcome::Quiet
         );
     }

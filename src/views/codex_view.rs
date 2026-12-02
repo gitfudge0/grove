@@ -50,6 +50,7 @@ mod approval_cards;
 mod bot_controls;
 mod bot_output;
 mod bot_profile;
+pub(crate) use bot_profile::activity::bot_activity_status;
 mod elicitation_cards;
 mod question_cards;
 pub(crate) use activity_request::{activity_request, ActivityRequest, ActivityRequestTarget};
@@ -69,7 +70,7 @@ use transcript_cache::{
     PreparedItem, PreparedTranscript, RichMessageIndex, TranscriptRenderCache, WorkIndex,
 };
 #[path = "model_picker.rs"]
-mod model_picker;
+pub(super) mod model_picker;
 #[cfg(test)]
 mod table_sizing_tests;
 
@@ -398,7 +399,7 @@ fn full_model_label(text: gpui::StyledText) -> gpui::Div {
         .child(text)
 }
 
-fn effort_label(value: &str) -> String {
+pub(super) fn effort_label(value: &str) -> String {
     match value {
         "xhigh" => "Extra high".into(),
         _ => {

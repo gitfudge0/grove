@@ -509,7 +509,9 @@ impl Snapshot {
         }
         let receipt = self.saved.session_review.pending.as_ref()?;
         let period = self.saved.work_periods.get(receipt.period)?;
-        (receipt.period + 1 == self.saved.work_periods.len()
+        ((receipt.period + 1 == self.saved.work_periods.len()
+            || self.saved.session_review.last_completed_period
+                == self.saved.work_periods.len().checked_sub(1))
             && period
                 .end_item
                 .is_some_and(|end| end <= self.saved.items.len()))
@@ -552,7 +554,12 @@ impl Snapshot {
             return;
         }
         let work = &self.saved.work_periods[period];
-        for item in &self.saved.items[work.start_item..end_item] {
+        let items = &self.saved.items[work.start_item..end_item];
+        if crate::bots::inbox::quiet_check_period(items, &self.saved.key) {
+            self.saved.session_review.last_completed_period = Some(period);
+            return;
+        }
+        for item in items {
             if item["type"] == "agentMessage" && item["phase"] != "commentary" {
                 let text = item_text(item);
                 if let Some(brief) = crate::review_brief::extract(&text) {
@@ -1042,7 +1049,9 @@ impl Snapshot {
         Ok(checkpoint)
     }
     pub fn queue_editable(&self, id: u64) -> bool {
-        self.queued_prompts.iter().any(|p| p.id == id)
+        self.queued_prompts
+            .iter()
+            .any(|p| p.id == id && !crate::bots::is_check_request(&p.text))
             && !self.saved.rich_plans.is_delivery(id)
             && !self.queue_sending.contains(&id)
             && !self.queue_uncertain.contains(&id)
@@ -1281,7 +1290,15 @@ impl Snapshot {
         }
         self.work_started = Some(Instant::now());
         self.live_review = None;
-        self.saved.session_review.pending = None;
+        // Keep the previous receipt until the outcome is known. review_completion
+        // hides it while the newer period is open. A failed or interrupted turn
+        // still invalidates any older receipt before another period can carry it.
+        let last = self.saved.work_periods.len().checked_sub(1);
+        if self.saved.session_review.last_completed_period != last
+            && self.saved.session_review.pending.as_ref().map(|r| r.period) != last
+        {
+            self.saved.session_review.pending = None;
+        }
         self.saved.work_periods.push(WorkPeriod {
             start_item: self.saved.items.len(),
             end_item: None,

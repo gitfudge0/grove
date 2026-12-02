@@ -1360,6 +1360,11 @@ impl Actor {
             }
             return Ok(());
         }
+        if crate::bots::is_check_request(&text) && !self.state.permits_bot_check() {
+            self.state.queued_prompts.retain(|prompt| prompt.id != id);
+            self.state.queue_sending.retain(|sending| *sending != id);
+            return Err(crate::bots::CHECK_ACCESS_MESSAGE.into());
+        }
         if let Err(error) = self.state.saved.rich_plans.validate_dispatch(id) {
             self.state.queued_prompts.retain(|p| p.id != id);
             self.state.queue_sending.retain(|held| *held != id);

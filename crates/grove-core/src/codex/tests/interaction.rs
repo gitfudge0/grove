@@ -72,6 +72,20 @@ fn fresh_yolo_options_survive_saved_session_resume_for_both_providers() {
 }
 
 #[test]
+fn persisted_bot_terminal_preset_is_recovered_as_native_options() {
+    let mut session = saved();
+    session.native_config_version = 1;
+    session.composer.access = Some("read-only".into());
+    session.draft = "Summarize the notes".into();
+    session.config_args = Provider::Codex.agent().launch_args(false, false);
+    let mut restored = recover_saved_for_test(&session);
+    restored.migrate_native_config();
+    assert!(restored.config_args.is_empty());
+    assert_eq!(restored.composer.access, session.composer.access);
+    assert_eq!(restored.draft, session.draft);
+}
+
+#[test]
 fn legacy_native_bypass_migration_preserves_explicit_access_and_custom_options() {
     for provider in [Provider::Codex, Provider::Claude] {
         let mut legacy = serde_json::to_value(saved()).unwrap();

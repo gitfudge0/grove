@@ -620,15 +620,7 @@ impl CodexView {
             || rewind_drafts.is_some()
             || choices.is_some()
             || !self.queue_motion_rows.is_empty();
-        let is_bot = self.session.read(cx).is_bot_conversation();
-        let mut options = if is_bot {
-            Vec::new()
-        } else {
-            self.option_triggers(state, window, cx)
-        }
-        .into_iter();
-        let access_control = options.next();
-        let model_control = options.next();
+        let options = self.option_triggers(state, window, cx);
         let add_bounds = self.option_bounds[3].clone();
         let add_disabled = self.dashboard_pending
             || self.plan_answer.is_some()
@@ -692,14 +684,7 @@ impl CodexView {
                                     .flex_wrap()
                                     .items_center()
                                     .gap(rpx(SPACE_LG))
-                                    .when(is_bot, |row| row.child(
-                                        div().flex().items_center().gap(rpx(SPACE_SM)).min_w_0()
-                                            .text_size(rpx(TEXT_SMALL)).text_color(c::FG_DIM())
-                                            .child(crate::icons::icon("session-link", ICON_SM, c::FG_DIM()))
-                                            .child(div().min_w_0().truncate().child(message_recipient.clone()))
-                                    ))
-                                    .when_some(model_control, gpui::ParentElement::child)
-                                    .when_some(access_control, gpui::ParentElement::child)
+                                    .children(options)
                                     .child(div().flex_1())
                                     .child(
                                         div().flex().items_center().gap(rpx(SPACE_LG)).flex_shrink_0().ml_auto()

@@ -8,14 +8,15 @@ pub(super) struct PendingReply {
     start: usize,
     prompt: String,
     // A person may edit the profile while the provider is answering an older request.
-    profile: Option<[String; 3]>,
+    profile: Option<Vec<String>>,
 }
 
-fn profile_values(job: &Job) -> [String; 3] {
-    [
+fn profile_values(job: &Job) -> Vec<String> {
+    vec![
         job.sources.clone(),
         job.standing_rule.clone(),
         job.memory.clone(),
+        job.instructions.clone(),
     ]
 }
 
@@ -110,21 +111,40 @@ impl CodexSession {
 
     pub(crate) fn save_bot_profile(
         &mut self,
-        sources: String,
-        standing_rule: String,
-        memory: String,
+        instructions: Option<String>,
+        sources: Option<String>,
+        standing_rule: Option<String>,
+        memory: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let path = bots::job_path(&self.state.saved.key)?;
         let _guard = bots::edit_guard(&path).map_err(|error| error.to_string())?;
         let mut job = Job::load(&path).map_err(|error| error.to_string())?;
-        job.sources = sources.trim().into();
-        job.standing_rule = standing_rule.trim().into();
-        job.memory = memory.trim().into();
+        // A check or another window can update the profile while its editor is open.
+        for (field, edit) in [
+            (&mut job.instructions, instructions),
+            (&mut job.sources, sources),
+            (&mut job.standing_rule, standing_rule),
+            (&mut job.memory, memory),
+        ] {
+            if let Some(value) = edit {
+                *field = value.trim().into();
+            }
+        }
+        if let Some(error) = Job::responsibility_error(&job.instructions) {
+            return Err(error.into());
+        }
         job.save(&path).map_err(|error| error.to_string())?;
         self.bot = Some(job);
         cx.notify();
         Ok(())
+    }
+
+    pub(crate) fn latest_is_bot_check_update(&self) -> bool {
+        self.bot_inbox
+            .as_ref()
+            .zip(self.bot.as_ref())
+            .is_some_and(|(message, job)| message.is_check_update(&self.state, job))
     }
 
     pub(crate) fn bot_inbox_message(&self) -> Option<(u64, &str, bool)> {
@@ -166,7 +186,7 @@ impl CodexSession {
                 continue;
             };
             if let Err(error) = result.and_then(|text| {
-                self.apply_bot_configuration(&text, state, request.profile.as_ref())
+                self.apply_bot_configuration(&text, state, request.profile.as_deref())
             }) {
                 state.error = Some(format!("Bot setup needs attention: {error}"));
             }
@@ -198,7 +218,7 @@ impl CodexSession {
         &mut self,
         reply: &str,
         state: &Snapshot,
-        prior_profile: Option<&[String; 3]>,
+        prior_profile: Option<&[String]>,
     ) -> Result<(), String> {
         if !reply.lines().any(|line| line.trim() == "```grove-bot") {
             return Ok(());
@@ -223,12 +243,18 @@ impl CodexSession {
             !state.saved.project.is_empty(),
         )?;
         if let (Some(before), Some(current)) = (prior_profile, current_profile) {
-            for ((old, fresh), proposed) in before.iter().zip(current).zip([
-                &mut job.sources,
-                &mut job.standing_rule,
-                &mut job.memory,
-            ]) {
-                if old != &fresh {
+            for (index, (fresh, proposed)) in current
+                .into_iter()
+                .zip([
+                    &mut job.sources,
+                    &mut job.standing_rule,
+                    &mut job.memory,
+                    &mut job.instructions,
+                ])
+                .enumerate()
+            {
+                // Older receipts omit responsibility. Preserve the saved value in that case.
+                if before.get(index) != Some(&fresh) {
                     *proposed = fresh;
                 }
             }
@@ -286,9 +312,10 @@ mod tests {
                 session.expect_bot_configuration(request.clone());
                 session
                     .save_bot_profile(
-                        "Audience notes".into(),
-                        "Use primary sources".into(),
-                        "The new edition is called Bay".into(),
+                        Some("Write the Bay newsletter".into()),
+                        Some("Audience notes".into()),
+                        Some("Use primary sources".into()),
+                        Some("The new edition is called Bay".into()),
                         cx,
                     )
                     .unwrap();
@@ -308,7 +335,7 @@ mod tests {
             cx.run_until_parked();
             restored.update(cx, |session, cx| {
                 let job = session.bot.as_ref().unwrap();
-                assert_eq!(job.instructions, "Prepare the harbor edition");
+                assert_eq!(job.instructions, "Write the Bay newsletter");
                 assert_eq!(job.memory, "The new edition is called Bay");
                 assert_eq!(job.sources, "Audience notes");
                 assert_eq!(job.workspace_id, Some(8));

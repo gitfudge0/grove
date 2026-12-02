@@ -5,6 +5,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 impl CodexSession {
+    pub(crate) fn permits_bot_check(&self) -> bool {
+        self.state.permits_bot_check()
+    }
+
     pub(crate) fn toggle_bot_pause(&mut self, cx: &mut Context<Self>) {
         let update = (|| -> Result<Job, String> {
             let path = bots::job_path(&self.state.saved.key)?;
@@ -195,7 +199,7 @@ impl CodexSession {
             mut job,
             before,
             now,
-            source_errors,
+            source_error,
         } = observed;
         let _guard = match bots::edit_guard(path) {
             Ok(guard) => guard,
@@ -205,6 +209,11 @@ impl CodexSession {
         // Polling never overwrites changes made by pause or configuration edits.
         if fs_err::read(path).map_err(|e| e.to_string())? != before {
             return Ok(None);
+        }
+        let source_errors = source_error.is_some();
+        if self.bot_source_error != source_error {
+            self.bot_source_error = source_error;
+            cx.notify();
         }
         if serde_json::to_vec(&job).map_err(|e| e.to_string())? != before {
             job.save(path).map_err(|e| e.to_string())?;
@@ -257,6 +266,23 @@ impl CodexSession {
                 );
                 *live_run = None;
                 return Ok(Some((job, "Watching")));
+            }
+            if live_run.is_some_and(|(_, _, submission)| {
+                self.state.rejected_submission == Some(submission)
+            }) {
+                let reason = self.state.error.clone().unwrap_or_else(|| {
+                    "The provider declined this check before it started.".into()
+                });
+                job.settle(
+                    path,
+                    id,
+                    RunOutcome::NeedsAttention {
+                        reason: reason.clone(),
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+                *live_run = None;
+                return Err(reason);
             }
             let start = live_run
                 .filter(|(active, _, _)| *active == id)
@@ -332,11 +358,8 @@ impl CodexSession {
         {
             return Ok(Some((job, "Watching")));
         }
-        if !matches!(
-            self.state.resolved_access.as_deref(),
-            Some("read-only" | "plan")
-        ) {
-            return Err("Choose Read only for Codex or Plan for Claude in the chat access menu to run this monitoring job.".into());
+        if !self.permits_bot_check() {
+            return Err(bots::CHECK_ACCESS_MESSAGE.into());
         }
         if let Some(id) = job.claim(path, now).map_err(|e| e.to_string())? {
             let prompt = job.runs[id].prompt.clone();
@@ -380,7 +403,7 @@ struct Observation {
     job: Job,
     before: Vec<u8>,
     now: u64,
-    source_errors: bool,
+    source_error: Option<String>,
 }
 
 fn observe(file: &Path, root: &Path) -> Result<Observation, String> {
@@ -390,12 +413,16 @@ fn observe(file: &Path, root: &Path) -> Result<Observation, String> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let source_errors = !job.observe(root, now).is_empty();
+    let source_error = job
+        .observe(root, now)
+        .into_iter()
+        .next()
+        .map(|e| e.to_string());
     Ok(Observation {
         job,
         before,
         now,
-        source_errors,
+        source_error,
     })
 }
 

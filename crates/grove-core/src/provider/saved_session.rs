@@ -376,6 +376,15 @@ impl SavedSession {
     }
     /// Run only when reconnecting/restoring, never against a live provider.
     pub(crate) fn migrate_native_config(&mut self) {
+        // Early bot setup saved the Codex terminal preset as app-server options.
+        // It contained only presentation flags, even in version-1 sessions.
+        if self.provider == Provider::Codex
+            && matches!(self.config_args.as_slice(), [flag, option, title]
+                if flag == "--no-alt-screen" && option == "-c"
+                    && title == r#"tui.terminal_title=["activity","thread-title"]"#)
+        {
+            self.config_args.clear();
+        }
         if self.native_config_version != 0 {
             return;
         }

@@ -36,19 +36,12 @@ impl CodexView {
                     session.state.status,
                     codex::Status::Failed | codex::Status::Disconnected
                 );
-            let has_response = session
-                .state
-                .saved
-                .items
-                .iter()
-                .rev()
-                .any(|item| item["type"] == "agentMessage" && item["phase"] != "commentary");
             let mut actions = crate::views::components::form_actions();
             for (id, question, icon) in [
                 ("bot-why", "Why this update?", "list"),
                 ("bot-memory", "What do you remember?", "file"),
             ] {
-                if id == "bot-why" && !has_response {
+                if id == "bot-why" && !session.latest_is_bot_check_update() {
                     continue;
                 }
 
@@ -135,20 +128,42 @@ impl CodexView {
                             .text_size(rpx(TEXT_MICRO))
                             .text_color(c::FG_DIM())
                             .child(crate::icons::icon("session-link", ICON_SM, c::FG_DIM()))
-                            .child(project),
+                            .child(div().min_w_0().truncate().child(project))
+                            .when_some(
+                                session.bot.as_ref().filter(|_| self.bot_profile.is_none()),
+                                |row, job| {
+                                    let (kind, label) = super::bot_activity_status(job, session);
+                                    row.child(
+                                        status::label(
+                                            "bot-header-status",
+                                            kind,
+                                            label,
+                                            ICON_SM,
+                                            cx,
+                                        )
+                                        .id("bot-header-status")
+                                        .role(gpui::Role::Status)
+                                        .aria_label(label)
+                                        .flex_shrink_0(),
+                                    )
+                                },
+                            ),
                     )
                     .child(components::content_header_title(name)),
             )
-            .when(session.bot.is_some(), |header| {
-                header.child(
-                    transcript_action("bot-profile", "Profile", false, window, cx)
-                        .debug_selector(|| "bot-profile".into())
-                        .icon(glyph("list"))
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.toggle_bot_profile(window, cx)),
-                        ),
-                )
-            });
+            .when(
+                session.bot.is_some() && self.bot_profile.is_none(),
+                |header| {
+                    header.child(
+                        transcript_action("bot-profile", "Profile", false, window, cx)
+                            .debug_selector(|| "bot-profile".into())
+                            .icon(glyph("list"))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.toggle_bot_profile(window, cx)
+                            })),
+                    )
+                },
+            );
         let body = if self.bot_profile.is_some() {
             self.profile_panel(window, cx)
         } else if let Some(output) = &self.bot_output {

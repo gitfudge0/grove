@@ -1190,16 +1190,23 @@ impl Actor {
             self.state.queued_prompts.retain(|p| p.id != prompt.id);
             return Err(error);
         }
+        let mut params = self.turn_params(self.input(&prompt.text, prompt.images));
+        if crate::bots::is_check_request(&prompt.text) {
+            if !self.state.permits_bot_check() {
+                self.state.queued_prompts.retain(|p| p.id != prompt.id);
+                self.state.rejected_submission = Some(prompt.id);
+                return Err(crate::bots::CHECK_ACCESS_MESSAGE.into());
+            }
+            // A queued check must still run read-only if the thread's inherited
+            // defaults changed between the last handshake and this dispatch.
+            params["sandboxPolicy"] = json!({"type":"readOnly"});
+        }
         self.state.queue_sending.push(prompt.id);
         self.capture_edit_checkpoint();
-        self.request(
-            "turn/start",
-            self.turn_params(self.input(&prompt.text, prompt.images)),
-            Pending::QueuedTurn { id: prompt.id },
-        )
-        .inspect_err(|_| {
-            self.state.mark_queue_uncertain();
-        })?;
+        self.request("turn/start", params, Pending::QueuedTurn { id: prompt.id })
+            .inspect_err(|_| {
+                self.state.mark_queue_uncertain();
+            })?;
         crate::session_title::Generator::anticipate_initial(&mut self.state, &prompt.text);
         self.queue_ready = false;
         self.state.status = Status::Working;

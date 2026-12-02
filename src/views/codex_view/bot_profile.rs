@@ -1,13 +1,30 @@
 //! Saved bot responsibilities, monitoring, and profile edits.
 use super::bot_controls::glyph;
 use super::*;
-use grove_core::bots::Trigger;
+use grove_core::bots::Job;
+
+pub(super) mod activity;
 
 pub(super) struct BotProfile {
+    back_focus: FocusHandle,
+    pub(super) instructions: Entity<InputState>,
+    tried_save: bool,
+    original: [String; 4],
+    _changes: [gpui::Subscription; 4],
     sources: Entity<InputState>,
     rule: Entity<InputState>,
     pub(super) memory: Entity<InputState>,
     error: Option<String>,
+}
+
+impl BotProfile {
+    fn edits(&self, cx: &App) -> [Option<String>; 4] {
+        let fields = [&self.instructions, &self.sources, &self.rule, &self.memory];
+        std::array::from_fn(|index| {
+            let value = fields[index].read(cx).value();
+            (value.trim() != self.original[index].trim()).then(|| value.trim().to_owned())
+        })
+    }
 }
 
 impl CodexView {
@@ -16,27 +33,49 @@ impl CodexView {
             let Some(job) = &self.session.read(cx).bot else {
                 return;
             };
-            let (sources, rule, memory) = (
+            let original = [
+                job.instructions.clone(),
                 job.sources.clone(),
                 job.standing_rule.clone(),
                 job.memory.clone(),
-            );
+            ];
+            self.bot_output = None;
+            let mut input = |value: &str, multiline: bool, cx: &mut Context<Self>| {
+                cx.new(|cx| {
+                    let input = InputState::new(window, cx);
+                    let input = if multiline {
+                        input.multi_line(true)
+                    } else {
+                        input
+                    };
+                    input.default_value(value.to_owned())
+                })
+            };
+            let [initial_instructions, initial_sources, initial_rule, initial_memory] = &original;
+            let instructions = input(initial_instructions, true, cx);
+            let sources = input(initial_sources, false, cx);
+            let rule = input(initial_rule, true, cx);
+            let memory = input(initial_memory, true, cx);
+            let changes = [&instructions, &sources, &rule, &memory].map(|field| {
+                cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                })
+            });
             self.bot_profile = Some(BotProfile {
-                sources: cx.new(|cx| InputState::new(window, cx).default_value(sources)),
-                rule: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .multi_line(true)
-                        .default_value(rule)
-                }),
-                memory: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .multi_line(true)
-                        .default_value(memory)
-                }),
+                back_focus: cx.focus_handle().tab_stop(true),
+                tried_save: false,
+                original,
+                _changes: changes,
+                instructions,
+                sources,
+                rule,
+                memory,
                 error: None,
             });
             if let Some(profile) = &self.bot_profile {
-                profile.sources.focus_handle(cx).focus(window, cx);
+                profile.back_focus.focus(window, cx);
             }
         } else {
             self.input.focus_handle(cx).focus(window, cx);
@@ -48,15 +87,17 @@ impl CodexView {
         let Some(profile) = &mut self.bot_profile else {
             return;
         };
-        let (sources, rule, memory) = (
-            profile.sources.read(cx).value().to_string(),
-            profile.rule.read(cx).value().to_string(),
-            profile.memory.read(cx).value().to_string(),
-        );
-        match self
-            .session
-            .update(cx, |s, cx| s.save_bot_profile(sources, rule, memory, cx))
-        {
+        let instructions = profile.instructions.read(cx).value().to_string();
+        if Job::responsibility_error(&instructions).is_some() {
+            profile.tried_save = true;
+            profile.instructions.focus_handle(cx).focus(window, cx);
+            cx.notify();
+            return;
+        }
+        let [instructions, sources, rule, memory] = profile.edits(cx);
+        match self.session.update(cx, |s, cx| {
+            s.save_bot_profile(instructions, sources, rule, memory, cx)
+        }) {
             Ok(()) => {
                 self.bot_profile = None;
                 self.input.focus_handle(cx).focus(window, cx);
@@ -76,41 +117,7 @@ impl CodexView {
         let Some((profile, job)) = self.bot_profile.as_ref().zip(session.bot.as_ref()) else {
             return div().into_any_element();
         };
-        let triggers = job
-            .watches
-            .iter()
-            .map(|watch| match &watch.trigger {
-                Trigger::GitHead { .. } => "When the checkout revision changes".into(),
-                Trigger::Interval { seconds, .. } => format!("Every {seconds} seconds"),
-                Trigger::FileExists { relative_path, .. } => {
-                    format!("When {relative_path} appears")
-                }
-            })
-            .collect::<Vec<String>>();
-        let checks = if job.finished {
-            "Completed".to_owned()
-        } else if job.paused {
-            "Paused".to_owned()
-        } else if triggers.is_empty() {
-            "Available in chat".to_owned()
-        } else {
-            format!("{} · Grove must be running", session.bot_status)
-        };
-        let detail = |label: &'static str, value: String| {
-            div()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(rpx(SPACE_XS))
-                .child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(label),
-                )
-                .child(div().text_size(rpx(TEXT_BODY)).child(value))
-        };
-        let mut panel = div()
+        let panel = div()
             .debug_selector(|| "bot-profile-panel".into())
             .w_full()
             .min_w_0()
@@ -119,104 +126,34 @@ impl CodexView {
             .flex_col()
             .gap(rpx(SPACE_2XL))
             .child(
-                div().child(
+                components::form_actions().child(
                     components::back_action("bot-profile-back", "Conversation", window, cx)
                         .debug_selector(|| "bot-profile-back".into())
+                        .with_focus_handle(profile.back_focus.clone())
                         .on_click(
                             cx.listener(|view, _, window, cx| view.toggle_bot_profile(window, cx)),
                         ),
                 ),
             )
-            .child(components::content_header_title("Bot profile"))
-            .child(detail("Responsibility", job.instructions.clone()))
-            .when(!session.state.saved.project.is_empty(), |p| {
-                p.child(detail("Project", session.state.saved.project.clone()))
-            })
-            .child(detail("Activity", checks));
-        if !triggers.is_empty() {
-            panel = panel.child(detail("Checks", triggers.join(" · ")));
-            if job
-                .runs
-                .iter()
-                .any(|run| run.outcome == grove_core::bots::RunOutcome::Running)
-            {
-                panel = panel.child(detail(
-                    "Current check",
-                    "The current check will finish. Use Stop in the conversation to interrupt it."
-                        .into(),
-                ));
-            }
-            if !job.finished {
-                panel = panel.child(
-                    div().flex().items_start().child(
-                        transcript_action(
-                            "bot-pause",
-                            if job.paused {
-                                "Resume checks"
-                            } else {
-                                "Pause future checks"
-                            },
-                            false,
-                            window,
-                            cx,
-                        )
-                        .icon(glyph(if job.paused { "play" } else { "stop" }))
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.session.update(cx, CodexSession::toggle_bot_pause);
-                        })),
-                    ),
-                );
-            }
-        }
-        if let Some(end) = &job.stop_when {
-            panel = panel.child(detail("Stops when", end.clone()));
-        }
-        if job.stop_after_success {
-            panel = panel.child(detail(
-                "Stopping rule",
-                "Stop after one successful report".into(),
-            ));
-        }
-        if !job.required_tools.is_empty() {
-            panel = panel.child(detail("Required tools", job.required_tools.join(", ")));
-        }
-        if session.bot_status == "Needs attention" && !job.paused && !job.finished {
-            if session.state.status == codex::Status::Disconnected {
-                panel = panel.child(
-                    transcript_action("bot-reconnect", "Reconnect provider", false, window, cx)
-                        .icon(glyph("refresh"))
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.session.update(cx, |s, cx| s.send(Action::Reconnect, cx));
-                        })),
-                );
-            } else if !matches!(
-                session.state.resolved_access.as_deref(),
-                Some("read-only" | "plan")
-            ) {
-                let (label, access) = if session.state.saved.provider == codex::Provider::Claude {
-                    ("Use Plan mode", "plan")
+            .child(
+                components::content_header_title("Bot profile")
+                    .id("bot-profile-title")
+                    .role(gpui::Role::Heading)
+                    .aria_label("Bot profile"),
+            )
+            .child(self.profile_activity(job, session, window, cx))
+            .child(components::form_textarea(
+                "bot-profile-responsibility",
+                "Responsibility",
+                &profile.instructions,
+                if profile.tried_save {
+                    Job::responsibility_error(&profile.instructions.read(cx).value())
                 } else {
-                    ("Use read-only access", "read-only")
-                };
-                panel = panel.child(
-                    transcript_action("bot-access", label, false, window, cx)
-                        .icon(glyph("list"))
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.session.update(cx, |s, cx| {
-                                s.send(
-                                    Action::Configure {
-                                        model: None,
-                                        effort: None,
-                                        access: Some(access.into()),
-                                    },
-                                    cx,
-                                );
-                            });
-                        })),
-                );
-            }
-        }
-        panel = panel
+                    None
+                },
+                window,
+                cx,
+            ))
             .child(components::form_field(
                 "bot-profile-sources",
                 "Sources (optional)",
@@ -262,6 +199,7 @@ impl CodexView {
                     .child(
                         form_action("bot-profile-save", "Save changes", true, window, cx)
                             .debug_selector(|| "bot-profile-save".into())
+                            .disabled(profile.edits(cx).iter().all(Option::is_none))
                             .icon(glyph("check"))
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.save_bot_profile(window, cx);
@@ -270,6 +208,13 @@ impl CodexView {
             );
         div()
             .id("bot-profile-scroll")
+            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    view.toggle_bot_profile(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .overflow_y_scroll()
             .child(

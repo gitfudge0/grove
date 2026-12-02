@@ -202,6 +202,51 @@ fn session_review_receipts_survive_restore_and_reject_stale_turn_actions() {
 }
 
 #[test]
+fn quiet_bot_checks_preserve_the_previous_review_and_reviewed_state() {
+    for provider in [Provider::Codex, Provider::Claude] {
+        let mut state = Snapshot::new(saved());
+        state.saved.key = crate::identity::random_id().unwrap();
+        state.saved.provider = provider;
+        let path = crate::bots::job_path(&state.saved.key).unwrap();
+        let job = crate::bots::Job::from_brief("Check", "Check for changes", "").unwrap();
+        job.save(&path).unwrap();
+        let check =
+            crate::conversation_result::compose_request("bot run", "Check", "time-id", "internal");
+        let complete = |state: &mut Snapshot, prompt: &str, reply: &str| {
+            let id = state.saved.work_periods.len();
+            state.begin_work();
+            state.saved.items.push(json!({"id":format!("user-{id}"),"type":"userMessage","content":[{"type":"text","text":prompt}]}));
+            state.saved.items.push(json!({"id":format!("reply-{id}"),"type":"agentMessage","phase":"final_answer","text":reply}));
+            state.finish_work();
+            state.status = Status::Done;
+            state.completed_for_review();
+        };
+        complete(
+            &mut state,
+            "Say hello",
+            "Hello.\n<grove-review-summary>Greeted you.</grove-review-summary>",
+        );
+        let first = state.review_completion().unwrap();
+        complete(
+            &mut state,
+            &check,
+            "GROVE_BOT_QUIET\n<grove-review-summary>Nothing new.</grove-review-summary>",
+        );
+        assert_eq!(state.review_completion(), Some(first));
+        assert_eq!(state.saved.session_review.sequence, first);
+        assert_eq!(state.saved.session_review.summary, "Greeted you.");
+        assert_eq!(state.live_review_completion(), None);
+        state.mark_reviewed(first).unwrap();
+        complete(&mut state, &check, "GROVE_BOT_QUIET");
+        assert_eq!(state.review_completion(), None);
+        assert_eq!(state.saved.session_review.sequence, first);
+        complete(&mut state, "Repeat this token", "GROVE_BOT_QUIET");
+        assert_eq!(state.review_completion(), Some(first + 1));
+        fs_err::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn stale_completion_cannot_finish_new_work_or_recreate_review() {
     let mut snapshot = Snapshot::new(saved());
     assert!(snapshot.apply(

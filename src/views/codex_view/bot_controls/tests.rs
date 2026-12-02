@@ -78,24 +78,90 @@ fn bot_chat_reads_historical_sources_and_saves_profile_without_losing_draft(
                 Some(1720000000000)
             );
         });
+        click(cx, "bot-output-copy");
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|clip| clip.text()))
+                .as_deref(),
+            Some("Earlier version.")
+        );
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(view.read(cx).bot_chat_visible());
+            assert_eq!(
+                view.read(cx).input.read(cx).value().as_ref(),
+                "I am still writing"
+            );
+        });
+        click(cx, "bot-output-0-0");
         click(cx, "open-bot-source");
         assert_eq!(
             cx.opened_url().as_deref(),
             Some("https://example.com/bulletin")
         );
         click(cx, "bot-back-to-chat");
+        click(cx, "bot-output-0-0");
+        click(cx, "bot-profile");
+        click(cx, "bot-profile-back");
+        cx.update(|_, cx| assert!(view.read(cx).bot_chat_visible()));
+        click(cx, "bot-profile");
+        let session = cx.update(|_, cx| view.read(cx).session.clone());
+        cx.update(|_, cx| {
+            session.update(cx, |s, cx| {
+                s.state.status = codex::Status::Disconnected;
+                s.bot_status = "Available in chat".into();
+                cx.notify();
+            })
+        });
+        click(cx, "bot-reconnect");
+        assert!(actions
+            .try_iter()
+            .any(|action| matches!(action, Action::Reconnect)));
+        cx.update(|_, cx| {
+            session.update(cx, |s, cx| {
+                s.state.status = codex::Status::Idle;
+                cx.notify();
+            })
+        });
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.update(|_, cx| assert!(view.read(cx).bot_chat_visible()));
         click(cx, "bot-profile");
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 assert!(!view.bot_chat_visible());
-                view.bot_profile
-                    .as_ref()
-                    .unwrap()
+                let profile = view.bot_profile.as_ref().unwrap();
+                profile
+                    .instructions
+                    .update(cx, |i, cx| i.set_value("  ", window, cx));
+                profile
                     .memory
                     .update(cx, |i, cx| i.set_value("Include exhibitions", window, cx));
             })
         });
         click(cx, "bot-profile-save");
+        assert_eq!(grove_core::bots::Job::load(&path).unwrap().memory, "");
+        cx.update(|window, cx| {
+            view.read(cx)
+                .bot_profile
+                .as_ref()
+                .unwrap()
+                .instructions
+                .clone()
+                .update(cx, |i, cx| i.set_value("Cover exhibitions", window, cx));
+        });
+        let mut background = grove_core::bots::Job::load(&path).unwrap();
+        background.sources = "New source saved by another window".into();
+        background.save(&path).unwrap();
+        click(cx, "bot-profile-save");
+        assert_eq!(
+            grove_core::bots::Job::load(&path).unwrap().sources,
+            "New source saved by another window",
+        );
+        assert_eq!(
+            grove_core::bots::Job::load(&path).unwrap().instructions,
+            "Cover exhibitions"
+        );
         assert_eq!(
             grove_core::bots::Job::load(&path).unwrap().memory,
             "Include exhibitions"
@@ -111,7 +177,11 @@ fn bot_chat_reads_historical_sources_and_saves_profile_without_losing_draft(
                 }
             })
             .unwrap();
-        assert!(ask.contains("What do you remember?") && ask.contains("Include exhibitions"));
+        assert!(
+            ask.contains("What do you remember?")
+                && ask.contains("Include exhibitions")
+                && ask.contains("Cover exhibitions")
+        );
         cx.update(|_, cx| {
             let view = view.read(cx);
             assert!(view.bot_chat_visible());
@@ -144,7 +214,7 @@ fn quiet_bot_run_leaves_no_transcript_rows(cx: &mut gpui::TestAppContext) {
             "id": "check", "type": "userMessage", "content": [{"type": "text", "text": prompt}]
         }),
         serde_json::json!({
-            "id": "quiet", "type": "agentMessage", "phase": "final_answer", "text": "GROVE_BOT_QUIET"
+            "id": "quiet", "type": "agentMessage", "phase": "final_answer", "text": "GROVE_BOT_QUIET\n<grove-review-summary>Quiet</grove-review-summary>"
         }),
     ];
     cx.update(|_, cx| {
