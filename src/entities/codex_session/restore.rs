@@ -30,6 +30,7 @@ impl CodexSession {
             updates_task: Task::ready(()),
             bot: None,
             bot_status: String::new(),
+            bot_source_error: None,
             bot_watch: None,
             bot_creation: Vec::new(),
             bot_inbox: None,
@@ -164,6 +165,7 @@ impl CodexSession {
         let identity = self.bot_identity;
         let setup = std::mem::take(&mut self.bot_creation);
         let status = std::mem::take(&mut self.bot_status);
+        let source_error = self.bot_source_error.take();
         *self = replacement;
         self.bot_watch = watch;
         self.bot = job;
@@ -171,6 +173,7 @@ impl CodexSession {
         self.bot_inbox = inbox;
         self.bot_creation = setup;
         self.bot_status = status;
+        self.bot_source_error = source_error;
     }
 
     pub(super) fn restore_failed(&mut self, error: String) {

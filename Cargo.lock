@@ -3170,12 +3170,13 @@ checksum = "b40ca9252762c466af32d0b1002e91e4e1bc5398f77455e55474deb466355ff5"
 
 [[package]]
 name = "grove"
-version = "1.2.2"
+version = "1.2.3-beta.1"
 dependencies = [
  "anyhow",
  "arboard",
  "base64 0.22.1",
  "cc",
+ "chrono",
  "dirs 5.0.1",
  "fs-err",
  "futures",
@@ -3216,7 +3217,7 @@ dependencies = [
 
 [[package]]
 name = "grove-core"
-version = "1.2.2"
+version = "1.2.3-beta.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3246,7 +3247,7 @@ dependencies = [
 
 [[package]]
 name = "grove-terminal"
-version = "1.2.2"
+version = "1.2.3-beta.1"
 dependencies = [
  "alacritty_terminal",
  "fs-err",

@@ -1,5 +1,6 @@
 //! The sidebar list is a separate choice from the session grouping and grid.
 use super::{global_navigation::Destination, *};
+use crate::views::status::{self, StatusKind};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
 #[derive(Default)]
@@ -74,6 +75,7 @@ struct BotRow {
     name: String,
     project: String,
     preview: String,
+    problem: Option<(StatusKind, &'static str)>,
     timestamp: u64,
     unread: bool,
 }
@@ -145,6 +147,19 @@ impl Sidebar {
                 name,
                 project: meta.project.clone(),
                 timestamp: when,
+                problem: session
+                    .bot
+                    .as_ref()
+                    .map(|job| crate::views::codex_view::bot_activity_status(job, session))
+                    .filter(|(kind, _)| {
+                        matches!(
+                            kind,
+                            StatusKind::NeedsInput
+                                | StatusKind::Warning
+                                | StatusKind::Disconnected
+                                | StatusKind::Failed
+                        )
+                    }),
                 unread,
                 preview: if message.trim().is_empty() {
                     session
@@ -167,6 +182,7 @@ impl Sidebar {
                 name: closed.name.clone(),
                 project: closed.project.clone(),
                 timestamp: message.map_or(0, |m| m.received_ms),
+                problem: None,
                 unread: message.is_some_and(|m| m.unread),
                 preview: message.map_or_else(|| closed.instructions.clone(), |m| m.preview.clone()),
             });
@@ -363,6 +379,7 @@ impl Sidebar {
     }
 
     pub(super) fn cancel_bot_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bot_setups.remove(&self.active_workspace);
         let lane = self
             .bot_navigation
             .workspace
@@ -373,9 +390,13 @@ impl Sidebar {
             self.navigate_to_session(id, window, cx);
         } else {
             self.selection = None;
-            self.focus.focus(window, cx);
-            cx.notify();
         }
+        if self.is_collapsed(cx) {
+            self.focus.focus(window, cx);
+        } else {
+            self.new_bot_focus.focus(window, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn sidebar_list_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -470,23 +491,73 @@ impl Sidebar {
         )
     }
 
-    pub(super) fn bot_empty_canvas(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn bot_empty_canvas(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let first_bot = self.bot_rows(cx).is_empty();
+        let heading = if first_bot {
+            "Give your first bot a responsibility"
+        } else {
+            "Select a bot to open its conversation"
+        };
+        let example =
+            "For example, “Read our release notes and flag changes that affect the rollout.”";
         div()
             .size_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(rpx(SPACE_MD))
-            .text_color(c::FG_DIM())
-            .child("Select a bot to open its conversation")
+            .px(rpx(SPACE_3XL))
+            .gap(rpx(SPACE_2XL))
             .child(
-                self.control("bot-empty-new", "New bot", Action::NewBot, cx)
-                    .w_auto()
-                    .gap(rpx(SPACE_SM))
-                    .px(rpx(SPACE_LG))
-                    .child(icon("plus", ICON_SM, c::FG_DIM()))
-                    .child("New bot"),
+                div()
+                    .w_full()
+                    .max_w(rpx(FORM_CONTENT_MAX_W))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .gap(rpx(SPACE_LG))
+                    .child(
+                        div()
+                            .id("bot-empty-heading")
+                            .role(gpui::Role::Heading)
+                            .aria_label(heading)
+                            .when(first_bot, |el| {
+                                el.debug_selector(|| "bot-first-use".into())
+                                    .text_size(rpx(TEXT_DISPLAY))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                            })
+                            .when(!first_bot, |el| {
+                                el.debug_selector(|| "bot-awaiting-selection".into())
+                                    .text_size(rpx(TEXT_BODY))
+                                    .text_color(c::FG_DIM())
+                            })
+                            .child(heading),
+                    )
+                    .when(first_bot, |el| {
+                        el.child(
+                            div()
+                                .id("bot-first-use-example")
+                                .role(gpui::Role::Group)
+                                .aria_label(example)
+                                .text_size(rpx(TEXT_BODY))
+                                .text_color(c::FG_DIM())
+                                .child(example),
+                        )
+                    }),
+            )
+            .child(
+                crate::views::components::form_action(
+                    "bot-empty-new",
+                    "New bot",
+                    first_bot,
+                    window,
+                    cx,
+                )
+                .debug_selector(|| "bot-empty-new".into())
+                .icon(gpui_component::Icon::default().path("icons/plus.svg"))
+                .on_click(cx.listener(|s, _, window, cx| s.act(Action::NewBot, window, cx))),
             )
             .into_any_element()
     }
@@ -579,19 +650,29 @@ impl Sidebar {
                     .child("Recent"),
             )
             .child(
-                self.control("bot-unread-filter", "Unread", Action::ToggleUnreadBots, cx)
-                    .debug_selector(|| "bot-unread-filter".into())
-                    .w_auto()
-                    .px(rpx(SPACE_SM))
-                    .gap(rpx(SPACE_SM))
-                    .aria_selected(unread_only)
-                    .when(unread_only, |b| b.bg(c::BG_HOVER()))
-                    .child(icon("eye", ICON_SM, c::FG_DIM()))
-                    .child("Unread"),
+                self.control(
+                    "bot-unread-filter",
+                    if unread_only {
+                        "Unread, filter on"
+                    } else {
+                        "Unread"
+                    },
+                    Action::ToggleUnreadBots,
+                    cx,
+                )
+                .debug_selector(|| "bot-unread-filter".into())
+                .w_auto()
+                .px(rpx(SPACE_SM))
+                .gap(rpx(SPACE_SM))
+                .aria_selected(unread_only)
+                .when(unread_only, |b| b.bg(c::BG_HOVER()))
+                .child(icon("eye", ICON_SM, c::FG_DIM()))
+                .child("Unread"),
             )
             .child(
                 self.control("directory-new-bot", "New bot", Action::NewBot, cx)
                     .debug_selector(|| "directory-new-bot".into())
+                    .track_focus(&self.new_bot_focus)
                     .w_auto()
                     .px(rpx(SPACE_SM))
                     .gap(rpx(SPACE_SM))
@@ -601,16 +682,20 @@ impl Sidebar {
         list = list.child(controls);
         let filtered = rows.iter().filter(|r| !unread_only || r.unread);
         if filtered.clone().next().is_none() {
+            let label = if unread_only {
+                "No unread messages"
+            } else {
+                "No bots yet"
+            };
             list = list.child(
                 div()
+                    .id("bot-list-empty")
+                    .role(gpui::Role::Status)
+                    .aria_label(label)
                     .p(rpx(SPACE_LG))
                     .text_size(rpx(TEXT_SMALL))
                     .text_color(c::FG_DIM())
-                    .child(if unread_only {
-                        "No unread messages"
-                    } else {
-                        "No bots yet"
-                    }),
+                    .child(label),
             );
         }
         for row in filtered {
@@ -627,9 +712,12 @@ impl Sidebar {
                 ),
             };
             let label = format!(
-                "{}{} · {}",
+                "{}{}{} · {}",
                 row.name,
                 if row.unread { ", unread" } else { "" },
+                row.problem
+                    .map(|(_, label)| format!(", {label}"))
+                    .unwrap_or_default(),
                 row.preview
             );
             let mut heading = div()
@@ -664,6 +752,7 @@ impl Sidebar {
                         )),
                 );
             }
+            let status_key = format!("{key}-problem");
             list = list.child(
                 self.control(SharedString::from(key.clone()), label, action, cx)
                     .debug_selector(move || key.clone())
@@ -678,6 +767,12 @@ impl Sidebar {
                     .aria_selected(selected)
                     .when(selected, |b| b.bg(c::BG_HOVER()))
                     .child(heading)
+                    .when_some(row.problem, |b, (kind, label)| {
+                        b.child(
+                            status::label(status_key, kind, label, ICON_SM, cx)
+                                .text_size(rpx(TEXT_MICRO)),
+                        )
+                    })
                     .child(
                         div()
                             .w_full()

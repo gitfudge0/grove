@@ -9,6 +9,87 @@ fn init(cx: &mut App) {
     cx.set_global(crate::zoom::CurrentPtyDims::default());
 }
 
+#[gpui::test]
+fn first_bot_canvas_opens_setup_and_existing_bots_offer_selection(cx: &mut gpui::TestAppContext) {
+    cx.update(init);
+    let (sidebar, cx) = cx.add_window_view(|window, cx| {
+        let runtime = cx.new(Runtime::new);
+        Sidebar::new(runtime, window, cx)
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(800.)));
+    cx.update(|window, cx| sidebar.update(cx, |s, cx| s.show_bot_list(window, cx)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear();
+    });
+    assert!(cx.debug_bounds("bot-first-use").is_some());
+    let new = cx.debug_bounds("bot-empty-new").unwrap();
+    cx.simulate_click(new.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        sidebar.update(cx, |s, cx| {
+            assert!(s.bot_setup_is_open());
+            s.cancel_bot_setup(window, cx);
+            s.bot_navigation
+                .closed
+                .push(super::super::bot_navigation::ClosedBot {
+                    key: "closed-bot".into(),
+                    project: String::new(),
+                    cwd: String::new(),
+                    workspace: Some(s.active_workspace),
+                    name: "Release bot".into(),
+                    instructions: "Read our release notes".into(),
+                    message: None,
+                });
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear();
+    });
+    assert!(cx.debug_bounds("bot-awaiting-selection").is_some());
+    assert!(cx.debug_bounds("bot-first-use").is_none());
+}
+
+#[gpui::test]
+fn bot_setup_focuses_invalid_fields_and_escape_returns_to_new_bot(cx: &mut gpui::TestAppContext) {
+    cx.update(init);
+    let (sidebar, cx) = cx.add_window_view(|window, cx| {
+        let runtime = cx.new(Runtime::new);
+        Sidebar::new(runtime, window, cx)
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(800.)));
+    cx.update(|window, cx| sidebar.update(cx, |s, cx| s.act(Action::NewBot, window, cx)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        sidebar.update(cx, |s, cx| {
+            s.submit_bot_setup(window, cx);
+            let form = &s.bot_setups[&s.active_workspace];
+            assert!(form.show_validation);
+            assert!(form.name.focus_handle(cx).is_focused(window));
+        })
+    });
+    cx.simulate_input("Garden planner");
+    cx.update(|window, cx| {
+        sidebar.update(cx, |s, cx| {
+            s.submit_bot_setup(window, cx);
+            let form = &s.bot_setups[&s.active_workspace];
+            assert!(form.brief.focus_handle(cx).is_focused(window));
+        })
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| {
+        sidebar.update(cx, |s, _| {
+            assert!(!s.bot_setup_is_open());
+            assert!(!s.bot_setups.contains_key(&s.active_workspace));
+            assert!(s.new_bot_focus.is_focused(window));
+        })
+    });
+}
+
 #[cfg(not(windows))]
 #[gpui::test]
 fn bot_form_owns_fresh_identity_and_sends_once_after_provider_startup(
@@ -37,7 +118,25 @@ fn bot_form_owns_fresh_identity_and_sends_once_after_provider_startup(
                     v.set_value("Plan a herb garden for my balcony", window, cx)
                 });
                 assert!(form.project_path.is_none());
-                let (job, saved) = s.prepare_bot(provider, cx).unwrap();
+                let selected_model = match provider {
+                    Provider::Codex => "code-model",
+                    Provider::Claude => "writing-model",
+                };
+                form.settings.update(cx, |settings, _| {
+                    settings.state.models = vec![serde_json::json!({"model":selected_model, "supportedReasoningEfforts":[{"reasoningEffort":"high"}]})].into();
+                    settings.state.saved.provider = provider;
+                    settings.state.model = Some(selected_model.into());
+                    settings.state.effort = Some("high".into());
+                });
+                let (job, saved) = s.prepare_bot(cx).unwrap();
+                assert_eq!(saved.provider, provider);
+                assert_eq!(saved.composer.model.as_deref(), Some(selected_model));
+                assert_eq!(saved.composer.effort.as_deref(), Some("high"));
+                assert_eq!(
+                    saved.config_args,
+                    provider.launch_options(&saved.config_args).unwrap().0,
+                    "Persist only app-server or SDK options for {provider:?}"
+                );
                 assert_eq!(job.workspace_id, Some(s.active_workspace));
                 assert!(
                     saved.project.is_empty() && saved.roots.is_empty() && saved.items.is_empty()
@@ -133,6 +232,7 @@ fn show_capture_stage(
     connection: &mut Option<Connection>,
 ) {
     match stage {
+        "empty" => sidebar.show_bot_list(window, cx),
         "setup" => {
             sidebar.act(Action::NewBot, window, cx);
             let form = &sidebar.bot_setups[&sidebar.active_workspace];
@@ -194,11 +294,90 @@ fn show_capture_stage(
                 .update(cx, |r, cx| r.adopt_dashboard_session(session, cx));
             sidebar.show_created_bot(id, window, cx);
         }
+        "reader" => {
+            let Some(Selection::Session(id)) = sidebar.selection else {
+                panic!("expected selected bot")
+            };
+            let session = sidebar
+                .runtime
+                .read(cx)
+                .registry
+                .read(cx)
+                .codex(id)
+                .unwrap();
+            let text = session.read(cx).state.saved.items[1]["text"]
+                .as_str()
+                .unwrap();
+            let attachment = bots::output::from_message(text)
+                .unwrap()
+                .attachments
+                .remove(0);
+            sidebar.codex_views[&id].update(cx, |v, cx| {
+                v.open_bot_output(
+                    std::rc::Rc::new(attachment),
+                    "bot-output-1-0".into(),
+                    None,
+                    window,
+                    cx,
+                )
+            });
+        }
         "profile" => {
             let Some(Selection::Session(id)) = sidebar.selection else {
                 panic!("expected selected bot")
             };
             sidebar.codex_views[&id].update(cx, |v, cx| v.toggle_bot_profile(window, cx));
+        }
+        "profile-quiet" | "profile-blocked" => {
+            let Some(Selection::Session(id)) = sidebar.selection else {
+                panic!("expected selected bot")
+            };
+            let session = sidebar
+                .runtime
+                .read(cx)
+                .registry
+                .read(cx)
+                .codex(id)
+                .unwrap()
+                .clone();
+            session.update(cx, |session, cx| {
+                let job = session.bot.as_mut().unwrap();
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs();
+                let blocked = stage == "profile-blocked";
+                let started = now - 600;
+                job.watches = vec![bots::Watch {
+                    trigger: bots::Trigger::Interval {
+                        seconds: std::num::NonZeroU64::new(3600).unwrap(),
+                        next: started + 3600,
+                    },
+                    pending: None,
+                }];
+                job.runs = vec![bots::Run {
+                    started,
+                    causes: vec![format!("Scheduled check due at {started}")],
+                    prompt: String::new(),
+                    outcome: if blocked {
+                        bots::RunOutcome::NeedsAttention {
+                            reason:
+                                "Launch notes are unavailable. Add a source in Profile to continue."
+                                    .into(),
+                        }
+                    } else {
+                        bots::RunOutcome::Quiet
+                    },
+                }];
+                session.bot_status = if blocked {
+                    "Needs attention"
+                } else {
+                    "Watching"
+                }
+                .into();
+                session.state.resolved_access = Some("read-only".into());
+                cx.notify();
+            });
         }
         _ => unreachable!("unknown capture stage"),
     }
@@ -223,7 +402,16 @@ fn bot_workspace_native_snapshots() {
         grove_core::theme::set_by_name("grove-dark");
         c::sync_component_theme(cx);
     });
-    for width in [1240., 620.] {
+    for (theme, width) in [
+        ("grove-dark", 1240.),
+        ("grove-dark", 620.),
+        ("grove-light", 1240.),
+        ("grove-light", 620.),
+    ] {
+        cx.update(|cx| {
+            assert!(grove_core::theme::set_by_name(theme));
+            c::sync_component_theme(cx);
+        });
         let mut sidebar = None;
         let window = cx
             .open_window(gpui::size(gpui::px(width), gpui::px(820.)), |window, cx| {
@@ -244,7 +432,15 @@ fn bot_workspace_native_snapshots() {
             handle,
             updates: receive.into(),
         });
-        for stage in ["setup", "conversation", "profile"] {
+        for stage in [
+            "empty",
+            "setup",
+            "conversation",
+            "reader",
+            "profile",
+            "profile-quiet",
+            "profile-blocked",
+        ] {
             cx.update_window(window.into(), |_, window, cx| {
                 sidebar.update(cx, |s, cx| {
                     show_capture_stage(stage, s, window, cx, &mut connection)
@@ -258,7 +454,11 @@ fn bot_workspace_native_snapshots() {
             .unwrap();
             cx.capture_screenshot(window.into())
                 .unwrap()
-                .save(out.join(format!("bot-{stage}-{width}.png")))
+                .save(out.join(if theme == "grove-dark" {
+                    format!("bot-{stage}-{width}.png")
+                } else {
+                    format!("bot-{stage}-{width}-light.png")
+                }))
                 .unwrap();
         }
         cx.update_window(window.into(), |_, window, _| window.remove_window())

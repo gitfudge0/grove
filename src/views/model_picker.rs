@@ -38,7 +38,7 @@ enum Catalog {
     Missing,
 }
 #[derive(Clone, Debug)]
-pub(super) enum PickerEvent {
+pub(crate) enum PickerEvent {
     CatalogUpdated(codex::Provider, Vec<Value>, bool),
     Select(codex::Provider, String),
     Dismiss,
@@ -182,10 +182,11 @@ fn shared_request(key: RequestKey, cx: &mut App) -> Entity<ModelRequest> {
     request
 }
 
-pub(super) struct ModelPicker {
+pub(crate) struct ModelPicker {
     pub(super) passive: bool,
     saved: codex::SavedSession,
     allow_switch: bool,
+    bot_setup: bool,
     selected: Option<String>,
     filter: Filter,
     catalogs: [Catalog; 2],
@@ -241,7 +242,7 @@ fn models(provider: codex::Provider, values: Vec<Value>) -> Vec<Model> {
         .collect()
 }
 impl ModelPicker {
-    pub(super) fn new(
+    pub(crate) fn new(
         state: &codex::Snapshot,
         allow_switch: bool,
         window: &mut Window,
@@ -295,6 +296,7 @@ impl ModelPicker {
             passive: false,
             saved,
             allow_switch,
+            bot_setup: false,
             selected: state.model.clone().or_else(|| state.resolved_model.clone()),
             filter: if has_scoped_favorites {
                 Filter::Favorites
@@ -333,6 +335,24 @@ impl ModelPicker {
     pub(super) fn seed_test_catalogs(&mut self) {
         tests::seed(self);
     }
+    #[cfg(test)]
+    pub(crate) fn fixture_provider_models(&mut self, provider: codex::Provider, rows: Vec<Value>) {
+        self.availability = None;
+        self.catalogs[index(provider)] = Catalog::Unloaded;
+        self.catalog_fixture = Some((provider, rows, false));
+    }
+
+    pub(crate) fn for_bot_setup(
+        state: &codex::Snapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            bot_setup: true,
+            ..Self::new(state, true, window, cx)
+        }
+    }
+
     fn shows_provider(&self, provider: codex::Provider) -> bool {
         (self.allow_switch || provider == self.saved.provider)
             && !matches!(self.catalogs[index(provider)], Catalog::Missing)
@@ -350,7 +370,7 @@ impl ModelPicker {
                     .any(|favorite| favorite.provider == provider),
             }
     }
-    pub(super) fn discover(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn discover(&mut self, cx: &mut Context<Self>) {
         self.refresh_availability(false, cx);
         self.update_provider_groups(cx);
         for provider in PROVIDERS {
@@ -388,7 +408,18 @@ impl ModelPicker {
             saved.label = provider.label().into();
             saved.config_args.clear();
         }
-        let args = crate::views::sidebar::dashboard::dashboard_launch_args(&saved, provider, cx);
+        let args = if self.bot_setup {
+            provider.agent().launch_args_for_backend(
+                true,
+                false,
+                cx.global::<SettingsState>()
+                    .store
+                    .chrome_enabled
+                    .unwrap_or(false),
+            )
+        } else {
+            crate::views::sidebar::dashboard::dashboard_launch_args(&saved, provider, cx)
+        };
         (saved, args)
     }
 

@@ -1233,3 +1233,53 @@ fn option_popup_is_anchored_without_resizing_composer_and_handles_keyboard_and_o
     draw(cx);
     assert!(view.read_with(cx, |view, _| view.popup.is_none()));
 }
+
+#[gpui::test]
+fn bot_composer_selects_model_and_effort_for_its_provider(cx: &mut gpui::TestAppContext) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, actions, _updates) = fixture(cx);
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, cx| {
+                    session.bot = Some(grove_core::bots::Job::from_brief("Editor", "Edit notes", "").unwrap());
+                    session.state.saved.provider = provider;
+                    session.state.model = Some("first".into());
+                    session.state.models = vec![
+                        json!({"model":"first","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]}),
+                        json!({"model":"second"}),
+                    ].into();
+                    cx.notify();
+                });
+                view.input.update(cx, |input, cx| input.set_value("Keep my notes", window, cx));
+            });
+        });
+        draw(cx);
+        let trigger = cx.debug_bounds("codex-model-effort-summary").unwrap();
+        assert!(cx.debug_bounds("codex-access-summary").is_none());
+        cx.simulate_click(trigger.center(), gpui::Modifiers::default());
+        draw(cx);
+        let slider = cx.debug_bounds("codex-effort-slider").unwrap();
+        cx.simulate_click(slider.center(), gpui::Modifiers::default());
+        cx.simulate_keystrokes("end");
+        draw(cx);
+        assert!(actions.try_iter().any(|action| matches!(action, Action::Configure { effort: Some(effort), .. } if effort == "high")));
+        let model = cx.debug_bounds("codex-card-effort-label").unwrap();
+        cx.simulate_click(model.center(), gpui::Modifiers::default());
+        draw(cx);
+        let other_rail = match provider {
+            codex::Provider::Codex => "model-provider-2",
+            codex::Provider::Claude => "model-provider-1",
+        };
+        assert!(cx.debug_bounds(other_rail).is_none());
+        let row = cx.debug_bounds("model-picker-row-1").unwrap();
+        cx.simulate_click(row.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(actions.try_iter().any(|action| matches!(action, Action::Configure { model: Some(model), .. } if model == "second")));
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.session.read(cx).state.saved.provider, provider);
+            assert_eq!(view.session.read(cx).bot.as_ref().unwrap().name, "Editor");
+            assert_eq!(view.input.read(cx).value().as_ref(), "Keep my notes");
+        });
+    }
+}

@@ -434,6 +434,29 @@ fn project_prompt_preserves_composer_and_uses_native_queue() {
 }
 
 #[test]
+fn scheduled_bot_checks_require_acknowledged_claude_plan_at_dispatch() {
+    let mut actor = actor();
+    let mut reader = transport(&mut actor);
+    actor.initialized = true;
+    actor.state.access = Some("plan".into());
+    actor.state.status = Status::Idle;
+    for (id, mode) in [(41, "default"), (42, "plan")] {
+        actor.state.resolved_access = Some(mode.into());
+        actor.queue_ready = true;
+        let text =
+            crate::conversation_result::compose_request("bot run", "Check changes", "1", "Check");
+        actor.action(Action::ProjectPrompt { id, text }).unwrap();
+        assert!(actor.drain_queue());
+        if mode == "plan" {
+            assert_eq!(read(&mut reader)["type"], "user");
+        } else {
+            assert_eq!(actor.state.rejected_submission, Some(id));
+            assert!(actor.state.queued_prompts.is_empty());
+        }
+    }
+}
+
+#[test]
 fn startup_queue_waits_for_handshake_and_sends_images_once_in_order() {
     let mut actor = actor();
     let mut reader = transport(&mut actor);

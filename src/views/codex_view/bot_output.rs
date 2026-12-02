@@ -4,11 +4,19 @@ use super::*;
 use crate::views::components;
 
 pub(super) struct OpenBotOutput {
+    back_focus: FocusHandle,
+    copy_key: String,
     pub(super) attachment: Rc<grove_core::bots::output::Attachment>,
     pub(super) received: Option<u64>,
 }
 
 impl CodexView {
+    fn close_bot_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bot_output = None;
+        self.input.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn bot_output_reader(
         &self,
         output: &OpenBotOutput,
@@ -16,6 +24,12 @@ impl CodexView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let attachment = &output.attachment;
+        let copy_key = output.copy_key.clone();
+        let copied = self
+            .copied_message
+            .as_ref()
+            .is_some_and(|(key, _)| key == &copy_key);
+        let content = output.attachment.clone();
         let mut reader = div()
             .w_full()
             .max_w(rpx(FORM_CONTENT_MAX_W))
@@ -23,17 +37,36 @@ impl CodexView {
             .flex_col()
             .gap(rpx(SPACE_2XL))
             .child(
-                div().child(
-                    components::back_action("bot-back-to-chat", "Conversation", window, cx)
-                        .debug_selector(|| "bot-back-to-chat".into())
-                        .on_click(cx.listener(|v, _, window, cx| {
-                            v.bot_output = None;
-                            v.input.focus_handle(cx).focus(window, cx);
-                            cx.notify();
+                components::form_actions()
+                    .child(
+                        components::back_action("bot-back-to-chat", "Conversation", window, cx)
+                            .debug_selector(|| "bot-back-to-chat".into())
+                            .with_focus_handle(output.back_focus.clone())
+                            .on_click(
+                                cx.listener(|v, _, window, cx| v.close_bot_output(window, cx)),
+                            ),
+                    )
+                    .child(
+                        transcript_action(
+                            "bot-output-copy",
+                            if copied { "Copied" } else { "Copy text" },
+                            false,
+                            window,
+                            cx,
+                        )
+                        .debug_selector(|| "bot-output-copy".into())
+                        .icon(glyph(if copied { "check" } else { "copy" }))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.copy_message(copy_key.clone(), content.content.clone(), cx);
                         })),
-                ),
+                    ),
             )
-            .child(components::content_header_title(attachment.title.clone()))
+            .child(
+                components::content_header_title(attachment.title.clone())
+                    .id("bot-output-title")
+                    .role(gpui::Role::Heading)
+                    .aria_label(attachment.title.clone()),
+            )
             .child(
                 div()
                     .text_size(rpx(TEXT_SMALL))
@@ -50,9 +83,16 @@ impl CodexView {
                     )),
             )
             .child(
-                TextView::markdown("bot-output-body", attachment.content.clone())
-                    .style(markdown_style(window))
-                    .selectable(true),
+                div()
+                    .id("bot-output-content")
+                    .role(gpui::Role::Document)
+                    .aria_label(attachment.title.clone())
+                    .aria_description(attachment.content.clone())
+                    .child(
+                        TextView::markdown("bot-output-body", attachment.content.clone())
+                            .style(markdown_style(window))
+                            .selectable(true),
+                    ),
             );
         if let Some(source) = &attachment.source {
             reader = reader.child(
@@ -96,6 +136,13 @@ impl CodexView {
         div()
             .id("bot-output-reader")
             .debug_selector(|| "bot-output-reader".into())
+            .capture_key_down(cx.listener(|v, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    v.close_bot_output(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .overflow_y_scroll()
             .child(
@@ -120,6 +167,25 @@ fn bot_output_type(kind: &grove_core::bots::output::Kind) -> &'static str {
 }
 
 impl CodexView {
+    pub(crate) fn open_bot_output(
+        &mut self,
+        attachment: Rc<grove_core::bots::output::Attachment>,
+        copy_key: String,
+        received: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let back_focus = cx.focus_handle().tab_stop(true);
+        back_focus.focus(window, cx);
+        self.bot_output = Some(OpenBotOutput {
+            attachment,
+            back_focus,
+            copy_key,
+            received,
+        });
+        cx.notify();
+    }
+
     pub(super) fn bot_output_links(
         &self,
         text: &str,
@@ -152,12 +218,14 @@ impl CodexView {
                             grove_core::bots::output::Kind::Evidence => "eye",
                             _ => "file",
                         }))
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.bot_output = Some(OpenBotOutput {
-                                attachment: attachment.clone(),
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            v.open_bot_output(
+                                attachment.clone(),
+                                format!("bot-output-{index}-{ordinal}"),
                                 received,
-                            });
-                            cx.notify();
+                                window,
+                                cx,
+                            );
                         })),
                     ),
             );

@@ -70,12 +70,16 @@ impl CodexView {
                                 })
                             });
                         }
+                        if !automated {
+                            return None;
+                        }
                         let report = item["type"] == "agentMessage"
                             && item["phase"] != "commentary"
                             && item["text"].as_str().is_some_and(|text| {
-                                !text.trim().is_empty() && text.trim() != "GROVE_BOT_QUIET"
+                                let visible = grove_core::review_brief::display_text(text);
+                                !visible.trim().is_empty() && visible.trim() != "GROVE_BOT_QUIET"
                             });
-                        (automated && !report).then_some(index)
+                        (!report).then_some(index)
                     })
                     .collect::<HashSet<_>>()
             })

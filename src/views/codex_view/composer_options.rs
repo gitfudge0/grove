@@ -376,7 +376,7 @@ impl CodexView {
             })
     }
 
-    pub(super) fn effort_choices(state: &codex::Snapshot) -> Vec<String> {
+    pub(crate) fn effort_choices(state: &codex::Snapshot) -> Vec<String> {
         effective_model(state)
             .and_then(|model| model["supportedReasoningEfforts"].as_array())
             .into_iter()
@@ -1176,6 +1176,7 @@ impl CodexView {
         } else {
             access.to_owned()
         };
+        let is_bot = self.session.read(cx).is_bot_conversation();
         let mut controls = Vec::new();
         for (index, menu, id, name, icon, label) in [
             (
@@ -1201,10 +1202,10 @@ impl CodexView {
                 access_icon,
                 access.clone(),
             ),
-        ]
-        .into_iter()
-        .rev()
-        {
+        ] {
+            if menu == ComposerMenu::Access && is_bot {
+                continue;
+            }
             if menu == ComposerMenu::Access && session_has_yolo_access(state) {
                 controls.push(
                     div()
@@ -1240,7 +1241,10 @@ impl CodexView {
                 &label_run,
                 window.text_system(),
             );
-            let control = super::super::components::inline_disclosure(id, name);
+            let control =
+                super::super::components::inline_disclosure(id, name).when(is_bot, |button| {
+                    button.aria_description(format!("{} · {label}", state.saved.provider.label()))
+                });
             controls.push(
                 control
                     .relative()
