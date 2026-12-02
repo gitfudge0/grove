@@ -65,7 +65,15 @@ impl CodexView {
         );
         let busy = state.status.busy();
         let stopping = busy && self.interrupt_requested_for_turn.is_some();
-        self.sync_status_cards(state);
+        let review_period = if !self.transcript_only()
+            && !self.session.read(cx).is_bot_conversation()
+            && state.session_status() == "Review"
+        {
+            state.review_completion()
+        } else {
+            None
+        };
+        self.sync_status_cards(state, review_period);
         let bot_controls = self.bot_controls(window, cx);
         let session_notice = self.session_notice(false, state, window, cx);
         let (notice_above, notice_below) = if self.dashboard_tray.is_some() {
@@ -76,11 +84,7 @@ impl CodexView {
         let controls_attached = notice_above.is_some();
         let status_attached =
             controls_attached || !state.approvals.is_empty() || !state.elicitations.is_empty();
-        let session_review = if state.plan_ready() {
-            None
-        } else {
-            self.session_review(status_attached, state, window, cx)
-        };
+        let session_review = self.session_review(review_period, status_attached, state, window, cx);
         let has_review = session_review.is_some();
         let tasks_attached = status_attached || has_review;
         let lower_attached = tasks_attached || task_list.is_some();

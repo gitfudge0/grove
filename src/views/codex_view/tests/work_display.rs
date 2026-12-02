@@ -47,28 +47,28 @@ fn codex_and_claude_status_arrival_collapses_tasks_once(cx: &mut gpui::TestAppCo
                 state.saved.provider = provider;
                 state.error = None;
                 state.status = Status::Working;
-                view.sync_status_cards(&state);
+                view.sync_status_cards(&state, None);
                 view.tasks_expanded = true;
                 state.error = Some("First failure".into());
-                view.sync_status_cards(&state);
+                view.sync_status_cards(&state, None);
                 assert!(
                     !view.tasks_expanded,
                     "{provider:?}: new card collapses Tasks"
                 );
                 view.tasks_expanded = true;
-                view.sync_status_cards(&state);
+                view.sync_status_cards(&state, None);
                 assert!(
                     view.tasks_expanded,
                     "{provider:?}: rerender preserves manual expansion"
                 );
                 state.error = Some("Second failure".into());
-                view.sync_status_cards(&state);
+                view.sync_status_cards(&state, None);
                 assert!(
                     !view.tasks_expanded,
                     "{provider:?}: replacement card collapses Tasks"
                 );
                 state.error = None;
-                view.sync_status_cards(&state);
+                view.sync_status_cards(&state, None);
                 assert!(
                     !view.tasks_expanded,
                     "{provider:?}: removal does not reopen Tasks"

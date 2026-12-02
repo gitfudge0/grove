@@ -402,6 +402,7 @@ impl Sidebar {
     pub(super) fn sidebar_list_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let bots = self.destination == Destination::Bots;
         let label = if bots { "Bots" } else { "Sessions" };
+        let open = self.bot_navigation.menu.is_some();
         div().flex_1().min_w_0().flex().items_center().child(
             self.control(
                 "sidebar-list-picker",
@@ -416,11 +417,15 @@ impl Sidebar {
             .w_auto()
             .px_0()
             .gap(rpx(SPACE_SM))
-            .aria_expanded(self.bot_navigation.menu.is_some())
+            .aria_expanded(open)
             .text_size(rpx(TEXT_TITLE))
             .font_weight(gpui::FontWeight::MEDIUM)
             .child(label)
-            .child(icon("chev-down", ICON_SM, c::FG_DIM())),
+            .child(icon(
+                if open { "chev-up" } else { "chev-down" },
+                ICON_SM,
+                c::FG_DIM(),
+            )),
         )
     }
 
@@ -433,7 +438,14 @@ impl Sidebar {
         let bots = self.destination == Destination::Bots;
         let owner = cx.entity().downgrade();
         let popup = PopupMenu::build(window, cx, move |menu, window, _| {
-            let mut menu = crate::views::components::dropdown_menu(menu, window)
+            let mut menu = menu
+                .menu_style(gpui_component::menu::MenuStyle {
+                    row_height: rpx(CHROME_CONTROL_H).to_pixels(window.rem_size()),
+                    inset: rpx(SPACE_SM).to_pixels(window.rem_size()),
+                    padding: rpx(SPACE_SM).to_pixels(window.rem_size()),
+                    gap: rpx(SPACE_SM).to_pixels(window.rem_size()),
+                    ..crate::views::components::dropdown_menu_style(window)
+                })
                 .check_side(gpui_component::Side::Right);
             for (name, to_bots) in [("Sessions", false), ("Bots", true)] {
                 let owner = owner.clone();

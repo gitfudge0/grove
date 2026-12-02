@@ -1664,14 +1664,18 @@ pub fn dropdown_menu(
     menu: gpui_component::menu::PopupMenu,
     window: &gpui::Window,
 ) -> gpui_component::menu::PopupMenu {
-    menu.menu_style(gpui_component::menu::MenuStyle {
+    menu.menu_style(dropdown_menu_style(window))
+}
+
+pub(super) fn dropdown_menu_style(window: &gpui::Window) -> gpui_component::menu::MenuStyle {
+    gpui_component::menu::MenuStyle {
         row_height: rpx(MENU_ROW_H).to_pixels(window.rem_size()),
         inset: rpx(SPACE_LG).to_pixels(window.rem_size()),
         padding: rpx(SPACE_MD).to_pixels(window.rem_size()),
         gap: rpx(SPACE_LG).to_pixels(window.rem_size()),
         radius: rpx(RADIUS_CHROME).to_pixels(window.rem_size()),
         font_size: rpx(TEXT_BODY).to_pixels(window.rem_size()),
-    })
+    }
 }
 
 /// Visual row recipe for custom dropdowns with application-owned keyboard routing.
