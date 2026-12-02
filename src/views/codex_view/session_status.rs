@@ -195,12 +195,14 @@ fn context_ring(fraction: f32, color: gpui::Hsla) -> impl IntoElement {
 }
 
 impl CodexView {
-    pub(super) fn sync_status_cards(&mut self, state: &codex::Snapshot) {
+    pub(super) fn sync_status_cards(
+        &mut self,
+        state: &codex::Snapshot,
+        review_period: Option<usize>,
+    ) {
         let mut keys = HashSet::new();
-        if state.session_status() == "Review" {
-            if let Some(period) = state.review_completion() {
-                keys.insert(format!("review:{period}"));
-            }
+        if let Some(period) = review_period {
+            keys.insert(format!("review:{period}"));
         }
         if state.error.is_some() || state.status == codex::Status::Disconnected {
             keys.insert(format!("notice:{:?}:{:?}", state.status, state.error));
@@ -270,15 +272,13 @@ impl CodexView {
     /// Current session feedback shares the task dock’s exact horizontal inset.
     pub(super) fn session_review(
         &self,
+        work_period: Option<usize>,
         attached_above: bool,
         state: &codex::Snapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        if self.transcript_only() || state.session_status() != "Review" {
-            return None;
-        }
-        let work_period = state.review_completion()?;
+        let work_period = work_period?;
         let summary = self.transcript_cache.as_ref().map_or_else(
             || {
                 super::super::review_summary::ReviewSummary::from_snapshot(state)
