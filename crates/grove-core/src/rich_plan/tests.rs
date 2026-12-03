@@ -1254,3 +1254,36 @@ fn repeated_old_revision_links_resolve_exact_snapshot_after_source_deletion_and_
     restored.recover_delivery();
     assert_eq!(restored.references.len(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn claude_plan_import_trusts_only_the_owning_scratchpad() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let temp = temp.path().canonicalize().unwrap();
+    let private = temp.join(format!("claude-{}", unsafe { libc::geteuid() }));
+    let scratch = private.join("-work--checkout/session-1/scratchpad");
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut saved: SavedSession = serde_json::from_value(serde_json::json!({
+        "provider":"claude","key":"test","project":"test","cwd":"/work/.checkout",
+        "label":"test","roots":[],"thread_id":"session-1","items":[]
+    }))
+    .unwrap();
+    let root = super::import::claude_scratchpad(&saved, &temp).unwrap();
+    let source = scratch.join("plan.grove-plan.json");
+    std::fs::write(&source, serde_json::to_vec(&document()).unwrap()).unwrap();
+    let source = source.to_str().unwrap();
+    let mut store = PlanStore::default();
+    assert!(store.import("m", source, &saved.cwd, &[]).is_err());
+    store.import("m", source, &saved.cwd, &[root]).unwrap();
+    assert!(store.errors.is_empty());
+    saved.provider = crate::provider::Provider::Codex;
+    assert!(super::import::claude_scratchpad(&saved, &temp).is_none());
+    saved.provider = crate::provider::Provider::Claude;
+    saved.thread_id = Some("session-2".into());
+    let sibling = private.join("-work--checkout/session-2");
+    std::fs::create_dir(&sibling).unwrap();
+    symlink(&scratch, sibling.join("scratchpad")).unwrap();
+    assert!(super::import::claude_scratchpad(&saved, &temp).is_none());
+}

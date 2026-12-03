@@ -53,8 +53,9 @@ Files are limited to 64 KiB and 256 rules. A missing mapping uses built-ins. An 
 ## Native plans
 
 Plans are readable, immutable Markdown documents in the conversation. Author a
-`.grove-plan.json` envelope and link its absolute path in a completed assistant
-message. Keep one stable plan ID and use a new revision ID whenever its contents
+`.grove-plan.json` envelope under the checkout’s `.grove-artifacts/` directory
+and link its absolute path in a completed assistant message. On Unix, a Claude
+session can also import from its own private scratchpad under `/tmp/claude-<uid>`. Keep one stable plan ID and use a new revision ID whenever its contents
 change. An absolute local path may also use the `sandbox:` artifact-link prefix.
 The path is percent-decoded exactly once before registered-root, traversal and
 symlink checks. Encode literal percent signs as `%25`; plus signs remain literal.

@@ -812,12 +812,7 @@ impl CodexView {
                 {
                     let error = &state.saved.rich_plans.errors[*index];
                     if let Some(limit) = &error.size_limit {
-                        let recovery_roots: Vec<std::path::PathBuf> = state
-                            .saved
-                            .roots
-                            .iter()
-                            .map(|root| root.wt_path.clone().into())
-                            .collect();
+                        let recovery_roots = grove_core::rich_plan::plan_roots(&state.saved);
                         let path = super::super::inline_html::recovery_path(
                             &limit.path,
                             std::path::Path::new(&state.saved.cwd),

@@ -331,6 +331,47 @@ fn validate_layout(
     }
     Ok(())
 }
+pub fn plan_roots(saved: &SavedSession) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = saved
+        .roots
+        .iter()
+        .map(|r| PathBuf::from(&r.wt_path))
+        .collect();
+    roots.push(PathBuf::from(&saved.cwd));
+    #[cfg(unix)]
+    if let Some(root) = claude_scratchpad(saved, Path::new("/tmp")) {
+        roots.push(root);
+    }
+    roots
+}
+
+// Claude Code's Unix scratchpad is private to a uid, checkout and provider session.
+// Construct its identity from session metadata, never from the assistant's link.
+#[cfg(unix)]
+pub(super) fn claude_scratchpad(saved: &SavedSession, temp: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if saved.provider != crate::provider::Provider::Claude || !Path::new(&saved.cwd).is_absolute() {
+        return None;
+    }
+    let session = saved.thread_id.as_deref()?;
+    if session.is_empty()
+        || !session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return None;
+    }
+    let uid = unsafe { libc::geteuid() };
+    let private_root = temp.canonicalize().ok()?.join(format!("claude-{uid}"));
+    let meta = private_root.symlink_metadata().ok()?;
+    if !meta.is_dir() || meta.uid() != uid || meta.permissions().mode() & 0o077 != 0 {
+        return None;
+    }
+    let project = saved.cwd.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let root = private_root.join(project).join(session).join("scratchpad");
+    (root.canonicalize().ok()? == root && root.is_dir()).then_some(root)
+}
+
 /// Decode a Markdown plan destination exactly once. Asset paths are raw paths
 /// and must continue to use `safe_path` directly. Keep the original destination
 /// in stored references so retry and immutable snapshot identity remain stable.
@@ -369,12 +410,7 @@ pub fn import_completed(saved: &mut SavedSession) {
         }
         item["grovePlanImported"] = serde_json::Value::Bool(true);
     }
-    let mut roots: Vec<PathBuf> = saved
-        .roots
-        .iter()
-        .map(|r| PathBuf::from(&r.wt_path))
-        .collect();
-    roots.push(PathBuf::from(&saved.cwd));
+    let roots = plan_roots(saved);
     // Older saved errors carried only this exact diagnostic. Re-read through
     // the guarded importer once to establish typed details instead of guessing
     // whether the oversized target was JSON or a linked asset.
@@ -444,11 +480,6 @@ pub fn retry_import(saved: &mut SavedSession, message: &str, source: &str) -> Re
     {
         return Err("No failed plan import matches this message".into());
     }
-    let mut roots: Vec<PathBuf> = saved
-        .roots
-        .iter()
-        .map(|r| PathBuf::from(&r.wt_path))
-        .collect();
-    roots.push(PathBuf::from(&saved.cwd));
+    let roots = plan_roots(saved);
     saved.rich_plans.import(message, source, &saved.cwd, &roots)
 }

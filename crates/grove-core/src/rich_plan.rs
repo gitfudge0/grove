@@ -3,14 +3,14 @@ mod assets;
 mod import;
 mod review;
 
-pub use import::{import_completed, retry_import};
+pub use import::{import_completed, plan_roots, retry_import};
 
 pub use assets::{plan_link_path, safe_path};
 
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fmt::Write as _, path::PathBuf};
 
-pub const GUIDANCE: &str = r##"Grove renders readable plans inline with one conversation composer. Write a local .grove-plan.json envelope and link its absolute path in a completed assistant message:
+pub const GUIDANCE: &str = r##"Grove renders readable plans inline with one conversation composer. Write a .grove-plan.json envelope under .grove-artifacts/ in the current checkout and link its absolute path in a completed assistant message:
 ```json
 {"schema_version":1,"plan_id":"stable-plan-id","revision_id":"r1","title":"Outcome","markdown":"# Outcome\n\nApproach, implementation steps, and verification"}
 ```
