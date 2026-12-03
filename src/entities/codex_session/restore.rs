@@ -116,6 +116,12 @@ impl CodexSession {
                         // persisted head was written; retain the current mapping.
                         saved.project.clone_from(&this.state.saved.project);
                         saved.roots.clone_from(&this.state.saved.roots);
+                        if saved.session_review.status_clock.is_none() {
+                            saved
+                                .session_review
+                                .status_clock
+                                .clone_from(&this.state.saved.session_review.status_clock);
+                        }
                         if restore.draft_changed {
                             saved.draft.clone_from(&this.state.saved.draft);
                             saved

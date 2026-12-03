@@ -1064,7 +1064,7 @@ impl Sidebar {
                         .session(meta.id)
                         .and_then(|session| session.read(cx).title()),
                 );
-                let since = activity.since_of(meta.id).unwrap_or(meta.spawned_at);
+                let since = self.session_state_since(meta, cx);
                 (meta.clone(), status, title, since)
             })
             .collect();

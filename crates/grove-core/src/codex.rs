@@ -398,6 +398,9 @@ impl Actor {
         }
     }
     fn save(&mut self) {
+        self.needs_save |= self
+            .state
+            .observe_status_clock(std::time::SystemTime::now());
         if self.side_chat {
             self.last_save = Instant::now();
             self.needs_save = false;
@@ -411,6 +414,9 @@ impl Actor {
         self.needs_save = false;
     }
     fn emit(&mut self) {
+        self.needs_save |= self
+            .state
+            .observe_status_clock(std::time::SystemTime::now());
         let active = self.state.provider_work_active();
         if self.last_work_active && !active {
             self.save();

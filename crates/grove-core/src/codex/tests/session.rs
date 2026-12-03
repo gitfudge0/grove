@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn restored_status_clock_preserves_elapsed_time_until_a_new_state() {
+    use std::time::{Duration, UNIX_EPOCH};
+    for provider in [Provider::Codex, Provider::Claude] {
+        let mut record = saved();
+        record.provider = provider;
+        let mut state = Snapshot::new(record);
+        state.status = Status::Idle;
+        let before = UNIX_EPOCH + Duration::from_secs(100);
+        let after = before + Duration::from_secs(90);
+        assert!(state.observe_status_clock(before));
+        let serialized = serde_json::to_vec(&state.saved).unwrap();
+        let mut reopened = Snapshot::new(serde_json::from_slice(&serialized).unwrap());
+        reopened.status = Status::Starting;
+        assert!(!reopened.observe_status_clock(after));
+        reopened.status = Status::Idle;
+        assert!(!reopened.observe_status_clock(after));
+        assert_eq!(
+            reopened
+                .saved
+                .session_review
+                .status_clock
+                .as_ref()
+                .unwrap()
+                .1,
+            before
+        );
+        reopened.status = Status::Working;
+        assert!(reopened.observe_status_clock(after));
+        assert_eq!(
+            reopened
+                .saved
+                .session_review
+                .status_clock
+                .as_ref()
+                .unwrap()
+                .1,
+            after
+        );
+    }
+}
+
+#[test]
 fn capabilities_preserve_provider_support_and_gate_active_redirects() {
     for provider in [Provider::Codex, Provider::Claude] {
         let mut saved = saved();

@@ -603,6 +603,9 @@ impl Actor {
         false
     }
     fn save(&mut self) {
+        self.dirty |= self
+            .state
+            .observe_status_clock(std::time::SystemTime::now());
         if self.side_chat {
             self.last_persist = Instant::now();
             self.dirty = false;
@@ -704,6 +707,9 @@ impl Actor {
         }
     }
     fn publish(&mut self) {
+        self.dirty |= self
+            .state
+            .observe_status_clock(std::time::SystemTime::now());
         let active = self.state.provider_work_active();
         if self.last_work_active && !active {
             self.save();

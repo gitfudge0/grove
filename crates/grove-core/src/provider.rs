@@ -512,9 +512,13 @@ impl Snapshot {
         ((receipt.period + 1 == self.saved.work_periods.len()
             || self.saved.session_review.last_completed_period
                 == self.saved.work_periods.len().checked_sub(1))
-            && period
-                .end_item
-                .is_some_and(|end| end <= self.saved.items.len()))
+            && period.end_item.is_some_and(|end| {
+                end <= self
+                    .saved
+                    .session_review
+                    .head_item_count
+                    .unwrap_or(self.saved.items.len())
+            }))
         .then_some(receipt.id)
     }
 
@@ -579,33 +583,10 @@ impl Snapshot {
         if self.review_completion().is_none() {
             return false;
         }
-        let Some(receipt) = self.saved.session_review.pending.as_ref() else {
-            return false;
-        };
-        let Some(period) = self.saved.work_periods.get(receipt.period) else {
-            return false;
-        };
-        let mut latest = HashSet::new();
-        self.saved.rich_plans.revisions.iter().rev().any(|plan| {
-            if !latest.insert(&plan.document.plan_id) {
-                return false;
-            }
-            let actionable = matches!(
-                plan.review.delivery,
-                crate::rich_plan::ResponseDelivery::Draft
-                    | crate::rich_plan::ResponseDelivery::Failed { .. }
-            ) && matches!(
-                plan.review.approval,
-                crate::rich_plan::ResponseDelivery::Draft
-                    | crate::rich_plan::ResponseDelivery::Failed { .. }
-            );
-            actionable
-                && self.saved.items.iter().enumerate().any(|(index, item)| {
-                    index >= period.start_item
-                        && index < period.end_item.unwrap_or(0)
-                        && item["id"].as_str() == Some(plan.message_id.as_str())
-                })
-        })
+        self.saved
+            .session_review
+            .head_plan_ready
+            .unwrap_or_else(|| self.saved.pending_period_has_plan())
     }
     /// Waiting is proven by an open parent wait tool, never by a child roster.
     pub fn waiting_on_work(&self) -> bool {
@@ -638,6 +619,24 @@ impl Snapshot {
             }
         })
     }
+    pub(crate) fn observe_status_clock(&mut self, now: std::time::SystemTime) -> bool {
+        // Connecting to an existing session is temporary. Preserve its last
+        // settled clock until the actor knows the outcome of recovery.
+        if self.status == Status::Starting && self.saved.session_review.status_clock.is_some() {
+            return false;
+        }
+        let label = self.session_status();
+        let clock = &mut self.saved.session_review.status_clock;
+        if clock
+            .as_ref()
+            .is_some_and(|(previous, _)| previous == label)
+        {
+            return false;
+        }
+        *clock = Some((label.to_owned(), now));
+        true
+    }
+
     /// One semantic projection for all session navigation surfaces.
     pub fn session_status(&self) -> &'static str {
         if self.reconnecting && self.status == Status::Starting {

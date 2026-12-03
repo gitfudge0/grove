@@ -34,7 +34,7 @@ impl Sidebar {
                 status: self
                     .session_placement
                     .status(meta.id, self.status(meta, cx).0),
-                since: activity.since_of(meta.id),
+                since: Some(self.session_state_since(meta, cx)),
                 active: activity.active_of(meta.id),
             })
             .collect();

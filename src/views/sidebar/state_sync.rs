@@ -544,13 +544,12 @@ impl Sidebar {
         }
         let runtime = self.runtime.read(cx);
         let registry = runtime.registry.read(cx);
-        let activity = runtime.activity.read(cx);
         let now = Instant::now();
         registry
             .all()
             .iter()
             .map(|meta| {
-                let since = activity.since_of(meta.id).unwrap_or(meta.spawned_at);
+                let since = self.session_state_since(meta, cx);
                 let age = now.saturating_duration_since(since);
                 if age < Duration::from_mins(1) {
                     SESSION_AGE_REFRESH

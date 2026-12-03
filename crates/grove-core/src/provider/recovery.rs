@@ -186,16 +186,33 @@ fn load_metadata_from_dir(
                 if valid_key(&saved.key)
                     && path.file_stem().and_then(|stem| stem.to_str()) == Some(&saved.key) =>
             {
+                if saved.session_review.head_item_count.is_none() {
+                    // Older heads lack the plan projection. Only a pending review
+                    // needs journal evidence to distinguish a plan from a reply.
+                    if saved.session_review.pending.is_some() && saved.items.is_empty() {
+                        match load_saved_session(&path) {
+                            Ok(full) => saved = full,
+                            Err(error) => recovery.warnings.push(error),
+                        }
+                    }
+                    saved.session_review.head_item_count = Some(saved.items.len());
+                    saved.session_review.head_plan_ready = Some(saved.pending_period_has_plan());
+                }
                 saved.items = TranscriptItems::default();
-                sessions.push((
-                    std::cmp::Reverse(
-                        entry
-                            .metadata()
-                            .and_then(|metadata| metadata.modified())
-                            .ok(),
-                    ),
-                    saved,
-                ));
+                let modified = entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .ok();
+                // Older records have no transition timestamp. Their last saved
+                // time is the closest available estimate for the dormant state.
+                if let Some(time) = modified.filter(|_| saved.session_review.status_clock.is_none())
+                {
+                    let mut snapshot = super::Snapshot::new(saved.clone());
+                    snapshot.status = super::Status::Idle;
+                    saved.session_review.status_clock =
+                        Some((snapshot.session_status().into(), time));
+                }
+                sessions.push((std::cmp::Reverse(modified), saved));
             }
             _ => recovery.warnings.push(format!(
                 "Could not read native session history {}. The recovery file was preserved.",
@@ -342,4 +359,63 @@ pub(crate) fn recover_saved_for_test(saved: &SavedSession) -> SavedSession {
     let dir = tempfile::tempdir().unwrap();
     persist_in_dir(saved, dir.path()).unwrap();
     load_from_dir(dir.path()).unwrap().sessions.remove(0)
+}
+
+#[cfg(test)]
+mod dormant_navigation_tests {
+    use super::*;
+    use crate::provider::{Provider, Snapshot, Status};
+    use serde_json::json;
+
+    #[test]
+    fn dormant_review_and_plan_status_match_the_hydrated_session() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut session = Snapshot::new(
+                serde_json::from_value(json!({
+                    "key":"dormant","project":"test","cwd":"/unused","label":"test",
+                    "roots":[],"thread_id":null,"items":[],"provider":provider
+                }))
+                .unwrap(),
+            );
+            session.begin_work();
+            session
+                .saved
+                .items
+                .push(json!({"id":"response","type":"agentMessage","text":"Done"}));
+            session.finish_work();
+            session.completed_for_review();
+            session.status = Status::Idle;
+            for expected in ["Review", "Plan ready", "Ready"] {
+                if expected == "Plan ready" {
+                    session.saved.rich_plans.revisions.push(serde_json::from_value(json!({
+                        "message_id":"response","source":"plan.grove-plan.json","assets":[],
+                        "document":{"schema_version":1,"plan_id":"test","revision_id":"r1","title":"Plan","claims":[{"id":"result","text":"Result"}]}
+                    })).unwrap());
+                } else if expected == "Ready" {
+                    session.saved.session_review.pending = None;
+                }
+                persistence::persist(&session.saved, dir.path()).unwrap();
+                // Exercise both a new head and one written before navigation metadata.
+                for legacy in [false, true] {
+                    if legacy {
+                        let path = dir.path().join("dormant.json");
+                        let mut head: serde_json::Value =
+                            serde_json::from_slice(&fs_err::read(&path).unwrap()).unwrap();
+                        let receipt = head["session_review"].as_object_mut().unwrap();
+                        receipt.remove("head_item_count");
+                        receipt.remove("head_plan_ready");
+                        fs_err::write(path, serde_json::to_vec(&head).unwrap()).unwrap();
+                    }
+                    let recovered = load_metadata_from_dir(dir.path(), |_| true).unwrap();
+                    assert!(recovered.warnings.is_empty());
+                    let mut dormant = Snapshot::new(recovered.sessions.into_iter().next().unwrap());
+                    dormant.status = Status::Idle;
+                    assert!(dormant.saved.items.is_empty());
+                    assert_eq!(dormant.session_status(), expected);
+                    assert_eq!(dormant.review_completion(), session.review_completion());
+                }
+            }
+        }
+    }
 }

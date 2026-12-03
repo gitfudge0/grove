@@ -122,6 +122,14 @@ pub struct SavedSession {
 /// A monotonic receipt protects newer results from stale review actions.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SessionReview {
+    /// Timestamp of the last visible provider status transition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_clock: Option<(String, std::time::SystemTime)>,
+    /// Navigation projection populated only for transcript-free inventory heads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_item_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_plan_ready: Option<bool>,
     /// Exclusive transcript boundary acknowledged by the user.
     #[serde(default)]
     pub reviewed_through: usize,
@@ -191,6 +199,36 @@ pub struct SavedComposerDraft {
     pub reference: Option<ReferenceDraft>,
 }
 impl SavedSession {
+    pub(super) fn pending_period_has_plan(&self) -> bool {
+        let Some(receipt) = self.session_review.pending.as_ref() else {
+            return false;
+        };
+        let Some(period) = self.work_periods.get(receipt.period) else {
+            return false;
+        };
+        let mut latest = HashSet::new();
+        self.rich_plans.revisions.iter().rev().any(|plan| {
+            if !latest.insert(&plan.document.plan_id) {
+                return false;
+            }
+            let actionable = matches!(
+                plan.review.delivery,
+                crate::rich_plan::ResponseDelivery::Draft
+                    | crate::rich_plan::ResponseDelivery::Failed { .. }
+            ) && matches!(
+                plan.review.approval,
+                crate::rich_plan::ResponseDelivery::Draft
+                    | crate::rich_plan::ResponseDelivery::Failed { .. }
+            );
+            actionable
+                && self.items.iter().enumerate().any(|(index, item)| {
+                    index >= period.start_item
+                        && index < period.end_item.unwrap_or(0)
+                        && item["id"].as_str() == Some(plan.message_id.as_str())
+                })
+        })
+    }
+
     /// Copy a completed prefix. A user boundary excludes that message and restores its input.
     pub fn fork_at(&self, boundary: usize, restore_user: bool) -> Result<Self, String> {
         if boundary > self.items.len() || self.pending_edit.is_some() {

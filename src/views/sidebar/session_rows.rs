@@ -21,6 +21,26 @@ const SESSION_ROW_H: f32 = 43.0;
 const SESSION_ROW_RADIUS: f32 = 7.0;
 
 impl Sidebar {
+    pub(super) fn session_state_since(&self, meta: &SessionMeta, cx: &App) -> Instant {
+        let runtime = self.runtime.read(cx);
+        if let Some(session) = runtime.registry.read(cx).codex(meta.id) {
+            let state = &session.read(cx).state;
+            if let Some((label, since)) = &state.saved.session_review.status_clock {
+                if label == state.session_status() {
+                    let elapsed = since.elapsed().unwrap_or_default();
+                    if let Some(start) = Instant::now().checked_sub(elapsed) {
+                        return start;
+                    }
+                }
+            }
+        }
+        runtime
+            .activity
+            .read(cx)
+            .since_of(meta.id)
+            .unwrap_or(meta.spawned_at)
+    }
+
     pub(super) fn session_title_label(
         &self,
         id: SessionId,
@@ -142,13 +162,7 @@ impl Sidebar {
             } else {
                 format!("{} · {}", meta.project, name)
             };
-            let since = self
-                .runtime
-                .read(cx)
-                .activity
-                .read(cx)
-                .since_of(id)
-                .unwrap_or(meta.spawned_at);
+            let since = self.session_state_since(meta, cx);
             let age = session_age_label(since, Instant::now());
             let scope = session_scope::session_scope(meta, &self.snapshot);
             let diff = self
