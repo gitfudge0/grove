@@ -1,20 +1,13 @@
 //! The sidebar list is a separate choice from the session grouping and grid.
 use super::{global_navigation::Destination, *};
 use crate::views::status::{self, StatusKind};
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
 #[derive(Default)]
 pub(super) struct BotNavigation {
     pub(super) workspace: HashMap<u64, BotList>,
-    pub(super) anchor: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) closed: Vec<ClosedBot>,
     pub(super) opening_closed: Option<String>,
     visible: Option<(SessionId, gpui::Subscription)>,
-    menu: Option<(
-        Entity<PopupMenu>,
-        gpui::Subscription,
-        gpui::Point<gpui::Pixels>,
-    )>,
 }
 
 impl BotNavigation {
@@ -27,10 +20,6 @@ impl BotNavigation {
                 }
             }
         }
-    }
-
-    pub(super) fn reset_transient_menu(&mut self) {
-        self.menu = None;
     }
 }
 
@@ -399,108 +388,59 @@ impl Sidebar {
         cx.notify();
     }
 
-    pub(super) fn sidebar_list_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let bots = self.destination == Destination::Bots;
-        let label = if bots { "Bots" } else { "Sessions" };
-        let open = self.bot_navigation.menu.is_some();
-        div().flex_1().min_w_0().flex().items_center().child(
-            self.control(
-                "sidebar-list-picker",
-                format!("{label}, switch sidebar list"),
-                Action::SidebarListMenu,
-                cx,
-            )
-            .debug_selector(|| "sidebar-list-picker".into())
-            .track_focus(&self.list_picker_focus)
-            .justify_start()
-            .text_color(c::FG())
-            .w_auto()
-            .px_0()
-            .gap(rpx(SPACE_SM))
-            .aria_expanded(open)
-            .text_size(rpx(TEXT_TITLE))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .child(label)
-            .child(icon(
-                if open { "chev-up" } else { "chev-down" },
-                ICON_SM,
-                c::FG_DIM(),
-            )),
-        )
-    }
-
-    pub(super) fn open_sidebar_list_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.bot_navigation.menu.take().is_some() {
-            self.focus.focus(window, cx);
-            cx.notify();
-            return;
+    pub(super) fn sidebar_list_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut tabs = div()
+            .id("sidebar-list-tabs")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(rpx(SPACE_XS))
+            .role(gpui::Role::TabList)
+            .aria_label("Sidebar list");
+        for (index, (dest, label, id)) in [
+            (Destination::Sessions, "Sessions", "sidebar-sessions-tab"),
+            (Destination::Bots, "Bots", "sidebar-bots-tab"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let selected = if dest == Destination::Sessions {
+                !matches!(self.destination, Destination::Bots | Destination::History)
+            } else {
+                self.destination == dest
+            };
+            tabs = tabs.child(
+                self.control(
+                    id,
+                    label,
+                    Action::SelectListTab(dest == Destination::Bots),
+                    cx,
+                )
+                .role(gpui::Role::Tab)
+                .aria_selected(selected)
+                .debug_selector(move || id.into())
+                .track_focus(&self.list_tab_focus[index])
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if event.keystroke.modifiers == gpui::Modifiers::default()
+                            && matches!(event.keystroke.key.as_str(), "left" | "right")
+                        {
+                            cx.stop_propagation();
+                            this.act(Action::SelectListTab(dest != Destination::Bots), window, cx);
+                        }
+                    }),
+                )
+                .w_auto()
+                .px(rpx(SPACE_LG))
+                .text_size(rpx(TEXT_TITLE))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .when(selected, |tab| tab.bg(c::BG_HOVER()).text_color(c::FG()))
+                .focus_visible(|style| style.border_1().border_color(c::FG()))
+                .child(label),
+            );
         }
-        let bots = self.destination == Destination::Bots;
-        let owner = cx.entity().downgrade();
-        let popup = PopupMenu::build(window, cx, move |menu, window, _| {
-            let mut menu = menu
-                .menu_style(gpui_component::menu::MenuStyle {
-                    row_height: rpx(CHROME_CONTROL_H).to_pixels(window.rem_size()),
-                    inset: rpx(SPACE_SM).to_pixels(window.rem_size()),
-                    padding: rpx(SPACE_SM).to_pixels(window.rem_size()),
-                    gap: rpx(SPACE_SM).to_pixels(window.rem_size()),
-                    ..crate::views::components::dropdown_menu_style(window)
-                })
-                .check_side(gpui_component::Side::Right);
-            for (name, to_bots) in [("Sessions", false), ("Bots", true)] {
-                let owner = owner.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(name)
-                        .icon(gpui_component::Icon::default().path(if to_bots {
-                            "icons/session-link.svg"
-                        } else {
-                            "icons/list.svg"
-                        }))
-                        .checked(bots == to_bots)
-                        .on_click(move |_, window, cx| {
-                            let _ = owner.update(cx, |this, cx| {
-                                if to_bots {
-                                    this.open_destination(Destination::Bots, window, cx);
-                                } else {
-                                    this.restore_session_list(window, cx);
-                                }
-                            });
-                        }),
-                );
-            }
-            menu
-        });
-        let subscription = cx.subscribe_in(
-            &popup,
-            window,
-            move |this, _, _: &gpui::DismissEvent, window, cx| {
-                this.bot_navigation.menu = None;
-                this.list_picker_focus.focus(window, cx);
-                cx.notify();
-            },
-        );
-        popup.focus_handle(cx).focus(window, cx);
-        self.bot_navigation.menu = Some((
-            popup,
-            subscription,
-            self.bot_navigation.anchor.get().bottom_left(),
-        ));
-        cx.notify();
-    }
-
-    pub(super) fn bot_list_menu_overlay(&self, window: &Window) -> Option<AnyElement> {
-        let (popup, _, position) = self.bot_navigation.menu.as_ref()?;
-        Some(
-            gpui::deferred(
-                gpui::anchored()
-                    .position_mode(gpui::AnchoredPositionMode::Window)
-                    .anchor(gpui::Anchor::TopLeft)
-                    .position(*position)
-                    .snap_to_window_with_margin(rpx(SPACE_LG).to_pixels(window.rem_size()))
-                    .child(popup.clone()),
-            )
-            .into_any_element(),
-        )
+        tabs
     }
 
     pub(super) fn bot_empty_canvas(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -647,51 +587,15 @@ impl Sidebar {
             .overflow_y_scroll()
             .track_scroll(&lane.scroll)
             .px(rpx(SPACE_LG));
-        let controls = div()
-            .flex()
-            .items_center()
-            .px(rpx(SPACE_LG))
-            .gap(rpx(SPACE_SM))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(rpx(TEXT_MICRO))
-                    .text_color(c::FG_DIM())
-                    .child("Recent"),
-            )
-            .child(
-                self.control(
-                    "bot-unread-filter",
-                    if unread_only {
-                        "Unread, filter on"
-                    } else {
-                        "Unread"
-                    },
-                    Action::ToggleUnreadBots,
-                    cx,
-                )
-                .debug_selector(|| "bot-unread-filter".into())
-                .w_auto()
-                .px(rpx(SPACE_SM))
-                .gap(rpx(SPACE_SM))
-                .aria_selected(unread_only)
-                .when(unread_only, |b| b.bg(c::BG_HOVER()))
-                .child(icon("eye", ICON_SM, c::FG_DIM()))
-                .child("Unread"),
-            )
-            .child(
-                self.control("directory-new-bot", "New bot", Action::NewBot, cx)
-                    .debug_selector(|| "directory-new-bot".into())
-                    .track_focus(&self.new_bot_focus)
-                    .w_auto()
-                    .px(rpx(SPACE_SM))
-                    .gap(rpx(SPACE_SM))
-                    .child(icon("plus", ICON_SM, c::FG_DIM()))
-                    .child("New bot"),
-            );
-        list = list.child(controls);
+        list = list.child(
+            div()
+                .px(rpx(SPACE_LG))
+                .pt(rpx(SPACE_2XL))
+                .pb(rpx(SPACE_SM))
+                .text_size(rpx(TEXT_MICRO))
+                .text_color(c::FG_DIM())
+                .child("Recent messages"),
+        );
         let filtered = rows.iter().filter(|r| !unread_only || r.unread);
         if filtered.clone().next().is_none() {
             let label = if unread_only {

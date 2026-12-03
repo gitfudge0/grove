@@ -37,10 +37,9 @@ impl From<LandingPage> for Destination {
         }
     }
 }
-const NAVIGATION_ITEMS: [(Destination, &str, &str); 3] = [
+const NAVIGATION_ITEMS: [(Destination, &str, &str); 2] = [
     (Destination::Home, "New session", "plus"),
     (Destination::History, "History", "history"),
-    (Destination::Bots, "Bots", "session-link"),
 ];
 
 impl Sidebar {
@@ -61,6 +60,10 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if index == 3 {
+            self.open_destination(Destination::Bots, window, cx);
+            return;
+        }
         let Some((destination, _, _)) = index
             .checked_sub(1)
             .and_then(|index| NAVIGATION_ITEMS.get(index))
@@ -125,6 +128,11 @@ impl Sidebar {
         self.pending_canvas_focus = None;
         self.pending_grid_workspace_focus = None;
         self.initial_selection_pending = false;
+        if destination == Destination::Bots && self.destination == Destination::History {
+            self.destination = self.history_canvas_destination;
+            self.session_history_selected = None;
+            self.session_history_view = None;
+        }
         if destination == Destination::Bots {
             self.show_bot_list(window, cx);
             return;
@@ -197,6 +205,8 @@ impl Sidebar {
             .as_ref()
             .is_some_and(|panel| panel.read(cx).is_open());
         for (index, (destination, label, glyph)) in NAVIGATION_ITEMS.into_iter().enumerate() {
+            let new_bot = destination == Destination::Home && self.destination == Destination::Bots;
+            let label = if new_bot { "New bot" } else { label };
             let selected = !settings
                 && self.destination == destination
                 && (self.selection.is_none()
@@ -206,6 +216,7 @@ impl Sidebar {
                     ));
             let id = match destination {
                 Destination::NewSession => "global-nav-new-session".to_owned(),
+                Destination::Home if new_bot => "global-nav-new-bot".to_owned(),
                 Destination::Home => "global-nav-home".to_owned(),
                 _ => format!("global-nav-{}", label.to_lowercase()),
             };
@@ -213,11 +224,19 @@ impl Sidebar {
                 .control(
                     SharedString::from(id.clone()),
                     label,
-                    Action::Destination(destination),
+                    if new_bot {
+                        Action::NewBot
+                    } else {
+                        Action::Destination(destination)
+                    },
                     cx,
                 )
                 .debug_selector(move || id.clone())
-                .track_focus(&self.navigation_focus[index])
+                .track_focus(if new_bot {
+                    &self.new_bot_focus
+                } else {
+                    &self.navigation_focus[index]
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if !matches!(destination, Destination::NewSession | Destination::Home) {
                         this.navigation_focus[index].focus(window, cx);
@@ -245,19 +264,21 @@ impl Sidebar {
                         .text_color(c::FG())
                         .child(label),
                 )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_MUTE())
-                        .child(crate::views::components::shortcut_hint(
-                            if cfg!(target_os = "macos") {
-                                format!("⌘{}", index + 1)
-                            } else {
-                                format!("Ctrl+Shift+{}", index + 1)
-                            },
-                        )),
-                );
+                .when(!new_bot, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG_MUTE())
+                            .child(crate::views::components::shortcut_hint(
+                                if cfg!(target_os = "macos") {
+                                    format!("⌘{}", index + 1)
+                                } else {
+                                    format!("Ctrl+Shift+{}", index + 1)
+                                },
+                            )),
+                    )
+                });
             nav = nav.child(row);
         }
         let showing_history = !settings && self.destination == Destination::History;
@@ -271,7 +292,7 @@ impl Sidebar {
             .items_center()
             .gap(rpx(SPACE_SM));
         {
-            heading = heading.child(self.sidebar_list_picker(cx));
+            heading = heading.child(self.sidebar_list_tabs(cx));
             let mut group = div().flex().flex_shrink_0().gap(rpx(SPACE_XS));
             for (choice, label, glyph, key) in [
                 (SessionGrouping::Activity, "Activity", "list", "false"),
@@ -331,6 +352,29 @@ impl Sidebar {
                         )),
                 );
                 heading = heading.child(group);
+            } else if self.destination == Destination::Bots {
+                let unread = self
+                    .bot_navigation
+                    .workspace
+                    .get(&self.active_workspace)
+                    .is_some_and(|lane| lane.unread_only);
+                heading = heading.child(
+                    self.control_with_tooltip(
+                        "bot-unread-filter",
+                        "Unread",
+                        Action::ToggleUnreadBots,
+                        cx,
+                    )
+                    .debug_selector(|| "bot-unread-filter".into())
+                    .size(rpx(STEPPER_BTN_W))
+                    .aria_selected(unread)
+                    .when(unread, |el| el.bg(c::BG_HOVER()))
+                    .child(icon(
+                        "eye",
+                        ICON_SM,
+                        if unread { c::FG() } else { c::FG_DIM() },
+                    )),
+                );
             }
         }
         let mut sessions = div()
@@ -456,12 +500,9 @@ impl Sidebar {
                 .absolute()
                 .inset_0(),
             )
-            .when_some(self.bot_list_menu_overlay(window), |rail, menu| {
-                rail.child(menu)
-            })
             .child(nav)
             .child(terminal_section)
-            .when(!showing_history, |rail| rail.child(heading))
+            .child(heading)
             .child(if showing_history {
                 self.render_history_sidebar(window, cx)
             } else if showing_bots {
@@ -848,8 +889,8 @@ mod tests {
             cx.simulate_click(bounds.center(), gpui::Modifiers::default());
             draw(cx);
         };
-        click("global-nav-bots", cx);
-        click("directory-new-bot", cx);
+        click("sidebar-bots-tab", cx);
+        click("global-nav-new-bot", cx);
         assert!(cx.debug_bounds("bot-setup").is_some());
         for (provider, selector) in [
             (Provider::Codex, "directory-bot-1"),
@@ -880,7 +921,7 @@ mod tests {
                 })
             });
             draw(cx);
-            click("global-nav-bots", cx);
+            click("sidebar-bots-tab", cx);
             click(selector, cx);
             assert_eq!(
                 sidebar.read_with(cx, |s, _| s.selection.clone()),
@@ -891,7 +932,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn list_picker_preserves_session_views_and_scopes_bots(cx: &mut gpui::TestAppContext) {
+    fn list_tabs_preserve_session_views_and_scopes_bots(cx: &mut gpui::TestAppContext) {
         use crate::entities::codex_session::CodexSession;
         use grove_core::codex::{Handle, Provider, SavedSession};
         cx.update(init);
@@ -939,17 +980,21 @@ mod tests {
         click("sidebar-grid", cx);
         let parked = sidebar.read_with(cx, |s, _| s.selection.clone());
         assert!(sidebar.read_with(cx, |s, _| s.is_grid()));
-        click("sidebar-list-picker", cx);
-        cx.simulate_keystrokes("down down enter");
+        click("sidebar-sessions-tab", cx);
+        cx.simulate_keystrokes("right");
         draw(cx);
+        assert!(cx.debug_bounds("global-nav-new-bot").is_some());
+        assert!(cx.debug_bounds("global-nav-home").is_none());
         assert!(cx.debug_bounds("sidebar-grid").is_none());
         assert!(cx.debug_bounds("directory-bot-2").is_some());
         assert!(cx.debug_bounds("directory-bot-3").is_none());
         click("bot-unread-filter", cx);
         assert!(cx.debug_bounds("directory-bot-2").is_none());
-        click("sidebar-list-picker", cx);
-        cx.simulate_keystrokes("down enter");
+        click("sidebar-bots-tab", cx);
+        cx.simulate_keystrokes("left");
         draw(cx);
+        assert!(cx.debug_bounds("global-nav-home").is_some());
+        assert!(cx.debug_bounds("global-nav-new-bot").is_none());
         sidebar.read_with(cx, |s, cx| {
             assert!(s.is_grid());
             assert_eq!(s.selection, parked);
@@ -966,7 +1011,7 @@ mod tests {
                 1
             );
         });
-        click("global-nav-bots", cx);
+        click("sidebar-bots-tab", cx);
         assert!(cx.debug_bounds("directory-bot-2").is_none());
         click("bot-unread-filter", cx);
         cx.update(|window, cx| {
@@ -1208,7 +1253,7 @@ mod tests {
         let first = cx.debug_bounds("session-history-codex-record").unwrap();
         let last = cx.debug_bounds("session-history-overflow-19").unwrap();
         let nav = cx.debug_bounds("global-nav-history").unwrap();
-        assert!(cx.debug_bounds("sidebar-sessions-heading").is_none());
+        let tabs = cx.debug_bounds("sidebar-sessions-heading").unwrap();
         let terminals = cx.debug_bounds("single-terminals-scroll").unwrap();
         assert!(
             last.bottom() > scroll.bottom(),
@@ -1228,7 +1273,7 @@ mod tests {
         );
         assert_eq!(cx.debug_bounds("history-list-scroll"), Some(scroll));
         assert_eq!(cx.debug_bounds("global-nav-history"), Some(nav));
-        assert!(cx.debug_bounds("sidebar-sessions-heading").is_none());
+        assert_eq!(cx.debug_bounds("sidebar-sessions-heading"), Some(tabs));
         assert_eq!(cx.debug_bounds("single-terminals-scroll"), Some(terminals));
 
         let projects = cx.debug_bounds("global-nav-home").unwrap();

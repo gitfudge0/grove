@@ -206,9 +206,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let label = label.into();
-        let source_bounds = if matches!(action, Action::SidebarListMenu) {
-            self.bot_navigation.anchor.clone()
-        } else if matches!(action, Action::ToggleUsage) {
+        let source_bounds = if matches!(action, Action::ToggleUsage) {
             self.usage_anchor.clone()
         } else {
             std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()))
@@ -234,7 +232,6 @@ impl Sidebar {
         let quiet_launch_control =
             matches!(&action, Action::RunScript(..) | Action::RunNamedScript(..));
         let quiet_launch_control = quiet_launch_control || action.is_fixture_launch();
-        let list_picker = matches!(&action, Action::SidebarListMenu);
         let project_disclosure = matches!(
             &action,
             Action::GroupSessions(_)
@@ -306,7 +303,7 @@ impl Sidebar {
                     s.text_color(c::RED())
                 } else if primary {
                     s.text_color(c::BG())
-                } else if project_disclosure || list_picker {
+                } else if project_disclosure {
                     s.text_color(c::FG())
                 } else {
                     s.bg(c::BG_HOVER()).text_color(c::FG())
@@ -315,8 +312,6 @@ impl Sidebar {
             .focus_visible(move |s| {
                 if !enabled {
                     s
-                } else if list_picker {
-                    s.underline().text_color(c::FG())
                 } else if grouping_control || hierarchy_row {
                     s.border_1().border_color(c::FG())
                 } else if project_session_row {

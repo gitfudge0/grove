@@ -122,7 +122,6 @@ impl Sidebar {
             self.focus.focus(window, cx);
         }
         if active != self.active_workspace {
-            self.bot_navigation.reset_transient_menu();
             if switching_bot_workspace {
                 self.restore_session_list(window, cx);
             }

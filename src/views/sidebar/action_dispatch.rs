@@ -15,7 +15,7 @@ pub(super) enum Action {
     Destination(global_navigation::Destination),
     NewBot,
     ReopenBot(String),
-    SidebarListMenu,
+    SelectListTab(bool),
     ToggleUnreadBots,
     Select(Selection),
     #[cfg(test)]
@@ -315,7 +315,24 @@ impl Sidebar {
                     cx.notify();
                 }
             }
-            Action::SidebarListMenu => self.open_sidebar_list_menu(window, cx),
+            Action::SelectListTab(bots) => {
+                if !self.navigation_available()
+                    || !self.close_settings_for_session_navigation(window, cx)
+                {
+                    return;
+                }
+                if bots {
+                    self.open_destination(global_navigation::Destination::Bots, window, cx);
+                } else if self.destination == global_navigation::Destination::History {
+                    self.destination = self.history_canvas_destination;
+                    self.session_history_selected = None;
+                    self.session_history_view = None;
+                } else {
+                    self.restore_session_list(window, cx);
+                }
+                self.list_tab_focus[usize::from(bots)].focus(window, cx);
+                cx.notify();
+            }
             Action::ToggleUnreadBots => {
                 let lane = self
                     .bot_navigation

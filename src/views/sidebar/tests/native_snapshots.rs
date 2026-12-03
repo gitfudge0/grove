@@ -574,7 +574,7 @@ fn worktree_removal_native_snapshots() {
 /// processes or writes to the installed application. Set GROVE_BOT_UI_OUTPUT.
 #[test]
 #[ignore = "requires the macOS Metal renderer and an isolated Grove configuration"]
-fn bot_list_picker_native_snapshots() {
+fn bot_list_tabs_native_snapshots() {
     use crate::entities::codex_session::CodexSession;
     use gpui::AppContext as _;
     use grove_core::codex::{Handle, Provider, SavedSession};
@@ -686,12 +686,10 @@ fn bot_list_picker_native_snapshots() {
         })
         .unwrap();
     let sidebar = owner.unwrap();
-    for state in ["sessions", "picker", "bots", "bot-setup"] {
+    for state in ["sessions", "bots", "bot-setup"] {
         app.update_window(window.into(), |_, window, cx| {
             sidebar.update(cx, |s, cx| match state {
-                "picker" => s.open_sidebar_list_menu(window, cx),
                 "bots" => {
-                    s.bot_navigation.reset_transient_menu();
                     s.open_destination(
                         super::super::global_navigation::Destination::Bots,
                         window,
