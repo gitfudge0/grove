@@ -123,6 +123,7 @@ fn dispatch_on_screen(def: &ShortcutDef, screen: Screen) -> Target {
         Target::Action(match action {
             GlobalShortcut::NewSession => "NewSession",
             GlobalShortcut::OpenNavigation1 => "OpenNavigation1",
+            GlobalShortcut::OpenNavigation3 => "OpenNavigation3",
             GlobalShortcut::OpenNavigation2 => "OpenNavigation2",
             GlobalShortcut::NewSessionInWorktree => "NewSessionInWorktree",
             GlobalShortcut::Settings => "Settings",

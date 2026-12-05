@@ -84,6 +84,9 @@ pub(super) enum Action {
     HistoryFilterMenu(bool),
     ClearHistoryFilters,
     ClearHistorySearch,
+    OpenWorkspaceArtifact(String),
+    ClearWorkspaceArtifactFilters,
+    RefreshWorkspaceArtifacts,
     PreviewSessionHistory(String),
     PreviewCliHistory(String),
     ReopenSessionHistory(String),
@@ -225,6 +228,12 @@ impl Sidebar {
                 self.load_session_history(cx);
             }
             Action::HistoryFilterMenu(project) => self.open_history_filter(project, window, cx),
+            Action::OpenWorkspaceArtifact(id) => self.open_workspace_artifact(&id, cx),
+            Action::ClearWorkspaceArtifactFilters => {
+                self.workspace_artifacts.clear_filters(window, cx);
+                cx.notify();
+            }
+            Action::RefreshWorkspaceArtifacts => self.load_workspace_artifacts(cx),
             Action::ClearHistorySearch => {
                 self.history_search.update(cx, |input, cx| {
                     input.set_value("", window, cx);

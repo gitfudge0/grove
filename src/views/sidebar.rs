@@ -41,6 +41,7 @@ mod state_sync;
 mod task_glance;
 mod title_edit;
 mod usage;
+mod workspace_artifacts;
 mod worktree_actions;
 pub(super) mod worktree_form;
 mod worktree_terminal;
@@ -445,7 +446,7 @@ pub struct Sidebar {
     history_canvas_destination: global_navigation::Destination,
     navigation_transition: Option<(Instant, f32, f32)>,
     navigation_width_override: Option<f32>,
-    navigation_focus: [FocusHandle; 2],
+    navigation_focus: [FocusHandle; 3],
     session_grid_focus: FocusHandle,
     grid_blocked_by_shell: bool,
     settings_button_focus: FocusHandle,
@@ -464,6 +465,7 @@ pub struct Sidebar {
     session_history_error: Option<String>,
     session_history_selected: Option<session_history::HistorySelection>,
     session_history_view: Option<Entity<super::codex_view::CodexView>>,
+    workspace_artifacts: workspace_artifacts::WorkspaceArtifacts,
     history_search: Entity<InputState>,
     history_search_query: String,
     history_search_results: HashMap<String, String>,
@@ -579,6 +581,7 @@ impl Sidebar {
         );
         let history_search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions and transcripts"));
+        let workspace_artifacts = workspace_artifacts::WorkspaceArtifacts::new(window, cx);
         let observers = vec![
             cx.observe(&runtime, |this, _, cx| {
                 this.sync_dirty = true;
@@ -747,6 +750,7 @@ impl Sidebar {
             session_history_selected: None,
             session_history_view: None,
             history_search,
+            workspace_artifacts,
             history_search_query: String::new(),
             history_search_results: HashMap::new(),
             history_search_task: None,

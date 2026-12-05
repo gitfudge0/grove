@@ -452,6 +452,9 @@ fn svg_for(name: &str) -> String {
         "no-git" => {
             r#"<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><path d="M11.5 5v1.5a3 3 0 0 1-3 3H4.5M4.5 5v6"/><path d="M2.5 13.5l11-11"/>"#
         }
+        "gallery" => {
+            r#"<path d="M5 1.5h6M3.5 4h9"/><rect x="2" y="6.5" width="12" height="8" rx="1.5"/>"#
+        }
         "file" => r#"<path d="M4 1.5h5l3 3V14.5H4zM9 1.5v3h3"/>"#,
         // Simple folder outline.
         "folder" => {

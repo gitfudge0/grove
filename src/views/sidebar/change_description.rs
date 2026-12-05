@@ -383,6 +383,12 @@ impl Sidebar {
         })
         .detach();
     }
+    pub(super) fn selected_description_artifact(&self) -> Option<usize> {
+        let target = self.linked_description_key()?;
+        let result = self.descriptions.entries.get(&target)?.result.as_ref()?;
+        Some(Arc::as_ptr(result) as usize)
+    }
+
     fn description_target(&self, path: &str, scope: &Scope) -> Key {
         self.linked_description_key()
             .filter(|target| {

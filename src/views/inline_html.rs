@@ -49,13 +49,21 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 
 /// Reports opt in with an exact marker; ordinary HTML keeps its own styling.
-fn integrated_report(source: &str) -> bool {
+pub(super) fn integrated_report(source: &str) -> bool {
     source.contains(REPORT_MARKER)
 }
 
 /// Host theme as CSS custom properties, replaced in place on every change so
 /// appearance and zoom follow the app without reloading the document.
 fn report_script(window: &Window, expanded: bool) -> String {
+    report_script_at_size(window.rem_size(), expanded)
+}
+
+pub(super) fn browser_report_script() -> String {
+    report_script_at_size(gpui::px(crate::zoom::REM_BASE), true)
+}
+
+fn report_script_at_size(rem_size: gpui::Pixels, expanded: bool) -> String {
     fn color(value: gpui::Hsla) -> String {
         format!(
             "hsl({} {}% {}% / {})",
@@ -65,7 +73,7 @@ fn report_script(window: &Window, expanded: bool) -> String {
             value.a
         )
     }
-    let px = |value: f32| f32::from(rpx(value).to_pixels(window.rem_size()));
+    let px = |value: f32| f32::from(rpx(value).to_pixels(rem_size));
     let css = format!(
         ":root{{--grove-bg:{};--grove-fg:{};--grove-muted:{};--grove-surface:{};\
          --grove-border:{};--grove-info:{};--grove-success:{};--grove-warning:{};\
@@ -103,37 +111,7 @@ struct DocumentBlock {
     offset: usize,
 }
 
-fn closed_fence(source: &str) -> bool {
-    let mut lines = source.lines();
-    let Some(open) = lines.next().map(str::trim_start) else {
-        return false;
-    };
-    let Some(marker @ ('`' | '~')) = open.chars().next() else {
-        return false;
-    };
-    let length = open.chars().take_while(|ch| *ch == marker).count();
-    length >= 3
-        && lines.last().is_some_and(|line| {
-            let close = line.trim();
-            close.len() >= length && close.chars().all(|ch| ch == marker)
-        })
-}
-
-/// Agents often lead with the report marker, so a BOM and comments may precede
-/// the doctype.
-fn complete_document(source: &str) -> bool {
-    let lower = source.to_ascii_lowercase();
-    let mut start = lower.trim_start_matches('\u{feff}').trim_start();
-    while let Some(rest) = start.strip_prefix("<!--") {
-        let Some(end) = rest.find("-->") else {
-            return false;
-        };
-        start = rest[end + 3..].trim_start();
-    }
-    source.len() <= MAX_HTML_BYTES
-        && (start.starts_with("<!doctype html") || start.starts_with("<html"))
-        && lower.contains("</html>")
-}
+use grove_core::artifacts::legacy::{closed_fence, complete_document};
 
 fn parse(node: &markdown_ast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
     let markdown_ast::Node::Code(code) = node else {
@@ -283,7 +261,7 @@ fn document_preferences_script(
     script
 }
 
-fn sandboxed(source: &str, reduced: bool) -> String {
+pub(super) fn sandboxed(source: &str, reduced: bool) -> String {
     // The first policy is parsed before ANY author bytes, including malformed
     // heads, base tags and author policies. Subsequent CSP policies only tighten it.
     format!(

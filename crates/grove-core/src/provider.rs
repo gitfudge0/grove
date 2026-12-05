@@ -12,6 +12,7 @@ pub(crate) use commands::startup_submission;
 pub use commands::{
     deferred_connection, Action, Connection, DeferredConnection, Handle, StartupValidation,
 };
+pub(crate) use recovery::load_metadata_from_dir;
 #[cfg(test)]
 pub(crate) use recovery::{
     archive_closed_in_dirs, load_from_dir, persist_in_dir, recover_saved_for_test,

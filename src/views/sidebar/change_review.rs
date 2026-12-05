@@ -354,6 +354,12 @@ impl Sidebar {
         })
         .detach();
     }
+    pub(super) fn selected_review_artifact(&self) -> Option<usize> {
+        let target = self.linked_review_key()?;
+        let result = self.reviews.entries.get(&target)?.result.as_ref()?;
+        Some(Arc::as_ptr(result) as usize)
+    }
+
     fn review_target(&self, path: &str, scope: &Scope) -> Key {
         self.linked_review_key()
             .filter(|target| {

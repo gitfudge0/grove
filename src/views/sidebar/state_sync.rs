@@ -119,6 +119,7 @@ impl Sidebar {
             self.focus.focus(window, cx);
         }
         if active != self.active_workspace {
+            self.workspace_artifacts.reset(window, cx);
             self.session_history_selected = None;
             self.session_history_view = None;
             self.history_project_filter = None;

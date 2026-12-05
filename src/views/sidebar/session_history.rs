@@ -862,7 +862,7 @@ fn history_match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> 
         .collect()
 }
 
-fn highlighted_history_text(text: &str, query: &str, lines: usize) -> Div {
+pub(super) fn highlighted_match_text(text: &str, query: &str, lines: usize) -> Div {
     let highlights = history_match_ranges(text, query).into_iter().map(|range| {
         (
             range,
@@ -885,7 +885,7 @@ fn history_card_content(title: &str, query: &str, excerpt: Option<String>) -> Di
         .min_w_0()
         .flex()
         .flex_col()
-        .child(highlighted_history_text(title, query, 1));
+        .child(highlighted_match_text(title, query, 1));
     if let Some(excerpt) = excerpt {
         content = content.child(
             div()
@@ -894,7 +894,7 @@ fn history_card_content(title: &str, query: &str, excerpt: Option<String>) -> Di
                 .text_color(c::FG_DIM())
                 .mt(rpx(SPACE_SM))
                 .line_height(rpx(SPACE_3XL))
-                .child(highlighted_history_text(&excerpt, query, 2)),
+                .child(highlighted_match_text(&excerpt, query, 2)),
         );
     }
     content

@@ -1456,6 +1456,13 @@ impl Render for Shell {
                     });
                 }
             }))
+            .on_action(cx.listener(|this, _: &k::OpenNavigation3, window, cx| {
+                if !this.shortcut_blocked_in(window, cx) {
+                    this.sidebar.update(cx, |sidebar, cx| {
+                        sidebar.open_numbered_destination(3, window, cx);
+                    });
+                }
+            }))
             .on_action(cx.listener(|this, action: &k::SelectSession, window, cx| {
                 if !this.shortcut_blocked_in(window, cx) {
                     this.sidebar.update(cx, |sidebar, cx| {

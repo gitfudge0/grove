@@ -638,6 +638,9 @@ impl Sidebar {
                 cx,
             );
         }
+        if self.displaying_workspace_artifacts() {
+            return self.render_workspace_artifacts(window, cx);
+        }
         self.restore_session_review(cx);
         if self.review_is_open(cx) {
             return self.render_review(window, cx);

@@ -9,6 +9,7 @@ pub(super) enum Destination {
     Home,
     Projects,
     History,
+    Artifacts,
     Sessions,
     Terminals,
 }
@@ -36,9 +37,10 @@ impl From<LandingPage> for Destination {
         }
     }
 }
-const NAVIGATION_ITEMS: [(Destination, &str, &str); 2] = [
+const NAVIGATION_ITEMS: [(Destination, &str, &str); 3] = [
     (Destination::Home, "New session", "plus"),
     (Destination::History, "History", "history"),
+    (Destination::Artifacts, "Artifacts", "gallery"),
 ];
 
 impl Sidebar {
@@ -143,8 +145,8 @@ impl Sidebar {
             self.selection = None;
             self.session_history_selected = None;
             self.session_history_view = None;
-            if destination == Destination::History {
-                self.load_session_history(cx);
+            if destination == Destination::Artifacts {
+                self.load_workspace_artifacts(cx);
             }
             self.focus.focus(window, cx);
         }

@@ -74,6 +74,10 @@ impl CodexSession {
         session
     }
 
+    pub(crate) fn awaiting_restore(&self) -> bool {
+        self.restored.is_some()
+    }
+
     pub fn ensure_connected(&mut self, cx: &mut Context<Self>) {
         let Some(restore) = self.restored.as_mut() else {
             return;

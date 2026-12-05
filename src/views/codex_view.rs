@@ -94,9 +94,10 @@ pub(super) use composer_markdown::{composer_markdown_decorations, composer_markd
 use composer_rail::ComposerFrame;
 use composer_suggestions::{host_command, trailing_trigger};
 use message_rows::description_conversation_text;
+pub(crate) use minimap::relative_message_time;
 use minimap::{
-    message_minimap_entries_from, prepared_item_text, relative_message_time, transcript_item_text,
-    MessageMinimapEntry, TranscriptMinimap,
+    message_minimap_entries_from, prepared_item_text, transcript_item_text, MessageMinimapEntry,
+    TranscriptMinimap,
 };
 use optimistic_messages::{project_pending_bubbles, BubbleEntrance};
 use references::{reference_prompt, reference_prompt_copy, reference_prompt_markdown};

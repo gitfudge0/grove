@@ -6,6 +6,7 @@ mod activity_mcp;
 pub mod agent;
 mod agent_guidance;
 pub mod app_theme;
+pub mod artifacts;
 pub mod attention;
 pub mod change_description;
 pub mod change_description_store;

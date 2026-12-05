@@ -145,7 +145,7 @@ pub fn load_active_session(key: &str) -> Result<SavedSession, String> {
     }
     load_saved_session(&recovery_dir()?.join(format!("{key}.json")))
 }
-fn load_metadata_from_dir(dir: &std::path::Path) -> Result<Recovery, String> {
+pub(crate) fn load_metadata_from_dir(dir: &std::path::Path) -> Result<Recovery, String> {
     let mut recovery = Recovery {
         sessions: Vec::new(),
         warnings: Vec::new(),

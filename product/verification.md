@@ -2961,3 +2961,14 @@ draft text, no implicit submission, and removal and reattachment. Isolated
 native X11 captures showed the output excerpt above the unchanged draft in
 both appearances. Live provider submission of an output reference was not
 exercised.
+
+## Conversation and workspace artifacts
+
+Live Codex and Claude sessions each published an HTML artifact. Isolated macOS
+Metal captures replayed each saved provider snapshot through the native Sidebar.
+Both showed an empty Checkout before publication, then the artifact between
+Open Terminal and Local changes, and the same title in workspace Artifacts.
+A GPUI input regression clicked a delivered PDF row, captured the canonical
+file URL sent to the platform launcher, and verified that switching to an empty
+conversation removed the section and its divider. Direct observation of the
+external viewer window and native Linux and Windows UI checks remain open.

@@ -168,7 +168,7 @@ pub(super) fn minimap_excerpt(text: &str) -> String {
     characters.into_iter().collect()
 }
 
-pub(super) fn relative_message_time(timestamp: u64) -> String {
+pub(crate) fn relative_message_time(timestamp: u64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

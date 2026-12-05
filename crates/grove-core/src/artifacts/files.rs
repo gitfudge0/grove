@@ -1,0 +1,162 @@
+//! Only explicit, labeled deliverables are file artifacts. Ordinary citations stay in the transcript.
+use super::{documents::readable_html, modified, Inventory, Target};
+use markdown::mdast::Node;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+fn kind(path: &Path) -> Option<&'static str> {
+    Some(
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "html" | "htm" => "HTML",
+            "pdf" => "PDF",
+            "md" | "markdown" => "Markdown",
+            "txt" => "Text",
+            "csv" | "tsv" | "xlsx" | "ods" => "Spreadsheet",
+            "docx" | "odt" => "Document",
+            "pptx" | "odp" => "Presentation",
+            "png" | "jpg" | "jpeg" | "gif" | "webp" => "Image",
+            _ => return None,
+        },
+    )
+}
+
+pub(super) fn validated_file(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
+    let raw = path.to_str().ok_or("Invalid artifact path")?;
+    if raw.starts_with("//") || raw.starts_with(r"\\") {
+        return Err("Artifact requires a local file".into());
+    }
+    let absolute = crate::rich_plan::safe_path(Path::new(""), raw, roots)?;
+    if kind(&absolute).is_none() {
+        return Err("Unsupported artifact file type".into());
+    }
+    Ok(absolute)
+}
+
+fn deliverable(brief: &str) -> Option<(String, String)> {
+    if !brief.contains("Deliverable:") {
+        return None;
+    }
+    let doc = markdown::to_mdast(brief, &markdown::ParseOptions::gfm()).ok()?;
+    let paragraphs = doc
+        .children()?
+        .iter()
+        .filter_map(|node| match node {
+            Node::Paragraph(p) => p.position.as_ref(),
+            _ => None,
+        })
+        .flat_map(|p| p.start.line..=p.end.line)
+        .collect::<std::collections::HashSet<_>>();
+    let mut fields = brief
+        .lines()
+        .enumerate()
+        .filter(|(n, _)| paragraphs.contains(&(n + 1)))
+        .filter_map(|(_, line)| line.trim().strip_prefix("Deliverable:"));
+    let value = fields.next()?.trim();
+    if fields.next().is_some() || !value.starts_with('[') {
+        return None;
+    }
+    let root = markdown::to_mdast(value, &markdown::ParseOptions::gfm()).ok()?;
+    let [Node::Paragraph(p)] = root.children()?.as_slice() else {
+        return None;
+    };
+    let [Node::Link(link)] = p.children.as_slice() else {
+        return None;
+    };
+    let title = link
+        .children
+        .iter()
+        .map(ToString::to_string)
+        .collect::<String>();
+    if title.trim().is_empty() {
+        return None;
+    }
+    Some((title, link.url.clone()))
+}
+
+pub(super) fn collect(out: &mut Inventory<'_>) {
+    let saved = out.saved;
+    let roots = Arc::new(crate::rich_plan::plan_roots(saved));
+    for item in saved
+        .items
+        .iter()
+        .filter(|item| item["type"] == "agentMessage" && item["phase"] != "commentary")
+    {
+        let text = item["text"].as_str().unwrap_or_default();
+        let Some((title, url)) = crate::review_brief::extract(text).and_then(deliverable) else {
+            continue;
+        };
+        let raw = if url.starts_with("file:") {
+            let Ok(url) = url::Url::parse(&url) else {
+                continue;
+            };
+            if url.host_str().is_some_and(|h| h != "localhost") {
+                continue;
+            }
+            let Ok(path) = url.to_file_path() else {
+                continue;
+            };
+            path
+        } else {
+            Path::new(&saved.cwd).join(&url)
+        };
+        let Ok(path) = validated_file(&raw, &roots) else {
+            continue;
+        };
+        let Some(kind) = kind(&path) else {
+            continue;
+        };
+        let content = if matches!(kind, "HTML" | "Markdown" | "Text")
+            || matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("csv" | "tsv")
+            ) {
+            crate::visuals::read_local(&path, &roots, crate::visuals::DOCUMENT_LIMIT)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .map(|text| {
+                    if kind == "HTML" {
+                        readable_html(&text)
+                    } else {
+                        text
+                    }
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let id = format!("file:{}", path.display());
+        out.insert(
+            id,
+            title,
+            kind,
+            modified(&path),
+            content,
+            Target::File {
+                path,
+                roots: roots.clone(),
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_one_explicit_labeled_link_outside_code_qualifies() {
+        assert_eq!(
+            deliverable("Done\nDeliverable: [My PDF](<a b.pdf>)"),
+            Some(("My PDF".into(), "a b.pdf".into()))
+        );
+        for brief in [
+            "Look at [File](a.pdf)",
+            "```\nDeliverable: [File](a.pdf)\n```",
+            "Deliverable: [A](a.pdf) [B](b.pdf)",
+            "Deliverable: [A](a.pdf)\nDeliverable: [B](b.pdf)",
+        ] {
+            assert!(deliverable(brief).is_none(), "{brief}");
+        }
+    }
+}

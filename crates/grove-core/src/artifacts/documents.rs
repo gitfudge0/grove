@@ -1,0 +1,163 @@
+use super::{modified, Inventory, Target};
+use crate::{change_description_store, change_result_store, change_review::Review, visuals};
+use html5ever::{parse_document, tendril::TendrilSink};
+use markup5ever_rcdom::{NodeData, RcDom};
+use std::path::Path;
+
+pub(super) fn readable_html(html: &str) -> String {
+    html_identity(html).1
+}
+
+/// Walk an inert HTML tree once. Script, CSS and data payloads never enter search excerpts.
+pub(super) fn html_identity(html: &str) -> (Option<String>, String) {
+    let dom = parse_document(RcDom::default(), Default::default()).one(html);
+    let mut stack = vec![dom.document.clone()];
+    let mut text = String::new();
+    let mut title = None;
+    while let Some(node) = stack.pop() {
+        if let NodeData::Element { name, .. } = &node.data {
+            match name.local.as_ref() {
+                "script" | "style" | "template" | "noscript" => continue,
+                "head" => {
+                    if let Some(title_node)=node.children.borrow().iter().find(|child|matches!(&child.data,NodeData::Element{name,..} if name.local.as_ref()=="title")){
+                        title=title_node.children.borrow().iter().find_map(|child|{
+                            if let NodeData::Text{contents}=&child.data {
+                                let value=contents.borrow().trim().to_owned();
+                                return (!value.is_empty()).then_some(value);
+                            }
+                            None
+                        });
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let NodeData::Text { contents } = &node.data {
+            for word in contents.borrow().split_whitespace() {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(word);
+            }
+        }
+        stack.extend(node.children.borrow().iter().rev().cloned());
+    }
+    (title, text)
+}
+
+pub(super) fn collect(out: &mut Inventory<'_>) {
+    let saved = out.saved;
+    let indices: std::collections::HashMap<_, _> = saved
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            Some((
+                item["id"].as_str()?,
+                (i, item["groveReceivedAt"].as_u64().unwrap_or_default()),
+            ))
+        })
+        .collect();
+    let directory = visuals::directory().ok();
+    let mut latest = std::collections::HashMap::new();
+    for reference in &saved.visuals {
+        let (position, received) = indices
+            .get(reference.item_id.as_str())
+            .copied()
+            .unwrap_or_default();
+        let modified_time = directory
+            .as_deref()
+            .and_then(|dir| visuals::publication_path(dir, reference).ok())
+            .map_or(0, |path| modified(&path));
+        let rank = (position, modified_time);
+        let existing = latest.entry(reference.visual_id.as_str()).or_insert((
+            rank,
+            reference,
+            received.max(modified_time),
+        ));
+        if rank >= existing.0 {
+            *existing = (rank, reference, received.max(modified_time));
+        }
+    }
+    for (_, reference, time) in latest.into_values() {
+        let content = visuals::read(reference)
+            .map(|html| readable_html(&html))
+            .unwrap_or_default();
+        out.insert(
+            format!("visual:{}", reference.visual_id),
+            reference.title.clone(),
+            "HTML",
+            time,
+            content,
+            Target::Visual(reference.clone()),
+        );
+    }
+    let roots = crate::rich_plan::plan_roots(saved);
+    for revision in &saved.rich_plans.revisions {
+        let plan = &revision.document;
+        let text = plan.markdown_body();
+        let received = indices
+            .get(revision.message_id.as_str())
+            .map_or(0, |entry| entry.1);
+        let time = if received != 0 {
+            received
+        } else {
+            crate::rich_plan::safe_path(Path::new(&saved.cwd), &revision.source, &roots)
+                .ok()
+                .map_or(0, |path| modified(&path))
+        };
+        out.insert(
+            format!("plan:{}", plan.plan_id),
+            plan.title.clone(),
+            "Plan",
+            time,
+            text.clone(),
+            Target::Markdown(text.into()),
+        );
+    }
+    if let Some((id, title, time, text)) = description(&saved.key) {
+        out.insert(
+            id,
+            title,
+            "Change description",
+            time,
+            text.clone(),
+            Target::Markdown(text.into()),
+        );
+    }
+    if let Some((id, title, time, text)) = review(&saved.key) {
+        out.insert(
+            id,
+            title,
+            "Review",
+            time,
+            text.clone(),
+            Target::Markdown(text.into()),
+        );
+    }
+}
+fn description(key: &str) -> Option<(String, String, u64, String)> {
+    let store = change_description_store::Store::open().ok()?;
+    let source = store.source_for_session(key).ok()??;
+    let result = store.load(&source).ok()??;
+    let time = modified(&store.result_path(&source).ok()?);
+    Some((
+        format!("description:{}", source.identity().ok()?),
+        result.title.clone(),
+        time,
+        result.markdown(),
+    ))
+}
+fn review(key: &str) -> Option<(String, String, u64, String)> {
+    let store = change_result_store::Store::<Review>::open().ok()?;
+    let source = store.source_for_session(key).ok()??;
+    let result = store.load(&source).ok()??;
+    let time = modified(&store.result_path(&source).ok()?);
+    Some((
+        format!("review:{}", source.identity().ok()?),
+        format!("Review · {}", result.snapshot.label),
+        time,
+        result.markdown(),
+    ))
+}

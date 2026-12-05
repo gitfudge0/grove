@@ -223,7 +223,10 @@ impl Sidebar {
     pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.checkout_panel.change_tools.dismiss();
         self.dashboard_open = false;
-        if self.destination == global_navigation::Destination::History {
+        if matches!(
+            self.destination,
+            global_navigation::Destination::History | global_navigation::Destination::Artifacts
+        ) {
             self.destination = global_navigation::Destination::Sessions;
             self.session_history_selected = None;
             self.session_history_view = None;

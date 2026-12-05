@@ -12,6 +12,7 @@ pub fn rpx(v: f32) -> Rems {
     rems(v / crate::zoom::REM_BASE)
 }
 
+pub(crate) mod artifact_open;
 pub mod motion;
 pub mod release_highlights;
 pub mod settings_panel;

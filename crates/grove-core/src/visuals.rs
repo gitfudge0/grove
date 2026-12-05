@@ -151,6 +151,9 @@ fn bundle_path(root: &Path, scope: &str, id: &str) -> Result<PathBuf, String> {
     }
     Ok(root.join(scope).join(format!("{id}.json")))
 }
+pub(crate) fn publication_path(root: &Path, reference: &Reference) -> Result<PathBuf, String> {
+    bundle_path(root, &reference.scope, &reference.publication_id)
+}
 pub fn read(reference: &Reference) -> Result<String, String> {
     read_in(&directory()?, reference)
 }
@@ -355,7 +358,7 @@ fn recover_in(saved: &mut crate::provider::SavedSession, root: &Path) {
     }
 }
 
-fn read_local(path: &Path, roots: &[PathBuf], limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn read_local(path: &Path, roots: &[PathBuf], limit: usize) -> Result<Vec<u8>, String> {
     if path.to_string_lossy().starts_with("\\\\") || path.to_string_lossy().starts_with("//") {
         return Err("Network paths are unsupported".into());
     }

@@ -28,6 +28,7 @@ impl Render for Sidebar {
             self.history_selection = None;
             self.history_return_focus = None;
         }
+        self.sync_artifact_subscriptions(cx);
         self.sync_age_timer(cx);
         self.sync_session_placement(cx);
         if self.project_flyout.is_some() {

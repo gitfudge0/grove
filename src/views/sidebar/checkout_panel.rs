@@ -8,6 +8,7 @@ mod git_confirmation;
 use git_confirmation::checkout_failure_copy;
 use git_confirmation::prepare_resolution_draft;
 mod agents;
+mod artifacts;
 #[cfg(test)]
 use agents::{checkout_agent_groups, checkout_agents};
 pub(super) use agents::{checkout_agent_presentation, checkout_agent_row};
@@ -79,6 +80,7 @@ fn script_tooltip_content(text: SharedString, window: &Window) -> gpui_component
 
 #[derive(Default)]
 pub(super) struct CheckoutPanel {
+    artifacts: artifacts::ConversationArtifacts,
     pub(super) change_tools: super::change_tools::ChangeTools,
     pub(super) feedback: super::action_feedback::Feedbacks,
     pub(super) script_feedback_observers: HashMap<u64, gpui::Subscription>,
@@ -1431,6 +1433,9 @@ impl Sidebar {
             if pr_section.is_none() && self.has_change_tools(path, false, cx) {
                 pr_section = self.render_checkout_pr(path, None, window, cx);
             }
+        }
+        if !self.dashboard_open && !self.is_zen() {
+            card = card.children(self.render_conversation_artifacts(window, cx));
         }
         if has_changes {
             card = card
