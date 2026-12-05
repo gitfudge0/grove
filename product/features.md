@@ -3,7 +3,7 @@
 ## Desktop notifications
 
 Grove sends a desktop alert when a live background session gets an actionable
-approval, question, input request, native plan, confirmed terminal prompt, or
+approval, question, input request, plan artifact, confirmed terminal prompt, or
 blocking failure with a recovery path. New results awaiting review can also
 notify. An alert observed in the focused conversation stays quiet. Routine
 working, retrying and idle states, terminal bells alone, and results restored
@@ -50,201 +50,15 @@ Rules run in array order, before built-in conventions; the first match wins. Pat
 Files are limited to 64 KiB and 256 rules. A missing mapping uses built-ins. An unreadable or invalid mapping logs a warning and falls back to built-ins as a whole; it never removes changed files from the summary or diff. Overrides are read as data and execute no commands. Commit the mapping to share it with teammates and future worktrees.
 
 
-## Native plans
+## Plan artifacts
 
-Plans are readable, immutable Markdown documents in the conversation. Author a
-`.grove-plan.json` envelope under the checkout’s `.grove-artifacts/` directory
-and link its absolute path in a completed assistant message. On Unix, a Claude
-session can also import from its own private scratchpad under `/tmp/claude-<uid>`. Keep one stable plan ID and use a new revision ID whenever its contents
-change. An absolute local path may also use the `sandbox:` artifact-link prefix.
-The path is percent-decoded exactly once before registered-root, traversal and
-symlink checks. Encode literal percent signs as `%25`; plus signs remain literal.
-Malformed escapes, network hosts and other URL schemes are rejected. JSON asset
-paths remain raw filesystem paths. Retry plan import uses the original link,
-so previously rejected `sandbox:` links can recover if the file is still available
-inside a registered root:
+A Codex or Claude conversation can publish a versioned implementation plan as an offline HTML artifact. Grove consumes a single `grove-plan` fenced JSON object in the completed assistant response, validates its structure and registered-root asset paths, then renders it with the bundled shared document runtime. Short prose plans can remain in the conversation. Each published revision has an Artifact row and an immutable saved document. The Checkout plan entry and approval receipts open that same document.
 
-```json
-{
-  "schema_version": 1,
-  "plan_id": "search-performance",
-  "revision_id": "r1",
-  "title": "Make workspace search responsive",
-  "markdown": "# Make workspace search responsive\n\nShow useful results promptly.\n\n## Approach\nCompare direct scans with a background index.\n\n## Verification\nMeasure query latency and compare result accuracy.",
-  "decisions": [
-    {
-      "id": "approach",
-      "section": "Approach",
-      "prompt": "Which approach should the prototype test?",
-      "options": [
-        {"id": "scan", "label": "Direct scan", "description": "No persistent index; repeated query work"},
-        {"id": "index", "label": "Background index", "description": "Fast repeated queries; freshness must be visible"}
-      ]
-    }
-  ]
-}
-```
+Use a stable `plan_id`, a distinct `revision_id`, a title, and either Markdown implementation detail or a tree of observable behavior claims. Presentation fields carry the requested outcome, risks, verification criteria, scope and revision changes. Claim exhibits may include code, diagrams, tables, local images and saved HTML attachments. Referenced assets use file paths relative to the checkout root. Decisions can carry suggested options and accept custom answers. The author cannot preselect a reader's answer.
 
-Keep finalization metadata in the JSON envelope, not in the readable Markdown. Show previous answers as labeled prose or a table. Grove presents locally generated plan-update and change-decisions requests as readable transcript summaries while retaining their exact provider payloads.
+Readers review decisions and comments in the artifact and send the response to its owning conversation. Grove saves unsent answers and contextual comments with the exact revision and restores them when the reader reopens it. Only **Send response** delivers feedback to the owning conversation. The ordinary composer keeps its draft. Forked conversations can read inherited plan artifacts and their saved feedback. A decision-bearing revision requires the reader's answers and a new revision that incorporates them. Its `finalized_from` record must identify the prior revision and exact submitted answers. A finalized revision, or a plan that never required decisions, supports explicit **Approve & implement**. Grove validates owner, immutable revision, current revision and journaled delivery state before dispatch. **Change decisions** asks for a fresh decision revision and revokes approval eligibility on the current one. A revision can remain readable after a later revision replaces it.
 
-Lead with the outcome and scope, make decisions and risks visible, and state
-concrete success criteria. Choose representations that suit the question:
-before/after tables for behavior changes, a concise flow for sequencing, and
-comparison tables for tradeoffs. Supporting technical detail can follow those
-essentials. Use native behavior claims for implementation plans; do not author a separate HTML plan. Limits
-remain 1 MiB per document and 64 KiB per text field.
-
-### Behavior-first implementation plans
-
-Prefer the existing `claims` array for implementation plans. Do not combine it
-with `markdown`. Each claim has a stable `id`, a short behavior sentence in
-`text`, optional `detail`, one optional `exhibit`, contextual `decisions`, and
-`children`. Use at most five claims per level and three levels total. Exhibits
-use the existing typed code, schema, calls, state-machine, layout, image and saved
-HTML-link forms; HTML attachments are references, not a second response form.
-
-```json
-{
-  "schema_version": 1,
-  "plan_id": "remote-access",
-  "revision_id": "r1",
-  "title": "Remote desktop access in Grove",
-  "claims": [{
-    "id": "pair",
-    "text": "You can control a host from another Grove desktop.",
-    "exhibit": {"kind": "layout", "nodes": [
-      {"id": "client", "kind": "surface", "text": "This desktop connects to the host"},
-      {"id": "host", "kind": "surface", "text": "Execution stays on the host"}
-    ]},
-    "decisions": [{"id": "network", "prompt": "How should desktops connect?",
-      "options": [{"id": "direct", "label": "Direct connection", "description": "Requires a reachable host or private network."},
-                  {"id": "relay", "label": "Public relay", "description": "Adds a hosted relay service to operate."}]}],
-    "children": [{"id": "invite", "text": "One invitation pairs one device.",
-                  "detail": "Verify identity before granting revocable control."}]
-  }]
-}
-```
-
-Closed claim rows give a readable summary and count unanswered decisions below
-them. Next unanswered opens the path to the target decision. Suggested options
-never count as answers. After all answers are explicit, Review response shows
-the exact choices and consequences; Edit answers preserves them, and Send
-response requests a revised plan. Sending is distinct from Approve & implement.
-Answer edits invalidate review. Stale, pending, queued and uncertain delivery
-retain the existing revision-bound guards. Both Codex and Claude use this reader.
-
-### Native overview and expandable detail
-
-For an implementation plan, an optional `presentation` object makes the first read compact while preserving complete Markdown detail:
-
-```json
-{
-  "outcome": "Connect your agent without losing the current draft.",
-  "flow": [
-    {"title": "Choose agent", "detail": "Codex or Claude"},
-    {"title": "Sign in", "detail": "Provider browser consent"},
-    {"title": "Return", "detail": "Verify the account"}
-  ],
-  "included": ["Account sign-in and recovery"],
-  "deferred": ["API-key entry"],
-  "risks": ["Browser completion must be verified with the provider."],
-  "success_criteria": ["Cancel preserves the conversation draft."],
-  "revision_changes": []
-}
-```
-
-This is part of the existing version-1 plan envelope, alongside `markdown` and
-`decisions`, not a separate plan format or approval authority. The outcome permits
-1200 bytes; flow permits eight steps with titles of 160 bytes and details of 500
-bytes. Each list permits twelve nonblank entries of 1000 bytes. Risks and success
-criteria are required and nonempty. Describe a lack of known material risk
-explicitly rather than hiding the risk section. Import rejects invalid presentation
-and presentation without either Markdown or claims. The overall document/text limits still apply.
-
-The native conversation shows the outcome and material risks before expandable
-behavior rows. Each row holds its exhibit and contextual decisions. Scope,
-success criteria and revision history have named disclosures. Compatible Markdown
-plans retain their overview and expandable sections with contextual decisions.
-Option descriptions state consequences and tradeoffs. A finalized revision can
-show `revision_changes` as an authored summary; it is not an automatic diff.
-Update both layers when answers change scope or success criteria. Existing
-finalization and exact-revision approval checks remain authoritative, including
-the requirement for updated substantive Markdown or behavior content. Copy and the read-only reference include
-all presentation content and complete Markdown, irrespective of fold state.
-Older envelopes without this optional object retain their full Markdown reading
-experience. Folding uses local per-revision UI state and resets when the native
-view is recreated; it does not persist an answer or change the plan snapshot.
-
-Top-level `decisions` are optional. A decision's optional `section` names the
-Markdown heading beside which it belongs. Recommendations are not selected
-answers. Every decision supports **Write my own answer** through the existing
-conversation composer; there is no separate plan input. **Discuss** also uses
-that composer with the plan revision and section as context. Entering answer mode
-preserves the ordinary composer draft; saving or canceling restores it. Saving a
-custom answer records literal user text and never sends implementation approval.
-
-Resolve every decision, then choose **Review response**. Inspect the exact answers
-and consequences, then choose **Send response**. This delivers
-an update request to the owning session and snapshots the exact option labels or
-custom answers. The agent must incorporate those answers into the actual
-Markdown or behavior approach, scope and success criteria, then publish a new revision with
-no unresolved decisions and explicit provenance:
-
-```json
-{
-  "schema_version": 1,
-  "plan_id": "search-performance",
-  "revision_id": "r2",
-  "title": "Make workspace search responsive",
-  "markdown": "# Make workspace search responsive\n\n## Approach\nPrototype a background index with visible freshness.\n\n## Verification\nCompare accuracy with the existing scan and measure warm-query latency and indexing cost.",
-  "finalized_from": {
-    "revision_id": "r1",
-    "answers": {"approach": "Background index"}
-  }
-}
-```
-
-Only a current finalized revision can **Approve & implement**. Selecting all
-answers is not enough: a decision-bearing draft must first be incorporated into a
-new revision. Import and approval validate provenance against the actor-owned
-submitted-answer snapshot; omitting decision fields cannot bypass this boundary.
-A plan with no decisions can be approved directly unless it still owes
-finalization of a preceding decision revision. If a question or its options change
-meaningfully, its answer must be given again; unchanged decisions may retain
-valid answers. Earlier revisions remain immutable references.
-
-**Change decisions** revokes the current finalized revision's eligibility for
-implementation and requests a new decision draft from the owning agent. The
-previously finalized choices remain context; explicit answers are preserved only
-when the new question and options are semantically unchanged. Changed questions
-require fresh answers. Even if every preserved answer remains valid, the new
-decision draft must be submitted and incorporated into another finalized revision
-before implementation can be approved. Failed or uncertain delivery of the
-change request never restores the old revision's approval eligibility.
-
-The separate **Review response** screen and redundant **Plan ready** response
-card are removed. The right-panel **Plan** section lists the latest revision of
-each plan, including approved plans, as reading references. The conversation is
-the response surface; the peek does not introduce another answer form. Existing
-queueing, duplicate protection, uncertain-delivery recovery, composer draft
-preservation and exact-revision approval remain enforced. Approval stays in the
-owning session and never changes sandbox or tool permissions.
-
-Legacy structured plans remain importable and readable. Their decisions follow
-the same explicit-answer and new-revision finalization rules; their stored
-documents are never rewritten.
-
-Verification must name both **Codex and Claude**. Core tests establish import,
-persistence, revision and delivery contracts; native fixtures establish only the
-exercised UI behavior. Neither establishes live provider-boundary behavior. The
-opt-in `plan_finalization_smoke` example exercises live provider generation,
-mixed selected/custom decision delivery, finalized import, duplicate suppression,
-draft preservation and persisted reload in a disposable cwd/config. It checks
-approval readiness on cloned stores and never sends implementation approval.
-Inspect actual native rendering and interactions separately, including narrow
-widths, zoom, focus, draft restoration and read-only plan references; report
-unavailable platforms and live checks explicitly.
-
+A restored conversation with historical `.grove-plan.json` input uses the existing saved document and saved assets to create its publication. Original message links retain their message-specific source binding. A failed conversion keeps the original snapshot available and displays its error. File-backed historical imports keep their existing traversal checks, size limits and diagnostics.
 
 ## Explicit HTML visual publication
 
@@ -261,10 +75,7 @@ previews remain available without publishing an artifact.
 
 New Codex and Claude conversations publish HTML artifacts through the private
 `grove_visuals.render_html` tool. Fenced HTML stays code and ordinary local HTML
-links open the file viewer; Open in browser links remain external. Older saved
-conversations without `html_policy` retain legacy automatic previews. Forks
-inherit their source policy, resume preserves it, and independent new conversations
-use explicit publication. Native Markdown plans remain a separate feature.
+links open the file viewer; Open in browser links remain external. Historical report fences and links in older saved conversations open their converted report artifacts.
 
 `render_html` accepts exactly one of complete inline `html` or an absolute local
 `path`, a title and a stable `request_id`. An optional `visual_id` creates a new
@@ -304,84 +115,17 @@ uses WebView2 screenshot capture. Platform source coverage is not runtime parity
 see `verification.md` for observed and unavailable checks. A headless core actor has
 no native capture loop and returns an unavailable error rather than a fake image.
 
-## Integrated HTML reports
+## Report artifacts
 
-An agent can return a report that reads as part of the conversation rather than
-a framed document. Ordinary HTML previews are unchanged.
+A standalone report uses document presentation in the existing HTML publication tool. Grove supplies the offline document runtime for headings, the contents rail, reading progress and section feedback. An ordinary HTML body with a title and headings is sufficient. Dashboard and canvas artifacts retain their own layout. Both the preview and the saved artifact use the same prepared bytes.
 
-### Contract
+Report comments can be entered in the viewer. A response composed inside an authored report opens in an editable native field. Send feedback submits that field to the owning conversation and preserves its composer draft.
 
-A complete HTML document (`<!doctype html>` or `<html>` through `</html>`, at
-most 2 MiB) opts in with the exact comment `<!-- grove:integrated-report -->`.
-In legacy conversations it reaches the transcript through a closed fenced
-`html` block or a Markdown link to a local `.html` file. Explicitly published
-visuals receive the report marker automatically during preparation.
+The app generates plan, description and review HTML from validated workflow content. These documents use the same bundled design as reports. Their native viewer accepts bounded responses only for the opened immutable publication. The workflow owner validates the action, session, revision and current state. Browser exports retain local reading and copying. Host actions require the owning conversation.
 
-Grove injects one `<style id="grove-report-theme">` element and replaces its
-contents whenever appearance or UI zoom changes, without reloading the document.
-Colours come from `src/theme.rs`; sizes come from `src/views/tokens.rs` at the
-current zoom.
+Historical complete HTML fences and local files marked as integrated reports are converted during session restoration. The conversion keeps the original message and uses its owning session, message and source position or link as the publication identity. The report remains available after a linked source moves or changes. A conversion failure leaves the original available and displays the error. Converted reports identify unavailable historical provenance.
 
-| Variable | Source |
-|---|---|
-| `--grove-bg`, `--grove-fg`, `--grove-muted` | `BG`, `FG`, `FG_DIM` |
-| `--grove-surface`, `--grove-border` | `BG_HOVER`, `BORDER` |
-| `--grove-info`, `--grove-success`, `--grove-warning` | `BLUE`, `GREEN`, `AMBER` |
-| `--grove-body`, `--grove-title`, `--grove-display` | `TEXT_BODY`, `TEXT_DISPLAY`, `TEXT_DISPLAY_LG` |
-| `--grove-gap`, `--grove-section`, `--grove-radius` | `SPACE_LG`, `SPACE_20`, `RADIUS_GROUP` |
-| `--grove-font` | Bundled DM Sans UI family |
-
-The injected rules also set the root background, colour, font and size, zero the
-body margin, and hide root overflow while the report is inline.
-
-Claude and Codex learn this contract from Grove's injected session guidance
-(`crates/grove-core/src/reports.rs`). `examples/integrated-report.html` is a
-sample.
-
-### Behaviour
-
-- Legacy inline reports have no frame, title or editing toolbar; Open in browser
-  remains visible. Published artifacts use the single-line artifact row described
-  above. The dedicated viewer retains Preview, Source, Reload and return controls.
-- The native view is sized to the measured body height, capped at eight times
-  the standard preview height. Expand shows longer reports in full.
-- Wheel input over an inline report scrolls the conversation. Expanded, the
-  document scrolls itself.
-- Document state (tabs, filters, inputs) survives Expand and Source toggles.
-  Reload and restart reset it. Opening in a browser uses the original file,
-  which does not receive Grove's theme.
-
-### Platform boundaries
-
-Height is pulled by the host: every 100 ms the view requests a read-only
-evaluation of the body height and receives a single finite number.
-
-| Platform | Wheel forwarding |
-|---|---|
-| macOS (WKWebView) | The web view passes wheel events to the GPUI host view. No document messages. |
-| Linux (WebKitGTK, X11) | GTK scroll events are captured in-process and dispatched into the GPUI window during the GTK pump. No document messages. |
-| Windows (WebView2) | WebView2 is out of process and does not return wheel input, so a host script posts wheel deltas. Web messages are enabled for this alone: the host accepts only finite, clamped wheel deltas from a visible inline report and ignores every other message. |
-
-The existing sandbox otherwise applies unchanged: CSP, blocked network and file
-requests, no host objects, no workers, no popups.
-
-### Authoring limits
-
-Avoid viewport-height layouts, inner scroll areas, fixed or sticky positioning,
-body margins, and `!important` overrides of the injected rules. Embedded DOM text uses bundled DM Sans, with JetBrains Mono for semantic or authored monospace text. Font choices are normalized, including dynamically inserted text. Platform glyph fallback remains available for unsupported characters. Text drawn inside authored canvas/bitmap assets is intrinsic content.
-
-### Verification
-
-```sh
-cargo test --bin grove views::inline_html::tests
-clang -fobjc-arc -fblocks scripts/verify-integrated-report-webkit.m \
-  -framework AppKit -framework WebKit -framework QuartzCore -o /tmp/grove-report-webkit-test
-/tmp/grove-report-webkit-test examples/integrated-report.html
-```
-
-The macOS harness checks measured growth and shrinkage independent of viewport
-height and the absence of script-message handlers. CI runs the equivalent
-WebKitGTK and WebView2 harnesses.
+The shared runtime and its source pin live in [vendor/workflow-document](../vendor/workflow-document/README.md). Native WebKit, WebKitGTK and WebView2 readers preserve the existing offline CSP and network and filesystem restrictions.
 
 ## Describe changes
 
@@ -394,7 +138,7 @@ retained conversation with the selected provider and checkout, preserving the
 originating composer draft. A repeated invocation while that source is generating
 opens the active session. The immutable diff is captured and saved before the
 session's normal provider turn receives it. The validated final result opens in
-the native reader; its Conversation action returns to the same retained conversation.
+the conversation’s HTML artifact viewer. Close it to return to the retained conversation.
 
 Grove keeps one canonical private JSON result per PR identity or local checkout
 under its configuration directory's `change-descriptions/sources/`. Stable hashed
@@ -406,16 +150,13 @@ cancellation/failure retires only its own request and preserves the previous res
 
 A saved result exposes **Open description** in its source section's overflow
 menu, including after local edits disappear or a PR is detached. It reopens the
-saved page with source context and an **Out of date** status when stale; it does
-not run generation. Regeneration is available inside the reader. Both links and
+saved document with source context and freshness status. Regeneration is an explicit action in the artifact. Both links and
 results survive restart.
 Reopening reads the canonical result, and freshness checks show stale or unavailable
 source state. Interrupted jobs may import their exact completed conversation result;
 Grove never resubmits an uncertain request automatically.
 
-The native reader shows a behavior-focused summary, file walkthrough grouped by
-purpose, optional Mermaid flow and explicit coverage. File expansion exposes its
-summary and the captured read-only patch, not a subsequently changed live file.
+The offline artifact shows the behavior summary, a file walkthrough grouped by purpose, optional offline flow diagram, coverage, and the captured read-only patches.
 Binary, oversized, missing and model-omitted patches remain visible as coverage
 limits. No test execution is implied. Background freshness checks mark changed or
 unverifiable snapshots; stale results remain readable/copyable but cannot publish.
@@ -491,20 +232,19 @@ repository writes; this is an instruction within an ordinary session, not a
 separate tool-disabled sandbox or expanded permission grant. Later conversation
 turns are ordinary user-directed turns.
 
-The reader presents introduced, actionable P0–P3 findings with concrete triggers,
+The HTML artifact presents introduced, actionable P0–P3 findings with concrete triggers,
 consequences, rationale, next steps and exact captured old/new-side line ranges.
 Paths and ranges must match complete supplied patches and overlap changed lines.
 Coverage names omitted, partial and model-unreviewed files. No findings means no
 issues were identified in the reviewed patches, not merge approval or a guarantee
-of correctness. Captured diff navigation and Copy Markdown retain their snapshot.
+of correctness. Findings, captured diffs and Copy Markdown retain their snapshot.
 Saved custom Review writing instructions can change the prose;
 Grove-owned schema, evidence and coverage validation remain mandatory.
 
 One private atomic canonical result per source replaces its predecessor only
 after validation. An **Open review** entry remains in the corresponding source section's overflow
-menu, even if local changes or the attached PR no longer exist. Links and results survive restart. Conversation opens the same
-retained session; only captured request transport and reserved `grove-review`
-blocks are hidden from the visible transcript, remaining in model/recovery data.
+menu, even if local changes or the attached PR no longer exist. Links and results survive restart. The published document reopens inside the owning conversation. Captured request transport and reserved `grove-review`
+blocks stay in model and recovery data. The visible response has an Artifact row.
 Ordinary later answers are never imported as a new original review. Stale results
 show **Out of date** and remain readable. Regeneration preserves the previous
 result on failure/cancellation; Saving review rejects cancellation until its

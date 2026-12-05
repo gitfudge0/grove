@@ -6,7 +6,7 @@ use crate::views::{
 };
 use gpui_component::{
     input::{Input, InputState},
-    text::{TextView, TextViewState},
+    text::TextView,
     Disableable,
 };
 use grove_core::{
@@ -60,16 +60,8 @@ struct Entry {
     freshness: Option<Result<bool, String>>,
     checked_at: Option<Instant>,
     checking: bool,
-    expanded: HashSet<String>,
-    text: Option<Entity<TextViewState>>,
-    file_text: HashMap<String, Entity<TextViewState>>,
-    disclosure_focus: HashMap<String, FocusHandle>,
-    diagram: Option<Entity<TextViewState>>,
-    diff: Option<(String, Entity<TextViewState>)>,
     preview: Option<Entity<InputState>>,
-    receipt: Option<String>,
     scroll: ScrollHandle,
-    diff_scroll: ScrollHandle,
     preview_scroll: ScrollHandle,
 }
 impl Drop for Descriptions {
@@ -111,12 +103,6 @@ fn action(
                 .size(rpx(ICON_SM)),
         )
 }
-fn text_view(view: &Entity<TextViewState>, window: &Window) -> TextView {
-    TextView::new(view)
-        .markdown_extensions(super::super::mermaid::extensions())
-        .style(super::super::codex_view::markdown_style(window))
-        .selectable(true)
-}
 impl Sidebar {
     pub(super) fn dismiss_description(&mut self) {
         self.descriptions.open = None;
@@ -148,14 +134,6 @@ impl Sidebar {
                 entry.resolving = false;
                 if entry.preview.is_some() {
                     entry.preview = None;
-                    if let Some(focus) = &self.descriptions.focus {
-                        focus.focus(window, cx);
-                    }
-                    cx.notify();
-                    return;
-                }
-                if entry.diff.is_some() {
-                    entry.diff = None;
                     if let Some(focus) = &self.descriptions.focus {
                         focus.focus(window, cx);
                     }
@@ -383,6 +361,35 @@ impl Sidebar {
         })
         .detach();
     }
+    pub(super) fn description_document_status(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<Result<bool, String>> {
+        let key = self.linked_description_key()?;
+        self.check_description(&key, cx);
+        self.descriptions.entries.get(&key)?.freshness.clone()
+    }
+    pub(super) fn description_document(
+        &self,
+    ) -> Option<(
+        SessionId,
+        grove_core::change_artifacts::ResultDocument,
+        bool,
+    )> {
+        let linked = self.linked_description_key();
+        let key = self.descriptions.open.as_ref().or(linked.as_ref())?;
+        let entry = self.descriptions.entries.get(key)?;
+        let open = self.descriptions.open.as_ref() == Some(key)
+            && entry.cancel.is_none()
+            && entry.error.is_none()
+            && entry.preview.is_none()
+            && !entry.publishing;
+        Some((
+            entry.session?,
+            grove_core::change_artifacts::ResultDocument::Description(entry.result.clone()?),
+            open,
+        ))
+    }
     pub(super) fn selected_description_artifact(&self) -> Option<usize> {
         let target = self.linked_description_key()?;
         let result = self.descriptions.entries.get(&target)?.result.as_ref()?;
@@ -464,6 +471,12 @@ impl Sidebar {
         self.files_active = false;
         self.checkout_panel.side_chat_owner = None;
         if existing {
+            self.retry_change_publication(
+                self.descriptions
+                    .entries
+                    .get(&target)
+                    .and_then(|entry| entry.session),
+            );
             self.reload_description_result(&target, cx);
             self.hide_review();
             self.descriptions.return_focus = Some(source);
@@ -472,6 +485,31 @@ impl Sidebar {
             cx.notify();
         } else {
             self.start_description_conversation(path, scope, Some(source), cx);
+        }
+    }
+    pub(super) fn preview_artifact_pr(
+        &mut self,
+        key: &Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.check_description(key, cx);
+        self.open_description_preview(key, window, cx);
+        if self
+            .descriptions
+            .entries
+            .get(key)
+            .is_some_and(|entry| entry.preview.is_some())
+        {
+            crate::views::inline_html::dismiss_expanded(window, cx);
+            self.descriptions.open = Some(key.clone());
+        } else {
+            self.runtime.read(cx).toast.clone().update(cx, |toast, cx| {
+                toast.set_error(
+                    "The PR snapshot must be current before previewing an update.".to_string(),
+                    cx,
+                )
+            });
         }
     }
     fn open_description_preview(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
@@ -552,7 +590,9 @@ impl Sidebar {
                             }
                             entry.freshness = None;
                             entry.checking = false;
-                            entry.receipt = Some("PR description updated".into());
+                            this.runtime.read(cx).toast.clone().update(cx, |toast, cx| {
+                                toast.set_toast("PR description updated", cx)
+                            });
                             entry.checked_at = None;
                         }
                         Err(error) => {
@@ -585,16 +625,6 @@ impl Sidebar {
             focus.focus(window, cx);
             self.descriptions.focus_pending = false;
         }
-        if let Some(entry) = self.descriptions.entries.get_mut(&key) {
-            if let Some(description) = &entry.result {
-                for file in &description.files {
-                    entry
-                        .disclosure_focus
-                        .entry(file.path.clone())
-                        .or_insert_with(|| cx.focus_handle());
-                }
-            }
-        }
         let Some(entry) = self.descriptions.entries.get(&key) else {
             return div().into_any_element();
         };
@@ -616,7 +646,7 @@ impl Sidebar {
         header = header.child(
             action(
                 "describe-back",
-                if entry.preview.is_some() || entry.diff.is_some() {
+                if entry.preview.is_some() {
                     "Back to description"
                 } else {
                     "Conversation"
@@ -802,334 +832,15 @@ impl Sidebar {
                             )),
                         ),
                 );
-        } else if let Some((path, view)) = &entry.diff {
-            body = body
-                .child(
-                    div()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(path.clone()),
-                )
-                .child(
-                    div()
-                        .text_color(c::FG_DIM())
-                        .text_size(rpx(TEXT_SMALL))
-                        .child("Read-only diff from the described snapshot"),
-                )
-                .child(text_view(view, window));
-        } else if let Some(description) = &entry.result {
-            let omitted = description
-                .snapshot
-                .files
-                .iter()
-                .filter(|file| {
-                    file.omitted.is_some()
-                        || !description
-                            .files
-                            .iter()
-                            .any(|described| described.path == file.path)
-                })
-                .count();
-            body = body.child(
-                div()
-                    .text_size(rpx(TEXT_SMALL))
-                    .text_color(c::FG_DIM())
-                    .child(format!(
-                        "{} files · snapshot {}",
-                        description.snapshot.files.len(),
-                        description
-                            .snapshot
-                            .fingerprint
-                            .chars()
-                            .take(8)
-                            .collect::<String>()
-                    )),
-            );
-            match entry.freshness.as_ref() {
-                Some(Ok(false)) => {
-                    body = body.child(status::label(
-                        "description-stale",
-                        StatusKind::Warning,
-                        if matches!(description.snapshot.scope, Scope::Local) {
-                            "Changes updated since this description. Regenerate to refresh."
-                        } else {
-                            "Changes updated since this description. Regenerate before publishing."
-                        },
-                        ICON_SM,
-                        cx,
-                    ));
-                }
-                Some(Err(error)) => {
-                    body = body.child(status::label(
-                        "description-freshness-error",
-                        StatusKind::Warning,
-                        format!("Could not verify current changes: {error}"),
-                        ICON_SM,
-                        cx,
-                    ));
-                }
-                None => {
-                    body = body.child(
-                        div()
-                            .text_color(c::FG_DIM())
-                            .text_size(rpx(TEXT_SMALL))
-                            .child("Checking whether these changes are current…"),
-                    );
-                }
-                _ => {}
-            }
-            if let Some(text) = &entry.text {
-                body = body.child(text_view(text, window));
-            }
-            if !description.content.is_empty() {
-                body = body.child(
-                    TextView::markdown("description-custom-content", description.content.clone())
-                        .markdown_extensions(super::super::mermaid::extensions())
-                        .style(super::super::codex_view::markdown_style(window))
-                        .selectable(true),
-                );
-            }
-            body = body.child(
-                div()
-                    .mt(rpx(SPACE_LG))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("File walkthrough"),
-            );
-            let mut previous = String::new();
-            let mut ordered_files = description.files.iter().collect::<Vec<_>>();
-            ordered_files.sort_by(|a, b| a.category.cmp(&b.category).then(a.path.cmp(&b.path)));
-            for file in ordered_files {
-                if previous != file.category {
-                    body = body.child(
-                        div()
-                            .mt(rpx(SPACE_LG))
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .child(file.category.clone()),
-                    );
-                    previous.clone_from(&file.category);
-                }
-                let expanded = entry.expanded.contains(&file.path);
-                let target = key.clone();
-                let path = file.path.clone();
-                let snapshot_file = description
-                    .snapshot
-                    .files
-                    .iter()
-                    .find(|f| f.path == file.path);
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(rpx(SPACE_LG))
-                        .child(
-                            crate::views::components::inline_disclosure(
-                                SharedString::from(format!("describe-file-{}", file.path)),
-                                file.path.clone(),
-                            )
-                            .debug_selector({
-                                let path = file.path.clone();
-                                move || format!("describe-file-{path}")
-                            })
-                            .w_full()
-                            .flex_1()
-                            .min_w_0()
-                            .justify_start()
-                            .gap(rpx(SPACE_SM))
-                            .aria_expanded(expanded)
-                            .track_focus(&entry.disclosure_focus[&file.path])
-                            .tab_index(0)
-                            .focus_visible(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
-                            .child(icon(
-                                if expanded { "chev-down" } else { "chev-right" },
-                                ICON_SM,
-                                c::FG_DIM(),
-                            ))
-                            .child(div().min_w_0().truncate().child(file.path.clone()))
-                            .on_click(cx.listener({
-                                let focus = entry.disclosure_focus[&file.path].clone();
-                                let target = target.clone();
-                                let path = path.clone();
-                                move |this, _, window, cx| {
-                                    focus.focus(window, cx);
-                                    if let Some(entry) = this.descriptions.entries.get_mut(&target)
-                                    {
-                                        if !entry.expanded.remove(&path) {
-                                            entry.expanded.insert(path.clone());
-                                        }
-                                    }
-                                    cx.notify();
-                                }
-                            }))
-                            .on_key_down(cx.listener({
-                                let focus = entry.disclosure_focus[&file.path].clone();
-                                move |this, event: &gpui::KeyDownEvent, window, cx| {
-                                    if focus.is_focused(window)
-                                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                    {
-                                        if let Some(entry) =
-                                            this.descriptions.entries.get_mut(&target)
-                                        {
-                                            if !entry.expanded.remove(&path) {
-                                                entry.expanded.insert(path.clone());
-                                            }
-                                        }
-                                        window.prevent_default();
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }
-                                }
-                            })),
-                        )
-                        .when_some(snapshot_file, |row, f| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(c::FG_DIM())
-                                    .text_size(rpx(TEXT_SMALL))
-                                    .child(format!("+{} / −{}", f.added, f.removed)),
-                            )
-                        }),
-                );
-                if expanded {
-                    if let Some(view) = entry.file_text.get(&file.path) {
-                        body = body.child(div().pl(rpx(SPACE_3XL)).child(text_view(view, window)));
-                    }
-                    if let Some(f) = snapshot_file {
-                        if let Some(reason) = &f.omitted {
-                            body = body.child(
-                                div()
-                                    .pl(rpx(SPACE_3XL))
-                                    .text_color(c::FG_DIM())
-                                    .child(reason.clone()),
-                            );
-                        }
-                        let target = key.clone();
-                        let path = file.path.clone();
-                        let patch = f.patch.clone();
-                        body = body.child(
-                            action(
-                                format!("describe-diff-{}", file.path),
-                                "Open diff",
-                                "diff",
-                                window,
-                                cx,
-                            )
-                            .disabled(patch.is_empty())
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if let Some(entry) = this.descriptions.entries.get_mut(&target)
-                                    {
-                                        let fence = "`".repeat(
-                                            patch
-                                                .lines()
-                                                .map(|line| {
-                                                    line.chars().take_while(|c| *c == '`').count()
-                                                })
-                                                .max()
-                                                .unwrap_or(0)
-                                                .max(2)
-                                                + 1,
-                                        );
-                                        entry.diff = Some((
-                                            path.clone(),
-                                            cx.new(|cx| {
-                                                TextViewState::markdown(
-                                                    &format!("{fence}diff\n{patch}\n{fence}"),
-                                                    cx,
-                                                )
-                                            }),
-                                        ));
-                                    }
-                                    this.descriptions.focus_pending = true;
-                                    cx.notify();
-                                },
-                            )),
-                        );
-                    }
-                }
-            }
-            if let Some(diagram) = &entry.diagram {
-                body = body.child(div().mt(rpx(SPACE_LG)).child(text_view(diagram, window)));
-            }
-            body = body.child(div().mt(rpx(SPACE_LG)).text_size(rpx(TEXT_SMALL)).text_color(c::FG_DIM()).child(format!("{} of {} files described · {omitted} files omitted or partial. Based on the diff; tests were not executed by this description.", description.files.len(), description.snapshot.files.len())));
-            for omitted_file in description.snapshot.files.iter().filter(|file| {
-                !description
-                    .files
-                    .iter()
-                    .any(|described| described.path == file.path)
-            }) {
-                body = body.child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(format!(
-                            "{} · {}",
-                            omitted_file.path,
-                            omitted_file
-                                .omitted
-                                .as_deref()
-                                .unwrap_or("Not returned by the description model")
-                        )),
-                );
-            }
-            let markdown = description.markdown();
-            let target = key.clone();
-            let path = key.path.clone();
-            let scope = entry.scope.clone().unwrap_or(Scope::Local);
-            let mut actions = div()
-                .flex()
-                .flex_wrap()
-                .gap(rpx(SPACE_LG))
-                .child(
-                    action("describe-copy", "Copy Markdown", "copy", window, cx).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                markdown.clone(),
-                            ));
-                            if let Some(entry) = this.descriptions.entries.get_mut(&target) {
-                                entry.receipt = Some("Markdown copied".into());
-                            }
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    action("describe-regenerate", "Regenerate", "refresh", window, cx)
-                        .disabled(busy || publishing)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.begin_description(path.clone(), scope.clone(), None, cx);
-                        })),
-                );
-            if matches!(description.snapshot.scope, Scope::PullRequest { .. }) {
-                let target = key.clone();
-                actions = actions.child(
-                    action(
-                        "describe-publish",
-                        "Update PR description",
-                        "git-pull-request",
-                        window,
-                        cx,
-                    )
-                    .disabled(
-                        busy || publishing
-                            || !matches!(entry.freshness, Some(Ok(true)))
-                            || description.snapshot.checkout != key.path,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_description_preview(&target, window, cx);
-                    })),
-                );
-            }
-            body = body.child(actions);
-            if let Some(receipt) = &entry.receipt {
-                body = body.child(status::label(
-                    "description-receipt",
-                    StatusKind::Success,
-                    receipt.clone(),
-                    ICON_SM,
-                    cx,
-                ));
-            }
+        }
+        if entry.result.is_some() && !busy && entry.error.is_none() && entry.preview.is_none() {
+            body = body.child(status::label(
+                "opening-change-artifact",
+                StatusKind::Working,
+                "Opening artifact…",
+                ICON_SM,
+                cx,
+            ));
         }
         let reader = div()
             .id("description-reader")
@@ -1149,8 +860,6 @@ impl Sidebar {
                     .overflow_y_scroll()
                     .track_scroll(if entry.preview.is_some() {
                         &entry.preview_scroll
-                    } else if entry.diff.is_some() {
-                        &entry.diff_scroll
                     } else {
                         &entry.scroll
                     })

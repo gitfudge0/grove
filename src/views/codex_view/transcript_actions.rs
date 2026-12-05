@@ -230,7 +230,21 @@ impl CodexView {
                 &text,
             )
         } else {
-            description_conversation_text(self.description_scope.as_ref(), "agentMessage", &text)
+            let text = description_conversation_text(
+                self.description_scope.as_ref(),
+                "agentMessage",
+                &text,
+            );
+            if text.contains("```grove-plan") {
+                grove_core::conversation_result::display_text(
+                    "plan",
+                    "grove-plan",
+                    "agentMessage",
+                    &text,
+                )
+            } else {
+                text
+            }
         }
     }
 

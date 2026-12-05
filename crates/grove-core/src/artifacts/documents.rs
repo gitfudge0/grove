@@ -1,4 +1,5 @@
 use super::{modified, Inventory, Target};
+use crate::change_artifacts::ResultDocument;
 use crate::{change_description_store, change_result_store, change_review::Review, visuals};
 use html5ever::{parse_document, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
@@ -110,54 +111,65 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         out.insert(
             format!("plan:{}", plan.plan_id),
             plan.title.clone(),
-            "Plan",
+            "HTML",
             time,
-            text.clone(),
-            Target::Markdown(text.into()),
+            text,
+            revision.publication.clone().map_or_else(
+                || Target::SavedPlan {
+                    session: saved.key.clone(),
+                    revision: std::sync::Arc::new(revision.clone()),
+                },
+                Target::Visual,
+            ),
         );
     }
-    if let Some((id, title, time, text)) = description(&saved.key) {
+    for (id, time, document) in [description(&saved.key), review(&saved.key)]
+        .into_iter()
+        .flatten()
+    {
+        let anchor = document.anchor(saved);
+        if saved.visuals.iter().any(|reference| {
+            reference.item_id == anchor && reference.turn_id.starts_with(document.marker())
+        }) {
+            continue;
+        }
+        let text = match &document {
+            ResultDocument::Review(r) => r.markdown(),
+            ResultDocument::Description(d) => d.markdown(),
+        };
         out.insert(
             id,
-            title,
-            "Change description",
+            document.title(),
+            "HTML",
             time,
-            text.clone(),
-            Target::Markdown(text.into()),
-        );
-    }
-    if let Some((id, title, time, text)) = review(&saved.key) {
-        out.insert(
-            id,
-            title,
-            "Review",
-            time,
-            text.clone(),
-            Target::Markdown(text.into()),
+            text,
+            Target::Change {
+                session: saved.key.clone(),
+                anchor,
+                document,
+            },
         );
     }
 }
-fn description(key: &str) -> Option<(String, String, u64, String)> {
+fn description(key: &str) -> Option<(String, u64, ResultDocument)> {
     let store = change_description_store::Store::open().ok()?;
     let source = store.source_for_session(key).ok()??;
     let result = store.load(&source).ok()??;
     let time = modified(&store.result_path(&source).ok()?);
     Some((
         format!("description:{}", source.identity().ok()?),
-        result.title.clone(),
         time,
-        result.markdown(),
+        ResultDocument::Description(result.into()),
     ))
 }
-fn review(key: &str) -> Option<(String, String, u64, String)> {
+fn review(key: &str) -> Option<(String, u64, ResultDocument)> {
     let store = change_result_store::Store::<Review>::open().ok()?;
     let source = store.source_for_session(key).ok()??;
     let result = store.load(&source).ok()??;
     let time = modified(&store.result_path(&source).ok()?);
     Some((
         format!("review:{}", source.identity().ok()?),
-        format!("Review · {}", result.snapshot.label),
         time,
-        result.markdown(),
+        ResultDocument::Review(result.into()),
     ))
 }

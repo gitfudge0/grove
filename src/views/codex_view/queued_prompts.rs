@@ -59,8 +59,7 @@ impl CodexView {
 
     pub(super) fn begin_queue_edit(&mut self, id: u64, cx: &mut Context<Self>) {
         self.dismiss_next_reply(cx);
-        if self.plan_answer.is_some()
-            || self.queue_editor.is_some()
+        if self.queue_editor.is_some()
             || self.submitted.is_some()
             || self.pending_image_pastes > 0
             || self.pending_attachment_picker

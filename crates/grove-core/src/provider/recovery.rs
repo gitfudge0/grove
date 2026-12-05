@@ -277,6 +277,9 @@ pub fn load_saved_session(path: &std::path::Path) -> Result<SavedSession, String
         return Err("Mismatched native session recovery key".into());
     }
     crate::visuals::recover(&mut saved);
+    crate::change_artifacts::recover(&mut saved);
+    crate::artifacts::legacy_reports::migrate(&mut saved);
+    crate::rich_plan::publish_missing(&mut saved);
     Ok(saved)
 }
 pub(crate) fn load_from_dir(dir: &std::path::Path) -> Result<Recovery, String> {
@@ -297,6 +300,9 @@ pub(crate) fn load_from_dir(dir: &std::path::Path) -> Result<Recovery, String> {
             {
                 let mut session = session;
                 crate::visuals::recover(&mut session);
+                crate::change_artifacts::recover(&mut session);
+                crate::artifacts::legacy_reports::migrate(&mut session);
+                crate::rich_plan::publish_missing(&mut session);
                 recovery.sessions.push(session);
             }
             _ => recovery.warnings.push(format!(

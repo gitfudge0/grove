@@ -233,8 +233,9 @@ impl Sidebar {
     }
 
     pub(in crate::views::sidebar) fn open_workspace_artifact(
-        &self,
+        &mut self,
         id: &str,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(row) = self
@@ -243,11 +244,7 @@ impl Sidebar {
             .iter()
             .find(|row| row.artifact.id == id)
         {
-            crate::views::artifact_open::open_artifact(
-                row.artifact.clone(),
-                self.runtime.read(cx).toast.clone(),
-                cx,
-            );
+            self.open_catalog_document(row.artifact.clone(), window, cx);
         }
     }
 }

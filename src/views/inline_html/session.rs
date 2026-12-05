@@ -12,9 +12,9 @@ use gpui::prelude::{
     Styled,
 };
 use gpui::AppContext as _;
-use gpui::{div, AnyElement, App, Context, ScrollHandle, SharedString, Window};
+use gpui::{div, AnyElement, Context, ScrollHandle, SharedString, Window};
 #[cfg(test)]
-use gpui::{Entity, EntityId};
+use gpui::{App, Entity, EntityId};
 #[cfg(test)]
 use std::collections::HashSet;
 
@@ -40,6 +40,8 @@ impl HtmlSession {
     pub(in crate::views) fn new(cwd: PathBuf, scroll: ScrollHandle) -> Self {
         Self {
             legacy: true,
+            historical_reports: HashMap::new(),
+            report_readonly: true,
             artifacts: HashMap::new(),
             extensions: HashMap::new(),
             file_focus: HashMap::new(),
@@ -88,6 +90,20 @@ impl HtmlSession {
         if self.legacy != legacy {
             self.extensions.clear();
             self.legacy = legacy;
+        }
+        self.historical_reports.clear();
+        if legacy {
+            for reference in state
+                .saved
+                .visuals
+                .iter()
+                .filter(|r| grove_core::artifacts::legacy_reports::is_report(r))
+            {
+                self.historical_reports
+                    .entry(reference.item_id.clone())
+                    .or_default()
+                    .push(reference.clone());
+            }
         }
         self.identity = Some(identity);
         self.cwd = cwd;
@@ -154,6 +170,19 @@ impl HtmlSession {
                 };
                 session
                     .update(cx, |session, cx| {
+                        if session.historical_reports.get(&owner).is_some_and(|refs| {
+                            refs.iter().any(|r| {
+                                r.turn_id
+                                    == grove_core::artifacts::legacy_reports::fence_revision(
+                                        block.offset,
+                                    )
+                            })
+                        }) {
+                            return div().into_any_element();
+                        }
+                        if super::integrated_report(&block.source) {
+                            return source_view(&block.markdown, block.offset, window);
+                        }
                         let key = format!("fence:{owner}:{}", block.offset);
                         let session_owner = cx.entity().downgrade();
                         let artifact = session
@@ -424,9 +453,15 @@ impl HtmlSession {
             .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                 mouse_focus.focus(window, cx);
             })
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 let _ = owner.update(cx, |session, cx| {
-                    session.activate_file_link(file.clone(), browser, error_key.clone(), cx);
+                    session.activate_file_link(
+                        file.clone(),
+                        browser,
+                        error_key.clone(),
+                        window,
+                        cx,
+                    );
                 });
                 cx.stop_propagation();
             })
@@ -437,6 +472,7 @@ impl HtmlSession {
                             keyboard_file.clone(),
                             browser,
                             keyboard_error_key.clone(),
+                            window,
                             cx,
                         );
                     });
@@ -452,8 +488,21 @@ impl HtmlSession {
         file: FileTarget,
         browser: bool,
         error_key: (String, String),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((_, target)) = error_key.1.split_once(':').filter(|_| !browser) {
+            let revision = grove_core::artifacts::legacy_reports::link_revision(target);
+            if let Some(reference) = self
+                .historical_reports
+                .get(&error_key.0)
+                .and_then(|refs| refs.iter().find(|r| r.turn_id == revision))
+                .cloned()
+            {
+                self.open_published(&reference, window, cx);
+                return;
+            }
+        }
         if browser {
             let path = file.path;
             self.browser_errors.remove(&error_key);
@@ -493,7 +542,7 @@ impl HtmlSession {
             .detach();
             cx.notify();
         } else {
-            cx.emit(OpenLocalFile(file));
+            cx.emit(OpenLocalFile(file, error_key.0));
         }
     }
 
@@ -507,6 +556,14 @@ impl HtmlSession {
         let Some(path) = local_html_path(target, &self.cwd) else {
             return;
         };
+        let revision = grove_core::artifacts::legacy_reports::link_revision(target);
+        if self
+            .historical_reports
+            .get(message)
+            .is_some_and(|refs| refs.iter().any(|r| r.turn_id == revision))
+        {
+            return;
+        }
         // A reference in a later reply owns a new source snapshot and native view.
         // Reopening this reply must never reread a successfully captured file.
         let key = format!("link:{message}:{}", path.display());
@@ -536,16 +593,174 @@ impl HtmlSession {
         }
         cx.notify();
     }
+    pub(in crate::views) fn sync_plan_revision(
+        &mut self,
+        session_key: &str,
+        plans: &grove_core::rich_plan::PlanStore,
+        readonly: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.report_readonly = readonly;
+        let Some(active) = cx
+            .try_global::<HtmlUi>()
+            .filter(|ui| ui.owner == Some(cx.entity_id()))
+            .and_then(|ui| ui.expanded.as_ref()?.upgrade())
+        else {
+            return;
+        };
+        let Some(reference) = active.read(cx).publication.clone() else {
+            return;
+        };
+        let Some(plan) = plans
+            .revisions
+            .iter()
+            .find(|r| r.publication.as_ref() == Some(&reference))
+        else {
+            return;
+        };
+        active.update(cx, |artifact, cx| {
+            if artifact.plan_review.as_ref().is_some_and(|(previous, _)| previous == &plan.review) {
+                return;
+            }
+            let mut answers = std::collections::BTreeMap::new();
+            for decision in plan.document.all_decisions() {
+                let key = grove_core::rich_plan::decision_key(&decision.id);
+                if let Some(custom) = plan.review.own_answers.get(&decision.id) {
+                    answers.insert(key, serde_json::json!({"custom": custom}));
+                } else if let Some(option) = plan.review.answers.get(&decision.id) {
+                    answers.insert(key, serde_json::json!({"option": option}));
+                } else if let Some(draft) = plan.review.answer_drafts.get(&decision.id) {
+                    answers.insert(key, serde_json::json!({"custom": draft}));
+                }
+            }
+            // This value also appears in the document bootstrap script.
+            let value = serde_json::json!({
+                "answers": answers, "comments": plan.review.comments, "draft": plan.review.artifact_draft,
+            }).to_string().replace('<', "\\u003c");
+            if let Some(surface) = &artifact.surface {
+                let script = format!("window.__grovePlanReview={value};window.dispatchEvent(new Event('grove:plan-review'));");
+                surface.native.report_theme(&script, false);
+            }
+            artifact.plan_review = Some((plan.review.clone(), value));
+            cx.notify();
+        });
+        use grove_core::rich_plan::ResponseDelivery as Delivery;
+        let latest = plans
+            .revisions
+            .iter()
+            .rev()
+            .find(|r| r.document.plan_id == plan.document.plan_id);
+        let status = if latest.is_none_or(|r| r.document.revision_id != plan.document.revision_id) {
+            Some("Historical revision · Open the latest revision to respond")
+        } else if !plan.actionable_in(session_key) {
+            Some("Read-only plan from the source conversation")
+        } else if readonly {
+            Some("Read-only conversation")
+        } else {
+            match (&plan.review.approval, &plan.review.delivery) {
+                (Delivery::Sent { .. }, _) => Some("Implementation approved"),
+                (Delivery::Queued { .. }, _) => Some("Approval queued"),
+                (Delivery::Uncertain { .. }, _) => Some("Approval delivery unconfirmed"),
+                (_, Delivery::Uncertain { .. }) => Some("Feedback delivery unconfirmed"),
+                (_, Delivery::Queued { .. }) => Some("Feedback queued"),
+                (_, Delivery::Sent { .. }) if plan.needs_finalization() => {
+                    Some("Waiting for the updated plan")
+                }
+                _ if plan.review.request_decision_revision => Some("Waiting for revised decisions"),
+                _ => None,
+            }
+        };
+        self.set_workflow_actions_enabled(&reference, status.is_none(), cx);
+        let label = status.map_or_else(
+            || format!("Revision {}", plan.document.revision_id),
+            |message| format!("Revision {} · {message}", plan.document.revision_id),
+        );
+        self.set_workflow_status(&reference, label, cx);
+    }
+
     pub(in crate::views) fn published(
         &mut self,
         reference: &grove_core::visuals::Reference,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        inline_card(self.publication(reference, cx), window, cx)
+    }
+
+    pub(in crate::views) fn open_published(
+        &mut self,
+        reference: &grove_core::visuals::Reference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let artifact = self.publication(reference, cx);
+        let return_focus = window.focused(cx);
+        window.defer(cx, move |window, cx| {
+            artifact.update(cx, |artifact, cx| {
+                artifact.external_return_focus = return_focus;
+                if !expanded(&cx.entity(), cx) {
+                    artifact.toggle_expand(window, cx);
+                }
+            });
+        });
+    }
+
+    pub(in crate::views) fn finish_report_feedback(
+        &mut self,
+        reference: &grove_core::visuals::Reference,
+        result: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.publication(reference, cx).update(cx, |artifact, cx| {
+            artifact.report_sending = false;
+            match result {
+                Ok(()) => {
+                    artifact.report_input = None;
+                    artifact.workflow_status = "Feedback submitted".into();
+                }
+                Err(error) => artifact.workflow_status = error,
+            }
+            cx.notify();
+        });
+    }
+    pub(in crate::views) fn set_workflow_actions_enabled(
+        &mut self,
+        reference: &grove_core::visuals::Reference,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.publication(reference, cx).update(cx, |artifact, cx| {
+            if artifact.workflow_actions_enabled == enabled { return; }
+            artifact.workflow_actions_enabled = enabled;
+            if let Some(surface) = &artifact.surface {
+                surface.native.report_theme(&format!("window.__groveWorkflowActionsEnabled={enabled};window.dispatchEvent(new Event('grove:action-state'));"), false);
+            }
+            cx.notify();
+        });
+    }
+
+    pub(in crate::views) fn set_workflow_status(
+        &mut self,
+        reference: &grove_core::visuals::Reference,
+        status: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.publication(reference, cx).update(cx, |artifact, cx| {
+            if artifact.workflow_status != status {
+                artifact.workflow_status = status;
+                cx.notify();
+            }
+        });
+    }
+
+    fn publication(
+        &mut self,
+        reference: &grove_core::visuals::Reference,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<HtmlArtifact> {
         let key = format!("published:{}:{}", reference.scope, reference.publication_id);
         let owner = cx.entity().downgrade();
-        let artifact = self
-            .artifacts
+        self.artifacts
             .entry(key)
             .or_insert_with(|| {
                 cx.new(|cx| {
@@ -558,33 +773,48 @@ impl HtmlSession {
                         self.scroll.clone(),
                         cx,
                     );
+                    if grove_core::artifacts::legacy_reports::is_report(reference) {
+                        artifact.workflow_status =
+                            "Historical report · Original generation provenance unavailable".into();
+                    }
                     artifact.publication = Some(reference.clone());
                     artifact.read_publication(cx);
                     artifact
                 })
             })
-            .clone();
-        inline_card(artifact, window, cx)
+            .clone()
     }
     pub(in crate::views) fn has_linked(&self, message: &str) -> bool {
-        self.opened
-            .get(message)
-            .is_some_and(|cards| !cards.is_empty())
+        self.historical_reports.contains_key(message)
+            || self
+                .opened
+                .get(message)
+                .is_some_and(|cards| !cards.is_empty())
     }
 
     pub(in crate::views) fn linked(
-        &self,
+        &mut self,
         message: &str,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.opened
+        let mut rows: Vec<_> = self
+            .opened
             .get(message)
             .into_iter()
             .flatten()
             .filter_map(|key| self.artifacts.get(key))
             .map(|artifact| inline_card(artifact.clone(), window, cx))
-            .collect()
+            .collect();
+        for reference in self
+            .historical_reports
+            .get(message)
+            .cloned()
+            .unwrap_or_default()
+        {
+            rows.push(self.published(&reference, window, cx));
+        }
+        rows
     }
 }
 

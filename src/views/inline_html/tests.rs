@@ -213,7 +213,6 @@ fn publication_attachment_metadata_for_every_presentation(cx: &mut gpui::TestApp
                         },
                     });
                     artifact.surface = None;
-                    artifact.report_height = 10_000.;
                     cx.notify();
                 });
             });
@@ -746,7 +745,6 @@ fn native_html_surface_lease_survives_arena_clear_and_retires_when_omitted(
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().when(self.mounted, |root| {
                 root.child(NativeElement {
-                    integrated: false,
                     artifact: cx.entity_id(),
                     surface: self.surface.clone(),
                     paused: Rc::new(Cell::new(false)),

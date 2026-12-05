@@ -39,6 +39,8 @@
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic) double contentHeight;
 @property(nonatomic) BOOL measuring;
+@property(nonatomic) BOOL readingResponse;
+@property(nonatomic, copy) NSString *pendingResponse;
 @property(nonatomic) int status; // 0 loading, 1 ready, 2 failed
 @property(nonatomic) BOOL initialNavigation;
 @property(nonatomic) BOOL disposed;
@@ -169,6 +171,25 @@ double grove_html_report_height(void *handle) {
         }];
     }
     return doc.contentHeight;
+}
+// Called only by the authenticated workflow viewer. Rust owns the returned copy.
+char *grove_html_take_workflow_response(void *handle) {
+    GroveHTMLDocument *doc = (__bridge GroveHTMLDocument *)handle;
+    NSString *previous = doc.pendingResponse;
+    doc.pendingResponse = nil;
+    if (!doc.disposed && doc.status == 1 && !doc.readingResponse) {
+        doc.readingResponse = YES;
+        __weak GroveHTMLDocument *weak = doc;
+        [doc.web evaluateJavaScript:@"globalThis.__groveTakeResponse?.() ?? null" completionHandler:^(id value, NSError *error) {
+            GroveHTMLDocument *current = weak;
+            if (!current || current.disposed) return;
+            current.readingResponse = NO;
+            if (!error && [value isKindOfClass:NSString.class] &&
+                [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 65536)
+                current.pendingResponse = value;
+        }];
+    }
+    return previous ? strdup(previous.UTF8String) : NULL;
 }
 void grove_html_report_theme(void *handle, const char *bytes, size_t length, bool integrated) {
     GroveHTMLDocument *doc = (__bridge GroveHTMLDocument *)handle;

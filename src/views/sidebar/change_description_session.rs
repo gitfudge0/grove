@@ -14,45 +14,11 @@ pub(super) struct Pending {
     pub(super) generation: String,
 }
 
-fn install_result(entry: &mut Entry, description: Description, cx: &mut Context<Sidebar>) {
-    let summary = format!(
-        "# {}\n\n{}\n\n## Description\n\n{}",
-        description.title,
-        description.types.join(" · "),
-        description
-            .summary
-            .iter()
-            .map(|s| format!("- {s}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
-    entry.text = Some(cx.new(|cx| TextViewState::markdown(&summary, cx)));
-    entry.file_text.clear();
-    for file in &description.files {
-        let text = format!(
-            "**{}**\n\n{}",
-            file.title,
-            file.summary
-                .iter()
-                .map(|s| format!("- {s}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-        entry.file_text.insert(
-            file.path.clone(),
-            cx.new(|cx| TextViewState::markdown(&text, cx)),
-        );
-    }
-    entry.diagram = description
-        .diagram
-        .as_ref()
-        .map(|d| cx.new(|cx| TextViewState::markdown(&format!("```mermaid\n{d}\n```"), cx)));
+fn install_result(entry: &mut Entry, description: Description, _: &mut Context<Sidebar>) {
     entry.result = Some(Arc::new(description));
     entry.freshness = None;
     entry.checked_at = None;
     entry.checking = false;
-    entry.expanded.clear();
-    entry.diff = None;
     entry.scroll = ScrollHandle::default();
 }
 
@@ -278,7 +244,11 @@ impl Sidebar {
         self.run_session_description(target, cx);
     }
 
-    pub(super) fn run_session_description(&mut self, target: Key, cx: &mut Context<Self>) {
+    pub(in crate::views::sidebar) fn run_session_description(
+        &mut self,
+        target: Key,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(scope) = self
             .descriptions
             .entries
@@ -503,6 +473,8 @@ impl Sidebar {
                     cx.notify();
                 }
                 Ok(description) => {
+                    let conversation = state.saved.clone();
+                    let owner = session.clone();
                     entry.finalizing = true;
                     let run = entry.run;
                     let target = target.clone();
@@ -512,8 +484,17 @@ impl Sidebar {
                         let result = cx
                             .background_spawn(async move {
                                 let store = store?;
-                                store.save_generation(&session_key, &description, &generation)?;
-                                Ok::<_, String>(description)
+                                let doc = grove_core::change_artifacts::ResultDocument::Description(
+                                    description.clone().into(),
+                                );
+                                let anchor = doc.anchor(&conversation);
+                                let (_, published) = store.save_generation_with(
+                                    &session_key,
+                                    &description,
+                                    &generation,
+                                    || doc.publish(&session_key, &anchor),
+                                )?;
+                                Ok::<_, String>((description, published))
                             })
                             .await;
                         let _ = this.update(cx, |this, cx| {
@@ -526,9 +507,16 @@ impl Sidebar {
                                 entry.cancel = None;
                                 entry.finalizing = false;
                                 match result {
-                                    Ok(description) => {
+                                    Ok((description, published)) => {
+                                        if owner.read(cx).state.saved.items.iter().any(|item| {
+                                            item["type"] == "agentMessage"
+                                                && item["id"] == published.item_id
+                                        }) {
+                                            owner.update(cx, |s, cx| {
+                                                s.send(Action::AttachChangeArtifact(published), cx)
+                                            });
+                                        }
                                         install_result(entry, description, cx);
-                                        entry.receipt = Some("Description saved".into());
                                     }
                                     Err(error) => entry.error = Some(error),
                                 }

@@ -223,6 +223,16 @@ impl Store {
         description: &Description,
         generation: &str,
     ) -> Result<PathBuf> {
+        self.save_generation_with(session_key, description, generation, || Ok(()))
+            .map(|(path, ())| path)
+    }
+    pub fn save_generation_with<R>(
+        &self,
+        session_key: &str,
+        description: &Description,
+        generation: &str,
+        before_replace: impl FnOnce() -> Result<R>,
+    ) -> Result<(PathBuf, R)> {
         let source = Source::from(description);
         self.with_source_lock(&source, || {
             let job = read::<PendingJob>(&self.pending_path(session_key)?, RESULT_LIMIT)?.ok_or("Description capture is no longer available")?;
@@ -233,9 +243,10 @@ impl Store {
             if claim.schema_version != VERSION || claim.source_id != source.identity()? || claim.session_key != session_key || claim.generation != job.generation {
                 return Err("A newer description generation superseded this request. The canonical result was preserved.".into());
             }
+            let publication = before_replace()?;
             let path = self.save_unlocked(description)?;
             self.clear_pending(session_key)?;
-            Ok(path)
+            Ok((path,publication))
         })
     }
     /// Acknowledge terminal failure/cancellation without deleting a later job.
@@ -368,6 +379,9 @@ impl Store {
         })
     }
     fn save_unlocked(&self, description: &Description) -> Result<PathBuf> {
+        if description.snapshot.fingerprint.is_empty() {
+            return Err("Description has no captured snapshot identity".into());
+        }
         validate_description(description)?;
         let source = Source::from(description);
         let path = self.result_path(&source)?;
@@ -479,9 +493,6 @@ fn validate_description(description: &Description) -> Result<()> {
     });
     // Reuse the generator's validation without exposing a second, weaker shape.
     change_description::validate(description.snapshot.clone(), prediction)?;
-    if description.snapshot.fingerprint.is_empty() {
-        return Err("Saved description has no captured snapshot identity".into());
-    }
     Ok(())
 }
 
@@ -525,6 +536,30 @@ mod tests {
         Scope::PullRequest {
             url: format!("https://github.com/gitfudge0/grove/pull/{number}"),
         }
+    }
+    #[test]
+    fn failed_artifact_write_preserves_previous_description_and_pending_job() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().join("results"));
+        let old = description(root.path(), Scope::Local);
+        let source = Source::from(&old);
+        store.bind("session", &source).unwrap();
+        store.save(&old).unwrap();
+        store.save_pending("session", &old.snapshot).unwrap();
+        let generation = store.pending_generation("session").unwrap().unwrap();
+        let mut next = old.clone();
+        next.title = "New revision".into();
+        let failure = store
+            .save_generation_with("session", &next, &generation, || {
+                Err::<(), _>("Failed staging artifact".into())
+            })
+            .unwrap_err();
+        assert_eq!(failure, "Failed staging artifact");
+        assert_eq!(store.load(&source).unwrap(), Some(old));
+        assert_eq!(
+            store.pending_generation("session").unwrap(),
+            Some(generation)
+        );
     }
     #[test]
     fn retired_generation_cannot_be_recovered_or_block_preserved_result() {

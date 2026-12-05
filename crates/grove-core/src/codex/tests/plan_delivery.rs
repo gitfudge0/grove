@@ -309,3 +309,72 @@ fn native_plan_approval_journals_queues_and_confirms_without_touching_draft() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn forked_plan_artifact_is_read_only_at_the_actor_boundary() {
+    let mut actor = actor();
+    actor
+        .state
+        .saved
+        .items
+        .push(json!({"id":"m","type":"agentMessage","text":"Plan"}));
+    let mut plan: crate::rich_plan::PlanRevision = serde_json::from_value(json!({
+        "message_id":"m","source":"input","assets":[],
+        "document":{"schema_version":1,"plan_id":"plan","revision_id":"r1","title":"Test","markdown":"A scoped plan"}
+    })).unwrap();
+    let reference = crate::visuals::Reference {
+        scope: crate::visuals::digest(actor.state.saved.key.as_bytes()),
+        publication_id: "published-plan".into(),
+        visual_id: "plan".into(),
+        revision_id: "r1".into(),
+        source_digest: "stored".into(),
+        title: "Plan".into(),
+        item_id: "m".into(),
+        turn_id: "t".into(),
+        presentation: Default::default(),
+    };
+    plan.publication = Some(reference.clone());
+    actor.state.saved.rich_plans.revisions.push(plan);
+    actor.state.saved = actor
+        .state
+        .saved
+        .fork_at(actor.state.saved.items.len(), false)
+        .unwrap();
+    assert!(actor.state.saved.rich_plans.revisions[0].inherited);
+    // Old forks predate the inherited marker. Scope alone must still reject edits.
+    actor.state.saved.rich_plans.revisions[0].inherited = false;
+    for action in [
+        Action::ApprovePlanArtifact {
+            reference: reference.clone(),
+        },
+        Action::ChangePlanArtifactDecisions {
+            reference: reference.clone(),
+        },
+        Action::PlanArtifactFeedback {
+            reference: reference.clone(),
+            answers: Default::default(),
+            response: "response".into(),
+        },
+        Action::SavePlanArtifactDraft {
+            reference,
+            answers: Default::default(),
+            comments: "{}".into(),
+        },
+        Action::ApprovePlan {
+            plan_id: "plan".into(),
+            revision_id: "r1".into(),
+        },
+        Action::SendPlanResponse {
+            plan_id: "plan".into(),
+            revision_id: "r1".into(),
+        },
+    ] {
+        assert!(actor
+            .action(action)
+            .unwrap_err()
+            .contains("source conversation"));
+    }
+    let review = &actor.state.saved.rich_plans.revisions[0].review;
+    assert_eq!(review, &crate::rich_plan::ReviewState::default());
+    assert!(actor.state.queued_prompts.is_empty());
+}

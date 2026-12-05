@@ -9,7 +9,9 @@ fn plan_approval_receipt_discloses_payload_and_opens_exact_revision(cx: &mut gpu
             view.update(cx, |view, cx| {
                 view.expanded.clear();
                 view.session.update(cx, |session, cx| {
-                    session.state = approval_receipt_snapshot(provider).into();
+                    let mut state = approval_receipt_snapshot(provider);
+                    grove_core::rich_plan::publish_missing(&mut state.saved);
+                    session.state = state.into();
                     cx.notify();
                 });
             });
@@ -41,11 +43,11 @@ fn plan_approval_receipt_discloses_payload_and_opens_exact_revision(cx: &mut gpu
         let open = cx.debug_bounds("plan-approval-open-0").unwrap();
         cx.simulate_click(open.center(), gpui::Modifiers::default());
         draw(cx);
-        assert!(view.read_with(cx, |view, cx| view.native_plans
-            [&("receipt-plan".into(), "reviewed-r1".into())]
-            .read(cx)
-            .is_expanded(cx)));
-        cx.update(|_, cx| crate::views::native_plan::set_context(None, false, cx));
+        assert!(cx
+            .update(|window, cx| crate::views::inline_html::render_expanded(window, cx).is_some()));
+        cx.update(|window, cx| {
+            crate::views::inline_html::dismiss_expanded(window, cx);
+        });
     }
 }
 
@@ -224,9 +226,9 @@ fn codex_and_claude_question_receipts_contain_wrapped_answers(cx: &mut gpui::Tes
             }
             let bottom_padding = gpui::px(SPACE_2XL * rem / 16.0);
             assert!(
-                    previous_bottom + bottom_padding <= receipt.bottom(),
-                    "{provider:?} width={width} rem={rem}: final answer bottom {previous_bottom:?} must stay within receipt {receipt:?} with bottom padding"
-                );
+                previous_bottom + bottom_padding <= receipt.bottom(),
+                "{provider:?} width={width} rem={rem}: final answer bottom {previous_bottom:?} must stay within receipt {receipt:?} with bottom padding"
+            );
             cx.update(|window, cx| {
                 let focus = view.read(cx).question_receipts[0].details_focus.clone();
                 focus.focus(window, cx);
@@ -296,8 +298,10 @@ fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui
                         card.contains(&action.center()) && action.bottom() <= card.bottom(),
                         "{provider:?} review={reviewing}: action {action:?} exceeds card {card:?}"
                     );
-                    assert!(action.top() >= transcript.top() && action.bottom() <= transcript.bottom(),
-                        "{provider:?} review={reviewing}: action {action:?} exceeds transcript {transcript:?}");
+                    assert!(
+                        action.top() >= transcript.top() && action.bottom() <= transcript.bottom(),
+                        "{provider:?} review={reviewing}: action {action:?} exceeds transcript {transcript:?}"
+                    );
                 }
                 assert!(view.read_with(cx, |view, cx| {
                     let key = question_key(&view.session.read(cx).state, &request);
@@ -365,9 +369,9 @@ fn long_question_actions_and_receipts_stay_above_the_composer(cx: &mut gpui::Tes
             let transcript = cx.debug_bounds("codex-messages").unwrap();
             let composer = cx.debug_bounds("codex-composer-input").unwrap();
             assert!(
-                    content.bottom() <= transcript.bottom() && transcript.bottom() <= composer.top(),
-                    "{provider:?}: {selector} {content:?} must end inside {transcript:?} above {composer:?}"
-                );
+                content.bottom() <= transcript.bottom() && transcript.bottom() <= composer.top(),
+                "{provider:?}: {selector} {content:?} must end inside {transcript:?} above {composer:?}"
+            );
             content
         };
         let position = cx.debug_bounds("codex-messages").unwrap().center();
@@ -903,8 +907,10 @@ fn command_approval_inspection_keeps_decisions_available_and_routes_decline(
         let allow = cx.debug_bounds("approval-0-0").unwrap();
         let decline = cx.debug_bounds(decline_selector).unwrap();
         assert!(details.bottom() <= allow.top() && details.bottom() <= decline.top());
-        assert!(controls.contains(&allow.center()) && controls.contains(&decline.center()),
-            "{provider:?}: details={details:?}, controls={controls:?}, allow={allow:?}, decline={decline:?}");
+        assert!(
+            controls.contains(&allow.center()) && controls.contains(&decline.center()),
+            "{provider:?}: details={details:?}, controls={controls:?}, allow={allow:?}, decline={decline:?}"
+        );
         assert!(!actions
             .try_iter()
             .any(|action| matches!(action, Action::Interaction { action, .. }

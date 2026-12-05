@@ -312,6 +312,9 @@ impl CodexView {
             .into()
         } else if self.description_scope.is_some() {
             description_conversation_text(self.description_scope.as_ref(), kind, &data.text).into()
+        } else if kind == "agentMessage" && data.text.contains("```grove-plan") {
+            grove_core::conversation_result::display_text("plan", "grove-plan", kind, &data.text)
+                .into()
         } else {
             data.text.clone()
         };
@@ -498,10 +501,6 @@ impl CodexView {
                 .html
                 .update(cx, |html, cx| html.extensions(&html_message, cx));
             if let Some(approval) = approval {
-                let plan_key = (
-                    approval.document.plan_id.clone(),
-                    approval.document.revision_id.clone(),
-                );
                 let mut receipt = div()
                     .debug_selector(move || format!("plan-approval-receipt-{index}"))
                     .flex()
@@ -527,8 +526,8 @@ impl CodexView {
                             .child("Implementation authorized with your selected decisions."),
                     );
                 let mut actions = div().flex().flex_wrap().gap(rpx(SPACE_LG));
-                if let Some(plan) = self.native_plans.get(&plan_key) {
-                    let plan = plan.clone();
+                if let Some(reference) = approval.publication.clone() {
+                    let html = self.html.clone();
                     actions = actions.child(
                         transcript_action(
                             "approval-view-plan",
@@ -544,7 +543,7 @@ impl CodexView {
                         )
                         .debug_selector(move || format!("plan-approval-open-{index}"))
                         .on_click(move |_, window, cx| {
-                            plan.update(cx, |plan, cx| plan.reveal(window, cx));
+                            html.update(cx, |html, cx| html.open_published(&reference, window, cx));
                         }),
                     );
                 }
@@ -784,7 +783,21 @@ impl CodexView {
             let html_entity = self.html.clone();
             let linked = html_entity.update(cx, |html, cx| html.linked(&html_message, window, cx));
             row = row.children(linked);
-            if kind == "agentMessage" && !self.history_readonly {
+            for error in item["groveReportConversionErrors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|value| value.as_str())
+            {
+                row = row.child(
+                    div()
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FORM_ERROR())
+                        .child(error.to_owned()),
+                );
+            }
+
+            if kind == "agentMessage" {
                 for index in frame
                     .rich_messages
                     .plans
@@ -793,15 +806,19 @@ impl CodexView {
                     .flatten()
                 {
                     let plan = &state.saved.rich_plans.revisions[*index];
-                    let key = (
-                        plan.document.plan_id.clone(),
-                        plan.document.revision_id.clone(),
-                    );
-                    row = row.child(super::super::native_plan::inline(
-                        &self.native_plans[&key],
-                        window,
-                        cx,
-                    ));
+                    if let Some(reference) = &plan.publication {
+                        row = row.child(
+                            html_entity
+                                .update(cx, |html, cx| html.published(reference, window, cx)),
+                        );
+                    } else {
+                        row = row.child(div().text_color(c::FG_DIM()).child(format!(
+                                "Plan artifact unavailable · {}",
+                                plan.publication_error
+                                    .as_deref()
+                                    .unwrap_or("The saved plan has not been converted.")
+                            )));
+                    }
                 }
                 for index in frame
                     .rich_messages
@@ -1184,6 +1201,36 @@ impl CodexView {
             } else {
                 actions.opacity(0.0).into_any_element()
             });
+        }
+        if kind == "agentMessage" {
+            for reference in state.saved.visuals.iter().filter(|r| {
+                r.item_id == id
+                    && (r.turn_id.starts_with("grove-review-")
+                        || r.turn_id.starts_with("grove-description-"))
+            }) {
+                let latest = state.saved.visuals.iter().rev().find(|r| {
+                    r.turn_id.starts_with("grove-review-")
+                        || r.turn_id.starts_with("grove-description-")
+                });
+                let historical = latest != Some(reference);
+                let readonly = self.transcript_only();
+                row = row.child(self.html.update(cx, |html, cx| {
+                    html.set_workflow_actions_enabled(reference, !readonly && !historical, cx);
+                    if historical || readonly {
+                        html.set_workflow_status(
+                            reference,
+                            if historical {
+                                "Historical revision · Open the current artifact to respond"
+                            } else {
+                                "Read-only conversation"
+                            }
+                            .into(),
+                            cx,
+                        );
+                    }
+                    html.published(reference, window, cx)
+                }));
+            }
         }
         let row = if let Some((started, finished)) = self.animating_bubbles.get(&id) {
             let started = *started;

@@ -228,7 +228,7 @@ impl Sidebar {
                 self.load_session_history(cx);
             }
             Action::HistoryFilterMenu(project) => self.open_history_filter(project, window, cx),
-            Action::OpenWorkspaceArtifact(id) => self.open_workspace_artifact(&id, cx),
+            Action::OpenWorkspaceArtifact(id) => self.open_workspace_artifact(&id, window, cx),
             Action::ClearWorkspaceArtifactFilters => {
                 self.workspace_artifacts.clear_filters(window, cx);
                 cx.notify();

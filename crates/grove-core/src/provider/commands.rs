@@ -39,10 +39,27 @@ pub enum Action {
         epoch: u64,
         action: Box<Action>,
     },
+    AttachChangeArtifact(crate::visuals::Reference),
     UpdatePlanReview {
         plan_id: String,
         revision_id: String,
         review: Box<crate::rich_plan::ReviewState>,
+    },
+    ApprovePlanArtifact {
+        reference: crate::visuals::Reference,
+    },
+    ChangePlanArtifactDecisions {
+        reference: crate::visuals::Reference,
+    },
+    SavePlanArtifactDraft {
+        reference: crate::visuals::Reference,
+        answers: std::collections::BTreeMap<String, String>,
+        comments: String,
+    },
+    PlanArtifactFeedback {
+        reference: crate::visuals::Reference,
+        answers: std::collections::BTreeMap<String, String>,
+        response: String,
     },
     SendPlanResponse {
         plan_id: String,
@@ -356,4 +373,42 @@ pub fn deferred_connection(wake: Arc<dyn Fn() + Send + Sync>) -> DeferredConnect
 pub struct Connection {
     pub handle: Handle,
     pub updates: crate::latest::Receiver<Snapshot>,
+}
+
+impl Action {
+    pub(crate) fn validate_plan_owner(&self, saved: &super::SavedSession) -> Result<(), String> {
+        let plan = match self {
+            Self::ApprovePlanArtifact { reference }
+            | Self::ChangePlanArtifactDecisions { reference }
+            | Self::PlanArtifactFeedback { reference, .. }
+            | Self::SavePlanArtifactDraft { reference, .. } => {
+                if reference.scope != crate::visuals::digest(saved.key.as_bytes()) {
+                    return Err("This plan belongs to the source conversation".into());
+                }
+                saved
+                    .rich_plans
+                    .revisions
+                    .iter()
+                    .find(|p| p.publication.as_ref() == Some(reference))
+            }
+            Self::ApprovePlan {
+                plan_id,
+                revision_id,
+            }
+            | Self::UpdatePlanReview {
+                plan_id,
+                revision_id,
+                ..
+            }
+            | Self::SendPlanResponse {
+                plan_id,
+                revision_id,
+            } => saved.rich_plans.revision(plan_id, revision_id),
+            _ => return Ok(()),
+        };
+        if plan.is_some_and(|p| !p.actionable_in(&saved.key)) {
+            return Err("This plan belongs to the source conversation".into());
+        }
+        Ok(())
+    }
 }

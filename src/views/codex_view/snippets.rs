@@ -541,7 +541,6 @@ impl CodexView {
     fn can_reference_snippet_output(&self, cx: &App) -> bool {
         !self.transcript_only()
             && !self.dashboard_pending
-            && self.plan_answer.is_none()
             && self.queue_editor.is_none()
             && self.submitted.is_none()
             && !self.edit_request_pending

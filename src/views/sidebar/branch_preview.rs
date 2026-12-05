@@ -51,7 +51,6 @@ impl Sidebar {
         };
         self.dismiss_script_peek(window, cx);
         self.dismiss_agent_peek(window, cx);
-        self.dismiss_plan_peek(window, cx);
         self.branch_peek_task = None;
         let replace = self
             .branch_peek_cache

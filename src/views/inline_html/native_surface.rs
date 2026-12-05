@@ -4,7 +4,7 @@ use super::{
     c, document_preferences_script, expanded, merge_exclusions, oversized_card, recovery_path, rpx,
     source_view, status, transcript_action, Cell, Disableable, GlobalElementId, HtmlArtifact,
     HtmlUi, LayoutId, LoadStatus, PathBuf, Rc, Selectable, StatusKind, Surface, SurfaceLease,
-    ARTIFACT_IDENTITY_BASIS, INLINE_HEIGHT, REPORT_MAX_HEIGHT,
+    ARTIFACT_IDENTITY_BASIS, INLINE_HEIGHT,
 };
 use crate::views::tokens::{
     CONTROL_H, ICON_MD, ICON_SM, RADIUS_GROUP, SPACE_2XL, SPACE_LG, SPACE_SM, TEXT_MICRO,
@@ -14,7 +14,7 @@ use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled,
 };
-use gpui::{div, App, Bounds, Context, ElementId, EntityId, Pixels, Window};
+use gpui::{div, App, AppContext as _, Bounds, Context, ElementId, EntityId, Pixels, Window};
 
 pub(super) fn recovery_action(
     id: &'static str,
@@ -165,7 +165,7 @@ impl Render for HtmlArtifact {
             let script = document_preferences_script(window, report, expanded, cx.reduce_motion());
             if script != self.report_theme {
                 if let Some(surface) = &self.surface {
-                    surface.native.report_theme(&script, report && !expanded);
+                    surface.native.report_theme(&script, false);
                     self.report_theme = script;
                 }
             }
@@ -196,12 +196,9 @@ impl Render for HtmlArtifact {
                     .on_click(cx.listener(Self::toggle_expand_click)),
                 )
             })
-            .when(!report || expanded, |header| {
-                header
-                    .p(rpx(SPACE_LG))
-                    .border_b_1()
-                    .border_color(c::BORDER())
-            })
+            .p(rpx(SPACE_LG))
+            .border_b_1()
+            .border_color(c::BORDER())
             .flex_wrap()
             .child(
                 div()
@@ -209,8 +206,16 @@ impl Render for HtmlArtifact {
                     .min_w_0()
                     .truncate()
                     .text_size(rpx(TEXT_SMALL))
-                    .when(!report || expanded, |label| label.child(title.clone())),
+                    .child(title.clone()),
             )
+            .when(expanded && !self.workflow_status.is_empty(), |header| {
+                header.child(
+                    div()
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(self.workflow_status.clone()),
+                )
+            })
             .child(
                 document_action("html-preview", "Preview", "unified", window, cx)
                     .selected(!self.source)
@@ -227,6 +232,84 @@ impl Render for HtmlArtifact {
                         cx.notify();
                     })),
             );
+        let editable_report = expanded
+            && !self.workflow
+            && self.publication.as_ref().is_some_and(|r| {
+                r.presentation.mode == grove_core::visuals::Presentation::Document
+            })
+            && self
+                .session
+                .upgrade()
+                .is_some_and(|session| !session.read(cx).report_readonly);
+        let mut feedback_editor = None;
+        if editable_report {
+            if let Some(draft) = self.report_response.take() {
+                if self.report_input.is_none() {
+                    self.report_input = Some(cx.new(|cx| {
+                        gpui_component::input::InputState::new(window, cx)
+                            .auto_grow(2, 6)
+                            .placeholder("Comment on this report")
+                            .default_value(draft)
+                    }));
+                }
+            }
+            if let Some(input) = self.report_input.as_ref() {
+                feedback_editor = Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(rpx(SPACE_SM))
+                        .p(rpx(SPACE_SM))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(gpui_component::input::Input::new(input)),
+                        )
+                        .child(
+                            recovery_action("report-send", "Send feedback", "check", window, cx)
+                                .disabled(self.report_sending)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let Some((reference, input)) =
+                                        this.publication.clone().zip(this.report_input.as_ref())
+                                    else {
+                                        return;
+                                    };
+                                    let text = input.read(cx).value().trim().to_owned();
+                                    if text.is_empty() || this.report_sending {
+                                        return;
+                                    }
+                                    this.report_sending = true;
+                                    let _ = this.session.update(cx, |_, cx| {
+                                        cx.emit(super::ReportFeedback { reference, text })
+                                    });
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            document_action(
+                                "report-cancel",
+                                "Cancel feedback",
+                                "close",
+                                window,
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.report_input = None;
+                                cx.notify();
+                            })),
+                        ),
+                );
+            } else {
+                header = header.child(
+                    document_action("report-comment", "Comment on report", "edit", window, cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.report_response = Some(String::new());
+                            cx.notify();
+                        })),
+                );
+            }
+        }
         if self.version.pending.is_some() {
             header = header.child(
                 document_action(
@@ -517,7 +600,6 @@ impl Render for HtmlArtifact {
                 artifact: cx.entity_id(),
                 surface: surface.clone(),
                 paused: self.paused.clone(),
-                integrated: report && !expanded,
             });
         }
         div()
@@ -531,36 +613,19 @@ impl Render for HtmlArtifact {
                 if self.publication_failed {
                     return card.h_auto();
                 }
-                card.h(if report && !self.source && self.error.is_none() {
-                    // Measured CSS pixels are logical pixels; the cap follows UI zoom.
-                    let cap = rpx(if self.publication.is_some() {
-                        INLINE_HEIGHT
-                    } else {
-                        REPORT_MAX_HEIGHT
-                    })
-                    .to_pixels(window.rem_size());
-                    gpui::px(self.report_height).min(cap)
-                        + rpx(CONTROL_H + SPACE_LG).to_pixels(window.rem_size())
-                } else {
-                    rpx(INLINE_HEIGHT).to_pixels(window.rem_size())
-                })
+                card.h(rpx(INLINE_HEIGHT).to_pixels(window.rem_size()))
             })
             .flex()
             .flex_col()
-            .bg(if report && !expanded {
-                c::BG()
-            } else {
-                c::BG_RAIL()
-            })
-            .when(!report || expanded, |card| {
-                card.border_1()
-                    .border_color(c::BORDER())
-                    .rounded(rpx(RADIUS_GROUP))
-            })
+            .bg(c::BG_RAIL())
+            .border_1()
+            .border_color(c::BORDER())
+            .rounded(rpx(RADIUS_GROUP))
             .overflow_hidden()
             .anchor_scroll((!expanded).then(|| self.anchor.clone()))
             .when(expanded, |card| {
                 card.child(header)
+                    .when_some(feedback_editor, gpui::ParentElement::child)
                     .when_some(version_notice, gpui::ParentElement::child)
             })
             .child(body)
@@ -608,7 +673,6 @@ pub(super) fn surface_is_selected(artifact: EntityId, expanded: Option<EntityId>
 }
 
 pub(super) struct NativeElement {
-    pub(super) integrated: bool,
     pub(super) artifact: EntityId,
     pub(super) surface: Rc<Surface>,
     pub(super) paused: Rc<Cell<bool>>,
@@ -670,7 +734,6 @@ impl gpui::Element for NativeElement {
             .map(|entity| entity.entity_id());
         let blocked = super::super::mermaid::is_expanded(window, cx)
             || !surface_is_selected(self.artifact, selected)
-            || (selected.is_none() && super::super::native_plan::blocks_inline_html(cx))
             || self.paused.get()
             || cx.try_global::<HtmlUi>().is_some_and(|ui| ui.blocked)
             || gpui_component::Root::try_read(window, cx)
@@ -689,7 +752,7 @@ impl gpui::Element for NativeElement {
         if !self.surface.initialized.replace(true) {
             self.surface.native.report_theme(
                 "window.dispatchEvent(new Event('grove:activate-view'));",
-                self.integrated,
+                false,
             );
         }
         let panel = cx.try_global::<HtmlUi>().and_then(|ui| ui.exclusion);

@@ -1,0 +1,24 @@
+<script>
+(() => {
+  const source = document.getElementById("flow-source");
+  try {
+    const context = document.createElement("canvas").getContext("2d");
+    const diagram = pele.render(source.textContent, {
+      fontFamily: "sans-serif", fontFamilyMono: "monospace", fontSize: 14,
+      measurer: {width(text, size) {
+        context.font = size + "px sans-serif";
+        return context.measureText(text).width;
+      }},
+      autoDirection: false, responsive: false, limit: 8192, outputLimit: 524288,
+      maxEdges: 100, links: false, images: false, linkSchemes: [], imageSchemes: []
+    });
+    const image = new Image();
+    image.alt = "Processing flow";
+    image.style.maxWidth = "100%";
+    image.addEventListener("load", () => source.before(image));
+    image.src = "data:image/svg+xml," + encodeURIComponent(diagram.svg);
+  } catch {
+    // The captured Mermaid source remains readable when rendering is unavailable.
+  }
+})();
+</script>

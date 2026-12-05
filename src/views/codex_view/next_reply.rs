@@ -12,7 +12,6 @@ impl CodexView {
         !self.transcript_only()
             && !self.dashboard_pending
             && self.dashboard_tray.is_none()
-            && self.plan_answer.is_none()
             && self.queue_editor.is_none()
             && self.submitted.is_none()
             && !self.edit_request_pending

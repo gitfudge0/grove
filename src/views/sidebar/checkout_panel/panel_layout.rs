@@ -33,7 +33,6 @@ impl Sidebar {
         self.checkout_panel.hidden = was_visible;
         if self.checkout_panel.hidden {
             self.dismiss_agent_peek(window, cx);
-            self.dismiss_plan_peek(window, cx);
             self.dismiss_script_peek(window, cx);
             self.checkout_panel.popup = None;
             self.checkout_panel.popup_subscription = None;

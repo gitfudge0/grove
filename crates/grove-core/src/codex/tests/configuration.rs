@@ -278,8 +278,8 @@ fn grove_workflow_guidance_preserves_config_in_start_and_resume_requests() {
             let guidance = request["params"]["developerInstructions"].as_str().unwrap();
             assert!(guidance.contains("You are running inside Grove."));
             assert!(guidance.contains("even when a skill prescribes a different format or handoff"));
-            assert!(guidance.contains("Markdown link to the .grove-plan.json artifact"));
-            assert!(guidance.contains("Grove's Review response and Send response controls"));
+            assert!(guidance.contains("Include exactly one complete grove-plan fenced JSON block"));
+            assert!(guidance.contains("The reader can send answers and comments from the artifact"));
             assert!(guidance.contains("does not override explicit user preferences"));
             assert!(guidance.contains(crate::tasks::CODEX_GUIDANCE));
             assert!(!guidance.contains(crate::tasks::CLAUDE_GUIDANCE));

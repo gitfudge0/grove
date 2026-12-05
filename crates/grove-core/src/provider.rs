@@ -581,7 +581,7 @@ impl Snapshot {
         };
         let mut latest = HashSet::new();
         self.saved.rich_plans.revisions.iter().rev().any(|plan| {
-            if !latest.insert(&plan.document.plan_id) {
+            if !latest.insert(&plan.document.plan_id) || !plan.actionable_in(&self.saved.key) {
                 return false;
             }
             let actionable = matches!(

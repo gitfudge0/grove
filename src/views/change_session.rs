@@ -336,6 +336,7 @@ impl<T: Workflow> ChangeSession<T> {
                 return;
             }
         };
+        let conversation = state.saved.clone();
         self.phase = Phase::Saving;
         let run = self.run;
         let store = self.store.clone();
@@ -344,8 +345,13 @@ impl<T: Workflow> ChangeSession<T> {
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_spawn(async move {
-                    store.save_generation(&key, &result, &request.generation)?;
-                    Ok::<_, String>(result)
+                    let doc = result.document();
+                    let anchor = doc.anchor(&conversation);
+                    let (_, published) =
+                        store.save_generation_with(&key, &result, &request.generation, || {
+                            doc.publish(&key, &anchor)
+                        })?;
+                    Ok::<_, String>((result, published))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -356,7 +362,14 @@ impl<T: Workflow> ChangeSession<T> {
                 this.control = None;
                 this.pending = None;
                 match saved {
-                    Ok(result) => {
+                    Ok((result, published)) => {
+                        if this.session.read(cx).state.saved.items.iter().any(|item| {
+                            item["type"] == "agentMessage" && item["id"] == published.item_id
+                        }) {
+                            this.session.update(cx, |s, cx| {
+                                s.send(Action::AttachChangeArtifact(published), cx)
+                            });
+                        }
                         this.result = Some(Arc::new(result));
                         this.error = None;
                     }
@@ -440,6 +453,20 @@ mod tests {
         }
     }
     impl Workflow for TestResult {
+        fn document(&self) -> grove_core::change_artifacts::ResultDocument {
+            grove_core::change_artifacts::ResultDocument::Description(
+                grove_core::change_description::Description {
+                    snapshot: self.snapshot.clone(),
+                    title: self.text.clone(),
+                    types: vec![],
+                    summary: vec![self.text.clone()],
+                    files: vec![],
+                    content: String::new(),
+                    diagram: None,
+                }
+                .into(),
+            )
+        }
         const NAME: &'static str = "test";
         const LABEL: &'static str = "Test analysis";
         const FENCE: &'static str = "grove-test";

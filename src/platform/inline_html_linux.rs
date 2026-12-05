@@ -95,16 +95,11 @@ impl Document {
             unsafe { grove_html_linux_hide(handle.as_ptr()) };
         }
     }
-    pub(super) fn report_height(&self) -> f64 {
-        let Some(handle) = self.handle.get() else {
-            return 0.;
-        };
-        // SAFETY: live foreground-thread-only owner; only a bounded scalar returns.
-        let height = unsafe { grove_html_linux_report_height(handle.as_ptr()) };
-        if height.is_finite() && height > 0. {
-            height
-        } else {
-            0.
+    pub(super) fn take_workflow_response(&self) -> Option<String> {
+        let handle = self.handle.get()?;
+        // SAFETY: the native owner returns a bounded UTF-8 strdup allocation.
+        unsafe {
+            super::take_native_response(grove_html_linux_take_workflow_response(handle.as_ptr()))
         }
     }
     pub(super) fn report_theme(&self, script: &str, integrated: bool) {
@@ -250,7 +245,7 @@ extern "C" {
         parent: std::ffi::c_ulong,
     ) -> *mut c_void;
     fn grove_html_linux_status(handle: *mut c_void) -> i32;
-    fn grove_html_linux_report_height(handle: *mut c_void) -> f64;
+    fn grove_html_linux_take_workflow_response(handle: *mut c_void) -> *mut std::ffi::c_char;
     fn grove_html_linux_report_theme(
         handle: *mut c_void,
         bytes: *const u8,

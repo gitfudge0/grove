@@ -137,11 +137,7 @@ fn describe_changes_full_sidebar_linux_capture() {
                 sidebar.checkout_panel.expanded = true;
                 sidebar.checkout_panel.chosen_root = Some(path.clone());
                 let target = key(&sidebar.selection, &path, &description.snapshot.scope);
-                let mut entry = Entry { scope: Some(description.snapshot.scope.clone()), session: Some(id), session_key: Some(session_key.into()), result: Some(Arc::new(description.clone())), freshness: Some(Ok(true)), checking: true, checked_at: Some(Instant::now()), ..Default::default() };
-                entry.text = Some(cx.new(|cx| TextViewState::markdown("# Prevent duplicate webhook orders\n\nBug fix · Tests\n\n## Description\n\n- Claim webhook delivery IDs before creating orders.\n- Cover duplicate deliveries in the webhook tests.", cx)));
-                for file in &description.files {
-                    entry.file_text.insert(file.path.clone(), cx.new(|cx| TextViewState::markdown(&format!("**{}**\n\n- {}", file.title, file.summary[0]), cx)));
-                }
+                let entry = Entry { scope: Some(description.snapshot.scope.clone()), session: Some(id), session_key: Some(session_key.into()), result: Some(Arc::new(description.clone())), freshness: Some(Ok(true)), checking: true, checked_at: Some(Instant::now()), ..Default::default() };
                 sidebar.descriptions.entries.insert(target.clone(), entry);
                 sidebar.descriptions.linked.insert(id, target);
                 sidebar.descriptions.hydrated.insert((id, session_key.into()));

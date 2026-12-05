@@ -131,18 +131,6 @@ pub(super) fn create_sidebar(window: &mut Window, cx: &mut App) -> (Entity<Sideb
         sidebar.selection = Some(Selection::Worktree(0, FIXTURE_PATH.into()));
         let review = Arc::new(frozen_review());
         let key = key(&sidebar.selection, FIXTURE_PATH, &review.snapshot.scope);
-        let text = cx.new(|cx| TextViewState::markdown(&review.summary_markdown(), cx));
-        let file_text = review
-            .files
-            .iter()
-            .map(|file| {
-                let text = format!("**{}**\n\n{}", file.title, file.summary.join("\n\n"));
-                (
-                    file.path.clone(),
-                    cx.new(|cx| TextViewState::markdown(&text, cx)),
-                )
-            })
-            .collect();
         let return_focus = cx.focus_handle();
         source = Some(return_focus.clone());
         sidebar.reviews.entries.insert(
@@ -154,8 +142,7 @@ pub(super) fn create_sidebar(window: &mut Window, cx: &mut App) -> (Entity<Sideb
                 // Frozen snapshots never launch a subprocess, even on a slow renderer.
                 checking: true,
                 checked_at: Some(Instant::now()),
-                text: Some(text),
-                file_text,
+
                 ..Default::default()
             },
         );
@@ -200,36 +187,15 @@ pub(super) fn draw(cx: &mut gpui::VisualTestContext) {
     });
 }
 
-#[gpui::test]
-fn reader_expands_files_and_opens_the_captured_diff(cx: &mut gpui::TestAppContext) {
-    let (sidebar, cx) = fixture(cx);
-    assert!(cx.debug_bounds("review-reader").is_some());
-    let file = cx
-        .debug_bounds("review-file-src/webhooks/handler.ts")
-        .unwrap();
-    cx.simulate_click(file.center(), gpui::Modifiers::default());
-    draw(cx);
-    sidebar.read_with(cx, |sidebar, _| {
-        let entry = sidebar.reviews.entries.values().next().unwrap();
-        assert!(entry.expanded.contains(FIXTURE_FILE));
-    });
-    let diff = cx
-        .debug_bounds("review-diff-src/webhooks/handler.ts")
-        .unwrap();
-    cx.simulate_click(diff.center(), gpui::Modifiers::default());
-    draw(cx);
-    sidebar.read_with(cx, |sidebar, _| {
-        let entry = sidebar.reviews.entries.values().next().unwrap();
-        assert_eq!(entry.diff.as_ref().unwrap().0, FIXTURE_FILE);
-        assert_eq!(entry.result.as_ref().unwrap().snapshot.head, "fixture-head");
-    });
-    cx.simulate_keystrokes("escape");
-    draw(cx);
-    sidebar.read_with(cx, |sidebar, _| {
-        let entry = sidebar.reviews.entries.values().next().unwrap();
-        assert!(entry.diff.is_none());
-        assert!(entry.expanded.contains(FIXTURE_FILE));
-    });
+#[test]
+fn generated_artifact_contains_the_captured_diff_and_coverage() {
+    let result = frozen_review();
+    let path = result.snapshot.files[0].path.clone();
+    let patch = result.snapshot.files[0].patch.clone();
+    let html = grove_core::change_artifacts::ResultDocument::Review(result.into()).html();
+    assert!(html.contains(&grove_core::workflow_document::escape(&path)));
+    assert!(html.contains(&grove_core::workflow_document::escape(&patch)));
+    assert!(html.contains("Coverage and verification"));
 }
 
 #[gpui::test]
@@ -243,8 +209,8 @@ fn stale_review_remains_readable_and_source_focus_returns(cx: &mut gpui::TestApp
         });
     });
     draw(cx);
-    assert!(cx.debug_bounds("review-copy").is_some());
-    assert!(cx.debug_bounds("review-regenerate").is_some());
+    assert!(cx.debug_bounds("review-copy").is_none());
+    assert!(cx.debug_bounds("review-regenerate").is_none());
     assert!(cx.debug_bounds("review-publish").is_none());
     cx.simulate_keystrokes("escape");
     draw(cx);
@@ -252,199 +218,6 @@ fn stale_review_remains_readable_and_source_focus_returns(cx: &mut gpui::TestApp
         assert!(sidebar.read(cx).reviews.open.is_none());
         assert!(source.is_focused(window));
     });
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-#[ignore = "opens an isolated Linux native fixture window; run under Xvfb"]
-fn review_changes_linux_native_capture() {
-    gpui_platform::application()
-        .with_assets(crate::assets::Assets)
-        .run(|cx| {
-            initialize(cx);
-            crate::fonts::register(cx).unwrap();
-            let capture_state = std::env::var("GROVE_REVIEW_CAPTURE_STATE").ok();
-            let initial_width = if capture_state.as_deref() == Some("stale") { 320. } else { 1100. };
-            let mut sidebar_handle = None;
-            let mut fixture_handle = None;
-            let window = cx
-                .open_window(
-                    gpui::WindowOptions {
-                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
-                            gpui::point(gpui::px(20.), gpui::px(20.)),
-                            gpui::size(gpui::px(initial_width), gpui::px(1000.)),
-                        ))),
-                        ..Default::default()
-                    },
-                    |window, cx| {
-                        window.set_window_title("Grove Review changes QA");
-                        let (sidebar, source) = create_sidebar(window, cx);
-                        sidebar_handle = Some(sidebar.clone());
-                        let fixture = cx.new(|_| ReviewReaderFixture {
-                            sidebar,
-                            source,
-                            rem: 16.,
-                            width: initial_width,
-                            height: 800.,
-                            measured: std::rc::Rc::default(),
-                        });
-                        fixture_handle = Some(fixture.clone());
-                        cx.new(|cx| gpui_component::Root::new(fixture, window, cx))
-                    },
-                )
-                .unwrap();
-            let sidebar = sidebar_handle.unwrap();
-            let fixture = fixture_handle.unwrap();
-            cx.activate(true);
-            cx.spawn(async move |cx| {
-                for (name, theme, rem, width, state) in [
-                    ("result-dark", "grove-dark", 16., 1100., "result"),
-                    ("finding-dark", "grove-dark", 16., 1100., "expanded"),
-                    ("diff-light-zoom", "grove-light", 20., 900., "diff"),
-                    ("stale-narrow", "grove-dark", 16., 320., "stale"),
-                    ("failure-dark", "grove-dark", 16., 1100., "error"),
-                ] {
-                    if capture_state.as_deref().is_some_and(|requested| requested != state) { continue; }
-                    cx.update(|cx| {
-                        grove_core::theme::set_by_name(theme);
-                        c::sync_component_theme(cx);
-                        fixture.update(cx, |f, cx| {
-                            f.rem = rem;
-                            f.width = width;
-                            cx.notify();
-                        });
-                    });
-                    cx.update_window(window.into(), |_, window, cx| {
-                        window.resize(gpui::size(gpui::px(width), gpui::px(1000.)));
-                        sidebar.update(cx, |s, cx| {
-                            let entry = s.reviews.entries.values_mut().next().unwrap();
-                            entry.freshness = Some(Ok(state != "stale"));
-                            entry.expanded.clear();
-                            entry.diff = None;
-                            entry.error = None;
-                            entry
-                                .scroll
-                                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-                            if state == "expanded" {
-                                entry.expanded.insert(FIXTURE_FILE.into());
-                            }
-                            if state == "diff" {
-                                entry.diff = Some((
-                                    FIXTURE_FILE.into(),
-                                    cx.new(|cx| {
-                                        TextViewState::markdown(
-                                            &format!(
-                                                "```diff\n{}\n```",
-                                                entry.result.as_ref().unwrap().snapshot.files[0]
-                                                    .patch
-                                            ),
-                                            cx,
-                                        )
-                                    }),
-                                ));
-                            }
-                            if state == "error" {
-                                entry.error = Some(
-                                    "Review model unavailable. Previous snapshot retained.".into(),
-                                );
-                            }
-                            cx.notify();
-                        });
-                        fixture.update(cx, |_, cx| cx.notify());
-                        window.refresh();
-                    })
-                    .unwrap();
-                    cx.background_executor()
-                        .timer(Duration::from_millis(800))
-                        .await;
-                    let output = std::path::PathBuf::from(
-                        std::env::var("GROVE_REVIEW_CAPTURE_DIR").unwrap(),
-                    )
-                    .join(format!("{name}.png"));
-                    fs_err::create_dir_all(output.parent().unwrap()).unwrap();
-                    let measured = cx.update(|cx| fixture.read(cx).measured.get());
-                    let window_bounds = cx.update_window(window.into(), |_, window, _| window.bounds()).unwrap();
-                    let mut meta = fs_err::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(output.parent().unwrap().join("metadata.txt"))
-                        .unwrap();
-                    writeln!(meta, "{name}: requested view {width}; measured view {measured:?}; window bounds {window_bounds:?}").unwrap();
-                    assert!(std::process::Command::new("import")
-                        .args(["-window", "Grove Review changes QA"])
-                        .arg(&output)
-                        .status()
-                        .unwrap()
-                        .success());
-                    let dimensions = std::process::Command::new("identify").args(["-format", "%wx%h"]).arg(&output).output().unwrap();
-                    assert!(dimensions.status.success());
-                    writeln!(meta, "{name}: actual PNG {}", String::from_utf8_lossy(&dimensions.stdout)).unwrap();
-                }
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-        });
-}
-
-#[gpui::test]
-fn narrow_review_back_action_stays_visible_after_scrolling_and_diff(cx: &mut gpui::TestAppContext) {
-    for rem in [16., 20.] {
-        let (sidebar, cx) = fixture_sized(cx, 320., rem);
-        let assert_back = |cx: &mut gpui::VisualTestContext| {
-            let reader = cx.debug_bounds("review-reader").unwrap();
-            let back = cx.debug_bounds("review-back").unwrap();
-            eprintln!("rem={rem}: reader={reader:?}; back={back:?}");
-            assert!(
-                back.size.width >= gpui::px(80.),
-                "back action collapsed at rem {rem}: {back:?}"
-            );
-            assert!(
-                back.size.height >= gpui::px(16.),
-                "back action lost its hit height at rem {rem}: {back:?}"
-            );
-            assert!(
-                back.origin.x >= reader.origin.x
-                    && back.origin.x + back.size.width <= reader.origin.x + reader.size.width,
-                "back escaped reader horizontally at rem {rem}: {back:?} / {reader:?}"
-            );
-            assert!(
-                back.origin.y >= reader.origin.y
-                    && back.origin.y + back.size.height <= reader.origin.y + reader.size.height,
-                "back escaped reader vertically at rem {rem}: {back:?} / {reader:?}"
-            );
-        };
-        assert_back(cx);
-        cx.update(|_, cx| {
-            sidebar.update(cx, |s, cx| {
-                s.reviews
-                    .entries
-                    .values()
-                    .next()
-                    .unwrap()
-                    .scroll
-                    .scroll_to_bottom();
-                cx.notify();
-            });
-        });
-        draw(cx);
-        assert_back(cx);
-        cx.update(|_, cx| {
-            sidebar.update(cx, |s, cx| {
-                let entry = s.reviews.entries.values_mut().next().unwrap();
-                let patch = entry.result.as_ref().unwrap().snapshot.files[0]
-                    .patch
-                    .clone();
-                entry.diff = Some((
-                    FIXTURE_FILE.into(),
-                    cx.new(|cx| TextViewState::markdown(&domain::patch_markdown(&patch), cx)),
-                ));
-                entry.diff_scroll.scroll_to_bottom();
-                cx.notify();
-            });
-        });
-        draw(cx);
-        assert_back(cx);
-    }
 }
 
 #[gpui::test]

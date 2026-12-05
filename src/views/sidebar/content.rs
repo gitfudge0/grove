@@ -642,10 +642,11 @@ impl Sidebar {
             return self.render_workspace_artifacts(window, cx);
         }
         self.restore_session_review(cx);
+        self.restore_session_description(cx);
+        self.sync_change_documents(window, cx);
         if self.review_is_open(cx) {
             return self.render_review(window, cx);
         }
-        self.restore_session_description(cx);
         if self.description_is_open(cx) {
             return self.render_description(window, cx);
         }

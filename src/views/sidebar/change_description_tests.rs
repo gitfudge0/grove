@@ -163,25 +163,26 @@ fn create_sidebar(window: &mut Window, cx: &mut App) -> (Entity<Sidebar>, FocusH
         sidebar.initial_selection_pending = false;
         sidebar.selection = Some(Selection::Worktree(0, FIXTURE_PATH.into()));
         let description = Arc::new(frozen_description());
-        let key = key(&sidebar.selection, FIXTURE_PATH, &description.snapshot.scope);
-        let text = cx.new(|cx| TextViewState::markdown("# Prevent duplicate webhook orders\n\nBug fix · Tests\n\n## Description\n\n- Claim webhook delivery IDs before creating orders.\n- Cover duplicate deliveries in the webhook tests.", cx));
-        let file_text = description.files.iter().map(|file| {
-            let text = format!("**{}**\n\n- {}", file.title, file.summary[0]);
-            (file.path.clone(), cx.new(|cx| TextViewState::markdown(&text, cx)))
-        }).collect();
+        let key = key(
+            &sidebar.selection,
+            FIXTURE_PATH,
+            &description.snapshot.scope,
+        );
         let return_focus = cx.focus_handle();
         source = Some(return_focus.clone());
-        sidebar.descriptions.entries.insert(key.clone(), Entry {
-            scope: Some(description.snapshot.scope.clone()),
-            result: Some(description),
-            freshness: Some(Ok(true)),
-            // Frozen snapshots never launch a subprocess, even on a slow renderer.
-            checking: true,
-            checked_at: Some(Instant::now()),
-            text: Some(text),
-            file_text,
-            ..Default::default()
-        });
+        sidebar.descriptions.entries.insert(
+            key.clone(),
+            Entry {
+                scope: Some(description.snapshot.scope.clone()),
+                result: Some(description),
+                freshness: Some(Ok(true)),
+                // Frozen snapshots never launch a subprocess, even on a slow renderer.
+                checking: true,
+                checked_at: Some(Instant::now()),
+
+                ..Default::default()
+            },
+        );
         sidebar.descriptions.open = Some(key);
         sidebar.descriptions.return_focus = Some(return_focus);
         sidebar.descriptions.focus_pending = true;
@@ -217,36 +218,15 @@ fn draw(cx: &mut gpui::VisualTestContext) {
     });
 }
 
-#[gpui::test]
-fn reader_expands_files_and_opens_the_captured_diff(cx: &mut gpui::TestAppContext) {
-    let (sidebar, cx) = fixture(cx);
-    assert!(cx.debug_bounds("description-reader").is_some());
-    let file = cx
-        .debug_bounds("describe-file-src/webhooks/handler.ts")
-        .unwrap();
-    cx.simulate_click(file.center(), gpui::Modifiers::default());
-    draw(cx);
-    sidebar.read_with(cx, |sidebar, _| {
-        let entry = sidebar.descriptions.entries.values().next().unwrap();
-        assert!(entry.expanded.contains(FIXTURE_FILE));
-    });
-    let diff = cx
-        .debug_bounds("describe-diff-src/webhooks/handler.ts")
-        .unwrap();
-    cx.simulate_click(diff.center(), gpui::Modifiers::default());
-    draw(cx);
-    sidebar.read_with(cx, |sidebar, _| {
-        let entry = sidebar.descriptions.entries.values().next().unwrap();
-        assert_eq!(entry.diff.as_ref().unwrap().0, FIXTURE_FILE);
-        assert_eq!(entry.result.as_ref().unwrap().snapshot.head, "fixture-head");
-    });
-    cx.simulate_keystrokes("escape");
-    draw(cx);
-    sidebar.read_with(cx, |sidebar, _| {
-        let entry = sidebar.descriptions.entries.values().next().unwrap();
-        assert!(entry.diff.is_none());
-        assert!(entry.expanded.contains(FIXTURE_FILE));
-    });
+#[test]
+fn generated_artifact_contains_the_captured_diff_and_coverage() {
+    let result = frozen_description();
+    let path = result.snapshot.files[0].path.clone();
+    let patch = result.snapshot.files[0].patch.clone();
+    let html = grove_core::change_artifacts::ResultDocument::Description(result.into()).html();
+    assert!(html.contains(&grove_core::workflow_document::escape(&path)));
+    assert!(html.contains(&grove_core::workflow_document::escape(&patch)));
+    assert!(html.contains("Coverage and verification"));
 }
 
 #[gpui::test]
@@ -265,8 +245,12 @@ fn stale_reader_blocks_publish_and_preview_restores_focus(cx: &mut gpui::TestApp
         });
     });
     draw(cx);
-    let publish = cx.debug_bounds("describe-publish").unwrap();
-    cx.simulate_click(publish.center(), gpui::Modifiers::default());
+    cx.update(|window, cx| {
+        sidebar.update(cx, |sidebar, cx| {
+            let key = sidebar.descriptions.open.clone().unwrap();
+            sidebar.open_description_preview(&key, window, cx);
+        })
+    });
     draw(cx);
     sidebar.read_with(cx, |sidebar, _| {
         assert!(sidebar
@@ -291,8 +275,12 @@ fn stale_reader_blocks_publish_and_preview_restores_focus(cx: &mut gpui::TestApp
         });
     });
     draw(cx);
-    let publish = cx.debug_bounds("describe-publish").unwrap();
-    cx.simulate_click(publish.center(), gpui::Modifiers::default());
+    cx.update(|window, cx| {
+        sidebar.update(cx, |sidebar, cx| {
+            let key = sidebar.descriptions.open.clone().unwrap();
+            sidebar.open_description_preview(&key, window, cx);
+        })
+    });
     draw(cx);
     cx.update(|window, cx| {
         let sidebar = sidebar.read(cx);
@@ -369,123 +357,6 @@ fn stale_reader_blocks_publish_and_preview_restores_focus(cx: &mut gpui::TestApp
         assert!(sidebar.descriptions.return_focus.is_none());
         assert!(source.is_focused(window));
     });
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-#[ignore = "opens an isolated Linux native fixture window; run under Xvfb with a fresh GROVE_CONFIG_DIR"]
-fn describe_changes_linux_native_capture() {
-    gpui_platform::application()
-        .with_assets(crate::assets::Assets)
-        .run(|cx| {
-            initialize(cx);
-            crate::fonts::register(cx).unwrap();
-            let mut sidebar_handle = None;
-            let mut fixture_handle = None;
-            let window = cx.open_window(
-                gpui::WindowOptions {
-                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
-                        gpui::point(gpui::px(20.), gpui::px(20.)),
-                        gpui::size(gpui::px(1100.), gpui::px(1000.)),
-                    ))),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    window.set_window_title("Grove Describe changes QA");
-                    let (sidebar, source) = create_sidebar(window, cx);
-                    sidebar_handle = Some(sidebar.clone());
-                    let fixture = cx.new(|_| DescriptionReaderFixture { sidebar, source, rem: 16., width: 1100., height: 800., measured: std::rc::Rc::default(), drive_capture_frames: true });
-                    fixture_handle = Some(fixture.clone());
-                    cx.new(|cx| gpui_component::Root::new(fixture, window, cx))
-                },
-            ).unwrap();
-            let sidebar = sidebar_handle.unwrap();
-            let fixture = fixture_handle.unwrap();
-            cx.activate(true);
-            cx.spawn(async move |cx| {
-                for (name, theme, rem, width, state) in [
-                    ("result-dark", "grove-dark", 16., 1100., "result"),
-                    ("expanded-dark", "grove-dark", 16., 1100., "expanded"),
-                    ("diff-dark", "grove-dark", 16., 1100., "diff"),
-                    ("diagram-dark", "grove-dark", 16., 1100., "diagram"),
-                    ("custom-dark", "grove-dark", 16., 1100., "custom"),
-                    ("custom-light-narrow-zoom", "grove-light", 20., 500., "custom"),
-                    ("preview-light-zoom", "grove-light", 20., 900., "preview"),
-                    ("stale-narrow", "grove-dark", 16., 320., "stale"),
-                    ("failure-dark", "grove-dark", 16., 1100., "error"),
-                ] {
-                    cx.update(|cx| {
-                        grove_core::theme::set_by_name(theme);
-                        c::sync_component_theme(cx);
-                        fixture.update(cx, |fixture, cx| { fixture.rem = rem; fixture.width = width; fixture.height = 800.; cx.notify(); });
-                    });
-                    cx.update_window(window.into(), |_, window, cx| {
-                        window.resize(gpui::size(gpui::px(width), gpui::px(1000.)));
-                        sidebar.update(cx, |sidebar, cx| {
-                            let key = sidebar.descriptions.open.clone().unwrap();
-                            let entry = sidebar.descriptions.entries.get_mut(&key).unwrap();
-                            entry.checked_at = Some(Instant::now());
-                            entry.freshness = Some(Ok(state != "stale"));
-                            entry.expanded.clear();
-                            entry.preview = None;
-                            entry.diff = None;
-                            entry.error = None;
-                            entry.diagram = None;
-                            if let Some(description) = &mut entry.result {
-                                Arc::make_mut(description).content = if state == "custom" {
-                                    "## Delivery behavior\n\n| Before | After |\n| --- | --- |\n| Duplicate order | Delivery claimed once |\n\n```rust\nclaim_delivery(delivery_id)?;\n```".into()
-                                } else { String::new() };
-                            }
-                            entry.scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-                            if state == "diagram" { entry.diagram = Some(cx.new(|cx| TextViewState::markdown("```mermaid\nflowchart LR\n A[\"Delivery\"] --> B[\"Claim ID\"]\n B --> C[\"Create order\"]\n```", cx))); }
-                            if state == "expanded" { entry.expanded.insert(FIXTURE_FILE.into()); }
-                            if state == "diff" {
-                                let patch = &entry.result.as_ref().unwrap().snapshot.files[0].patch;
-                                entry.diff = Some((FIXTURE_FILE.into(), cx.new(|cx| TextViewState::markdown(&format!("```diff\n{patch}\n```"), cx))));
-                            }
-                            if state == "error" { entry.error = Some("The provider disconnected. Your previous description is preserved.".into()); }
-                            if state == "preview" { sidebar.open_description_preview(&key, window, cx); }
-                            cx.notify();
-                        });
-                        fixture.update(cx, |_, cx| cx.notify());
-                        window.refresh();
-                    }).unwrap();
-                    // Wait for an observed rendered frame for this state, then
-                    // let subsequent frames present asynchronously parsed text.
-                    let painted = std::rc::Rc::new(std::cell::Cell::new(false));
-                    cx.update_window(window.into(), |_, window, _| {
-                        let painted = painted.clone();
-                        window.on_next_frame(move |window, _| {
-                            window.on_next_frame(move |_, _| painted.set(true));
-                        });
-                    }).unwrap();
-                    for _ in 0..100 {
-                        if painted.get() { break; }
-                        cx.background_executor().timer(Duration::from_millis(20)).await;
-                    }
-                    assert!(painted.get(), "Requested capture state did not render: {name}");
-                    cx.background_executor().timer(Duration::from_millis(400)).await;
-                    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join(".grove-artifacts/describe-changes-native")
-                        .join(format!("{name}-v3.png"));
-                    fs_err::create_dir_all(output.parent().unwrap()).unwrap();
-                    let measured = cx.update(|cx| fixture.read(cx).measured.get());
-                    assert!(measured.width > gpui::px(0.));
-                    if state == "stale" { assert!(measured.width <= gpui::px(320.)); }
-                    let mut metadata = fs_err::OpenOptions::new().create(true).append(true).open(output.parent().unwrap().join("capture-metadata-v3.txt")).unwrap();
-                    writeln!(metadata, "{name}: requested {width}x800 logical px; measured {measured:?}").unwrap();
-                    assert!(std::process::Command::new("import")
-                        .args(["-window", "Grove Describe changes QA"])
-                        .arg(output)
-                        .status().unwrap().success());
-                }
-                cx.update_window(window.into(), |_, window, cx| {
-                    fixture.update(cx, |fixture, _| fixture.drive_capture_frames = false);
-                    window.remove_window();
-                }).unwrap();
-                cx.update(|cx| cx.quit());
-            }).detach();
-        });
 }
 
 struct LinkedFixture {
@@ -742,9 +613,12 @@ fn stale_linked_description_keeps_panel_action_and_never_leaks_to_another_sessio
         draw(cx);
         cx.simulate_keystrokes("down enter");
         draw(cx);
-        assert!(cx.debug_bounds("status-mark-description-stale").is_some());
-        let publish = cx.debug_bounds("describe-publish").unwrap();
-        cx.simulate_click(publish.center(), gpui::Modifiers::default());
+        cx.update(|window, cx| {
+            fixture.sidebar.update(cx, |sidebar, cx| {
+                let key = sidebar.descriptions.open.clone().unwrap();
+                sidebar.open_description_preview(&key, window, cx);
+            })
+        });
         draw(cx);
         fixture.sidebar.read_with(cx, |sidebar, _| {
             let target = sidebar.descriptions.linked.get(&fixture.id).unwrap();

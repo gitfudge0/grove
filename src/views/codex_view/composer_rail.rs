@@ -3,10 +3,10 @@
 use super::{
     action_key, active_turn_redirect_available, attachment_preview, c, codex,
     collapsed_draft_preview, composer_icon, composer_placeholder, composer_tray,
-    composer_tray_inset, context_meter, form_action, rpx, transcript_action, Action, Cell,
-    CodexView, ComposerMenu, ComposerPlacement, Disableable, Input, Rc, StatusKind, TaskList,
-    APPROVAL_TRAY_VIEWPORT_SHARE, CHAT_MAX_W, COMPOSER_MIN_H, DASHBOARD_COMPOSER_MIN_H,
-    NEXT_REPLY_POSITION_W, QUESTION_PANEL_MAX_H, STEER_DESCRIPTION,
+    composer_tray_inset, context_meter, form_action, rpx, Action, Cell, CodexView, ComposerMenu,
+    ComposerPlacement, Disableable, Input, Rc, StatusKind, TaskList, APPROVAL_TRAY_VIEWPORT_SHARE,
+    CHAT_MAX_W, COMPOSER_MIN_H, DASHBOARD_COMPOSER_MIN_H, NEXT_REPLY_POSITION_W,
+    QUESTION_PANEL_MAX_H, STEER_DESCRIPTION,
 };
 use crate::views::tokens::{
     CHROME_CONTROL_H, ICON_MD, ICON_SM, MOTION_BASE_MS, OPACITY_DISABLED, RADIUS_GROUP,
@@ -31,10 +31,6 @@ impl CodexView {
     pub(super) fn composer_input_locked(&self, state: &codex::Snapshot) -> bool {
         self.dashboard_pending
             || self.submitted.is_some()
-            || self
-                .plan_answer
-                .as_ref()
-                .is_some_and(|answer| answer.saving.is_some())
             || self.edit_request_pending
             || self.edit_confirmation.is_some()
             || state.saved.pending_edit.is_some()
@@ -275,9 +271,7 @@ impl CodexView {
             .queue_editor
             .as_ref()
             .is_some_and(|editor| editor.loaded);
-        let primary_disabled = if let Some(answer) = &self.plan_answer {
-            answer.saving.is_some() || self.input.read(cx).value().trim().is_empty()
-        } else if editing {
+        let primary_disabled = if editing {
             self.queue_editor
                 .as_ref()
                 .is_some_and(|editor| editor.saving)
@@ -290,9 +284,7 @@ impl CodexView {
         } else {
             draft_disabled
         };
-        let primary_label = if self.plan_answer.is_some() {
-            "Save answer · Enter · Does not start implementation"
-        } else if editing {
+        let primary_label = if editing {
             "Save queued message · Enter · Shift+Enter for a new line"
         } else if busy {
             "Queue · Enter · Send after the current turn finishes · Shift+Enter for a new line"
@@ -506,10 +498,7 @@ impl CodexView {
                                         )
                                     })
                                     .disabled(composer_disabled)
-                                    .aria_label(self.plan_answer.as_ref().map_or_else(
-                                        || format!("Message {provider}"),
-                                        |answer| format!("Your answer: {}", answer.prompt),
-                                    ))
+                                    .aria_label(format!("Message {provider}"))
                                     .appearance(false)
                                     .bordered(false)
                                     .focus_bordered(false)
@@ -614,7 +603,6 @@ impl CodexView {
         let model_control = options.next();
         let add_bounds = self.option_bounds[3].clone();
         let add_disabled = self.dashboard_pending
-            || self.plan_answer.is_some()
             || self.submitted.is_some()
             || self.pending_attachment_picker
             || self.edit_request_pending
@@ -666,7 +654,6 @@ impl CodexView {
                             .id("codex-composer")
                             .debug_selector(|| "codex-composer".into())
                             .max_w(rpx(CHAT_MAX_W))
-                            .children(self.render_plan_answer_context(window, cx))
                             .child(body)
                             .child(
                                 div()
@@ -694,21 +681,14 @@ impl CodexView {
                                             }))
                                     )
 
-                                            .when(self.plan_answer.is_some(), |row| row.child(
-                                                transcript_action("save-plan-answer", "Save answer", true, window, cx)
-                                                    .debug_selector(|| "save-plan-answer".into())
-                                                    .icon(gpui_component::Icon::default().path("icons/check.svg").size(rpx(ICON_SM)))
-                                                    .disabled(primary_disabled)
-                                                    .on_click(cx.listener(|this, _, window, cx| this.save_plan_answer(window, cx)))
-                                            ))
-                                            .when(busy && self.plan_answer.is_none(), |row| row.child(
+                                            .when(busy, |row| row.child(
                                                 composer_icon("codex-stop", if stopping { "Stopping the current turn" } else { "Stop · Interrupt the current turn" }, "stop", stopping || state.turn_id.is_none(), true)
                                                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                                                         if action_key(event) { this.interrupt(cx); cx.stop_propagation(); }
                                                     }))
                                                     .on_click(cx.listener(|this, _, _, cx| this.interrupt(cx)))
                                             ))
-                                            .when(!busy && self.plan_answer.is_none(), |row| row.child(
+                                            .when(!busy, |row| row.child(
                                                 composer_icon("codex-send", primary_label, "arrow-up", primary_disabled, true)
                                                     .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                                                         if action_key(event) {
@@ -740,11 +720,7 @@ impl CodexView {
                                     .text_size(rpx(TEXT_MICRO))
                                     .line_height(gpui::phi())
                                     .text_color(c::FG_DIM())
-                                    .when(!stopping && self.dashboard_tray.is_none() && (self.plan_answer.is_some() || self.submitted.is_some() || editing || busy), |hints| hints.child(super::super::components::shortcut_hint(if self.plan_answer.as_ref().is_some_and(|answer| answer.saving.is_some()) {
-                                        "Saving answer…"
-                                    } else if self.plan_answer.is_some() {
-                                        "Enter to save answer"
-                                    } else if self.submitted.is_some() {
+                                    .when(!stopping && self.dashboard_tray.is_none() && (self.submitted.is_some() || editing || busy), |hints| hints.child(super::super::components::shortcut_hint(if self.submitted.is_some() {
                                         "Sending…"
                                     } else if editing {
                                         "Enter to save"

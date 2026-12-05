@@ -36,6 +36,7 @@ pub struct SnapshotFile {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Snapshot {
     pub scope: Scope,
+    #[serde(default)]
     pub fingerprint: String,
     pub label: String,
     pub head: String,
@@ -60,7 +61,7 @@ pub struct Description {
     pub types: Vec<String>,
     pub summary: Vec<String>,
     pub files: Vec<FileDescription>,
-    /// Optional custom prose rendered by Grove's native Markdown components.
+    /// Optional custom prose rendered by the shared HTML document runtime.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content: String,
     pub diagram: Option<String>,
@@ -261,7 +262,7 @@ fn generation_prompt(snapshot: &Snapshot, output_instruction: &str) -> Result<St
     }
     let data = serde_json::to_string(&serde_json::json!({"scope":snapshot.label,"previous_title":snapshot.title,"files":available}))
         .map_err(|_| "Could not prepare description input")?;
-    let context = format!("{output_instruction}\n\nRequired result fields: title, types (one or more of Bug fix, Tests, Enhancement, Documentation, Other), summary (1-4 nonempty single-line bullets, up to 500 characters each), files (exact captured path, title, summary and category for each described complete text patch), content (optional extended Markdown, empty when unneeded), diagram (optional concise Mermaid flowchart source, no Markdown fences, or null). Never invent paths or describe omitted patches. Grove renders content through native selectable Markdown: headings, paragraphs, lists, tables, blockquotes, fenced code and file links. Use these components where useful, and the diagram field for Mermaid; do not return HTML, CSS, scripts, or executable UI. Keep content within 64 KiB. The required snapshot metadata and coverage stay visible outside custom content. Do not claim tests passed or executed.\n\n<change-data>\n{data}\n</change-data>");
+    let context = format!("{output_instruction}\n\nRequired result fields: title, types (one or more of Bug fix, Tests, Enhancement, Documentation, Other), summary (1-4 nonempty single-line bullets, up to 500 characters each), files (exact captured path, title, summary and category for each described complete text patch), content (optional extended Markdown, empty when unneeded), diagram (optional concise Mermaid flowchart source, no Markdown fences, or null). Never invent paths or describe omitted patches. Grove renders the HTML artifact from your Markdown: headings, paragraphs, lists, tables, blockquotes, fenced code and file links. Use these components where useful, and the diagram field for Mermaid; do not return HTML, CSS, scripts, or executable UI. Keep content within 64 KiB. The required snapshot metadata and coverage stay visible outside custom content. Do not claim tests passed or executed.\n\n<change-data>\n{data}\n</change-data>");
     Ok(crate::prompts::compose(
         crate::prompts::PromptKind::DescribeChanges,
         &context,
@@ -276,7 +277,7 @@ pub fn conversation_prompt(snapshot: &Snapshot) -> Result<String, String> {
          `grove-description` fenced code block containing the required JSON object. \
          Use a line containing ```grove-description to open the block and a line containing \
          ``` to close it. Do not include another description block. The JSON must conform \
-         to this schema: {SCHEMA}. Grove validates and saves the result and renders its native page."
+         to this schema: {SCHEMA}. Grove validates and saves the result and generates its HTML artifact."
     );
     generation_prompt(snapshot, &instruction)
 }
@@ -435,6 +436,9 @@ pub fn is_current(path: &Path, description: &Description) -> Result<bool, String
 /// Lightweight UI freshness probe. Destructive/publication guards deliberately
 /// continue to call `snapshot_is_current`, which always hashes current bytes.
 pub fn snapshot_is_current_for_poll(path: &Path, snapshot: &Snapshot) -> Result<bool, String> {
+    if snapshot.fingerprint.is_empty() {
+        return Err("The historical result has no captured snapshot identity".into());
+    }
     type Probe = (String, Instant, bool);
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<(std::path::PathBuf, String), Probe>>,
@@ -531,6 +535,9 @@ pub fn is_current_for_poll(path: &Path, description: &Description) -> Result<boo
 
 /// Check captured freshness without requiring a generated description.
 pub fn snapshot_is_current(path: &Path, snapshot: &Snapshot) -> Result<bool, String> {
+    if snapshot.fingerprint.is_empty() {
+        return Err("The historical result has no captured snapshot identity".into());
+    }
     let checkout = fs_err::canonicalize(path).map_err(|_| "Checkout is unavailable")?;
     match &snapshot.scope {
         Scope::Local => {
@@ -562,6 +569,12 @@ pub fn snapshot_is_current(path: &Path, snapshot: &Snapshot) -> Result<bool, Str
 }
 /// Update only the body, after an explicit native confirmation. Never changes the title.
 pub fn publish(path: &Path, description: &Description, edited_body: &str) -> Result<(), String> {
+    if description.snapshot.fingerprint.is_empty() {
+        return Err(
+            "Regenerate this historical description to verify its snapshot before publishing"
+                .into(),
+        );
+    }
     if edited_body.trim().is_empty() || edited_body.len() > 65_536 || edited_body.contains('\0') {
         return Err("Enter a PR description of at most 64 KiB before updating".into());
     }
@@ -1651,8 +1664,18 @@ else:
                 .count();
             let control = std::sync::Arc::new(CommitControl::default());
             let requester = control.clone();
+            let calls = root.join("calls");
             let canceled = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(150));
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < deadline
+                    && fs_err::read_to_string(&calls)
+                        .unwrap_or_default()
+                        .lines()
+                        .count()
+                        <= before
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
                 requester.cancel();
             });
             let started = Instant::now();
@@ -1660,7 +1683,7 @@ else:
                 .unwrap_err()
                 .contains("canceled"));
             canceled.join().unwrap();
-            assert!(started.elapsed() < Duration::from_secs(3));
+            assert!(started.elapsed() < Duration::from_secs(7));
             assert_eq!(
                 fs_err::read_to_string(root.join("calls"))
                     .unwrap()

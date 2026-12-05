@@ -8,6 +8,7 @@ mod agent_guidance;
 pub mod app_theme;
 pub mod artifacts;
 pub mod attention;
+pub mod change_artifacts;
 pub mod change_description;
 pub mod change_description_store;
 pub mod change_review;
@@ -68,3 +69,5 @@ pub mod connections;
 pub mod visual_preview;
 pub mod visuals;
 mod visuals_mcp;
+
+pub mod workflow_document;

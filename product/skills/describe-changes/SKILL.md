@@ -35,7 +35,7 @@ it at the same path. Interrupted requests remain recoverable. Acknowledged failu
 or cancellation preserves the last saved result and retires that request; an older
 or canceled request cannot overwrite a newer result or be resurrected on restart.
 
-The native page opens after generation and remains available through the
+The saved HTML artifact opens after generation and remains available through the
 **Open description** entry in the corresponding Checkout section menu, including
 when the checkout has no remaining local edits or attached PR. **Conversation**
 returns to the retained conversation; the menu entry reopens the page. Saved

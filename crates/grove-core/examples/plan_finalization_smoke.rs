@@ -96,7 +96,7 @@ fn main() -> Result<(), String> {
     let connection = codex::connect(saved, Vec::new());
     let mut cleanup = StopOnDrop(Some(connection.handle.clone()));
     wait(&connection, |s| s.status == Status::Idle)?;
-    let prompt = r##"This is a bounded plan-finalization smoke. Only create and revise smoke.grove-plan.json in this disposable cwd; do not access other directories or implement the hypothetical feature. Write this JSON document exactly and reply with its absolute Markdown file link, percent-encoding spaces as %20 and literal percent signs as %25 in the destination. The next user response will resolve the decisions; then incorporate the answers into a new revision and the required finalized_from metadata. Preserve and update presentation, including revision_changes, scope and success_criteria to reflect both answers. JSON: {"schema_version":1,"plan_id":"finalization-smoke","revision_id":"r1","title":"Export report plan","presentation":{"outcome":"Create a bounded export report.","flow":[{"title":"Export","detail":"Generate report"},{"title":"Retain","detail":"Apply the chosen retention policy"}],"included":["Report export"],"deferred":["Background scheduling"],"risks":["Expired exports must not remain accessible"],"success_criteria":["Verify the chosen platform and retention policy"],"revision_changes":[]},"markdown":"# Export report plan\n\nCreate an export report after its platform and retention decisions are finalized.\n\n## Platform\nSelect the initial target platform.\n\n## Retention\nChoose the export retention policy.\n\n## Verification\nVerify the resolved platform and retention behavior. This smoke only updates the plan; do not implement the feature.","decisions":[{"id":"platform","section":"Platform","prompt":"Which platform should the first version support?","options":[{"id":"linux","label":"Linux","description":"Start with Linux"},{"id":"all","label":"All desktop platforms","description":"Support all desktop platforms"}]},{"id":"retention","section":"Retention","prompt":"How long should exports be retained?","options":[{"id":"day","label":"One day","description":"Delete after one day"},{"id":"forever","label":"Until manually deleted","description":"Keep until the user removes them"}]}]}"##;
+    let prompt = r##"This is a bounded plan-finalization smoke. Return this JSON exactly in a grove-plan fenced code block. Do not access the filesystem or implement the hypothetical feature. The next user response will resolve the decisions; then incorporate the answers into a new revision and the required finalized_from metadata. Preserve and update presentation, including revision_changes, scope and success_criteria to reflect both answers. JSON: {"schema_version":1,"plan_id":"finalization-smoke","revision_id":"r1","title":"Export report plan","presentation":{"outcome":"Create a bounded export report.","flow":[{"title":"Export","detail":"Generate report"},{"title":"Retain","detail":"Apply the chosen retention policy"}],"included":["Report export"],"deferred":["Background scheduling"],"risks":["Expired exports must not remain accessible"],"success_criteria":["Verify the chosen platform and retention policy"],"revision_changes":[]},"markdown":"# Export report plan\n\nCreate an export report after its platform and retention decisions are finalized.\n\n## Platform\nSelect the initial target platform.\n\n## Retention\nChoose the export retention policy.\n\n## Verification\nVerify the resolved platform and retention behavior. This smoke only updates the plan; do not implement the feature.","decisions":[{"id":"platform","section":"Platform","prompt":"Which platform should the first version support?","options":[{"id":"linux","label":"Linux","description":"Start with Linux"},{"id":"all","label":"All desktop platforms","description":"Support all desktop platforms"}]},{"id":"retention","section":"Retention","prompt":"How long should exports be retained?","options":[{"id":"day","label":"One day","description":"Delete after one day"},{"id":"forever","label":"Until manually deleted","description":"Keep until the user removes them"}]}]}"##;
     connection.handle.send(Action::Prompt(prompt.into()))?;
     let imported = wait(&connection, |s| {
         s.status == Status::Done && s.saved.rich_plans.revisions.len() == 1
@@ -122,29 +122,43 @@ fn main() -> Result<(), String> {
     if check.prepare_approval("finalization-smoke", "r1").is_ok() {
         return Err("Unresolved decision plan was approvable".into());
     }
-    println!("PASS {provider:?}: live provider generated two-decision plan, production import succeeded; unresolved approval rejected locally.");
+    println!(
+        "PASS {provider:?}: live provider generated two-decision plan, production import succeeded; unresolved approval rejected locally."
+    );
     let custom = "Keep exports for 7 days, then delete them.";
     let mut review = ReviewState::default();
     review.answers.insert("platform".into(), "linux".into());
     review.own_answers.insert("retention".into(), custom.into());
-    review.comments.insert("plan".into(), "Only update smoke.grove-plan.json with a finalized revision and link it. Do not implement anything.".into());
+    review.comments.insert("plan".into(), "Return the finalized revision in a new grove-plan fenced JSON block. Do not implement anything.".into());
     check.update_review("finalization-smoke", "r1", review.clone())?;
     if check.prepare_approval("finalization-smoke", "r1").is_ok() {
         return Err("Answered but not incorporated decisions were approvable".into());
     }
     let draft = "Unrelated composer draft must survive plan finalization";
     connection.handle.send(Action::Draft(draft.into()))?;
-    connection.handle.send(Action::UpdatePlanReview {
-        plan_id: "finalization-smoke".into(),
-        revision_id: "r1".into(),
-        review: Box::new(review),
-    })?;
-    for _ in 0..2 {
-        connection.handle.send(Action::SendPlanResponse {
-            plan_id: "finalization-smoke".into(),
-            revision_id: "r1".into(),
-        })?;
+    let publication = initial
+        .publication
+        .clone()
+        .ok_or("Plan was not published")?;
+    if !grove_core::visuals::read(&publication)?.contains("Export report plan") {
+        return Err("Published HTML omitted the plan title".into());
     }
+    connection.handle.send(Action::PlanArtifactFeedback {
+        reference: publication,
+        response: review.comments["plan"].clone(),
+        answers: [
+            (
+                grove_core::rich_plan::decision_key("platform"),
+                "option:linux".to_owned(),
+            ),
+            (
+                grove_core::rich_plan::decision_key("retention"),
+                format!("custom:{custom}"),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    })?;
     let finalized = wait(&connection, |s| {
         s.status == Status::Done && s.saved.rich_plans.revisions.len() == 2
     })?;
@@ -222,7 +236,9 @@ fn main() -> Result<(), String> {
     {
         return Err("Superseded decision revision became approvable".into());
     }
-    println!("PASS {provider:?}: live same-session update incorporated selected/custom answers; exactly one request delivered despite duplicate action; draft and immutable initial revision retained. Finalized approval readiness checked on a clone only; no approval sent.");
+    println!(
+        "PASS {provider:?}: live same-session update incorporated selected/custom answers; exactly one request delivered; draft and immutable initial revision retained. Finalized approval readiness checked on a clone only; no approval sent."
+    );
     connection
         .handle
         .stop_completion(false)
@@ -241,6 +257,8 @@ fn main() -> Result<(), String> {
     recovered_check
         .prepare_approval("finalization-smoke", &latest.document.revision_id)?
         .ok_or("Recovered finalized plan not approvable")?;
-    println!("PASS {provider:?}: finalized plan and readiness survived persisted session reload. Native widgets and implementation delivery were not exercised.");
+    println!(
+        "PASS {provider:?}: finalized plan and readiness survived persisted session reload. Native widgets and implementation delivery were not exercised."
+    );
     Ok(())
 }

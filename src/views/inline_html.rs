@@ -41,8 +41,6 @@ const CONTEXT_VEIL_OPACITY: f32 = 0.14;
 const INLINE_HEIGHT: f32 = 360.0;
 // Leave room for a useful title before the attachment actions wrap.
 const ARTIFACT_IDENTITY_BASIS: f32 = 220.0;
-// Bound adversarial or viewport-dependent reports within the transcript.
-const REPORT_MAX_HEIGHT: f32 = INLINE_HEIGHT * 8.;
 const REPORT_MARKER: &str = "<!-- grove:integrated-report -->";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -261,9 +259,17 @@ fn document_preferences_script(
     script
 }
 
+fn uses_document_layout(source: &str) -> bool {
+    source.contains("<meta name=\"grove-document-layout\" content=\"shared\">")
+        || source.contains("data-grove-document-layout=\"shared\"")
+}
+
 pub(super) fn sandboxed(source: &str, reduced: bool) -> String {
     // The first policy is parsed before ANY author bytes, including malformed
     // heads, base tags and author policies. Subsequent CSP policies only tighten it.
+    if uses_document_layout(source) {
+        return format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><script>{}</script>{source}", preference_script(reduced));
+    }
     format!(
         "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><style>{}</style><script>{}</script><script>{}</script>{source}",
         document_font_css(), preference_script(reduced), document_font_script()
@@ -483,11 +489,35 @@ pub(super) fn render_expanded(_window: &mut Window, cx: &mut App) -> Option<AnyE
     )
 }
 
-pub(super) struct OpenLocalFile(pub super::file_browser::FileTarget);
+pub(super) struct OpenLocalFile(pub super::file_browser::FileTarget, pub String);
 impl gpui::EventEmitter<OpenLocalFile> for HtmlSession {}
+
+pub(super) struct ReportFeedback {
+    pub reference: grove_core::visuals::Reference,
+    pub text: String,
+}
+impl gpui::EventEmitter<ReportFeedback> for HtmlSession {}
+
+pub(super) struct WorkflowAction {
+    pub reference: grove_core::visuals::Reference,
+    pub action: String,
+    pub response: String,
+    pub answers: std::collections::BTreeMap<String, String>,
+}
+impl gpui::EventEmitter<WorkflowAction> for HtmlSession {}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DocumentResponse {
+    action: String,
+    response: String,
+    answers: std::collections::BTreeMap<String, String>,
+}
 
 pub(super) struct HtmlSession {
     legacy: bool,
+    report_readonly: bool,
+    historical_reports: HashMap<String, Vec<grove_core::visuals::Reference>>,
     artifacts: HashMap<String, Entity<HtmlArtifact>>,
     extensions: HashMap<String, MarkdownExtensions>,
     file_focus: HashMap<(String, String), FocusHandle>,
@@ -601,6 +631,14 @@ impl Drop for SurfaceLease {
 struct HtmlArtifact {
     publication: Option<grove_core::visuals::Reference>,
     publication_failed: bool,
+    workflow: bool,
+    workflow_status: String,
+    report_input: Option<Entity<gpui_component::input::InputState>>,
+    report_response: Option<String>,
+    report_sending: bool,
+    workflow_actions_enabled: bool,
+    last_plan_view: Option<std::time::Instant>,
+    plan_review: Option<(grove_core::rich_plan::ReviewState, String)>,
     version: Version,
     path: Option<PathBuf>,
     owner: EntityId,
@@ -624,7 +662,6 @@ struct HtmlArtifact {
     anchor: gpui::ScrollAnchor,
     reveal: bool,
     report: bool,
-    report_height: f32,
     report_theme: String,
 }
 impl HtmlArtifact {
@@ -641,10 +678,17 @@ impl HtmlArtifact {
         let mut artifact = Self {
             publication: None,
             publication_failed: false,
+            workflow: false,
+            workflow_status: String::new(),
+            report_input: None,
+            report_response: None,
+            report_sending: false,
+            workflow_actions_enabled: true,
+            last_plan_view: None,
+            plan_review: None,
             anchor,
             reveal: false,
             report: false,
-            report_height: INLINE_HEIGHT,
             report_theme: String::new(),
             version: Version {
                 active: source,
@@ -692,13 +736,14 @@ impl HtmlArtifact {
         self.loading_file = true;
         let read = cx
             .background_executor()
-            .spawn(async move { grove_core::visuals::read(&reference) });
+            .spawn(async move { grove_core::visuals::read_with_provenance(&reference) });
         cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.loading_file = false;
                 match result {
-                    Ok(source) => {
+                    Ok((source, workflow)) => {
+                        this.workflow = workflow;
                         this.version.markdown = format!("```html\n{source}\n```");
                         this.version.active = source;
                         this.load(cx);
@@ -753,8 +798,18 @@ impl HtmlArtifact {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.surface = None;
         self.size_limit = None;
-        self.report = integrated_report(&self.version.active);
-        self.report_height = INLINE_HEIGHT;
+        let shared_report = self
+            .version
+            .active
+            .contains("<meta name=\"grove-document-layout\" content=\"shared\">");
+        self.report = !self.workflow && !shared_report && self.publication.is_some();
+        if self.path.is_some()
+            && self.publication.is_none()
+            && integrated_report(&self.version.active)
+        {
+            self.error = Some("The original report is preserved. Reopen its conversation to convert it to an artifact.".into());
+            return;
+        }
         self.report_theme.clear();
         self.error = None;
         self.poll = None;
@@ -773,9 +828,23 @@ impl HtmlArtifact {
         if self.publication.is_some() && !expanded(&cx.entity(), cx) {
             return;
         }
-        let Some(native) =
-            NativeDocument::new(&sandboxed(&self.version.active, cx.reduce_motion()))
-        else {
+        let source = if self.workflow {
+            // The command channel exists only in the host's verified document viewer.
+            format!(
+                "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><script>window.__groveWorkflow=true;window.__groveWorkflowActionsEnabled={};window.__grovePlanReview={};</script><script>{}</script>{}",
+                self.workflow_actions_enabled, self.plan_review.as_ref().map_or("null",|(_,value)|value.as_str()), preference_script(cx.reduce_motion()), self.version.active
+            )
+        } else if shared_report {
+            let writable = self.publication.is_some()
+                && self
+                    .session
+                    .upgrade()
+                    .is_some_and(|session| !session.read(cx).report_readonly);
+            format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><script>window.__groveReportFeedback={writable};</script><script>{}</script>{}", preference_script(cx.reduce_motion()), self.version.active)
+        } else {
+            sandboxed(&self.version.active, cx.reduce_motion())
+        };
+        let Some(native) = NativeDocument::new(&source) else {
             self.error = Some("Native HTML preview is unavailable".into());
             return;
         };
@@ -805,13 +874,45 @@ impl HtmlArtifact {
                     this.error = Some("Preview loading timed out".into());
                     this.surface = None;
                 }
-                if this.report && status == Some(LoadStatus::Ready) {
-                    if let Some(height) =
-                        this.surface.as_ref().and_then(|s| s.native.report_height())
-                    {
-                        if (height - this.report_height).abs() >= 1. {
-                            this.report_height = height;
-                            cx.notify();
+                let visible = expanded(&cx.entity(), cx);
+                if visible && this.plan_review.is_some() {
+                    this.last_plan_view = Some(std::time::Instant::now());
+                }
+                // The native JS read completes asynchronously. Drain an edit made just before
+                // the reader closes, while keeping all send and approval actions visibility-bound.
+                let drain_draft = this
+                    .last_plan_view
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+                if (this.workflow || shared_report)
+                    && status == Some(LoadStatus::Ready)
+                    && (visible || drain_draft)
+                {
+                    if let Some((reference, raw)) = this.publication.as_ref().zip(
+                        this.surface
+                            .as_ref()
+                            .and_then(|s| s.native.take_workflow_response()),
+                    ) {
+                        if let Ok(payload) = serde_json::from_str::<DocumentResponse>(&raw) {
+                            if this.workflow && (visible || payload.action == "plan-draft") {
+                                let _ = this.session.update(cx, |_, cx| {
+                                    cx.emit(WorkflowAction {
+                                        reference: reference.clone(),
+                                        action: payload.action,
+                                        answers: payload.answers,
+                                        response: payload.response,
+                                    })
+                                });
+                            } else if !this.workflow
+                                && visible
+                                && payload.action == "feedback"
+                                && !payload.response.trim().is_empty()
+                                && this.report_input.is_none()
+                                && this.report_response.is_none()
+                            {
+                                // Untrusted HTML can only populate this native review field.
+                                this.report_response = Some(payload.response);
+                                cx.notify();
+                            }
                         }
                     }
                 }
@@ -909,7 +1010,7 @@ pub(crate) fn pump_capture(window: &Window, cx: &App) {
                 if request.cancelled.load(Ordering::Relaxed) { return; }
                 // Same CSP, fonts, theme and reduced-motion policy as the displayed document.
                 let diagnostics = r"<script>(()=>{const messages=[];Object.defineProperty(globalThis,'__groveCaptureConsole',{value:messages});for(const level of ['log','warn','error']){const original=console[level];console[level]=(...args)=>{if(messages.length<32)messages.push({level,text:args.map(x=>{try{return String(x)}catch{return '[unreadable]'}}).join(' ').slice(0,512)});original.apply(console,args)}}addEventListener('error',e=>{if(messages.length<32)messages.push({level:'error',text:String(e.message).slice(0,512)})})})();</script>";
-                let theme = document_preferences_script(window, true, false, cx.reduce_motion()).replace("</script", "<\\/script");
+                let theme = document_preferences_script(window, !uses_document_layout(&request.html), false, cx.reduce_motion()).replace("</script", "<\\/script");
                 // WebView2 installs its CSS viewport asynchronously after navigation.
                 // Its capture backend activates the initial frame after that override.
                 let activation = if cfg!(target_os = "windows") { "" } else {

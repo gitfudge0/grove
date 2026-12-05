@@ -27,7 +27,6 @@ pub mod components;
 mod file_browser;
 pub(crate) mod inline_html;
 mod mermaid;
-mod native_plan;
 mod review_summary;
 pub mod status;
 

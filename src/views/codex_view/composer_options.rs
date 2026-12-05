@@ -96,8 +96,7 @@ impl CodexView {
         self.clear_stop_confirmation(cx);
         let state = self.session.read(cx).state.clone();
         if menu == ComposerMenu::Add
-            && (self.plan_answer.is_some()
-                || self.submitted.is_some()
+            && (self.submitted.is_some()
                 || self.pending_attachment_picker
                 || self.edit_request_pending
                 || self.edit_confirmation.is_some()
@@ -1443,8 +1442,7 @@ impl CodexView {
             return;
         }
         if self.menu == Some(ComposerMenu::Add) {
-            let blocked = self.plan_answer.is_some()
-                || self.submitted.is_some()
+            let blocked = self.submitted.is_some()
                 || self.pending_attachment_picker
                 || self.edit_request_pending
                 || self.edit_confirmation.is_some()

@@ -1,4 +1,6 @@
 //! Versioned native plan documents and revision-bound review state.
+mod artifact;
+pub use artifact::{decision_key, publish_missing};
 mod assets;
 mod import;
 mod review;
@@ -10,12 +12,12 @@ pub use assets::{plan_link_path, safe_path};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fmt::Write as _, path::PathBuf};
 
-pub const GUIDANCE: &str = r##"Grove renders readable plans inline with one conversation composer. Write a .grove-plan.json envelope under .grove-artifacts/ in the current checkout and link its absolute path in a completed assistant message:
-```json
+pub const GUIDANCE: &str = r##"Grove publishes each validated plan revision as an interactive HTML artifact with decisions and comments. Include exactly one complete grove-plan fenced JSON block in the final assistant response. The following shows the input format. Grove renders and saves the HTML. Put any plan assets under the checkout and reference them relative to its root.
+```grove-plan
 {"schema_version":1,"plan_id":"stable-plan-id","revision_id":"r1","title":"Outcome","markdown":"# Outcome\n\nApproach, implementation steps, and verification"}
 ```
-For implementation plans, prefer a native behavior tree: omit `markdown` and use `claims`, with at most five entries per level and three levels. Each claim has a stable `id`, a short factual `text` describing visible behavior, optional `detail` with complete implementation Markdown, one optional `exhibit`, contextual `decisions`, and nested `children`. Example: {"id":"pair","text":"You can control a host from another desktop.","exhibit":{"kind":"layout","nodes":[{"id":"host","kind":"text","text":"Execution stays on the host."}]},"decisions":[],"children":[]}. Split the top level by behavior, then unfold how it works and where it changes. Place each decision on the claim it changes. Exhibits support `code` (language,text,optional source), `schema` (text), `calls` (entries with id,title,detail,optional source), `state_machine` (states with id,label,optional screen; initial; transitions with from,to,label), `layout` (nodes with id,kind,text,children), `image` (path,alt), and `html_link` (path,label). Use repository-owned snapshots for assets; never embed executable HTML into plan controls. Keep code that does not exist explicitly labeled as a sketch.
-Add an optional native `presentation` object for a concise outcome, scope and checks: {"outcome":"Sign in without losing your draft.","included":["Account sign-in"],"deferred":["API-key entry"],"risks":["Verify browser completion with the provider."],"success_criteria":["Cancel preserves the draft."],"revision_changes":[]}. This works with behavior claims or the compatible complete `markdown` body; never include both claims and markdown. Outcome is required (1200 bytes); optional flow allows 8 short steps (title 160 bytes, detail 500); each list allows 12 nonblank entries of 1000 bytes. Risks and success_criteria must be nonempty; explicitly say when no material risk is known. Keep material scope, risk and decision consequences visible in the overview or relevant claim. Revision changes are a concise authored account, not a computed diff. Update the full plan and presentation together after decisions; copy and approval include both. Existing Markdown plans and simple prose-only plans remain readable.
+For implementation plans, prefer a behavior tree: omit `markdown` and use `claims`, with at most five entries per level and three levels. Each claim has a stable `id`, a short factual `text` describing visible behavior, optional `detail` with complete implementation Markdown, one optional `exhibit`, contextual `decisions`, and nested `children`. Example: {"id":"pair","text":"You can control a host from another desktop.","exhibit":{"kind":"layout","nodes":[{"id":"host","kind":"text","text":"Execution stays on the host."}]},"decisions":[],"children":[]}. Split the top level by behavior, then unfold how it works and where it changes. Place each decision on the claim it changes. Exhibits support `code` (language,text,optional source), `schema` (text), `calls` (entries with id,title,detail,optional source), `state_machine` (states with id,label,optional screen; initial; transitions with from,to,label), `layout` (nodes with id,kind,text,children), `image` (path,alt), and `html_link` (path,label). Use checkout-relative paths for referenced assets; never embed executable HTML into plan controls. Keep code that does not exist explicitly labeled as a sketch.
+Add an optional `presentation` object for a concise outcome, scope and checks: {"outcome":"Sign in without losing your draft.","included":["Account sign-in"],"deferred":["API-key entry"],"risks":["Verify browser completion with the provider."],"success_criteria":["Cancel preserves the draft."],"revision_changes":[]}. This works with behavior claims or the compatible complete `markdown` body; never include both claims and markdown. Outcome is required (1200 bytes); optional flow allows 8 short steps (title 160 bytes, detail 500); each list allows 12 nonblank entries of 1000 bytes. Risks and success_criteria must be nonempty; explicitly say when no material risk is known. Keep material scope, risk and decision consequences visible in the overview or relevant claim. Revision changes are a concise authored account, not a computed diff. Update the full plan and presentation together after decisions; copy and approval include both. Existing Markdown plans and simple prose-only plans remain readable.
 Lead with the outcome and scope. Use a before/after table for a bounded behavior change, a flow or sequence for timing/dependencies, and a comparison table for tradeoffs. Keep risks and success criteria visible; keep technical detail concise. Do not author HTML or separate plan viewers. Keep documents below 1 MiB and text fields below 64 KiB.
 For consequential decisions use the relevant claim’s decisions array; use top-level decisions for choices that affect the whole plan. Each entry has a stable id, prompt, optional section (the exact Markdown heading title), and options with id, label, and description. Example: {"id":"rollout","section":"Rollout","prompt":"Who receives the first release?","options":[{"id":"pilot","label":"Pilot workspaces","description":"Start with a smaller audience."}]}. All decisions accept custom answers through the conversation composer. Keep protocol JSON and finalization metadata out of the human-readable Markdown; show prior answers as labeled prose or a table, and keep required provenance in the envelope. Recommendations are not answers. Every decision must be explicitly resolved before Review response. Review response assembles answers without sending; Send response requests the updated plan and never authorizes implementation. Suggestions and unopened defaults are not answers; do not silently choose for the user.
 Update plan sends resolved answers without authorizing implementation. Incorporate them into the actual approach, scope and success criteria of a NEW revision with the same plan_id, remove resolved decisions, and include finalized_from exactly as supplied in the update request: {"revision_id":"r1","answers":{"rollout":"Pilot workspaces"}}. The new Markdown or behavior claims must reflect the decisions; a copied draft with only metadata or decision definitions changed is invalid. If an answer is ambiguous, contradictory or infeasible, ask for clarification or publish a new decision revision instead of claiming finalization. Changed decisions require fresh answers; unchanged decisions retain valid answers. Never use a new plan_id to bypass unresolved decisions.
@@ -38,6 +40,12 @@ pub struct PlanReference {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlanRevision {
+    #[serde(default)]
+    pub inherited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<crate::visuals::Reference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_error: Option<String>,
     /// Actor-owned provenance for the exact approval payload; never authored plan content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_digest: Option<String>,
@@ -436,7 +444,24 @@ pub struct ImportError {
     pub size_limit: Option<FileSizeLimit>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactDraft {
+    pub answers: std::collections::BTreeMap<String, String>,
+    pub comments: std::collections::BTreeMap<String, ArtifactComment>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactComment {
+    pub label: String,
+    pub text: String,
+    #[serde(default)]
+    pub t: u64,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReviewState {
+    /// Local HTML editor state, never submitted to a provider implicitly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_draft: Option<ArtifactDraft>,
     /// User requested a new decision revision; this revision can no longer be approved.
     #[serde(default)]
     pub request_decision_revision: bool,

@@ -56,7 +56,6 @@ mod history;
 mod measured_slot;
 mod measured_tool;
 mod message_rows;
-mod plan_composer;
 mod queued_prompts;
 mod snippets;
 mod submission;
@@ -697,20 +696,6 @@ struct ComposerToken {
     decoration: TextDecorationCollection,
 }
 
-struct PlanAnswerComposer {
-    plan_id: String,
-    revision_id: String,
-    decision_id: String,
-    prompt: String,
-    thread_id: Option<String>,
-    draft: String,
-    images: Vec<String>,
-    tokens: Vec<ComposerToken>,
-    reference: Option<codex::ReferenceDraft>,
-    saving: Option<String>,
-    error_before_save: Option<String>,
-}
-
 struct QueueEditor {
     id: u64,
     draft: String,
@@ -792,8 +777,6 @@ pub struct CodexView {
         &grove_core::next_reply::Request,
         &grove_core::commit_agent::CommitControl,
     ) -> Result<Vec<String>, String>,
-    plan_answer: Option<PlanAnswerComposer>,
-    native_plans: HashMap<(String, String), Entity<super::native_plan::NativePlan>>,
     pub(crate) description_scope: Option<grove_core::change_description::Scope>,
     pub(crate) review_scope: Option<grove_core::change_description::Scope>,
     input: Entity<InputState>,

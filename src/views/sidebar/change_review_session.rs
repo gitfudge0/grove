@@ -37,25 +37,11 @@ fn retained_review_session(
     saved
 }
 
-fn install(entry: &mut Entry, review: Arc<Review>, cx: &mut Context<Sidebar>) {
-    entry.text = Some(cx.new(|cx| TextViewState::markdown(&review.summary_markdown(), cx)));
-    entry.file_text = review
-        .files
-        .iter()
-        .map(|file| {
-            let text = format!("**{}**\n\n{}", file.title, file.summary.join("\n\n"));
-            (
-                file.path.clone(),
-                cx.new(|cx| TextViewState::markdown(&text, cx)),
-            )
-        })
-        .collect();
+fn install(entry: &mut Entry, review: Arc<Review>, _: &mut Context<Sidebar>) {
     entry.result = Some(review);
     entry.freshness = None;
     entry.checked_at = None;
     entry.checking = false;
-    entry.expanded.clear();
-    entry.diff = None;
     entry.scroll = ScrollHandle::default();
 }
 impl Sidebar {
@@ -93,7 +79,6 @@ impl Sidebar {
             let busy = state.phase.busy();
             let saving = state.phase.saving();
             if let Some(entry) = this.reviews.entries.get_mut(&target) {
-                let saved = entry.saving && !saving && error.is_none() && result.is_some();
                 entry.saving = saving;
                 if busy {
                     if entry.cancel.is_none() {
@@ -107,9 +92,6 @@ impl Sidebar {
                     if entry.result.as_deref() != Some(result.as_ref()) {
                         install(entry, result, cx);
                     }
-                }
-                if saved {
-                    entry.receipt = Some("Review saved".into());
                 }
                 cx.notify();
             }
@@ -225,7 +207,7 @@ impl Sidebar {
             });
         }
     }
-    pub(super) fn run_review(&mut self, target: &Key, cx: &mut Context<Self>) {
+    pub(in crate::views::sidebar) fn run_review(&mut self, target: &Key, cx: &mut Context<Self>) {
         let Some(entry) = self.reviews.entries.get_mut(target) else {
             return;
         };
@@ -240,7 +222,6 @@ impl Sidebar {
         entry.checking = false;
         entry.checked_at = None;
         entry.freshness = None;
-        entry.receipt = None;
         controller.update(cx, |c, cx| {
             c.start(target.path.clone(), scope, String::new(), cx);
         });

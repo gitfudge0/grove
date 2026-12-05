@@ -44,7 +44,7 @@ const STAT_COL_W: f32 = 48.;
 const CHECKOUT_LABEL_INSET: f32 = SPACE_2XL + ICON_LG + SPACE_SM;
 
 /// Reuse compact shared actions on the card's neutral field surface.
-fn checkout_action(
+pub(super) fn checkout_action(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     primary: bool,
@@ -95,14 +95,6 @@ pub(super) struct CheckoutPanel {
         HashMap<u64, std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>>,
     pub(super) script_terminals: HashMap<u64, Entity<super::super::terminal_view::TerminalView>>,
     pub(super) agents_visible: bool,
-    pub(super) plan_peek: Option<super::plan_preview::PlanPeek>,
-    pub(super) plan_peek_task: Option<gpui::Task<()>>,
-    pub(super) plan_close_task: Option<gpui::Task<()>>,
-    pub(super) plan_hover_target: Option<gpui::EntityId>,
-    pub(super) plan_focus: HashMap<gpui::EntityId, FocusHandle>,
-    pub(super) plan_bounds:
-        HashMap<gpui::EntityId, std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>>,
-    pub(super) plan_presence: motion::Presence,
     agent_disclosures: HashMap<SessionId, AgentDisclosure>,
     pub(super) agent_observer: Option<(gpui::EntityId, gpui::Subscription)>,
     pub(super) peek: Option<AgentPeek>,
@@ -474,8 +466,6 @@ impl Sidebar {
             self.checkout_panel.return_focus = None;
             self.checkout_panel.root_owner = owner;
             if self.dashboard_open {
-                self.checkout_panel.plan_peek = None;
-                self.checkout_panel.plan_peek_task = None;
                 self.checkout_panel.script_peek = None;
                 self.checkout_panel.script_peek_task = None;
             }
@@ -489,7 +479,7 @@ impl Sidebar {
             self.checkout_panel.generation = self.checkout_panel.generation.wrapping_add(1);
         }
         let has_agents = !self.dashboard_open && self.selected_session_has_agents(cx);
-        let has_plan = !self.dashboard_open && !self.selected_native_plans(cx).is_empty();
+        let has_plan = !self.dashboard_open && !self.selected_plan_artifacts(cx).is_empty();
         let no_project = targets.is_empty()
             && (self.dashboard_open
                 || matches!(

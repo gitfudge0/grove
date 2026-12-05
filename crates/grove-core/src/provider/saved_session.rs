@@ -264,6 +264,9 @@ impl SavedSession {
         fork.context = None;
         fork.context_details = None;
         fork.rich_plans.retain_messages(&fork.items);
+        for plan in &mut fork.rich_plans.revisions {
+            plan.inherited = true;
+        }
         fork.edit_checkpoints.retain(|cp| cp.start_item < boundary);
         fork.work_periods
             .retain(|period| period.start_item < boundary);

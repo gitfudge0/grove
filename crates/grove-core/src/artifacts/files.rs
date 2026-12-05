@@ -87,6 +87,14 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         let Some((title, url)) = crate::review_brief::extract(text).and_then(deliverable) else {
             continue;
         };
+        if item["id"].as_str().is_some_and(|id| {
+            saved
+                .visuals
+                .iter()
+                .any(|r| r.item_id == id && r.turn_id == super::legacy_reports::link_revision(&url))
+        }) {
+            continue;
+        }
         let raw = if url.starts_with("file:") {
             let Ok(url) = url::Url::parse(&url) else {
                 continue;

@@ -9,7 +9,7 @@ Checkout's **Local changes** or **Pull request** heading. With no command argume
 use local changes, except a retained review session reuses its captured source.
 Section menus supply their source explicitly. Grove creates or reuses a dedicated
 retained conversation and opens validated snapshot-bound
-findings, captured diffs and explicit coverage. See
+an HTML artifact with findings, captured diffs and explicit coverage. See
 [feature behavior](../../features.md#review-changes).
 
 The originating draft and conversation stay intact. **Open review** in the

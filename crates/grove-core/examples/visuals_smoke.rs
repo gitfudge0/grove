@@ -52,7 +52,7 @@ fn main() -> Result<(), String> {
     let c = codex::connect(saved, Vec::new());
     let result = (|| {
         wait(&c, false)?;
-        c.handle.send(Action::Prompt("This is a bounded tool transport smoke. Do not read or write workspace files, run shell commands or delegate. Call grove_visuals.preview_html once with inline html <!doctype html><html><body><h1>Smoke chart</h1><input value=\"retained\"></body></html>, title Visual smoke, request_id smoke-preview, width 360, height 560. If native preview is unavailable report that honestly and continue. Then call grove_visuals.render_html with exactly the same html, title Visual smoke and request_id smoke-publish. Finish with a short plain-text receipt. Do not use HTML fences or file links as a substitute for these calls.".into()))?;
+        c.handle.send(Action::Prompt(r#"Test the report workflow in this isolated session using only grove_visuals. Call preview_html and then render_html, both with presentation "document" and the same inline HTML. Use the following unmarked source exactly: <!doctype html><html><head><title>Delivery readiness</title></head><body><h1>Delivery readiness</h1><p>The report is ready for review.</p><h2>Changes</h2><p>Published reports open from their owning conversation.</p><h2>Evidence</h2><p>The saved document contains the original snapshot.</p></body></html>. Title both calls "Delivery readiness", use request_id "report-preview" then "report-publish". Continue if preview is unavailable. Do not use other tools, edit files, or delegate. Finish with a brief receipt."#.into()))?;
         let s = wait(&c, true)?;
         let path = std::env::var("GROVE_CONFIG_DIR").map_err(|e| e.to_string())?;
         fs_err::write(
@@ -68,8 +68,15 @@ fn main() -> Result<(), String> {
         }
         let r = &s.saved.visuals[0];
         let html = visuals::read(r)?;
-        if !html.contains("Smoke chart") {
-            return Err("Published snapshot lost content".into());
+        if r.presentation.mode != visuals::Presentation::Document
+            || !html.contains("Delivery readiness")
+            || !html.contains("name=\"grove-document-layout\"")
+            || !html.contains("function mountDocumentShell()")
+        {
+            return Err(
+                "Published report lacks original content or the shared offline document layout"
+                    .into(),
+            );
         }
         let restored = Snapshot::new(s.saved.clone());
         if restored.saved.visuals != s.saved.visuals {

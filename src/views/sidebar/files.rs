@@ -11,7 +11,6 @@ impl Sidebar {
             self.checkout_panel.side_chat_owner = None;
             self.checkout_panel.hidden = false;
             self.dismiss_agent_peek(window, cx);
-            self.dismiss_plan_peek(window, cx);
             self.dismiss_script_peek(window, cx);
         }
         cx.notify();

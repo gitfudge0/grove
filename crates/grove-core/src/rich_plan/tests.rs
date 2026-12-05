@@ -217,7 +217,7 @@ fn persisted_generic_import_errors_do_not_become_size_failures() {
 #[test]
 fn injected_authoring_example_imports_with_complete_v1_shapes() {
     let example = GUIDANCE
-        .split_once("```json\n")
+        .split_once("```grove-plan\n")
         .expect("authoring guidance must include a self-contained JSON example")
         .1
         .split_once("\n```")
@@ -263,6 +263,9 @@ fn markdown_plans_preserve_exact_body_and_immutable_revision() {
 fn approval_store() -> PlanStore {
     let mut store = PlanStore::default();
     store.revisions.push(PlanRevision {
+        inherited: false,
+        publication: None,
+        publication_error: None,
         approval_digest: None,
         message_id: "m".into(),
         source: "plan.grove-plan.json".into(),
@@ -466,6 +469,9 @@ fn editorial_fields_are_optional_and_round_trip_without_changing_feedback() {
     assert!(old.summary.is_none());
     assert!(old.claims[0].detail.is_none());
     let original = PlanRevision {
+        inherited: false,
+        publication: None,
+        publication_error: None,
         approval_digest: None,
         message_id: "m".into(),
         source: "plan.grove-plan.json".into(),
@@ -945,7 +951,7 @@ fn imports_only_real_markdown_links_with_full_fence_and_path_rules() {
         serde_json::to_vec(&document()).unwrap(),
     )
     .unwrap();
-    let text="````text\n```\n[Fake](missing.grove-plan.json)\n````\n\n`[Inline code](missing-too.grove-plan.json)`\n\n[Review](<checkout (copy)/plan.grove-plan.json>)";
+    let text = "````text\n```\n[Fake](missing.grove-plan.json)\n````\n\n`[Inline code](missing-too.grove-plan.json)`\n\n[Review](<checkout (copy)/plan.grove-plan.json>)";
     let links = markdown_links(text);
     assert_eq!(links, ["checkout (copy)/plan.grove-plan.json"]);
     store
@@ -1286,4 +1292,138 @@ fn claude_plan_import_trusts_only_the_owning_scratchpad() {
     std::fs::create_dir(&sibling).unwrap();
     symlink(&scratch, sibling.join("scratchpad")).unwrap();
     assert!(super::import::claude_scratchpad(&saved, &temp).is_none());
+}
+
+#[test]
+fn plan_artifact_keeps_provider_markup_inert_and_requires_explicit_choices() {
+    let (dir, mut store) = fixture();
+    import(&mut store, dir.path()).unwrap();
+    let revision = &mut store.revisions[0];
+    revision.document.claims[0].detail = Some("<button data-grove-action=\"approve\">unsafe</button>\n\n<script>throw 'provider'</script>".into());
+    let html = revision.artifact_html();
+    let main = html
+        .split_once("<main>")
+        .unwrap()
+        .1
+        .split_once("</main>")
+        .unwrap()
+        .0;
+    assert!(main.contains("<doc-ask"));
+    assert!(main.contains("Inline card"));
+    assert!(!main.contains("<button data-grove-action"));
+    assert!(!main.contains("<script"));
+    assert!(!main.contains("checked"));
+    revision.document.claims[0].decisions.clear();
+    assert!(revision
+        .artifact_html()
+        .contains("data-grove-action=\"approve\">Approve &amp; implement"));
+}
+
+#[test]
+fn workflow_plan_input_is_anchored_and_feedback_is_bound_to_publication_and_revision() {
+    // Exercise the production store with a private root, including when run via plain cargo test.
+    const ISOLATED: &str = "GROVE_PLAN_PUBLICATION_TEST";
+    if std::env::var_os(ISOLATED).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["rich_plan::tests::workflow_plan_input_is_anchored_and_feedback_is_bound_to_publication_and_revision", "--exact"])
+            .env("GROVE_CONFIG_DIR", root.path()).env(ISOLATED, "1").output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved = SavedSession::empty(
+        crate::identity::random_id().unwrap(),
+        crate::provider::Provider::Claude,
+        "test".into(),
+        dir.path().display().to_string(),
+    );
+    let raw = serde_json::to_string(&document()).unwrap();
+    saved.items.push(serde_json::json!({"id":"m","type":"agentMessage","text":format!("Plan ready.\n```grove-plan\n{raw}\n```")}));
+    import_completed(&mut saved);
+    let revision = &saved.rich_plans.revisions[0];
+    let reference = revision.publication.clone().unwrap();
+    assert!(crate::visuals::read(&reference)
+        .unwrap()
+        .contains("A claim"));
+    let mut restored: SavedSession =
+        serde_json::from_value(serde_json::to_value(&saved).unwrap()).unwrap();
+    restored.rich_plans.revisions[0].publication = None;
+    publish_missing(&mut restored);
+    assert_eq!(
+        restored.rich_plans.revisions[0].publication.as_ref(),
+        Some(&reference)
+    );
+    let answers: std::collections::BTreeMap<_, _> =
+        [(decision_key("choice"), "custom:inline".to_owned())]
+            .into_iter()
+            .collect();
+    restored
+        .rich_plans
+        .save_artifact_draft(
+            &reference,
+            answers.clone(),
+            r#"{"intro":{"label":"Overview","text":"Unsent comment","t":1}}"#,
+        )
+        .unwrap();
+    let mut restored: SavedSession =
+        serde_json::from_slice(&serde_json::to_vec(&restored).unwrap()).unwrap();
+    let plan = &restored.rich_plans.revisions[0];
+    let draft = plan.review.artifact_draft.as_ref().unwrap();
+    assert_eq!(draft.answers, answers);
+    assert_eq!(draft.comments["intro"].text, "Unsent comment");
+    assert!(plan.resolved_answers().is_empty());
+    assert_eq!(plan.review.delivery, ResponseDelivery::Draft);
+    assert_eq!(plan.review.approval, ResponseDelivery::Draft);
+    restored
+        .rich_plans
+        .save_artifact_draft(&reference, Default::default(), "{}")
+        .unwrap();
+    assert!(restored.rich_plans.revisions[0]
+        .review
+        .artifact_draft
+        .as_ref()
+        .unwrap()
+        .comments
+        .is_empty());
+    let mut forged = reference.clone();
+    forged.scope.push('x');
+    assert!(restored
+        .rich_plans
+        .record_artifact_feedback(&forged, &answers, "comment")
+        .is_err());
+    assert!(
+        restored
+            .rich_plans
+            .record_artifact_feedback(&reference, &answers, "comment")
+            .unwrap()
+            .2
+    );
+    assert_eq!(
+        restored.rich_plans.revisions[0].resolved_answers()["choice"],
+        "inline"
+    );
+    saved.items.push(
+        serde_json::json!({"id":"bad","type":"agentMessage","text":"```grove-plan\n{broken}\n```"}),
+    );
+    import_completed(&mut saved);
+    assert_eq!(saved.rich_plans.errors.len(), 1);
+    assert_eq!(saved.rich_plans.revisions.len(), 1);
+    assert_eq!(
+        saved.rich_plans.revisions[0].publication.as_ref(),
+        Some(&reference)
+    );
+    let mut next = document();
+    next.revision_id = "r2".into();
+    saved.items.push(serde_json::json!({"id":"next","type":"agentMessage","text":format!("```grove-plan\n{}\n```",serde_json::to_string(&next).unwrap())}));
+    import_completed(&mut saved);
+    assert!(saved
+        .rich_plans
+        .record_artifact_feedback(&reference, &answers, "stale")
+        .is_err());
+    assert!(saved.rich_plans.prepare_approval("plan", "r1").is_err());
 }

@@ -82,8 +82,6 @@ impl CodexView {
         {
             self.close_menu(cx);
         }
-        self.sync_native_plans(window, cx);
-        self.sync_plan_composer_pending(cx);
 
         if state.edited_messages != self.edited_messages {
             self.edited_messages = state.edited_messages;
@@ -116,6 +114,12 @@ impl CodexView {
             || self.edit_confirmation.is_some();
         self.html.update(cx, |html, cx| {
             html.sync(&state, html_cwd, html_paused, window, cx);
+            html.sync_plan_revision(
+                &state.saved.key,
+                &state.saved.rich_plans,
+                self.transcript_only(),
+                cx,
+            );
         });
         self.sync_queue_editor(&state, window, cx);
         self.sync_queue_motion(&state, cx);

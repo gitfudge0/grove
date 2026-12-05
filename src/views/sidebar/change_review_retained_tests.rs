@@ -178,7 +178,6 @@ fn retained_review_restores_canonical_result_and_permanent_view_for_both_provide
                 let target = s.linked_review_key().unwrap();
                 let entry = s.reviews.entries.get_mut(&target).unwrap();
                 entry.result = None;
-                entry.text = None;
                 // Recreate the controller as after restart; an in-memory old result
                 // is intentionally retained by reload when its disk file vanishes.
                 let controller = s

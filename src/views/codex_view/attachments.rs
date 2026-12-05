@@ -10,7 +10,6 @@ use gpui::{Context, Focusable, Window};
 impl CodexView {
     pub(super) fn attach_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dashboard_pending
-            || self.plan_answer.is_some()
             || self.submitted.is_some()
             || self.pending_attachment_picker
             || self.edit_request_pending
@@ -50,7 +49,6 @@ impl CodexView {
         cx: &mut Context<Self>,
     ) {
         if self.dashboard_pending
-            || self.plan_answer.is_some()
             || paths.is_empty()
             || self.submitted.is_some()
             || self.pending_attachment_picker
@@ -239,7 +237,7 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dashboard_pending || self.plan_answer.is_some() || self.submitted.is_some() {
+        if self.dashboard_pending || self.submitted.is_some() {
             return;
         }
         let editor = self.queue_editor.as_ref().map(|editor| editor.id);

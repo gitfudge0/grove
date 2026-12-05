@@ -13,6 +13,7 @@ use std::{
 
 impl Actor {
     pub(super) fn action(&mut self, action: Action) -> Result<bool, String> {
+        action.validate_plan_owner(&self.state.saved)?;
         if let (Some(error), Some(submission)) = (&self.startup_error, startup_submission(&action))
         {
             if let Some(id) = submission {
@@ -61,6 +62,10 @@ impl Actor {
                     | Action::Reconnect
                     | Action::ApprovePlan { .. }
                     | Action::SendPlanResponse { .. }
+                    | Action::PlanArtifactFeedback { .. }
+                    | Action::SavePlanArtifactDraft { .. }
+                    | Action::ApprovePlanArtifact { .. }
+                    | Action::ChangePlanArtifactDecisions { .. }
                     | Action::RewindMessage { .. }
                     | Action::RewindMessageReserved { .. }
                     | Action::EditMessage { .. }
@@ -112,6 +117,67 @@ impl Actor {
                     return Err("This interaction belongs to a previous connection".into());
                 }
                 return self.action(*action);
+            }
+            Action::AttachChangeArtifact(reference) => {
+                if crate::change_artifacts::attach(&mut self.state.saved, reference)? {
+                    self.persistence.flush(&self.state.saved)?;
+                }
+            }
+            Action::ChangePlanArtifactDecisions { reference } => {
+                let (plan, revision) = self
+                    .state
+                    .saved
+                    .rich_plans
+                    .request_artifact_decision_revision(&reference)?;
+                self.persistence.flush(&self.state.saved)?;
+                self.send_plan_response(&plan, &revision, persist)?;
+            }
+            Action::ApprovePlanArtifact { reference } => {
+                let revision = self
+                    .state
+                    .saved
+                    .rich_plans
+                    .revisions
+                    .iter()
+                    .find(|r| r.publication.as_ref() == Some(&reference))
+                    .ok_or("This plan artifact no longer belongs to this conversation")?;
+                let plan_id = revision.document.plan_id.clone();
+                let revision_id = revision.document.revision_id.clone();
+                self.deliver_plan(&plan_id, &revision_id, true, persist)?;
+            }
+            Action::SavePlanArtifactDraft {
+                reference,
+                answers,
+                comments,
+            } => {
+                self.state
+                    .saved
+                    .rich_plans
+                    .save_artifact_draft(&reference, answers, &comments)?;
+                self.persistence.flush(&self.state.saved)?;
+            }
+            Action::PlanArtifactFeedback {
+                reference,
+                answers,
+                response,
+            } => {
+                let (plan_id, revision_id, complete) = self
+                    .state
+                    .saved
+                    .rich_plans
+                    .record_artifact_feedback(&reference, &answers, &response)?;
+                self.persistence.flush(&self.state.saved)?;
+                if complete {
+                    self.send_plan_response(&plan_id, &revision_id, persist)?;
+                } else if !response.trim().is_empty() {
+                    let prompt = format!(
+                        "Reader feedback on plan {plan_id}, revision {revision_id}. The reader has not resolved all decisions. Feedback is for discussion and does not authorize implementation.\n\n{response}"
+                    );
+                    self.action(Action::PromptInline {
+                        text: prompt,
+                        images: Vec::new(),
+                    })?;
+                }
             }
             Action::UpdatePlanReview {
                 plan_id,

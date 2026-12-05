@@ -159,10 +159,6 @@ impl CodexView {
         if self.dashboard_pending {
             return;
         }
-        if self.plan_answer.is_some() {
-            self.save_plan_answer(window, cx);
-            return;
-        }
         if self.dashboard_tray.is_some() {
             // Native commands neither need metadata discovery nor activate a conversation.
             if (grove_core::describe_skill::is_invocation(self.input.read(cx).value().as_ref())
@@ -324,10 +320,6 @@ impl CodexView {
         cx: &mut Context<Self>,
     ) {
         if self.dashboard_pending {
-            return;
-        }
-        if self.plan_answer.is_some() {
-            self.save_plan_answer(window, cx);
             return;
         }
         if self.transcript_only() {

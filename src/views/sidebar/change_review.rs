@@ -4,10 +4,7 @@ use crate::views::{
     components::transcript_action,
     status::{self, StatusKind},
 };
-use gpui_component::{
-    text::{TextView, TextViewState},
-    Disableable,
-};
+use gpui_component::Disableable;
 use grove_core::{
     change_description::Scope,
     change_review::{self as domain, Review},
@@ -58,14 +55,7 @@ struct Entry {
     freshness: Option<Result<bool, String>>,
     checked_at: Option<Instant>,
     checking: bool,
-    expanded: HashSet<String>,
-    text: Option<Entity<TextViewState>>,
-    file_text: HashMap<String, Entity<TextViewState>>,
-    disclosure_focus: HashMap<String, FocusHandle>,
-    diff: Option<(String, Entity<TextViewState>)>,
-    receipt: Option<String>,
     scroll: ScrollHandle,
-    diff_scroll: ScrollHandle,
 }
 
 fn owner(selection: &Option<Selection>) -> String {
@@ -98,12 +88,6 @@ fn action(
                 .size(rpx(ICON_SM)),
         )
 }
-fn text_view(view: &Entity<TextViewState>, window: &Window) -> TextView {
-    TextView::new(view)
-        .markdown_extensions(super::super::mermaid::extensions())
-        .style(super::super::codex_view::markdown_style(window))
-        .selectable(true)
-}
 impl Sidebar {
     pub(super) fn hide_review(&mut self) {
         self.reviews.open = None;
@@ -128,14 +112,6 @@ impl Sidebar {
             if let Some(entry) = self.reviews.entries.get_mut(&key) {
                 // A read-only PR lookup may finish, but leaving must not start a model run later.
                 entry.resolving = false;
-                if entry.diff.is_some() {
-                    entry.diff = None;
-                    if let Some(focus) = &self.reviews.focus {
-                        focus.focus(window, cx);
-                    }
-                    cx.notify();
-                    return;
-                }
             }
         }
         self.reviews.open = None;
@@ -354,6 +330,33 @@ impl Sidebar {
         })
         .detach();
     }
+    pub(super) fn review_document_status(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<Result<bool, String>> {
+        let key = self.linked_review_key()?;
+        self.check_review(&key, cx);
+        self.reviews.entries.get(&key)?.freshness.clone()
+    }
+    pub(super) fn review_document(
+        &self,
+    ) -> Option<(
+        SessionId,
+        grove_core::change_artifacts::ResultDocument,
+        bool,
+    )> {
+        let linked = self.linked_review_key();
+        let key = self.reviews.open.as_ref().or(linked.as_ref())?;
+        let entry = self.reviews.entries.get(key)?;
+        let open = self.reviews.open.as_ref() == Some(key)
+            && entry.cancel.is_none()
+            && entry.error.is_none();
+        Some((
+            entry.session?,
+            grove_core::change_artifacts::ResultDocument::Review(entry.result.clone()?),
+            open,
+        ))
+    }
     pub(super) fn selected_review_artifact(&self) -> Option<usize> {
         let target = self.linked_review_key()?;
         let result = self.reviews.entries.get(&target)?.result.as_ref()?;
@@ -435,6 +438,12 @@ impl Sidebar {
         self.files_active = false;
         self.checkout_panel.side_chat_owner = None;
         if existing {
+            self.retry_change_publication(
+                self.reviews
+                    .entries
+                    .get(&target)
+                    .and_then(|entry| entry.session),
+            );
             self.reload_review_result(&target, cx);
             self.dismiss_description();
             self.reviews.return_focus = Some(source);
@@ -464,16 +473,6 @@ impl Sidebar {
             focus.focus(window, cx);
             self.reviews.focus_pending = false;
         }
-        if let Some(entry) = self.reviews.entries.get_mut(&key) {
-            if let Some(review) = &entry.result {
-                for file in &review.files {
-                    entry
-                        .disclosure_focus
-                        .entry(file.path.clone())
-                        .or_insert_with(|| cx.focus_handle());
-                }
-            }
-        }
         let Some(entry) = self.reviews.entries.get(&key) else {
             return div().into_any_element();
         };
@@ -492,18 +491,8 @@ impl Sidebar {
                 |header| header.pr(rpx(READER_TOOLBAR_INSET)),
             );
         header = header.child(
-            action(
-                "review-back",
-                if entry.diff.is_some() {
-                    "Back to review"
-                } else {
-                    "Conversation"
-                },
-                "arrow-left",
-                window,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.close_review(window, cx))),
+            action("review-back", "Conversation", "arrow-left", window, cx)
+                .on_click(cx.listener(|this, _, window, cx| this.close_review(window, cx))),
         );
         let label = entry
             .result
@@ -602,280 +591,14 @@ impl Sidebar {
                     .on_click(cx.listener(move |this, _, _, cx| this.run_review(&target, cx))),
                 );
         }
-        if let Some((path, view)) = &entry.diff {
-            body = body
-                .child(
-                    div()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(path.clone()),
-                )
-                .child(
-                    div()
-                        .text_color(c::FG_DIM())
-                        .text_size(rpx(TEXT_SMALL))
-                        .child("Read-only diff from the reviewed snapshot"),
-                )
-                .child(text_view(view, window));
-        } else if let Some(review) = &entry.result {
-            let omitted = review
-                .snapshot
-                .files
-                .iter()
-                .filter(|file| {
-                    file.omitted.is_some()
-                        || !review
-                            .files
-                            .iter()
-                            .any(|reviewed| reviewed.path == file.path)
-                })
-                .count();
-            body = body.child(
-                div()
-                    .text_size(rpx(TEXT_SMALL))
-                    .text_color(c::FG_DIM())
-                    .child(format!(
-                        "{} files · snapshot {}",
-                        review.snapshot.files.len(),
-                        review
-                            .snapshot
-                            .fingerprint
-                            .chars()
-                            .take(8)
-                            .collect::<String>()
-                    )),
-            );
-            match entry.freshness.as_ref() {
-                Some(Ok(false)) => {
-                    body = body.child(status::label(
-                        "review-stale",
-                        StatusKind::Warning,
-                        "Out of date. Regenerate to review the latest snapshot.",
-                        ICON_SM,
-                        cx,
-                    ));
-                }
-                Some(Err(error)) => {
-                    body = body.child(status::label(
-                        "review-freshness-error",
-                        StatusKind::Warning,
-                        format!("Could not verify current changes: {error}"),
-                        ICON_SM,
-                        cx,
-                    ));
-                }
-                None => {
-                    body = body.child(
-                        div()
-                            .text_color(c::FG_DIM())
-                            .text_size(rpx(TEXT_SMALL))
-                            .child("Checking whether these changes are current…"),
-                    );
-                }
-                _ => {}
-            }
-            if let Some(text) = &entry.text {
-                body = body.child(text_view(text, window));
-            }
-            body = body.child(
-                div()
-                    .mt(rpx(SPACE_LG))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Reviewed files"),
-            );
-            let mut previous = String::new();
-            let mut ordered_files = review.files.iter().collect::<Vec<_>>();
-            ordered_files.sort_by(|a, b| a.category.cmp(&b.category).then(a.path.cmp(&b.path)));
-            for file in ordered_files {
-                if previous != file.category {
-                    body = body.child(
-                        div()
-                            .mt(rpx(SPACE_LG))
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .child(file.category.clone()),
-                    );
-                    previous.clone_from(&file.category);
-                }
-                let expanded = entry.expanded.contains(&file.path);
-                let target = key.clone();
-                let path = file.path.clone();
-                let snapshot_file = review.snapshot.files.iter().find(|f| f.path == file.path);
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(rpx(SPACE_LG))
-                        .child(
-                            crate::views::components::inline_disclosure(
-                                SharedString::from(format!("review-file-{}", file.path)),
-                                file.path.clone(),
-                            )
-                            .debug_selector({
-                                let path = file.path.clone();
-                                move || format!("review-file-{path}")
-                            })
-                            .w_full()
-                            .flex_1()
-                            .min_w_0()
-                            .justify_start()
-                            .gap(rpx(SPACE_SM))
-                            .aria_expanded(expanded)
-                            .track_focus(&entry.disclosure_focus[&file.path])
-                            .tab_index(0)
-                            .focus_visible(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
-                            .child(icon(
-                                if expanded { "chev-down" } else { "chev-right" },
-                                ICON_SM,
-                                c::FG_DIM(),
-                            ))
-                            .child(div().min_w_0().truncate().child(file.path.clone()))
-                            .on_click(cx.listener({
-                                let focus = entry.disclosure_focus[&file.path].clone();
-                                let target = target.clone();
-                                let path = path.clone();
-                                move |this, _, window, cx| {
-                                    focus.focus(window, cx);
-                                    if let Some(entry) = this.reviews.entries.get_mut(&target) {
-                                        if !entry.expanded.remove(&path) {
-                                            entry.expanded.insert(path.clone());
-                                        }
-                                    }
-                                    cx.notify();
-                                }
-                            }))
-                            .on_key_down(cx.listener({
-                                let focus = entry.disclosure_focus[&file.path].clone();
-                                move |this, event: &gpui::KeyDownEvent, window, cx| {
-                                    if focus.is_focused(window)
-                                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                    {
-                                        if let Some(entry) = this.reviews.entries.get_mut(&target) {
-                                            if !entry.expanded.remove(&path) {
-                                                entry.expanded.insert(path.clone());
-                                            }
-                                        }
-                                        window.prevent_default();
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }
-                                }
-                            })),
-                        )
-                        .when_some(snapshot_file, |row, f| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(c::FG_DIM())
-                                    .text_size(rpx(TEXT_SMALL))
-                                    .child(format!("+{} / −{}", f.added, f.removed)),
-                            )
-                        }),
-                );
-                if expanded {
-                    if let Some(view) = entry.file_text.get(&file.path) {
-                        body = body.child(div().pl(rpx(SPACE_3XL)).child(text_view(view, window)));
-                    }
-                    if let Some(f) = snapshot_file {
-                        if let Some(reason) = &f.omitted {
-                            body = body.child(
-                                div()
-                                    .pl(rpx(SPACE_3XL))
-                                    .text_color(c::FG_DIM())
-                                    .child(reason.clone()),
-                            );
-                        }
-                        let target = key.clone();
-                        let path = file.path.clone();
-                        let patch = f.patch.clone();
-                        body = body.child(
-                            action(
-                                format!("review-diff-{}", file.path),
-                                "Open diff",
-                                "diff",
-                                window,
-                                cx,
-                            )
-                            .disabled(patch.is_empty())
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if let Some(entry) = this.reviews.entries.get_mut(&target) {
-                                        entry.diff = Some((
-                                            path.clone(),
-                                            cx.new(|cx| {
-                                                TextViewState::markdown(
-                                                    &domain::patch_markdown(&patch),
-                                                    cx,
-                                                )
-                                            }),
-                                        ));
-                                    }
-                                    this.reviews.focus_pending = true;
-                                    cx.notify();
-                                },
-                            )),
-                        );
-                    }
-                }
-            }
-            body = body.child(div().mt(rpx(SPACE_LG)).text_size(rpx(TEXT_SMALL)).text_color(c::FG_DIM()).child(format!("{} of {} files reviewed · {omitted} files omitted or partial. Based on the diff; test results were not verified by this review.", review.files.len(), review.snapshot.files.len())));
-            for omitted_file in review.snapshot.files.iter().filter(|file| {
-                !review
-                    .files
-                    .iter()
-                    .any(|reviewed| reviewed.path == file.path)
-            }) {
-                body = body.child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(format!(
-                            "{} · {}",
-                            omitted_file.path,
-                            omitted_file
-                                .omitted
-                                .as_deref()
-                                .unwrap_or("Not returned by the review model")
-                        )),
-                );
-            }
-            let markdown = review.markdown();
-            let target = key.clone();
-            let path = key.path.clone();
-            let scope = entry.scope.clone().unwrap_or(Scope::Local);
-            let actions = div()
-                .flex()
-                .flex_wrap()
-                .gap(rpx(SPACE_LG))
-                .child(
-                    action("review-copy", "Copy Markdown", "copy", window, cx).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                markdown.clone(),
-                            ));
-                            if let Some(entry) = this.reviews.entries.get_mut(&target) {
-                                entry.receipt = Some("Markdown copied".into());
-                            }
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    action("review-regenerate", "Regenerate", "refresh", window, cx)
-                        .disabled(busy)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.begin_review(path.clone(), scope.clone(), None, cx);
-                        })),
-                );
-            body = body.child(actions);
-            if let Some(receipt) = &entry.receipt {
-                body = body.child(status::label(
-                    "review-receipt",
-                    StatusKind::Success,
-                    receipt.clone(),
-                    ICON_SM,
-                    cx,
-                ));
-            }
+        if entry.result.is_some() && !busy && entry.error.is_none() {
+            body = body.child(status::label(
+                "opening-change-artifact",
+                StatusKind::Working,
+                "Opening artifact…",
+                ICON_SM,
+                cx,
+            ));
         }
         let reader = div()
             .id("review-reader")
@@ -893,11 +616,7 @@ impl Sidebar {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(if entry.diff.is_some() {
-                        &entry.diff_scroll
-                    } else {
-                        &entry.scroll
-                    })
+                    .track_scroll(&entry.scroll)
                     .px(rpx(SPACE_20))
                     .py(rpx(SPACE_3XL))
                     .flex()

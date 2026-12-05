@@ -44,7 +44,6 @@ const GUARD: &str = "for(const name of ['RTCPeerConnection','webkitRTCPeerConnec
 // wheel input to the host. Only while the host enables it, wheel events become a
 // fixed-shape message; the host validates it and synthesizes a native wheel.
 const WHEEL_BRIDGE: &str = "(()=>{if(window.top!==window)return;const v=globalThis.chrome&&chrome.webview;if(!v)return;const post=v.postMessage.bind(v);let on=false;Object.defineProperty(globalThis,'__groveReportWheel',{value:o=>{on=o===true}});addEventListener('wheel',e=>{if(!on)return;e.preventDefault();post({grove_wheel:[e.deltaX,e.deltaY,e.deltaMode,e.clientX,e.clientY]})},{capture:true,passive:false})})()";
-const MEASURE: &str = "Math.ceil(document.body ? document.body.getBoundingClientRect().height : 0)";
 // Chromium's kScrollbarPixelsPerLine: one notch at three lines is 100 CSS px.
 const PIXELS_PER_LINE: f64 = 100. / 3.;
 const WHEEL_PAGESCROLL: u32 = u32::MAX;
@@ -67,8 +66,8 @@ struct State {
     navigation_id: Cell<Option<u64>>,
     initializing: Cell<bool>,
     integrated: Cell<bool>,
-    report_height: Cell<f64>,
-    measuring: Cell<bool>,
+    reading_response: Cell<bool>,
+    pending_response: RefCell<Option<String>>,
     error: RefCell<Option<String>>,
     // Drop the webview/controller before removing the isolated profile directory.
     profile: RefCell<Option<tempfile::TempDir>>,
@@ -89,8 +88,8 @@ impl Document {
             navigation_id: Cell::new(None),
             initializing: Cell::new(false),
             integrated: Cell::new(false),
-            report_height: Cell::new(0.),
-            measuring: Cell::new(false),
+            reading_response: Cell::new(false),
+            pending_response: RefCell::new(None),
             error: RefCell::new(None),
             profile: RefCell::new(None),
         });
@@ -396,35 +395,36 @@ impl Document {
         Ok(view)
     }
 
-    /// Last measured body height; each call starts at most one new measurement.
-    pub fn report_height(&self) -> f64 {
+    pub fn take_workflow_response(&self) -> Option<String> {
         let state = &self.state;
-        if state.status.get() == LoadStatus::Ready && !state.measuring.get() {
+        let previous = state.pending_response.borrow_mut().take();
+        if state.status.get() == LoadStatus::Ready && !state.reading_response.get() {
             if let Some(view) = state.view.borrow().as_ref() {
                 let weak = Rc::downgrade(state);
-                // Wry's callback must be Send; the document state is not.
-                // SAFETY: STA-thread call on a live webview; the handler holds a weak state.
+                // SAFETY: STA-thread call; callback upgrades a weak document owner.
                 let started = unsafe {
                     view.webview().ExecuteScript(
-                        &windows::core::HSTRING::from(MEASURE),
+                        &windows::core::HSTRING::from("globalThis.__groveTakeResponse?.() ?? null"),
                         &ExecuteScriptCompletedHandler::create(Box::new(move |result, value| {
                             if let Some(state) = weak.upgrade() {
-                                state.measuring.set(false);
-                                let height = value.trim().parse::<f64>().unwrap_or(0.);
-                                if result.is_ok() && height.is_finite() && height > 0. {
-                                    state.report_height.set(height);
+                                state.reading_response.set(false);
+                                if result.is_ok() && value.len() <= 6 * 65536 + 2 {
+                                    if let Ok(text) = serde_json::from_str::<String>(&value) {
+                                        if text.len() <= 65536 {
+                                            *state.pending_response.borrow_mut() = Some(text);
+                                        }
+                                    }
                                 }
                             }
                             Ok(())
                         })),
                     )
                 };
-                state.measuring.set(started.is_ok());
+                state.reading_response.set(started.is_ok());
             }
         }
-        state.report_height.get()
+        previous
     }
-
     /// Apply host theme CSS. `integrated` forwards wheel input to the host.
     pub fn report_theme(&self, script: &str, integrated: bool) {
         self.state.integrated.set(integrated);

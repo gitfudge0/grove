@@ -623,169 +623,6 @@ fn plan_requests_render_human_summaries_for_codex_and_claude(cx: &mut gpui::Test
     }
 }
 
-#[gpui::test]
-fn plan_answer_uses_one_composer_and_preserves_drafts_for_codex_and_claude(
-    cx: &mut gpui::TestAppContext,
-) {
-    use crate::views::native_plan::{NativePlanEvent, PlanComposerTarget};
-    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
-        let (view, cx, actions, _) = fixture(cx);
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.session.update(cx, |session, cx| {
-                    session.state = decision_plan_snapshot(provider).into();
-                    cx.notify();
-                });
-                view.input.update(cx, |input, cx| {
-                    input.set_value("Keep my conversation draft", window, cx);
-                });
-                view.images = vec!["retained-image".into()];
-                view.sync_native_plans(window, cx);
-                view.begin_plan_composer(
-                    NativePlanEvent::Compose {
-                        plan_id: "invites".into(),
-                        revision_id: "r1".into(),
-                        target: PlanComposerTarget::CustomAnswer {
-                            decision_id: "access".into(),
-                            prompt: "Who can invite?".into(),
-                        },
-                    },
-                    window,
-                    cx,
-                );
-                assert_eq!(view.input.read(cx).value().as_ref(), "");
-                assert!(view.images.is_empty());
-                view.input.update(cx, |input, cx| {
-                    input.set_value("Workspace owners and team leads", window, cx);
-                });
-                view.persist_plan_answer_draft(cx);
-                view.cancel_plan_answer(window, cx);
-                assert_eq!(
-                    view.input.read(cx).value().as_ref(),
-                    "Keep my conversation draft"
-                );
-                assert_eq!(view.images, vec!["retained-image"]);
-                view.begin_plan_composer(
-                    NativePlanEvent::Compose {
-                        plan_id: "invites".into(),
-                        revision_id: "r1".into(),
-                        target: PlanComposerTarget::CustomAnswer {
-                            decision_id: "access".into(),
-                            prompt: "Who can invite?".into(),
-                        },
-                    },
-                    window,
-                    cx,
-                );
-                assert_eq!(
-                    view.input.read(cx).value().as_ref(),
-                    "Workspace owners and team leads"
-                );
-                view.session.update(cx, |session, _| {
-                    session.state.error = Some("An earlier unrelated request failed".into());
-                });
-                view.submit(window, cx);
-                assert!(view.plan_answer.as_ref().unwrap().saving.is_some());
-            });
-        });
-        draw(cx);
-        cx.simulate_keystrokes("x");
-        assert_eq!(
-            view.read_with(cx, |view, cx| view.input.read(cx).value().to_string()),
-            "Workspace owners and team leads",
-            "a pending save must reject edits until acknowledged"
-        );
-        let pending: Vec<_> = actions.try_iter().collect();
-        assert!(!pending.iter().any(|action| matches!(
-            action,
-            Action::Submit { .. } | Action::Prompt(_) | Action::ApprovePlan { .. }
-        )));
-        assert!(!pending.iter().any(
-            |action| matches!(action,Action::Draft(text) if text=="Workspace owners and team leads")
-        ));
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.session.update(cx, |session, cx| {
-                    for action in pending {
-                        if let Action::UpdatePlanReview {
-                            plan_id,
-                            revision_id,
-                            review,
-                        } = action
-                        {
-                            session
-                                .state
-                                .saved
-                                .rich_plans
-                                .update_review(&plan_id, &revision_id, *review)
-                                .unwrap();
-                        }
-                    }
-                    cx.notify();
-                });
-                view.sync_plan_answer(window, cx);
-                assert!(view.plan_answer.is_none());
-                assert_eq!(
-                    view.input.read(cx).value().as_ref(),
-                    "Keep my conversation draft"
-                );
-                assert_eq!(view.images, vec!["retained-image"]);
-                assert_eq!(
-                    view.session.read(cx).state.saved.rich_plans.revisions[0]
-                        .review
-                        .own_answers["access"],
-                    "Workspace owners and team leads"
-                );
-            });
-        });
-        draw(cx);
-        assert!(cx.debug_bounds("plan-answer-context").is_none());
-        assert!(cx.debug_bounds("session-plan-ready").is_none());
-    }
-}
-
-#[gpui::test]
-fn plan_discussion_references_exact_revision_without_overwriting_composer(
-    cx: &mut gpui::TestAppContext,
-) {
-    use crate::views::native_plan::{NativePlanEvent, PlanComposerTarget};
-    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
-        let (view, cx, _, _) = fixture(cx);
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.session.update(cx, |session, cx| {
-                    session.state = decision_plan_snapshot(provider).into();
-                    cx.notify();
-                });
-                view.input.update(cx, |input, cx| {
-                    input.set_value("What about contractors?", window, cx);
-                });
-                view.sync_native_plans(window, cx);
-                view.begin_plan_composer(
-                    NativePlanEvent::Compose {
-                        plan_id: "invites".into(),
-                        revision_id: "r1".into(),
-                        target: PlanComposerTarget::Discuss {
-                            section: "Access".into(),
-                        },
-                    },
-                    window,
-                    cx,
-                );
-                assert_eq!(
-                    view.input.read(cx).value().as_ref(),
-                    "What about contractors?"
-                );
-                let quote = view.reference.as_ref().unwrap();
-                assert_eq!(quote.sources[0].message_id, "plan-message");
-                assert!(quote.text.contains("Revision: r1"));
-                assert!(quote.text.contains("Section: Access"));
-                assert!(view.plan_answer.is_none());
-            });
-        });
-    }
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "opens an isolated native X11 conversation window"]
@@ -797,97 +634,156 @@ fn plan_composer_linux_capture() {
     let output = std::env::var("GROVE_PLAN_CAPTURE_DIR").expect("capture directory");
     let capture_receipt = std::env::var_os("GROVE_QUESTION_RECEIPT_CAPTURE").is_some();
     fs_err::create_dir_all(&output).unwrap();
-    gpui_platform::application().with_assets(crate::assets::Assets).run(move |cx| {
+    gpui_platform::application()
+        .with_assets(crate::assets::Assets)
+        .run(move |cx| {
             gpui_component::init(cx);
             crate::fonts::register(cx).unwrap();
-            cx.set_global(crate::settings::SettingsState::new(grove_core::storage::Store::default()));
+            cx.set_global(crate::settings::SettingsState::new(
+                grove_core::storage::Store::default(),
+            ));
             cx.set_global(crate::zoom::CurrentPtyDims::default());
             cx.set_reduce_motion(true);
             grove_core::theme::set_by_name("grove-dark");
             c::sync_component_theme(cx);
-            let (handle,actions)=Handle::channel();
-            let (updates,receive)=mpsc::channel();
-            let connection=Connection{handle,updates:receive.into()};
-            let mut chat=None;
-            let window=cx.open_window(gpui::WindowOptions {
-                app_id: Some("dev.grove.plan-overview-qa".into()),
-                kind: gpui::WindowKind::PopUp,
-                window_bounds:Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(40.),gpui::px(40.)),gpui::size(gpui::px(1000.),gpui::px(900.))))),
-                ..Default::default()
-            }, |window,cx| {
-                window.set_window_title("Grove plans QA");
-                let provider = if std::env::var("GROVE_PLAN_CAPTURE_PROVIDER").as_deref() == Ok("claude") { codex::Provider::Claude } else { codex::Provider::Codex };
-                let state = if capture_receipt {
-                    let mut state = snapshot();
-                    state.saved.provider = provider;
-                    state
-                } else if std::env::var_os("GROVE_QUESTION_CAPTURE").is_some() { question_review_snapshot(provider) } else if std::env::var_os("GROVE_PLAN_BEHAVIOR_CAPTURE").is_some() { behavior_plan_snapshot(provider) } else if std::env::var_os("GROVE_PLAN_OVERVIEW_CAPTURE").is_some() { overview_plan_snapshot(provider) } else if std::env::var_os("GROVE_PLAN_REQUEST_CAPTURE").is_some() { plan_request_snapshot(provider) } else { decision_plan_snapshot(provider) };
-                let session=cx.new(|cx|CodexSession::from_connection(state,connection,cx));
-                let view=cx.new(|cx|CodexView::new(session,window,cx));
-                chat=Some(view.clone());
-                let shell=cx.new(|_|PlanCaptureShell(view));
-                cx.new(|cx|gpui_component::Root::new(shell,window,cx))
-            }).unwrap();
-            let chat=chat.unwrap();
+            let (handle, actions) = Handle::channel();
+            let (updates, receive) = mpsc::channel();
+            let connection = Connection {
+                handle,
+                updates: receive.into(),
+            };
+            let mut chat = None;
+            let window = cx
+                .open_window(
+                    gpui::WindowOptions {
+                        app_id: Some("dev.grove.plan-overview-qa".into()),
+                        kind: gpui::WindowKind::PopUp,
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                            gpui::point(gpui::px(40.), gpui::px(40.)),
+                            gpui::size(gpui::px(1000.), gpui::px(900.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        window.set_window_title("Grove plans QA");
+                        let provider = if std::env::var("GROVE_PLAN_CAPTURE_PROVIDER").as_deref()
+                            == Ok("claude")
+                        {
+                            codex::Provider::Claude
+                        } else {
+                            codex::Provider::Codex
+                        };
+                        let state = if capture_receipt {
+                            let mut state = snapshot();
+                            state.saved.provider = provider;
+                            state
+                        } else if std::env::var_os("GROVE_QUESTION_CAPTURE").is_some() {
+                            question_review_snapshot(provider)
+                        } else if std::env::var_os("GROVE_PLAN_BEHAVIOR_CAPTURE").is_some() {
+                            behavior_plan_snapshot(provider)
+                        } else if std::env::var_os("GROVE_PLAN_OVERVIEW_CAPTURE").is_some() {
+                            overview_plan_snapshot(provider)
+                        } else if std::env::var_os("GROVE_PLAN_REQUEST_CAPTURE").is_some() {
+                            plan_request_snapshot(provider)
+                        } else {
+                            decision_plan_snapshot(provider)
+                        };
+                        let session =
+                            cx.new(|cx| CodexSession::from_connection(state, connection, cx));
+                        let view = cx.new(|cx| CodexView::new(session, window, cx));
+                        chat = Some(view.clone());
+                        cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                    },
+                )
+                .unwrap();
+            let chat = chat.unwrap();
             cx.activate(true);
             cx.spawn(async move |cx| {
-                let _keep_transport=(actions,updates);
-                for (name,custom,theme,width,rem) in [("ready",false,"grove-dark",1000.,16.),("custom",true,"grove-light",1000.,16.),("custom-narrow",true,"grove-dark",640.,16.),("custom-zoom",true,"grove-light",1000.,20.)] {
-                    if let Ok(selected) = std::env::var("GROVE_PLAN_CAPTURE_CASE") { if selected != name { continue; } }
-                    cx.update(|cx| {grove_core::theme::set_by_name(theme);c::sync_component_theme(cx);});
-                    cx.update_window(window.into(),|_,window,cx| {
-                        window.resize(gpui::size(gpui::px(width),gpui::px(900.)));
+                let _keep_transport = (actions, updates);
+                for (name, custom, theme, width, rem) in [
+                    ("ready", false, "grove-dark", 1000., 16.),
+                    ("custom", true, "grove-light", 1000., 16.),
+                    ("custom-narrow", true, "grove-dark", 640., 16.),
+                    ("custom-zoom", true, "grove-light", 1000., 20.),
+                ] {
+                    if let Ok(selected) = std::env::var("GROVE_PLAN_CAPTURE_CASE") {
+                        if selected != name {
+                            continue;
+                        }
+                    }
+                    cx.update(|cx| {
+                        grove_core::theme::set_by_name(theme);
+                        c::sync_component_theme(cx);
+                    });
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.resize(gpui::size(gpui::px(width), gpui::px(900.)));
                         window.set_rem_size(gpui::px(rem));
                         if capture_receipt {
-                            chat.update(cx, |view,cx| {
+                            chat.update(cx, |view, cx| {
                                 let mut receipt = wrapped_question_receipt(cx);
                                 receipt.expanded = custom;
                                 view.question_receipts = vec![receipt];
                                 view.scroll.scroll_to_top_of_item(0);
                                 cx.notify();
                             });
-                        } else if custom && std::env::var_os("GROVE_PLAN_BEHAVIOR_CAPTURE").is_none() && std::env::var_os("GROVE_PLAN_REQUEST_CAPTURE").is_none() && std::env::var_os("GROVE_QUESTION_CAPTURE").is_none() {chat.update(cx,|view,cx| {
-                            view.begin_plan_composer(crate::views::native_plan::NativePlanEvent::Compose {
-                                plan_id:"invites".into(),revision_id:"r1".into(),target:crate::views::native_plan::PlanComposerTarget::CustomAnswer{decision_id:"access".into(),prompt:"Who can invite?".into()}
-                            },window,cx);
-                            view.input.update(cx,|input,cx|input.set_value("Workspace owners and team leads can invite.",window,cx));
-                        });}
-                        if std::env::var_os("GROVE_PLAN_BEHAVIOR_CAPTURE").is_some() { chat.update(cx,|view,cx| {
-                            if let Some(plan) = view.native_plans.get(&("invites".into(),"r1".into())) {
-                                plan.update(cx, |plan,cx| plan.configure_behavior_capture(std::env::var_os("GROVE_PLAN_BEHAVIOR_REVIEW").is_some(),window,cx));
-                            }
-                        }); }
-                        if std::env::var_os("GROVE_PLAN_OVERVIEW_CAPTURE").is_some() { chat.update(cx,|view,cx| {
-                            let revision = if std::env::var("GROVE_PLAN_OVERVIEW_REVISION").as_deref() == Ok("finalized") { "r2" } else { "r1" };
-                            if let Some(plan) = view.native_plans.get(&("invites".into(),revision.into())) {
-                                plan.update(cx, |plan,cx| plan.configure_overview_capture(std::env::var_os("GROVE_PLAN_OVERVIEW_OPEN_DETAIL").is_some(),window,cx));
-                            }
-                        }); }
-                        if std::env::var_os("GROVE_QUESTION_CAPTURE").is_some() { chat.update(cx, |view,cx| { view.scroll.scroll_to_top_of_item(0); cx.notify(); }); }
+                        }
+                        if std::env::var_os("GROVE_QUESTION_CAPTURE").is_some() {
+                            chat.update(cx, |view, cx| {
+                                view.scroll.scroll_to_top_of_item(0);
+                                cx.notify();
+                            });
+                        }
                         window.refresh();
-                    }).unwrap();
-                    cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+                    })
+                    .unwrap();
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(800))
+                        .await;
                     if let Some(helper) = std::env::var_os("GROVE_QA_EXPOSE_HELPER") {
                         for _ in 0..3 {
-                            assert!(std::process::Command::new(&helper).arg("Grove plans QA").status().unwrap().success());
-                            cx.update_window(window.into(),|_,window,_|window.refresh()).unwrap();
-                            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                            assert!(std::process::Command::new(&helper)
+                                .arg("Grove plans QA")
+                                .status()
+                                .unwrap()
+                                .success());
+                            cx.update_window(window.into(), |_, window, _| window.refresh())
+                                .unwrap();
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(100))
+                                .await;
                         }
                     }
                     // Force the isolated QA surface to paint even when the desktop is idle.
-                    cx.update_window(window.into(), |_, window, cx| { let _ = window.draw(cx); }).unwrap();
-                    let path=format!("{output}/{name}.png");
-                    assert!(std::process::Command::new("import").args(["-window","Grove plans QA",&path]).status().unwrap().success());
+                    cx.update_window(window.into(), |_, window, cx| {
+                        let _ = window.draw(cx);
+                    })
+                    .unwrap();
+                    let path = format!("{output}/{name}.png");
+                    assert!(std::process::Command::new("import")
+                        .args(["-window", "Grove plans QA", &path])
+                        .status()
+                        .unwrap()
+                        .success());
                     eprintln!("Native plan capture: {path}");
                 }
                 // Render an unfocused frame so the platform releases its text-input handler.
-                cx.update_window(window.into(), |_, window, _| { window.blur(); window.refresh(); }).unwrap();
-                cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
-                cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
+                cx.update_window(window.into(), |_, window, _| {
+                    window.blur();
+                    window.refresh();
+                })
+                .unwrap();
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                cx.update_window(window.into(), |_, window, _| window.remove_window())
+                    .unwrap();
                 drop(chat);
-                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
-                cx.update(|cx|cx.quit());
-            }).detach();
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
         });
 }
 
@@ -1278,4 +1174,62 @@ fn selection_reference_preview_is_bounded_at_narrow_width_and_zoom(cx: &mut gpui
         draw(cx);
         view.read_with(cx, |view, _| assert!(!view.reference_expanded));
     }
+}
+
+fn verify_report_feedback_owner(provider: codex::Provider, cx: &mut gpui::TestAppContext) {
+    let (view, cx, actions, updates) = fixture(cx);
+    let mut response = snapshot();
+    response.saved.provider = provider;
+    response.saved.draft = "Keep the separate composer draft".into();
+    let reference: grove_core::visuals::Reference = serde_json::from_value(json!({
+        "scope":grove_core::visuals::digest(response.saved.key.as_bytes()),
+        "publication_id":"1".repeat(64),"visual_id":"1".repeat(64),
+        "revision_id":"1".repeat(64),"source_digest":"2".repeat(64),"title":"Delivery report",
+        "item_id":"tool","turn_id":"report-turn",
+        "presentation":{"mode":"document","width":1000,"height":840}
+    }))
+    .unwrap();
+    response.saved.visuals.push(reference.clone());
+    updates.send(response).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(40));
+    draw(cx);
+    let emit = |reference: grove_core::visuals::Reference, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.html.update(cx, |_, cx| {
+                cx.emit(crate::views::inline_html::ReportFeedback {
+                    reference,
+                    text: "Clarify the third result.".into(),
+                })
+            });
+        });
+        cx.run_until_parked();
+    };
+    let mut foreign = reference.clone();
+    foreign.scope = "0".repeat(64);
+    emit(foreign, cx);
+    assert!(!actions
+        .try_iter()
+        .any(|a| matches!(a, Action::ProjectPrompt { .. })));
+    emit(reference, cx);
+    assert!(actions.try_iter().any(|a| matches!(a,Action::ProjectPrompt{text,..} if text.contains("Clarify the third result.") && text.contains("Delivery report"))));
+    assert_eq!(
+        view.read_with(cx, |view, cx| view
+            .session
+            .read(cx)
+            .state
+            .saved
+            .draft
+            .clone()),
+        "Keep the separate composer draft"
+    );
+}
+
+#[gpui::test]
+fn codex_report_feedback_requires_owned_publication(cx: &mut gpui::TestAppContext) {
+    verify_report_feedback_owner(codex::Provider::Codex, cx);
+}
+#[gpui::test]
+fn claude_report_feedback_requires_owned_publication(cx: &mut gpui::TestAppContext) {
+    verify_report_feedback_owner(codex::Provider::Claude, cx);
 }

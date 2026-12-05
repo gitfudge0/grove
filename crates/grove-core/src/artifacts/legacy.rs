@@ -78,6 +78,17 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
             {
                 continue;
             }
+            let id = item["id"]
+                .as_str()
+                .map_or_else(|| format!("message-{index}"), str::to_owned);
+            let revision = super::legacy_reports::fence_revision(pos.start.offset);
+            if saved
+                .visuals
+                .iter()
+                .any(|r| r.item_id == id && r.turn_id == revision)
+            {
+                continue;
+            }
             let (title, text) = super::documents::html_identity(&code.value);
             out.insert(
                 format!("inline:{index}:{}", pos.start.offset),
@@ -85,7 +96,11 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
                 "HTML",
                 item["groveReceivedAt"].as_u64().unwrap_or(0),
                 text,
-                Target::InlineHtml(code.value.clone().into()),
+                Target::HistoricalReport {
+                    item: id,
+                    revision,
+                    html: code.value.clone().into(),
+                },
             );
         }
     }

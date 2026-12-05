@@ -173,7 +173,7 @@ fn generation_prompt(snapshot: &Snapshot, output: &str) -> Result<String, String
     ))
 }
 pub fn conversation_prompt(snapshot: &Snapshot) -> Result<String, String> {
-    generation_prompt(snapshot, &format!("Briefly summarize the review for the conversation, then include exactly one complete `grove-review` fenced code block containing JSON conforming to this schema: {SCHEMA}. Grove validates and saves the review, and renders its native page. Do not include another review block."))
+    generation_prompt(snapshot, &format!("Briefly summarize the review for the conversation, then include exactly one complete `grove-review` fenced code block containing JSON conforming to this schema: {SCHEMA}. Grove validates and saves the review, and generates its HTML artifact. Do not include another review block."))
 }
 pub fn from_conversation(snapshot: Snapshot, text: &str) -> Result<Review, String> {
     validate(
@@ -201,6 +201,10 @@ impl crate::change_result_store::StoredResult for Review {
     }
 }
 impl crate::conversation_result::Workflow for Review {
+    fn document(&self) -> crate::change_artifacts::ResultDocument {
+        crate::change_artifacts::ResultDocument::Review(self.clone().into())
+    }
+
     const NAME: &'static str = "review";
     const LABEL: &'static str = "Review changes";
     const FENCE: &'static str = "grove-review";

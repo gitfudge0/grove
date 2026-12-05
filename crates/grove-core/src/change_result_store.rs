@@ -239,12 +239,19 @@ impl<T: StoredResult> Store<T> {
             return Err("Invalid saved analysis result identity".into());
         }
         record.result.validate()?;
-        if record.result.snapshot().fingerprint.is_empty() {
-            return Err("Saved analysis has no snapshot identity".into());
-        }
         Ok(Some(record.result))
     }
     pub fn save_generation(&self, key: &str, result: &T, generation: &str) -> Result<PathBuf> {
+        self.save_generation_with(key, result, generation, || Ok(()))
+            .map(|(path, ())| path)
+    }
+    pub fn save_generation_with<R>(
+        &self,
+        key: &str,
+        result: &T,
+        generation: &str,
+        before_replace: impl FnOnce() -> Result<R>,
+    ) -> Result<(PathBuf, R)> {
         let source = source(result.snapshot());
         self.files.with_source_lock(&source,||{
             result.validate()?;
@@ -253,9 +260,10 @@ impl<T: StoredResult> Store<T> {
             if job.generation!=generation || result.snapshot()!=&job.snapshot || result.input()!=job.input || claim.schema_version!=VERSION || claim.source_id!=source.identity()? || claim.session_key!=key || claim.generation!=generation {return Err("A newer analysis request superseded this result; the saved result was preserved".into())}
             let _=self.load(&source)?;
             let path=self.result_path(&source)?;
+            let publication = before_replace()?;
             write(&path,&Record{schema_version:VERSION,source_id:source.identity()?,result},LIMIT)?;
             self.clear(key)?;
-            Ok(path)
+            Ok((path,publication))
         })
     }
     fn clear(&self, key: &str) -> Result<()> {
@@ -363,6 +371,15 @@ mod tests {
         let mut next = job.clone();
         next.generation = "generation-two".into();
         reopened.save_pending("session", &next).unwrap();
+        let failed = reopened.save_generation_with("session", &answer, &next.generation, || {
+            Err::<(), _>("Failed staging artifact".into())
+        });
+        assert_eq!(failed.unwrap_err(), "Failed staging artifact");
+        assert_eq!(reopened.load(&src).unwrap(), Some(answer.clone()));
+        assert_eq!(
+            reopened.pending_for_session("session").unwrap(),
+            Some(next.clone())
+        );
         let mut invalid = answer;
         invalid.text.clear();
         assert!(reopened

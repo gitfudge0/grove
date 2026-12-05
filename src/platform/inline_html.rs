@@ -39,6 +39,21 @@ pub struct NativeDocument {
     handle: std::ptr::NonNull<std::ffi::c_void>,
 }
 
+#[cfg(all(unix, not(test)))]
+#[allow(unsafe_code)]
+unsafe fn take_native_response(pointer: *mut std::ffi::c_char) -> Option<String> {
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: callers transfer a live NUL-terminated strdup buffer exactly once.
+    let value = unsafe { std::ffi::CStr::from_ptr(pointer) }
+        .to_str()
+        .ok()
+        .map(str::to_owned);
+    unsafe { libc::free(pointer.cast()) };
+    value
+}
+
 impl NativeDocument {
     /// Drive GTK's native event queue on the same thread as GPUI, then
     /// deliver wheel input captured over integrated reports to its window.
@@ -150,20 +165,25 @@ impl NativeDocument {
         }
     }
 
-    /// Last measured body height of an integrated report, in logical pixels.
-    /// Pull-only: each call requests a fresh asynchronous measurement and
-    /// returns the previous result, so no document payload reaches the host.
-    pub fn report_height(&self) -> Option<f32> {
-        #[cfg(all(any(target_os = "windows", target_os = "linux"), not(test)))]
-        let height = self.backend.report_height();
+    /// Poll the authenticated document's single-use response slot.
+    pub fn take_workflow_response(&self) -> Option<String> {
+        #[cfg(all(target_os = "windows", not(test)))]
+        {
+            self.backend.take_workflow_response()
+        }
+        #[cfg(all(target_os = "linux", not(test)))]
+        {
+            self.backend.take_workflow_response()
+        }
         #[cfg(all(target_os = "macos", not(test)))]
-        // SAFETY: retained main-thread native document; only a bounded scalar returns.
-        let height = unsafe { grove_html_report_height(self.handle.as_ptr()) };
+        {
+            // SAFETY: the native owner returns a bounded UTF-8 strdup allocation.
+            unsafe { take_native_response(grove_html_take_workflow_response(self.handle.as_ptr())) }
+        }
         #[cfg(test)]
-        let height = 0.;
-        #[allow(clippy::cast_possible_truncation)]
-        let height = height as f32;
-        (height.is_finite() && height > 0.).then_some(height)
+        {
+            None
+        }
     }
 
     /// Apply host theme CSS to an integrated report. `integrated` forwards
@@ -303,7 +323,7 @@ impl Drop for NativeDocument {
 #[cfg(all(target_os = "macos", not(test)))]
 extern "C" {
     fn grove_html_create(bytes: *const u8, length: usize) -> *mut std::ffi::c_void;
-    fn grove_html_report_height(handle: *mut std::ffi::c_void) -> f64;
+    fn grove_html_take_workflow_response(handle: *mut std::ffi::c_void) -> *mut std::ffi::c_char;
     fn grove_html_report_theme(
         handle: *mut std::ffi::c_void,
         bytes: *const u8,

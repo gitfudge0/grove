@@ -3,6 +3,8 @@
 //! cargo run -p grove-core --example describe_session_smoke -- codex|claude [PR-URL]
 //! GROVE_DESCRIPTION_SMOKE_MODEL optionally overrides only this fixture session.
 //! GROVE_DESCRIPTION_SMOKE_CUSTOM=1 verifies a persisted custom prompt and native Markdown content.
+#[path = "support/change_artifact.rs"]
+mod change_artifact;
 use grove_core::{
     change_description::{self, Scope},
     change_description_store::{Source, Store},
@@ -66,7 +68,7 @@ fn generate_in_conversation(
     provider: Provider,
     prompt: String,
     snapshot: change_description::Snapshot,
-) -> Result<change_description::Description, String> {
+) -> Result<(change_description::Description, SavedSession), String> {
     let deadline = Instant::now() + Duration::from_mins(2);
     let mut sent = false;
     loop {
@@ -138,7 +140,10 @@ fn generate_in_conversation(
                 .find(|item| item["type"] == "agentMessage")
                 .map(|item| codex::item_text(item))
                 .ok_or("Completed provider turn has no assistant result")?;
-            return change_description::from_conversation(snapshot, &response);
+            return Ok((
+                change_description::from_conversation(snapshot, &response)?,
+                state.saved.clone(),
+            ));
         }
     }
 }
@@ -160,8 +165,9 @@ fn main() -> Result<(), String> {
         );
         grove_core::storage::save(&settings).map_err(|error| error.to_string())?;
     }
-    let fixture = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let path = fixture.path();
+    let fixture = config.join("fixture");
+    fs_err::create_dir(&fixture).map_err(|e| e.to_string())?;
+    let path = fixture.as_path();
     git(path, &["init", "-b", "main"])?;
     git(path, &["config", "user.name", "Grove Session Smoke"])?;
     git(path, &["config", "user.email", "grove-smoke@example.test"])?;
@@ -189,7 +195,7 @@ fn main() -> Result<(), String> {
         checkout: snapshot.checkout.clone(),
         scope: snapshot.scope.clone(),
     };
-    let store_root = config.join("result-store");
+    let store_root = config.join("change-descriptions");
     let store = Store::new(store_root.clone());
     let key = grove_core::identity::random_id()?;
     store.bind(&key, &source)?;
@@ -215,9 +221,7 @@ fn main() -> Result<(), String> {
     let connection = codex::connect(saved, args);
     let mut owned = OwnedSession(Some(connection.handle.clone()));
     let generated = generate_in_conversation(&connection, provider, prompt, snapshot);
-    let shutdown = owned.stop();
-    let description = generated?;
-    shutdown?;
+    let (description, conversation) = generated?;
     if custom
         && (!description.content.contains(CUSTOM_HEADING)
             || !description.content.contains("| Before | After |")
@@ -228,17 +232,27 @@ fn main() -> Result<(), String> {
         );
     }
     let expected_path = store.result_path(&source)?;
-    let saved_path = store.save_generation(&key, &description, &generation)?;
+    let document =
+        grove_core::change_artifacts::ResultDocument::Description(description.clone().into());
+    let anchor = document.anchor(&conversation);
+    let (saved_path, publication) =
+        store.save_generation_with(&key, &description, &generation, || {
+            document.publish(&key, &anchor)
+        })?;
+    change_artifact::attach(&connection, &publication)?;
+    owned.stop()?;
+    change_artifact::verify_reopen(&key, &document, &publication)?;
+
     let restarted = Store::new(store_root);
     if expected_path != saved_path
         || restarted.result_path(&source)? != saved_path
         || restarted.source_for_session(&key)? != Some(source.clone().normalized()?)
         || restarted.load(&source)? != Some(description.clone())
         || restarted.pending_for_session(&key)?.is_some()
-        || !change_description::is_current(path, &description)?
     {
         return Err("Canonical description storage, reload, or freshness failed".into());
     }
+    change_artifact::verify_snapshot(&description.snapshot)?;
     if git(path, &["status", "--porcelain=v1"])? != before
         || git(path, &["rev-parse", "HEAD"])? != head
         || git(path, &["ls-files", "--stage"])? != index

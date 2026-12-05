@@ -62,14 +62,10 @@ fn transcript_linux_frame_benchmark() {
                 let result = cx.update_window(window.into(), |_, window, cx| {
                     // Notify effects have flushed at the previous update boundary.
                     // A global refresh would bypass GPUI retained view caches.
-                    super::super::super::native_plan::take_materialization_count();
-                    super::super::super::native_plan::take_control_materialization_count();
                     super::super::super::mermaid::take_materialization_count();
                     let start = Instant::now();
                     let arena = window.draw(cx);
                     let elapsed = start.elapsed();
-                    let plan_materializations = super::super::super::native_plan::take_materialization_count();
-                    let control_materializations = super::super::super::native_plan::take_control_materialization_count();
                     let diagram_materializations = super::super::super::mermaid::take_materialization_count();
                     arena.clear();
                     let view = chat.read(cx);
@@ -78,7 +74,7 @@ fn transcript_linux_frame_benchmark() {
                     assert!(view.scroll.bounds().size.height > gpui::px(0.));
                     assert!(view.scroll.children_count() > 0);
                     assert_eq!(view.turn_history.start, 0, "native workload must expose full history");
-                    (elapsed, view.scroll.offset().y, view.scroll.max_offset().y, window.viewport_size(), plan_materializations, control_materializations, diagram_materializations)
+                    (elapsed, view.scroll.offset().y, view.scroll.max_offset().y, window.viewport_size(), diagram_materializations)
                 }).unwrap();
                 if sample >= 5 {
                     println!("TRANSCRIPT_PERF {}", json!({
@@ -86,7 +82,7 @@ fn transcript_linux_frame_benchmark() {
                         "ms":result.0.as_secs_f64()*1000.,"items":item_count,"completed":true,
                         "offset_y":f32::from(result.1),"max_offset_y":f32::from(result.2),
                         "viewport_width":f32::from(result.3.width),"viewport_height":f32::from(result.3.height),
-                        "plan_materializations":result.4,"plan_control_materializations":result.5,"diagram_materializations":result.6,
+                        "diagram_materializations":result.4,
                         "measurement":"linux_native_text_cpu_scene_build","compositor_fps_measured":false
                     }));
                 }

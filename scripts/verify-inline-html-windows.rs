@@ -521,11 +521,6 @@ fn verify_integrated_report(window: &Window, parent: windows::Win32::Foundation:
         "<!doctype html><html><head></head><body><!-- grove:integrated-report --><p>report</p></body></html>",
     )
     .unwrap();
-    assert_eq!(
-        report.report_height(),
-        0.,
-        "unloaded report must not measure"
-    );
     report.report_theme("document.body.dataset.early='yes'", true);
     report.prepare(window).unwrap();
     pump_until(|| report.status() != LoadStatus::Loading);
@@ -540,9 +535,12 @@ fn verify_integrated_report(window: &Window, parent: windows::Win32::Foundation:
             true,
         );
         settle(200);
-        report.report_height();
-        settle(200);
-        report.report_height()
+        evaluate(
+            &report,
+            "Math.ceil(document.body.getBoundingClientRect().height)",
+        )
+        .parse::<f64>()
+        .unwrap()
     };
     let initial = measure("document.body.style.cssText='margin:0;height:420px'");
     let shorter = measure("document.body.style.height='180px'");

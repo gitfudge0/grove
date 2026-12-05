@@ -76,8 +76,6 @@ impl CodexView {
                 }
                 this.validate_stop_confirmation(cx);
                 this.flush_dashboard_submission(window, cx);
-                this.sync_native_plans(window, cx);
-                this.sync_plan_answer(window, cx);
                 if this.menu.is_some() && !this.composer_menu_valid(cx) {
                     this.close_menu(cx);
                 }
@@ -127,12 +125,6 @@ impl CodexView {
                     InputEvent::Blur => cx.notify(),
                     InputEvent::Change => {
                         this.clear_stop_confirmation(cx);
-                        if this.plan_answer.is_some() {
-                            this.persist_plan_answer_draft(cx);
-                            this.sync_plan_composer_pending(cx);
-                            cx.notify();
-                            return;
-                        }
                         this.set_composer_collapsed(false, cx);
                         let text = this.input.read(cx).value().to_string();
                         if !this.transcript_only()
@@ -178,9 +170,113 @@ impl CodexView {
             &html,
             window,
             |this, _, event: &super::super::inline_html::OpenLocalFile, window, cx| {
+                let saved = &this.session.read(cx).state.saved;
+                let cwd = std::path::Path::new(&saved.cwd);
+                let matches_source = |source: &str| {
+                    super::super::file_browser::local_target(source, cwd)
+                        .is_some_and(|target| target.path == event.0.path)
+                };
+                let plans = &saved.rich_plans;
+                let revision = plans
+                    .references
+                    .iter()
+                    .find(|link| link.message_id == event.1 && matches_source(&link.source))
+                    .and_then(|link| plans.revision(&link.plan_id, &link.revision_id))
+                    .or_else(|| {
+                        plans
+                            .revisions
+                            .iter()
+                            .find(|plan| plan.message_id == event.1 && matches_source(&plan.source))
+                    });
+                if let Some(reference) = revision.and_then(|r| r.publication.clone()) {
+                    this.html
+                        .update(cx, |html, cx| html.open_published(&reference, window, cx));
+                    return;
+                }
                 this.file_browser
                     .update(cx, |browser, cx| browser.open(event.0.clone(), window, cx));
                 cx.notify();
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &html,
+            window,
+            |this, _, event: &super::super::inline_html::WorkflowAction, window, cx| {
+                let state = &this.session.read(cx).state;
+                let Some(revision) = state
+                    .saved
+                    .rich_plans
+                    .revisions
+                    .iter()
+                    .find(|r| r.publication.as_ref() == Some(&event.reference))
+                else {
+                    return;
+                };
+                if let Some(key) = event.action.strip_prefix("plan-asset-") {
+                    if let Some(asset) = revision.assets.iter().find(|asset| {
+                        asset.mime == "text/html"
+                            && grove_core::visuals::digest(asset.path.as_bytes()) == key
+                    }) {
+                        if let Ok(source) = String::from_utf8(asset.bytes.as_ref().clone()) {
+                            let identity =
+                                format!("plan-asset:{}:{key}", event.reference.publication_id);
+                            this.html.update(cx, |html, cx| {
+                                html.open_snapshot(identity, source, window, cx)
+                            });
+                        }
+                    }
+                    return;
+                }
+                if this.transcript_only() || !revision.actionable_in(&state.saved.key) {
+                    return;
+                }
+                let action = match event.action.as_str() {
+                    "approve" => Action::ApprovePlanArtifact {
+                        reference: event.reference.clone(),
+                    },
+                    "change-decisions" => Action::ChangePlanArtifactDecisions {
+                        reference: event.reference.clone(),
+                    },
+                    "plan-draft" => Action::SavePlanArtifactDraft {
+                        reference: event.reference.clone(),
+                        answers: event.answers.clone(),
+                        comments: event.response.clone(),
+                    },
+                    "feedback" => Action::PlanArtifactFeedback {
+                        reference: event.reference.clone(),
+                        answers: event.answers.clone(),
+                        response: event.response.clone(),
+                    },
+                    _ => return,
+                };
+                this.session
+                    .update(cx, |session, cx| session.send(action, cx));
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &html,
+            window,
+            |this, html, feedback: &super::super::inline_html::ReportFeedback, _, cx| {
+                let saved = &this.session.read(cx).state.saved;
+                let reference = &feedback.reference;
+                let valid = !this.transcript_only()
+                    && reference.scope == grove_core::visuals::digest(saved.key.as_bytes())
+                    && reference.presentation.mode == grove_core::visuals::Presentation::Document
+                    && saved.visuals.contains(reference);
+                let result = if valid {
+                    let message = format!(
+                        "Feedback on report {} (revision {}):\n\n{}",
+                        reference.title, reference.revision_id, feedback.text
+                    );
+                    this.session
+                        .update(cx, |session, cx| session.project_prompt(message, cx))
+                        .map(|_| ())
+                } else {
+                    Err("Reopen this report in its owning conversation to send feedback.".into())
+                };
+                html.update(cx, |html, cx| {
+                    html.finish_report_feedback(reference, result, cx)
+                });
             },
         ));
         subscriptions.push(cx.observe(&html, |this, _, cx| {
@@ -208,8 +304,6 @@ impl CodexView {
             session,
             html,
             file_browser,
-            plan_answer: None,
-            native_plans: HashMap::new(),
             description_scope: None,
             review_scope: None,
             markdown_decorations,
@@ -372,7 +466,6 @@ impl CodexView {
             }
             async {}
         }));
-        view.sync_native_plans(window, cx);
         view
     }
     pub(crate) fn set_script_runtime(

@@ -128,7 +128,6 @@ fn history_transcript_keeps_structured_tools_and_sends_no_actions_for_both_provi
                 "Retained unsent draft"
             );
             assert!(view.expanded.contains("tool-history-command"));
-            assert!(view.native_plans.is_empty());
         });
     }
 }

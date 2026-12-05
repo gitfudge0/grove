@@ -127,6 +127,7 @@ fn decision_plan_snapshot(provider: codex::Provider) -> Snapshot {
     state
 }
 
+#[cfg(target_os = "linux")]
 fn overview_plan_snapshot(provider: codex::Provider) -> Snapshot {
     let mut state = decision_plan_snapshot(provider);
     state.saved.rich_plans.revisions[0].document.presentation = Some(serde_json::from_value(json!({
@@ -162,6 +163,7 @@ fn overview_plan_snapshot(provider: codex::Provider) -> Snapshot {
     state
 }
 
+#[cfg(target_os = "linux")]
 fn behavior_plan_snapshot(provider: codex::Provider) -> Snapshot {
     let mut state = decision_plan_snapshot(provider);
     state.saved.rich_plans.revisions[0].document = serde_json::from_value(json!({
@@ -240,26 +242,6 @@ fn plan_request_snapshot(provider: codex::Provider) -> Snapshot {
         .unwrap();
     state.saved.items = vec![json!({"id":"decision-request", "type":"userMessage", "content":[{"type":"inputText", "text":payload}]})].into();
     state
-}
-
-#[cfg(target_os = "linux")]
-struct PlanCaptureShell(Entity<CodexView>);
-#[cfg(target_os = "linux")]
-impl Render for PlanCaptureShell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .relative()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .child(self.0.clone())
-            .children(
-                std::env::var_os("GROVE_PLAN_BEHAVIOR_CAPTURE")
-                    .is_some()
-                    .then(|| super::super::native_plan::render_expanded(cx))
-                    .flatten(),
-            )
-    }
 }
 
 pub(super) fn fixture(
@@ -444,11 +426,16 @@ fn inline_html_toolbar_fixture(cx: &mut gpui::TestAppContext, provider: codex::P
         "type":"agentMessage", "id":"inline-report",
         "text":"```html\n<!doctype html><html><body><!-- grove:integrated-report -->Small mock</body></html>\n```"
     }));
+    response.saved.visuals.push(serde_json::from_value(serde_json::json!({
+        "scope":"0".repeat(64),"publication_id":"1".repeat(64),"visual_id":"1".repeat(64),
+        "revision_id":"1".repeat(64),"source_digest":"2".repeat(64),"title":"Historical report",
+        "item_id":"inline-report","turn_id":grove_core::artifacts::legacy_reports::fence_revision(0)
+    })).unwrap());
     updates.send(response).unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(40));
     draw(cx);
-    assert!(cx.debug_bounds("html-artifact").is_some());
+    assert!(cx.debug_bounds("html-publication-attachment").is_some());
     assert!(cx.debug_bounds("html-document-toolbar").is_none());
 }
 

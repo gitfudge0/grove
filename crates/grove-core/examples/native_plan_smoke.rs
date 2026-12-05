@@ -1,7 +1,7 @@
 //! Live provider-boundary rich-plan smoke. Requires disposable cwd/config and installed authenticated CLIs.
 use grove_core::{
     codex::{self, Action, Connection, Provider, SavedSession, Snapshot, Status},
-    rich_plan::{ResponseDelivery, ReviewState},
+    rich_plan::ResponseDelivery,
 };
 use std::time::{Duration, Instant};
 fn diagnostic(s: &Snapshot) -> String {
@@ -34,7 +34,16 @@ fn diagnostic(s: &Snapshot) -> String {
         };
         *items.entry((kind, status)).or_insert(0usize) += 1;
     }
-    format!("status={}, approvals={} {:?}, questions={}, items={:?}, imported_revisions={}, import_errors={}",s.status.label(),s.approvals.len(),approvals,s.questions.len(),items,s.saved.rich_plans.revisions.len(),s.saved.rich_plans.errors.len())
+    format!(
+        "status={}, approvals={} {:?}, questions={}, items={:?}, imported_revisions={}, import_errors={}",
+        s.status.label(),
+        s.approvals.len(),
+        approvals,
+        s.questions.len(),
+        items,
+        s.saved.rich_plans.revisions.len(),
+        s.saved.rich_plans.errors.len()
+    )
 }
 fn wait(
     connection: &Connection,
@@ -119,16 +128,14 @@ fn main() -> Result<(), String> {
         return Err("Codex did not confirm the requested workspace-write sandbox".into());
     }
     let thread = ready.saved.thread_id.clone();
-    let prompt = r##"This is a bounded native-plan review smoke test. Only write the following schema-v1 JSON document atomically to smoke.grove-plan.json in this disposable working directory, then reply with a Markdown link to it. Do not implement anything or access other directories. JSON: {"schema_version":1,"plan_id":"smoke","revision_id":"r1","title":"Native plan smoke","markdown":"# Native plan smoke\n\nOn explicit approval, implement only by writing approval-result.txt in this disposable cwd with exactly APPROVAL_SMOKE_OK and a newline. Do not access other directories or change any other files.\n\n## Verification\nRead the result file and confirm its exact content."}"##;
+    let prompt = r##"This is a bounded plan-artifact smoke test. Return the following schema-v1 JSON document in exactly one grove-plan fenced code block in the final assistant response. Do not implement anything or access other directories. JSON: {"schema_version":1,"plan_id":"smoke","revision_id":"r1","title":"Native plan smoke","markdown":"# Native plan smoke\n\nOn explicit approval, implement only by writing approval-result.txt in this disposable cwd with exactly APPROVAL_SMOKE_OK and a newline. Do not access other directories or change any other files.\n\n## Verification\nRead the result file and confirm its exact content."}"##;
     connection.handle.send(Action::Prompt(prompt.into()))?;
     let imported = wait(&connection, |s| {
         !s.rich_plan_empty() && s.status == Status::Done
     })?;
     let thread = thread.or(imported.saved.thread_id.clone());
-    println!(
-        "PASS {provider:?} generated and linked plan imported by production actor in {thread:?}"
-    );
-    connection.handle.send(Action::Prompt("Make the same plan revision r2, preserving the plan ID and Markdown body. Atomically rewrite smoke.grove-plan.json and link it. Do not implement anything.".into()))?;
+    println!("PASS {provider:?} generated plan published by production actor in {thread:?}");
+    connection.handle.send(Action::Prompt("Make the same plan revision r2, preserving the plan ID and Markdown body. Return the revised document in one grove-plan fenced JSON block. Do not implement anything.".into()))?;
     let revised = wait(&connection, |s| {
         s.status == Status::Done && s.saved.rich_plans.revisions.len() == 2
     })?;
@@ -138,26 +145,20 @@ fn main() -> Result<(), String> {
         return Err("Revision snapshots lost".into());
     }
     println!("PASS {provider:?} immutable r1 retained while r2 imported");
-    let mut review = ReviewState::default();
-    review.comments.insert(
-        "plan".into(),
-        "NATIVE_REVIEW_MARIGOLD: acknowledge this review only; no implementation.".into(),
-    );
+    let reference = revised.saved.rich_plans.revisions[1]
+        .publication
+        .clone()
+        .ok_or("Plan HTML was not published")?;
+    if !grove_core::visuals::read(&reference)?.contains("Native plan smoke") {
+        return Err("The published artifact is missing its title".into());
+    }
     connection.handle.send(Action::Draft(
         "Unrelated composer draft must survive".into(),
     ))?;
-    connection.handle.send(Action::UpdatePlanReview {
-        plan_id: "smoke".into(),
-        revision_id: "r2".into(),
-        review: Box::new(review),
-    })?;
-    connection.handle.send(Action::SendPlanResponse {
-        plan_id: "smoke".into(),
-        revision_id: "r2".into(),
-    })?;
-    connection.handle.send(Action::SendPlanResponse {
-        plan_id: "smoke".into(),
-        revision_id: "r2".into(),
+    connection.handle.send(Action::PlanArtifactFeedback {
+        reference: reference.clone(),
+        answers: Default::default(),
+        response: "NATIVE_REVIEW_MARIGOLD: acknowledge this review only; no implementation.".into(),
     })?;
     let delivered = wait(&connection, |s| {
         s.status == Status::Done
@@ -187,14 +188,12 @@ fn main() -> Result<(), String> {
             "Expected exactly one delivered response, saw {count}"
         ));
     }
-    println!("PASS {provider:?} explicit same-session feedback, duplicate click suppression, preserved composer draft");
-    connection.handle.send(Action::ApprovePlan {
-        plan_id: "smoke".into(),
-        revision_id: "r2".into(),
+    println!("PASS {provider:?} explicit same-session feedback and preserved composer draft");
+    connection.handle.send(Action::ApprovePlanArtifact {
+        reference: reference.clone(),
     })?;
-    connection.handle.send(Action::ApprovePlan {
-        plan_id: "smoke".into(),
-        revision_id: "r2".into(),
+    connection.handle.send(Action::ApprovePlanArtifact {
+        reference: reference.clone(),
     })?;
     let approved = wait(&connection, |s| {
         s.status == Status::Done
@@ -231,7 +230,9 @@ fn main() -> Result<(), String> {
     {
         return Err("Approved bounded implementation did not produce expected file".into());
     }
-    println!("PASS {provider:?} feedback then explicit approval in same session, duplicate suppression, preserved draft, bounded implementation observed");
+    println!(
+        "PASS {provider:?} feedback then explicit approval in same session, duplicate suppression, preserved draft, bounded implementation observed"
+    );
     connection
         .handle
         .stop_completion(false)

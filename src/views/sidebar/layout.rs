@@ -140,15 +140,6 @@ impl Render for Sidebar {
                     cx.stop_propagation();
                     return;
                 }
-                if event.keystroke.key == "escape"
-                    && this.checkout_panel.plan_peek.is_some()
-                    && !this.confirmation_open()
-                {
-                    this.dismiss_plan_peek(window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
                 if event.keystroke.key == "escape" && this.checkout_panel.script_peek.is_some() {
                     this.dismiss_script_peek(window, cx);
                     window.prevent_default();
@@ -331,10 +322,6 @@ impl Render for Sidebar {
                     .when(self.history.is_some(), |canvas| {
                         canvas.child(gpui::deferred(self.render_history(window, cx)))
                     })
-                    .when_some(
-                        crate::views::native_plan::render_expanded(cx),
-                        |canvas, plan| canvas.child(gpui::deferred(plan)),
-                    )
                     .when(confirming && !self.project_decision, |d| {
                         d.child(
                             div()
@@ -360,9 +347,6 @@ impl Render for Sidebar {
                 root.child(peek)
             })
             .when_some(self.render_agent_peek(window, cx), |root, peek| {
-                root.child(peek)
-            })
-            .when_some(self.render_plan_peek(window, cx), |root, peek| {
                 root.child(peek)
             })
             .when(self.checkout_confirmation_open(), |root| {

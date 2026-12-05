@@ -124,7 +124,6 @@ impl CodexView {
             || snapshot.text.trim().is_empty()
             || snapshot.spans.is_empty()
             || self.queue_editor.is_some()
-            || self.plan_answer.is_some()
             || self.edit_confirmation.is_some()
             || self.menu.is_some()
             || self.popup.is_some()

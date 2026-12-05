@@ -1249,7 +1249,6 @@ impl Render for Shell {
             self.shortcut_blocked_in(window, cx) || self.sidebar.read(cx).html_overlay_open();
         super::inline_html::set_context(html_owner, html_blocked, cx);
         let html_expanded = super::inline_html::render_expanded(window, cx);
-        super::native_plan::set_context(html_owner, html_blocked, cx);
         let project_hover_blocked = self.shortcut_blocked_in(window, cx);
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_project_hover_blocked(project_hover_blocked, cx);

@@ -3,6 +3,7 @@
 mod documents;
 mod files;
 pub mod legacy;
+pub mod legacy_reports;
 use crate::{
     codex::{self, SavedSession},
     visuals,
@@ -23,6 +24,7 @@ pub struct Artifact {
     /// Full checkout identity; basenames are for presentation only.
     pub worktree: String,
     pub conversation: String,
+    pub session_key: String,
     pub updated_at: u64,
     pub content: Arc<str>,
     target: Target,
@@ -30,8 +32,20 @@ pub struct Artifact {
 #[derive(Clone, Debug)]
 enum Target {
     Visual(visuals::Reference),
-    Markdown(Arc<str>),
-    InlineHtml(Arc<str>),
+    SavedPlan {
+        session: String,
+        revision: Arc<crate::rich_plan::PlanRevision>,
+    },
+    Change {
+        session: String,
+        anchor: String,
+        document: crate::change_artifacts::ResultDocument,
+    },
+    HistoricalReport {
+        item: String,
+        revision: String,
+        html: Arc<str>,
+    },
     File {
         path: PathBuf,
         roots: Arc<Vec<PathBuf>>,
@@ -43,18 +57,43 @@ pub enum OpenDocument {
     Local(PathBuf),
 }
 impl Artifact {
+    /// Resolve a durable reference, converting a retained workflow result on first open.
+    pub fn publication(&self) -> Result<Option<visuals::Reference>, String> {
+        match &self.target {
+            Target::Visual(reference) => Ok(Some(reference.clone())),
+            Target::HistoricalReport {
+                item,
+                revision,
+                html,
+            } => legacy_reports::publish_fence(&self.session_key, item, revision, html).map(Some),
+            Target::SavedPlan { session, revision } => revision.publish_artifact(session).map(Some),
+            Target::Change {
+                session,
+                anchor,
+                document,
+            } => document.publish(session, anchor).map(Some),
+            _ => Ok(None),
+        }
+    }
     pub fn open_document(&self) -> Result<OpenDocument, String> {
         match &self.target {
             Target::Visual(reference) => visuals::read(reference).map(OpenDocument::Html),
-            Target::InlineHtml(html) => Ok(OpenDocument::Html(html.to_string())),
-            Target::Markdown(markdown) => {
-                let escaped = self
-                    .title
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;");
-                let body = markdown::to_html(markdown);
-                Ok(OpenDocument::Html(format!("<html><head><meta charset=utf-8><title>{escaped}</title><style>body{{font:16px/1.55 system-ui;max-width:76ch;margin:3em auto;padding:0 1em}}pre{{overflow:auto}}</style></head><body>{body}</body></html>")))
+            Target::HistoricalReport {
+                item,
+                revision,
+                html,
+            } => {
+                let reference =
+                    legacy_reports::publish_fence(&self.session_key, item, revision, html)?;
+                visuals::read(&reference).map(OpenDocument::Html)
+            }
+            Target::Change {
+                session,
+                anchor,
+                document,
+            } => visuals::read(&document.publish(session, anchor)?).map(OpenDocument::Html),
+            Target::SavedPlan { session, revision } => {
+                visuals::read(&revision.publish_artifact(session)?).map(OpenDocument::Html)
             }
             Target::File { path, roots } => {
                 files::validated_file(path, roots).map(OpenDocument::Local)
@@ -87,6 +126,10 @@ pub fn conversation_artifact_key(saved: &SavedSession) -> u64 {
     for plan in &saved.rich_plans.revisions {
         plan.document.plan_id.hash(&mut key);
         plan.document.revision_id.hash(&mut key);
+        plan.publication
+            .as_ref()
+            .map(|reference| &reference.publication_id)
+            .hash(&mut key);
     }
     key.finish()
 }
@@ -124,6 +167,7 @@ impl Inventory<'_> {
                 target,
                 project: self.saved.project.clone(),
                 worktree: self.saved.cwd.clone(),
+                session_key: self.saved.key.clone(),
                 conversation: self
                     .saved
                     .title

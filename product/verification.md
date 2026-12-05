@@ -1,3 +1,17 @@
+## Conversation workflow HTML artifacts
+
+Live Codex and Claude sessions exercised plans, change descriptions, code reviews,
+and publication and reopening of general HTML reports. Saved-session fixtures
+covered historical report conversion and recovery after conversion failure.
+A read-only check against Grove PR #50
+generated a Codex description and a Claude review. The check left the PR
+unchanged.
+
+On macOS, the isolated QA app opened all four document types. Native
+renders of all four document types were compared at wide and narrow widths
+against the shared skills references. Linux and Windows native rendering remain
+untested. Automated verification covered focused suites only.
+
 ## Dashboard project model defaults
 
 Verify project preference separately from checkout model availability. In an

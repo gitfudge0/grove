@@ -86,7 +86,28 @@ impl PresentationOptions {
     /// Run once after layout, not on theme/zoom updates, to preserve the reader's camera.
     pub fn initial_view_script(&self) -> String {
         let region = serde_json::to_string(&self.preview_region).unwrap_or_default();
-        format!("(()=>{{globalThis.__groveInitialViewReady=false;const frame={region};const apply=()=>{{const ready=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{{if(frame)window.scrollTo(frame.x,frame.y);window.dispatchEvent(new CustomEvent('grove:initial-view',{{detail:{{frame}}}}));globalThis.__groveInitialViewReady=true;}}));if(document.readyState==='complete')ready();else addEventListener('load',ready,{{once:true}});}};addEventListener('grove:activate-view',apply,{{once:true}});}})();")
+        format!(
+            r"(() => {{
+            globalThis.__groveInitialViewReady = false;
+            const frame = {region};
+            function apply() {{
+                if (globalThis.__groveInitialViewReady) return;
+                document.documentElement.getBoundingClientRect();
+                if (frame) window.scrollTo(frame.x, frame.y);
+                window.dispatchEvent(new CustomEvent('grove:initial-view', {{ detail: {{ frame }} }}));
+                globalThis.__groveInitialViewReady = true;
+            }}
+            function ready() {{
+                // Offscreen WKWebView suppresses animation frames, including during native preview.
+                if (document.hidden) apply();
+                else requestAnimationFrame(() => requestAnimationFrame(apply));
+            }}
+            addEventListener('grove:activate-view', () => {{
+                if (document.readyState === 'complete') ready();
+                else addEventListener('load', ready, {{ once: true }});
+            }}, {{ once: true }});
+        }})();"
+        )
     }
 }
 
@@ -105,6 +126,8 @@ pub struct Reference {
 }
 #[derive(Serialize, Deserialize)]
 struct Bundle {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    workflow: bool,
     version: u8,
     reference: Reference,
     html: String,
@@ -158,6 +181,16 @@ pub fn read(reference: &Reference) -> Result<String, String> {
     read_in(&directory()?, reference)
 }
 fn read_in(root: &Path, reference: &Reference) -> Result<String, String> {
+    Ok(read_verified(root, reference)?.html)
+}
+
+/// The provenance bit belongs to the private bundle. Author HTML cannot set it.
+pub fn read_with_provenance(reference: &Reference) -> Result<(String, bool), String> {
+    let bundle = read_verified(&directory()?, reference)?;
+    Ok((bundle.html, bundle.workflow))
+}
+
+fn read_verified(root: &Path, reference: &Reference) -> Result<Bundle, String> {
     let bundle = read_bundle(&bundle_path(
         root,
         &reference.scope,
@@ -169,7 +202,35 @@ fn read_in(root: &Path, reference: &Reference) -> Result<String, String> {
     {
         return Err("Saved visual integrity check failed".into());
     }
-    Ok(bundle.html)
+    Ok(bundle)
+}
+pub(crate) fn existing_publication(
+    root: &Path,
+    session: &str,
+    item: &str,
+    revision: &str,
+    workflow: bool,
+) -> Result<Option<Reference>, String> {
+    let scope = digest(session.as_bytes());
+    let id = digest(format!("{session}\0{revision}\0{item}").as_bytes());
+    let path = bundle_path(root, &scope, &id)?;
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    let saved = read_bundle(&path)?;
+    if saved.workflow != workflow {
+        return Err("Saved report provenance mismatch".into());
+    }
+    let reference = saved.reference;
+    if reference.scope != scope
+        || reference.publication_id != id
+        || reference.item_id != item
+        || reference.turn_id != revision
+    {
+        return Err("Saved report identity mismatch".into());
+    }
+    read_in(root, &reference)?;
+    Ok(Some(reference))
 }
 fn read_bundle(path: &Path) -> Result<Bundle, String> {
     let file = fs_err::File::open(path).map_err(|e| format!("Saved visual unavailable: {e}"))?;
@@ -222,6 +283,28 @@ pub(crate) fn publish_cancellable(
     references: &[Reference],
     cancelled: impl Fn() -> bool,
 ) -> Result<Reference, String> {
+    publish_bundle(root, owner, input, html, references, None, cancelled)
+}
+
+pub(crate) fn publish_document(
+    root: &Path,
+    owner: (&str, &str, &str),
+    input: &Input,
+    html: String,
+    series: &str,
+) -> Result<Reference, String> {
+    publish_bundle(root, owner, input, html, &[], Some(series), || false)
+}
+
+fn publish_bundle(
+    root: &Path,
+    owner: (&str, &str, &str),
+    input: &Input,
+    html: String,
+    references: &[Reference],
+    series: Option<&str>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Reference, String> {
     validate_presentation(input)?;
     let (session, item, turn) = owner;
     if cancelled() {
@@ -236,7 +319,8 @@ pub(crate) fn publish_cancellable(
     let source_digest = digest(html.as_bytes());
     if path.exists() {
         let old = read_bundle(&path)?;
-        if old.reference.source_digest != source_digest
+        if old.workflow != series.is_some()
+            || old.reference.source_digest != source_digest
             || old.reference.title != input.title
             || old.reference.presentation != input.presentation_options()
         {
@@ -247,25 +331,30 @@ pub(crate) fn publish_cancellable(
     }
     let visual_id = match &input.visual_id {
         Some(id) if valid_id(id) => {
-            let exists = references
-                .iter()
-                .any(|reference| reference.visual_id == *id)
-                || fs_err::read_dir(root.join(&scope))
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Result::ok)
-                    .any(|entry| {
-                        read_bundle(&entry.path())
-                            .ok()
-                            .is_some_and(|b| b.reference.visual_id == *id)
-                    });
-            if !exists {
-                return Err("Unknown visual ID in this conversation".into());
+            let previous =
+                if let Some(reference) = references.iter().find(|r| r.visual_id == *id) {
+                    Some(read_verified(root, reference)?)
+                } else {
+                    fs_err::read_dir(root.join(&scope))
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Result::ok)
+                        .filter_map(|entry| read_bundle(&entry.path()).ok())
+                        .find(|bundle| bundle.reference.visual_id == *id)
+                }
+                .ok_or("Unknown visual ID in this conversation")?;
+            if previous.workflow {
+                return Err(
+                    "Revisions of this artifact must be generated by its owning workflow".into(),
+                );
             }
             id.clone()
         }
         Some(_) => return Err("Invalid visual ID".into()),
-        None => publication_id.clone(),
+        None => match series {
+            Some(series) => digest(format!("{session}\0workflow\0{series}").as_bytes()),
+            None => publication_id.clone(),
+        },
     };
     let reference = Reference {
         scope,
@@ -293,6 +382,7 @@ pub(crate) fn publish_cancellable(
     serde_json::to_writer(
         temp.as_file_mut(),
         &Bundle {
+            workflow: series.is_some(),
             version: 1,
             reference: reference.clone(),
             html,
@@ -502,8 +592,28 @@ pub fn prepare(
         return Err("Visual bundle exceeds 10 MiB".into());
     }
     let mut html = String::from_utf8(output).map_err(|e| e.to_string())?;
-    if !html.contains("<!-- grove:integrated-report -->") {
-        html.insert_str(0, "<!-- grove:integrated-report -->\n");
+    if input.presentation == Some(Presentation::Document) {
+        // Use the same layout in previews and publications. Author-provided markup
+        // always remains ordinary sandboxed HTML, with no workflow authority.
+        if let Some(head) = html.find("</head>") {
+            html.insert_str(
+                head,
+                &format!(
+                    "<meta name=\"grove-document-layout\" content=\"shared\"><style>{}</style>",
+                    crate::workflow_document::STYLE
+                ),
+            );
+        }
+        if let Some(body) = html.rfind("</body>") {
+            html.insert_str(
+                body,
+                &format!(
+                    "<script>{}</script><script>{}</script>",
+                    include_str!("../assets/workflow-document/report.js"),
+                    crate::workflow_document::SCRIPT
+                ),
+            );
+        }
     }
     html.push_str("<script>");
     html.push_str(&input.presentation_options().initial_view_script());
@@ -596,6 +706,59 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn generated_workflow_revisions_keep_identity_and_reject_authored_overrides() {
+        let root = tempfile::tempdir().unwrap();
+        let mut input = input("<html>Review</html>");
+        let first = publish_document(
+            root.path(),
+            ("owner", "first", "rev1"),
+            &input,
+            "<html>First</html>".into(),
+            "review",
+        )
+        .unwrap();
+        let next = publish_document(
+            root.path(),
+            ("owner", "second", "rev2"),
+            &input,
+            "<html>Second</html>".into(),
+            "review",
+        )
+        .unwrap();
+        assert_eq!(first.visual_id, next.visual_id);
+        assert_ne!(first.publication_id, next.publication_id);
+        let separate = publish_document(
+            root.path(),
+            ("owner", "plan", "rev1"),
+            &input,
+            "<html>Plan</html>".into(),
+            "plan",
+        )
+        .unwrap();
+        assert_ne!(first.visual_id, separate.visual_id);
+        input.visual_id = Some(first.visual_id.clone());
+        assert!(publish(
+            root.path(),
+            "owner",
+            "tool",
+            "turn",
+            &input,
+            "<html>Visual</html>".into()
+        )
+        .is_err());
+        assert!(publish_with_references(
+            root.path(),
+            "fork",
+            "tool",
+            "turn",
+            &input,
+            "<html>Visual</html>".into(),
+            std::slice::from_ref(&first)
+        )
+        .is_err());
+    }
+
     #[test]
     fn immutable_retry_restart_and_corruption() {
         let root = tempfile::tempdir().unwrap();

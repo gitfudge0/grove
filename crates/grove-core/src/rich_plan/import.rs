@@ -50,6 +50,42 @@ impl PlanStore {
         cwd: &str,
         roots: &[PathBuf],
     ) -> Result<(), String> {
+        self.import_file(message_id, source, cwd, roots, None)
+    }
+
+    fn import_file(
+        &mut self,
+        message_id: &str,
+        source: &str,
+        cwd: &str,
+        roots: &[PathBuf],
+        owner: Option<&str>,
+    ) -> Result<(), String> {
+        let document = (|| {
+            let path = plan_link_path(Path::new(cwd), source, roots)?;
+            if !source.ends_with(".grove-plan.json") {
+                return Err(BoundedReadError::from("Expected .grove-plan.json"));
+            }
+            let bytes = read_bounded(&path, 1024 * 1024)?;
+            let value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            Ok((
+                value,
+                path.parent()
+                    .ok_or("Plan has no parent directory")?
+                    .to_owned(),
+            ))
+        })();
+        self.import_document(message_id, source, document, roots, owner)
+    }
+
+    fn import_document(
+        &mut self,
+        message_id: &str,
+        source: &str,
+        document: Result<(serde_json::Value, PathBuf), BoundedReadError>,
+        roots: &[PathBuf],
+        owner: Option<&str>,
+    ) -> Result<(), String> {
         let result: Result<(), BoundedReadError> = (|| {
             if self.references.len() >= 1000
                 && !self
@@ -59,13 +95,7 @@ impl PlanStore {
             {
                 return Err("Session plan reference limit reached".into());
             }
-            let path = plan_link_path(Path::new(cwd), source, roots)?;
-            if !source.ends_with(".grove-plan.json") {
-                return Err("Expected .grove-plan.json".into());
-            }
-            let bytes = read_bounded(&path, 1024 * 1024)?;
-            let value: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let (value, base) = document?;
             validate_strings(&value, 0)?;
             let doc: PlanDocument = serde_json::from_value(value).map_err(|e| e.to_string())?;
             if doc.claims.is_empty() && doc.markdown.as_deref().is_none_or(|s| s.trim().is_empty())
@@ -95,7 +125,7 @@ impl PlanStore {
                 &mut count,
                 &mut ids,
                 &mut assets,
-                path.parent().ok_or("Plan has no parent directory")?,
+                &base,
                 roots,
             )?;
             for decision in &doc.decisions {
@@ -160,15 +190,28 @@ impl PlanStore {
                     }
                 }
             }
-            self.remember_reference(message_id, source, &doc.plan_id, &doc.revision_id);
-            self.revisions.push(PlanRevision {
+            let mut revision = PlanRevision {
+                inherited: false,
+                publication: None,
+                publication_error: None,
                 approval_digest: None,
                 message_id: message_id.into(),
                 source: source.into(),
                 document: doc,
                 assets,
                 review,
-            });
+            };
+            // A new revision becomes current only after its immutable publication succeeds.
+            if let Some(owner) = owner {
+                revision.publication = Some(revision.publish_artifact(owner)?);
+            }
+            self.remember_reference(
+                message_id,
+                source,
+                &revision.document.plan_id,
+                &revision.document.revision_id,
+            );
+            self.revisions.push(revision);
             Ok(())
         })();
         self.errors
@@ -377,6 +420,7 @@ pub(super) fn claude_scratchpad(saved: &SavedSession, temp: &Path) -> Option<Pat
 /// in stored references so retry and immutable snapshot identity remain stable.
 /// Completed assistant messages only; never interpret tools, user messages or JSON fences.
 pub fn import_completed(saved: &mut SavedSession) {
+    let roots = plan_roots(saved);
     let mut links = Vec::new();
     for item in &mut saved.items {
         if item["grovePlanImported"] == true {
@@ -393,6 +437,15 @@ pub fn import_completed(saved: &mut SavedSession) {
             continue;
         }
         let text = item["text"].as_str().unwrap_or("");
+        if let Some(document) = inline_plan(text) {
+            let _ = saved.rich_plans.import_document(
+                &id,
+                INLINE_SOURCE,
+                document.map(|value| (value, PathBuf::from(&saved.cwd))),
+                &roots,
+                Some(&saved.key),
+            );
+        }
         for source in markdown_links(text).into_iter().take(20) {
             if !saved
                 .rich_plans
@@ -410,7 +463,6 @@ pub fn import_completed(saved: &mut SavedSession) {
         }
         item["grovePlanImported"] = serde_json::Value::Bool(true);
     }
-    let roots = plan_roots(saved);
     // Older saved errors carried only this exact diagnostic. Re-read through
     // the guarded importer once to establish typed details instead of guessing
     // whether the oversized target was JSON or a linked asset.
@@ -425,9 +477,49 @@ pub fn import_completed(saved: &mut SavedSession) {
     links.sort();
     links.dedup();
     for (id, source) in links {
-        let _ = saved.rich_plans.import(&id, &source, &saved.cwd, &roots);
+        let _ = saved
+            .rich_plans
+            .import_file(&id, &source, &saved.cwd, &roots, Some(&saved.key));
     }
+    super::publish_missing(saved);
 }
+const INLINE_SOURCE: &str = "Plan response";
+
+fn inline_plan(text: &str) -> Option<Result<serde_json::Value, BoundedReadError>> {
+    if !text.contains("```grove-plan") {
+        return None;
+    }
+    // Qualify the authored fence with the same Markdown grammar as the transcript.
+    // A fenced example inside a quote or a longer code sample is ordinary prose.
+    let root = markdown::to_mdast(text, &markdown::ParseOptions::default()).ok()?;
+    let mut blocks = root.children()?.iter().filter_map(|node| match node {
+        markdown::mdast::Node::Code(block) if block.lang.as_deref() == Some("grove-plan") => {
+            Some(block)
+        }
+        _ => None,
+    });
+    let block = blocks.next()?;
+    Some((|| {
+        if blocks.next().is_some() {
+            return Err("Plan response contains multiple plan blocks".into());
+        }
+        let position = block
+            .position
+            .as_ref()
+            .ok_or("Plan block has no source span")?;
+        let source = text
+            .get(position.start.offset..position.end.offset)
+            .ok_or("Invalid plan source span")?;
+        if !crate::artifacts::legacy::closed_fence(source) {
+            return Err("The plan block is incomplete".into());
+        }
+        if block.value.len() > 1024 * 1024 {
+            return Err("Plan response exceeds 1 MiB".into());
+        }
+        serde_json::from_str(&block.value).map_err(|e| BoundedReadError::from(e.to_string()))
+    })())
+}
+
 pub(super) fn markdown_links(text: &str) -> Vec<String> {
     use markdown::mdast::Node;
     if !text.contains(".grove-plan.json") {
@@ -481,5 +573,26 @@ pub fn retry_import(saved: &mut SavedSession, message: &str, source: &str) -> Re
         return Err("No failed plan import matches this message".into());
     }
     let roots = plan_roots(saved);
-    saved.rich_plans.import(message, source, &saved.cwd, &roots)
+    if source == INLINE_SOURCE {
+        let item = saved
+            .items
+            .iter()
+            .find(|item| item["id"] == message)
+            .ok_or("Original plan message is unavailable")?;
+        let document = inline_plan(item["text"].as_str().unwrap_or(""))
+            .ok_or("Original plan input is unavailable")?;
+        saved.rich_plans.import_document(
+            message,
+            source,
+            document.map(|v| (v, PathBuf::from(&saved.cwd))),
+            &roots,
+            Some(&saved.key),
+        )?;
+    } else {
+        saved
+            .rich_plans
+            .import_file(message, source, &saved.cwd, &roots, Some(&saved.key))?;
+    }
+    super::publish_missing(saved);
+    Ok(())
 }

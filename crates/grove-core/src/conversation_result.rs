@@ -5,6 +5,7 @@ use crate::{
     codex::{Snapshot as Session, Status},
 };
 pub trait Workflow: StoredResult {
+    fn document(&self) -> crate::change_artifacts::ResultDocument;
     const NAME: &'static str;
     const LABEL: &'static str;
     const FENCE: &'static str;

@@ -214,17 +214,6 @@ impl CodexView {
                     cx.stop_propagation();
                     return;
                 }
-                if event.keystroke.key == "escape" && this.plan_answer.is_some() {
-                    if this
-                        .plan_answer
-                        .as_ref()
-                        .is_some_and(|a| a.saving.is_none())
-                    {
-                        this.cancel_plan_answer(window, cx);
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
                 if event.keystroke.key == "escape" && this.queue_editor.is_some() {
                     this.cancel_queue_edit(window, cx);
                     cx.stop_propagation();

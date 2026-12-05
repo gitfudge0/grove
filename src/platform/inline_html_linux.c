@@ -11,6 +11,8 @@
 
 typedef struct {
     unsigned refs;
+    gboolean reading_response;
+    gchar *pending_response;
     gboolean disposed, initial, visible, integrated, measuring;
     int status, origin_x, origin_y;
     double content_height;
@@ -45,6 +47,7 @@ static void release(GroveLinuxHtml *doc) {
         g_rmdir(doc->filter_dir);
     }
     if (doc->capture_png) g_byte_array_unref(doc->capture_png);
+    g_free(doc->pending_response);
     g_free(doc->capture_metadata);
     g_free(doc->source); g_free(doc->filter_dir); g_free(doc);
 }
@@ -260,6 +263,39 @@ double grove_html_linux_report_height(void *handle) {
         run_script(doc, "Math.ceil(document.body ? document.body.getBoundingClientRect().height : 0)", measured, doc);
     }
     return doc->content_height;
+}
+static void received_response(GObject *web, GAsyncResult *result, gpointer data) {
+    GroveLinuxHtml *doc = data;
+    GError *error = NULL;
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+    JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(web), result, &error);
+#else
+    WebKitJavascriptResult *js = webkit_web_view_run_javascript_finish(WEBKIT_WEB_VIEW(web), result, &error);
+    JSCValue *value = js ? g_object_ref(webkit_javascript_result_get_js_value(js)) : NULL;
+    if (js) webkit_javascript_result_unref(js);
+#endif
+    doc->reading_response = FALSE;
+    if (!doc->disposed && !error && value && jsc_value_is_string(value)) {
+        gchar *response = jsc_value_to_string(value);
+        if (response && strlen(response) <= 65536) doc->pending_response = response;
+        else g_free(response);
+    }
+    if (value) g_object_unref(value);
+    g_clear_error(&error);
+    release(doc);
+}
+
+char *grove_html_linux_take_workflow_response(void *handle) {
+    GroveLinuxHtml *doc = handle;
+    // Transfer a libc-allocated copy to Rust, independently of GLib's allocator.
+    char *previous = doc->pending_response ? strdup(doc->pending_response) : NULL;
+    g_clear_pointer(&doc->pending_response, g_free);
+    if (!doc->disposed && doc->status == 1 && !doc->reading_response) {
+        doc->reading_response = TRUE;
+        doc->refs++;
+        run_script(doc, "globalThis.__groveTakeResponse?.() ?? null", received_response, doc);
+    }
+    return previous;
 }
 void grove_html_linux_report_theme(void *handle, const unsigned char *bytes, size_t length, bool integrated) {
     g_main_context_wakeup(NULL);

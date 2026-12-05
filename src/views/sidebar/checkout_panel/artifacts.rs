@@ -101,7 +101,6 @@ impl Sidebar {
             );
         for artifact in &state.rows {
             let item = artifact.clone();
-            let toast = self.runtime.read(cx).toast.clone();
             section = section.child(
                 checkout_action(
                     format!("checkout-artifact-{}", item.id),
@@ -129,9 +128,9 @@ impl Sidebar {
                         .text_color(c::FG())
                         .child(item.title.clone()),
                 )
-                .on_click(move |_, _, cx| {
-                    crate::views::artifact_open::open_artifact((*item).clone(), toast.clone(), cx);
-                }),
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_catalog_document((*item).clone(), window, cx);
+                })),
             );
         }
         Some(section.into_any_element())
