@@ -137,22 +137,21 @@ impl Sidebar {
                         .child(highlighted_match_text(excerpt, &query, 2)),
                 );
             }
-            list = list.child(
-                self.control(
+            let open = self
+                .control(
                     format!("workspace-artifact-{}", item.id),
                     format!("Open {} externally · {context}", item.title),
                     Action::OpenWorkspaceArtifact(item.id.clone()),
                     cx,
                 )
                 .debug_selector(move || format!("workspace-artifact-row-{index}"))
-                .w_full()
+                .flex_1()
+                .min_w_0()
                 .h_auto()
                 .py(rpx(SPACE_2XL))
                 .px(rpx(SPACE_LG))
                 .justify_start()
                 .gap(rpx(SPACE_LG))
-                .border_b_1()
-                .border_color(c::BORDER_SOFT())
                 .text_size(rpx(TEXT_BODY))
                 .child(icon("file", ICON_MD, c::FG_DIM()))
                 .child(identity)
@@ -165,8 +164,35 @@ impl Sidebar {
                                 item.updated_at,
                             )),
                     )
-                }),
-            );
+                });
+            let mut controls = div()
+                .flex()
+                .items_center()
+                .w_full()
+                .border_b_1()
+                .border_color(c::BORDER_SOFT())
+                .child(open);
+            if let Some(reference) = item.shareable_publication().cloned() {
+                controls = controls.child(
+                    components::transcript_action(
+                        ("share-workspace-artifact", index),
+                        "Share",
+                        false,
+                        window,
+                        cx,
+                    )
+                    .icon(
+                        gpui_component::Icon::default()
+                            .path("icons/external-link.svg")
+                            .size(rpx(ICON_SM)),
+                    )
+                    .tooltip(format!("Share {}", item.title))
+                    .on_click(move |_, _, cx| {
+                        crate::views::artifact_sharing::open(Some(reference.clone()), cx);
+                    }),
+                );
+            }
+            list = list.child(controls);
         }
         let search =
             components::search_field_well(state.input.read(cx).focus_handle(cx).is_focused(window))
@@ -304,7 +330,22 @@ impl Sidebar {
                     .px(rpx(SPACE_3XL))
                     .gap(rpx(SPACE_LG))
                     .child(icon("gallery", ICON_MD, c::FG_DIM()))
-                    .child(components::content_header_title("Artifacts")),
+                    .child(components::content_header_title("Artifacts"))
+                    .child(
+                        components::transcript_action(
+                            "manage-artifact-links",
+                            "Shared links",
+                            false,
+                            window,
+                            cx,
+                        )
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path("icons/gallery.svg")
+                                .size(rpx(ICON_SM)),
+                        )
+                        .on_click(|_, _, cx| crate::views::artifact_sharing::open(None, cx)),
+                    ),
             )
             .child(
                 div()

@@ -232,6 +232,20 @@ impl Render for HtmlArtifact {
                         cx.notify();
                     })),
             );
+        if expanded && !self.loading_file && !self.publication_failed {
+            if let Some(reference) = self
+                .publication
+                .clone()
+                .filter(|r| grove_core::sharing::eligible(r, self.workflow))
+            {
+                header = header.child(
+                    recovery_action("share-html-revision", "Share", "external-link", window, cx)
+                        .on_click(move |_, _, cx| {
+                            crate::views::artifact_sharing::open(Some(reference.clone()), cx)
+                        }),
+                );
+            }
+        }
         let editable_report = expanded
             && !self.workflow
             && self.publication.as_ref().is_some_and(|r| {
@@ -261,10 +275,14 @@ impl Render for HtmlArtifact {
                         .gap(rpx(SPACE_SM))
                         .p(rpx(SPACE_SM))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(gpui_component::input::Input::new(input)),
+                            div().flex_1().min_w_0().child(
+                                gpui_component::input::Input::new(input)
+                                    .aria_label("Comment on this report")
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .focus_bordered(false)
+                                    .p_0(),
+                            ),
                         )
                         .child(
                             recovery_action("report-send", "Send feedback", "check", window, cx)

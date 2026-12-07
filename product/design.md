@@ -288,6 +288,8 @@ reader input and canvas camera state survive navigation. Source-file changes nev
 replace a saved publication. Missing/corrupt bundle failures show a source-attached
 explanation without a futile Retry; browser handoff is disabled until bytes load.
 
+Public sharing is an explicit action in Workspace Artifacts and the viewer for eligible saved HTML revisions. Give Share its own keyboard target and accessible name. A row activation still opens the artifact. Preserve catalog filters and selection. Show the selected title and revision and explain that anyone with the link can open and forward it. Sign-in returns the publisher to confirmation. Show progress while creating a link, offer retry on recoverable failure, and expose Copy link and Revoke for an active share. Confirm revocation before changing access. Dismissal restores focus to the invoking control.
+
 Agent-requested screenshot previews remain available through isolated native
 capture using the same theme/fonts/zoom, reduced-motion and offline rules. They
 must not steal focus or mutate a live document. Capture dimensions, diagnostics and

@@ -82,8 +82,13 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         }
     }
     for (_, reference, time) in latest.into_values() {
-        let content = visuals::read(reference)
-            .map(|html| readable_html(&html))
+        let (content, shareable) = visuals::read_with_provenance(reference)
+            .map(|(html, workflow)| {
+                (
+                    readable_html(&html),
+                    crate::sharing::eligible(reference, workflow),
+                )
+            })
             .unwrap_or_default();
         out.insert(
             format!("visual:{}", reference.visual_id),
@@ -91,7 +96,10 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
             "HTML",
             time,
             content,
-            Target::Visual(reference.clone()),
+            Target::Visual {
+                reference: reference.clone(),
+                shareable,
+            },
         );
     }
     let roots = crate::rich_plan::plan_roots(saved);
@@ -119,7 +127,10 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
                     session: saved.key.clone(),
                     revision: std::sync::Arc::new(revision.clone()),
                 },
-                Target::Visual,
+                |reference| Target::Visual {
+                    reference,
+                    shareable: false,
+                },
             ),
         );
     }

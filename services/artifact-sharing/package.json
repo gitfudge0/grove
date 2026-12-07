@@ -1,0 +1,20 @@
+{
+  "name": "grove-artifact-sharing",
+  "version": "1.0.0",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "jose": "^6.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261201.0-beta",
+    "wrangler": "^4.171.0"
+  }
+}

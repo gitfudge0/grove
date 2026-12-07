@@ -115,6 +115,10 @@ uses WebView2 screenshot capture. Platform source coverage is not runtime parity
 see `verification.md` for observed and unavailable checks. A headless core actor has
 no native capture loop and returns an unavailable error rather than a fake image.
 
+## Public artifact links
+
+**Share** publishes one selected, saved HTML revision to the configured Grove sharing service. Opening an artifact locally and publishing it in a conversation are independent of creating a public link. Publishers sign in and confirm the title, revision and audience before upload. Anyone with the link can open or forward it in a browser. Recipients can read it after the publisher closes Grove. A later revision gets its own link when explicitly shared. The publisher can manage and revoke links even after the originating conversation leaves the catalog. See the [hosting and operations runbook](artifact-sharing.md).
+
 ## Report artifacts
 
 A standalone report uses document presentation in the existing HTML publication tool. Grove supplies the offline document runtime for headings, the contents rail, reading progress and section feedback. An ordinary HTML body with a title and headings is sufficient. Dashboard and canvas artifacts retain their own layout. Both the preview and the saved artifact use the same prepared bytes.

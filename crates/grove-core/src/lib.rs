@@ -7,6 +7,7 @@ pub mod agent;
 mod agent_guidance;
 pub mod app_theme;
 pub mod artifacts;
+pub mod sharing;
 pub mod attention;
 pub mod change_artifacts;
 pub mod change_description;

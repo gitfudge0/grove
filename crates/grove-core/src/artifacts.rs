@@ -31,7 +31,10 @@ pub struct Artifact {
 }
 #[derive(Clone, Debug)]
 enum Target {
-    Visual(visuals::Reference),
+    Visual {
+        reference: visuals::Reference,
+        shareable: bool,
+    },
     SavedPlan {
         session: String,
         revision: Arc<crate::rich_plan::PlanRevision>,
@@ -60,7 +63,7 @@ impl Artifact {
     /// Resolve a durable reference, converting a retained workflow result on first open.
     pub fn publication(&self) -> Result<Option<visuals::Reference>, String> {
         match &self.target {
-            Target::Visual(reference) => Ok(Some(reference.clone())),
+            Target::Visual { reference, .. } => Ok(Some(reference.clone())),
             Target::HistoricalReport {
                 item,
                 revision,
@@ -75,9 +78,19 @@ impl Artifact {
             _ => Ok(None),
         }
     }
+    pub fn shareable_publication(&self) -> Option<&visuals::Reference> {
+        match &self.target {
+            Target::Visual {
+                reference,
+                shareable: true,
+            } => Some(reference),
+            _ => None,
+        }
+    }
+
     pub fn open_document(&self) -> Result<OpenDocument, String> {
         match &self.target {
-            Target::Visual(reference) => visuals::read(reference).map(OpenDocument::Html),
+            Target::Visual { reference, .. } => visuals::read(reference).map(OpenDocument::Html),
             Target::HistoricalReport {
                 item,
                 revision,

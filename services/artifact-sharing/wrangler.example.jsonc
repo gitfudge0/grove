@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "grove-artifact-sharing",
+  "main": "src/index.js",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "routes": [
+    { "pattern": "share.example.com", "custom_domain": true },
+    { "pattern": "artifacts.example.net", "custom_domain": true },
+  ],
+  "vars": {
+    "VIEWER_ORIGIN": "https://share.example.com",
+    "CONTENT_ORIGIN": "https://artifacts.example.net",
+    "OIDC_ISSUER": "https://login.example.com/",
+    "OIDC_AUDIENCE": "https://share.example.com",
+    "OIDC_JWKS_URL": "https://login.example.com/.well-known/jwks.json",
+    "CREATE_ENABLED": "false",
+    "MAX_ARTIFACT_BYTES": "5242880",
+    "MAX_PUBLISHER_BYTES": "52428800",
+    "MAX_UPLOADS_PER_HOUR": "30",
+  },
+  "r2_buckets": [{ "binding": "ARTIFACTS", "bucket_name": "grove-artifacts" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "grove-artifact-sharing",
+      "database_id": "replace-with-d1-database-id",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "triggers": { "crons": ["*/15 * * * *"] },
+}

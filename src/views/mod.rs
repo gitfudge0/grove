@@ -13,6 +13,7 @@ pub fn rpx(v: f32) -> Rems {
 }
 
 pub(crate) mod artifact_open;
+pub(crate) mod artifact_sharing;
 pub mod motion;
 pub mod release_highlights;
 pub mod settings_panel;

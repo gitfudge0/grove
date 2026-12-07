@@ -1,3 +1,16 @@
+## Public artifact sharing
+
+Four local Worker tests exercised signed JWT authentication and share handling with
+workerd, D1 and R2. Chrome 158 opened an interactive artifact, followed a forwarded
+link in a second signed-out browser context, submitted an abuse report and
+reloaded the link after revocation. Four Rust core sharing tests passed. macOS
+Metal screenshots covered sharing panel fixtures.
+
+Live Codex sharing and live Claude sharing are each untested. Hosted staging and
+production checks require configured sharing hostnames and an OIDC provider.
+Windows and Linux native sharing UI remain untested. Use the [artifact sharing
+runbook](artifact-sharing.md) for the outstanding end-to-end checks.
+
 ## Conversation workflow HTML artifacts
 
 Live Codex and Claude sessions exercised plans, change descriptions, code reviews,
