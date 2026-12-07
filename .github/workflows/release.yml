@@ -30,6 +30,10 @@ permissions:
 # Unset (e.g. forked-PR runs) simply ships with telemetry disabled.
 env:
   GROVE_POSTHOG_KEY: ${{ secrets.GROVE_POSTHOG_KEY }}
+  GROVE_SHARE_ORIGIN: ${{ vars.GROVE_SHARE_ORIGIN }}
+  GROVE_SHARE_OIDC_ISSUER: ${{ vars.GROVE_SHARE_OIDC_ISSUER }}
+  GROVE_SHARE_OIDC_CLIENT_ID: ${{ vars.GROVE_SHARE_OIDC_CLIENT_ID }}
+  GROVE_SHARE_OIDC_AUDIENCE: ${{ vars.GROVE_SHARE_OIDC_AUDIENCE }}
 
 jobs:
   bundle:
@@ -65,6 +69,19 @@ jobs:
             [ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true ] || { echo "Recovery requires an existing draft release" >&2; exit 1; }
             python scripts/release-candidate.py check-tag "$RELEASE_TAG"
           fi
+
+      - name: Require public sharing settings
+        # Draft recovery can target source from before artifact sharing shipped.
+        if: inputs.source_tag == '' || hashFiles('crates/grove-core/src/sharing/auth.rs') != ''
+        shell: bash
+        run: |
+          set -eu
+          for key in GROVE_SHARE_ORIGIN GROVE_SHARE_OIDC_ISSUER GROVE_SHARE_OIDC_CLIENT_ID GROVE_SHARE_OIDC_AUDIENCE; do
+            if [[ ! ${!key:-} =~ [^[:space:]] ]]; then
+              echo "::error::Set the $key repository Actions variable before preparing a release."
+              exit 1
+            fi
+          done
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1

@@ -46,7 +46,9 @@ npx wrangler secret put ADMIN_TOKEN
 
 Supply a random, environment-specific operator token of at least 32 characters at the prompt and store it in the operator secret manager. Keep host credentials, bearer links and authorization headers out of logs, analytics and support tickets. Review the account's Worker invocation logging, Logpush and reverse-proxy rules because request paths can contain bearer links. Set `CREATE_ENABLED` to `"true"` and deploy the updated Worker to enable uploads. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/)
 
-## Connect the desktop
+## Configure desktop releases once
+
+After deploying the production Worker and setting up publisher login, open the Grove GitHub repository's **Settings → Secrets and variables → Actions → Variables**. Create these four **repository variables** with the production values.
 
 | Desktop setting | Value |
 | --- | --- |
@@ -55,7 +57,11 @@ Supply a random, environment-specific operator token of at least 32 characters a
 | `GROVE_SHARE_OIDC_CLIENT_ID` | Public native client ID |
 | `GROVE_SHARE_OIDC_AUDIENCE` | Same API audience as the Worker |
 
-The desktop reads each setting from its process environment first and falls back to the value supplied when compiling the binary. A GUI launch must receive the same configuration as a shell launch. Staging and release builds should point to their respective environments. Limit runtime overrides to the environment being exercised. Keep `ADMIN_TOKEN` and Cloudflare credentials exclusively on the operator side.
+The **Release bundles** workflow embeds these public values in every desktop installer and stops before compilation if any is missing. Users can install Grove, choose **Share**, and sign in. Recipients open the link in a browser. Keep Cloudflare credentials and `ADMIN_TOKEN` exclusively on the operator side.
+
+When a value changes, prepare a fresh candidate and select that run in **Publish prepared release**. Publication promotes previously compiled installers. Keep the service compatible with installed versions while they still use the old values. Deploy the Worker and apply required D1 migrations when the service changes. Ordinary desktop builds reuse the running service.
+
+For a local build, export the four settings before compiling to embed them. For a staging session, the desktop also accepts overrides from its process environment.
 
 When sign-in fails, compare the issuer, audience, callback registration and JWKS configuration across both environments. A missing configuration message identifies the desktop setting to supply. Unlock the OS credential store if Grove cannot save the publisher session. An expired access token requires fresh sign-in.
 
