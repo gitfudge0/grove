@@ -450,10 +450,12 @@ impl CodexView {
                         false,
                         None,
                     )
+                    .pt(rpx(SPACE_MD))
+                    .pb(rpx(SPACE_LG))
                     .when(position > 0, |pair| {
                         pair.border_t_1()
                             .border_color(c::BORDER_SOFT())
-                            .pt(rpx(SPACE_LG))
+                            .pt(rpx(SPACE_LG + SPACE_MD))
                     }),
                 );
             }

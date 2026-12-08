@@ -10,7 +10,7 @@ use super::{
 use crate::views::components::focusable_inline_disclosure;
 use crate::views::tokens::{
     CONTROL_H, ICON_LG, ICON_MD, ICON_SM, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL, SPACE_3XL,
-    SPACE_LG, SPACE_SM, TEXT_SMALL,
+    SPACE_LG, SPACE_MD, SPACE_SM, TEXT_SMALL, TEXT_TITLE,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -399,10 +399,12 @@ impl CodexView {
                         !expanded,
                         expanded.then_some(index),
                     )
+                    .pt(rpx(SPACE_MD))
+                    .pb(rpx(SPACE_LG))
                     .when(answer_index > 0, |pair| {
                         pair.border_t_1()
                             .border_color(c::BORDER_SOFT())
-                            .pt(rpx(SPACE_LG))
+                            .pt(rpx(SPACE_LG + SPACE_MD))
                     }),
                 );
             }
@@ -657,10 +659,10 @@ impl CodexView {
                 group = group.child(
                     div()
                         .flex()
-                        .items_start()
+                        .items_center()
                         .gap(rpx(SPACE_LG))
                         .px(rpx(inset))
-                        .py(rpx(SPACE_2XL))
+                        .py(rpx(SPACE_3XL))
                         .when(question_index > 0, |row| {
                             row.border_t_1().border_color(c::BORDER_SOFT())
                         })
@@ -716,7 +718,8 @@ impl CodexView {
                 .flex_col()
                 .gap(rpx(SPACE_SM))
                 .px(rpx(inset))
-                .py(rpx(SPACE_2XL))
+                .pt(rpx(SPACE_3XL))
+                .pb(rpx(SPACE_3XL + crate::views::tokens::SPACE_XS))
                 .when(count > 1, |field| {
                     field.child(
                         div()
@@ -940,7 +943,7 @@ impl CodexView {
                     project_field_well(focused, field_error.is_some())
                         .when(inline_custom && !question.secret, |well| {
                             well.h_auto()
-                                .min_h(rpx(CONTROL_H * 2.0 + SPACE_LG))
+                                .min_h(rpx(CONTROL_H * 2.0 + SPACE_3XL))
                                 .py(rpx(SPACE_LG))
                                 .justify_start()
                         })
@@ -1204,7 +1207,8 @@ pub(super) fn labeled_answer_pair(
                         .flex_1()
                         .min_w_0()
                         .text_color(c::FG())
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(rpx(TEXT_TITLE))
+                        .font_weight(gpui::FontWeight::BOLD)
                         .when(compact, |d| d.line_clamp(2).text_ellipsis())
                         .when_some(expanded_receipt, |d, i| {
                             d.debug_selector(move || {
