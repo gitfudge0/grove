@@ -10,32 +10,34 @@ pub struct Run {
 }
 
 /// Splits on `char` boundaries into word/separator tokens so a marked span always lands on a word boundary; concatenation reproduces the input exactly.
-fn tokenize(text: &str) -> Vec<String> {
+fn tokenize(text: &str) -> Vec<&str> {
     let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut current_is_word = false;
-    for ch in text.chars() {
-        let is_word = ch.is_alphanumeric();
-        if !current.is_empty() && is_word != current_is_word {
-            tokens.push(std::mem::take(&mut current));
+    let mut start = 0;
+    let mut previous = None;
+    for (index, ch) in text.char_indices() {
+        let word = ch.is_alphanumeric();
+        if previous.is_some_and(|last| last != word) {
+            tokens.push(&text[start..index]);
+            start = index;
         }
-        current_is_word = is_word;
-        current.push(ch);
+        previous = Some(word);
     }
-    if !current.is_empty() {
-        tokens.push(current);
+    if start < text.len() {
+        tokens.push(&text[start..]);
     }
     tokens
 }
 
-/// Coalesces adjacent same-`changed` tokens into one `Run` per contiguous region.
-fn coalesce(tokens: &[String], changed: &[bool]) -> Vec<Run> {
+/// Coalesces tokens outside and inside the changed range into display runs.
+fn coalesce(tokens: &[&str], prefix: usize, suffix: usize) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    for (token, &is_changed) in tokens.iter().zip(changed) {
+    let changed = prefix..tokens.len() - suffix;
+    for (index, &token) in tokens.iter().enumerate() {
+        let is_changed = changed.contains(&index);
         match runs.last_mut() {
             Some(last) if last.changed == is_changed => last.text.push_str(token),
             _ => runs.push(Run {
-                text: token.clone(),
+                text: token.to_owned(),
                 changed: is_changed,
             }),
         }
@@ -75,19 +77,9 @@ pub fn word_runs(old: &str, new: &str) -> (Vec<Run>, Vec<Run>) {
         suffix += 1;
     }
 
-    let mark = |tokens: &[String]| -> Vec<bool> {
-        let len = tokens.len();
-        (0..len)
-            .map(|i| !(i < prefix || i >= len - suffix))
-            .collect()
-    };
-
-    let old_changed = mark(&old_tokens);
-    let new_changed = mark(&new_tokens);
-
     (
-        coalesce(&old_tokens, &old_changed),
-        coalesce(&new_tokens, &new_changed),
+        coalesce(&old_tokens, prefix, suffix),
+        coalesce(&new_tokens, prefix, suffix),
     )
 }
 

@@ -186,11 +186,10 @@ pub fn line_spans(
         LineKind::Del => (line.old_no, old_spans),
         LineKind::Add | LineKind::Context => (line.new_no, new_spans),
     };
-    let Some(no) = no else {
+    let Some(index) = no.and_then(|n| n.checked_sub(1)) else {
         return Vec::new();
     };
-    let idx = (no as usize).saturating_sub(1);
-    spans.get(idx).cloned().unwrap_or_default()
+    spans.get(index as usize).cloned().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -473,8 +472,18 @@ mod tests {
 
     #[test]
     fn out_of_range_line_number_yields_no_spans() {
-        let l = line(LineKind::Add, None, Some(99));
-        let spans = line_spans(&l, &[], &[]);
-        assert!(spans.is_empty());
+        let row = vec![Span {
+            start: 0,
+            len: 1,
+            scope: CodeScope::Keyword,
+        }];
+        for len in 0..8 {
+            let table = vec![row.clone(); len];
+            for number in [None, Some(0), Some(len as u32 + 1), Some(u32::MAX)] {
+                for kind in [LineKind::Add, LineKind::Del, LineKind::Context] {
+                    assert!(line_spans(&line(kind, number, number), &table, &table).is_empty());
+                }
+            }
+        }
     }
 }

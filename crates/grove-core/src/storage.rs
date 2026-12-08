@@ -1012,6 +1012,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn onboarding_is_independent_of_other_saved_flags() {
+        for tmux in [None, Some(false), Some(true)] {
+            for collapsed in [false, true] {
+                for onboarded in [None, Some(false), Some(true)] {
+                    let mut config = serde_json::json!({
+                        "tmux_enabled": tmux,
+                        "sidebar_collapsed": collapsed,
+                    });
+                    if let Some(value) = onboarded {
+                        config["onboarded"] = value.into();
+                    }
+                    let store: Store = serde_json::from_value(config).unwrap();
+                    assert_eq!(store.onboarded, onboarded.unwrap_or_default());
+                    assert_eq!(store.tmux_enabled, tmux);
+                    assert_eq!(store.sidebar_collapsed, collapsed);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn store_deserializes_from_empty_object() {
         let store: Store = serde_json::from_str("{}").expect("deserialize empty object");
         assert!(store.projects.is_empty());

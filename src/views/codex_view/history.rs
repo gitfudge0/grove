@@ -37,8 +37,11 @@ impl TurnHistory {
         items: &[codex::TranscriptItem],
         entries: &[MessageMinimapEntry],
     ) {
-        while item < self.start {
-            self.reveal(items, entries);
+        if item < self.start {
+            let boundaries = history_boundaries(items, entries);
+            while item < self.start {
+                self.reveal_batch(items, &boundaries);
+            }
         }
     }
 
@@ -104,7 +107,10 @@ impl TurnHistory {
     }
 
     fn reveal(&mut self, items: &[codex::TranscriptItem], entries: &[MessageMinimapEntry]) {
-        let entries = history_boundaries(items, entries);
+        self.reveal_batch(items, &history_boundaries(items, entries));
+    }
+
+    fn reveal_batch(&mut self, items: &[codex::TranscriptItem], entries: &[usize]) {
         let hidden = entries.partition_point(|entry| *entry < self.start);
         let start = hidden
             .checked_sub(HISTORY_BATCH_TURNS)

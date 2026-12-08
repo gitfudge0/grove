@@ -676,18 +676,35 @@ fn word_runs_both_empty() {
 }
 
 #[test]
-fn word_runs_no_empty_text_runs_anywhere() {
-    for (a, b) in [
-        ("", ""),
-        ("", "x"),
-        ("x", ""),
-        ("abc", "abc"),
-        ("abc", "xyz"),
-        ("let x = 1;", "let x = 2;"),
-    ] {
-        let (old, new) = word_runs(a, b);
-        assert!(old.iter().all(|r| !r.text.is_empty()));
-        assert!(new.iter().all(|r| !r.text.is_empty()));
+fn word_runs_partition_generated_unicode_inputs() {
+    let mut inputs = vec![String::new()];
+    for _ in 0..3 {
+        let longer = inputs
+            .iter()
+            .flat_map(|prefix| ['a', '界', ' ', '🦀'].map(|ch| format!("{prefix}{ch}")))
+            .collect::<Vec<_>>();
+        inputs.extend(longer);
+        inputs.sort();
+        inputs.dedup();
+    }
+    for old in &inputs {
+        for new in &inputs {
+            let (left, right) = word_runs(old, new);
+            for (runs, input) in [(&left, old), (&right, new)] {
+                assert_eq!(&reconstruct(runs), input);
+                assert!(runs.iter().all(|r| !r.text.is_empty()));
+                assert!(runs
+                    .windows(2)
+                    .all(|pair| pair[0].changed != pair[1].changed));
+            }
+            let unchanged = |runs: &[Run]| {
+                runs.iter()
+                    .filter(|r| !r.changed)
+                    .map(|r| r.text.as_str())
+                    .collect::<String>()
+            };
+            assert_eq!(unchanged(&left), unchanged(&right));
+        }
     }
 }
 
