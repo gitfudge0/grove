@@ -176,8 +176,7 @@ impl Sidebar {
                     .items_center()
                     .border_b_1()
                     .border_color(c::BORDER_SOFT())
-                    .child(primary)
-                    .children(Self::artifact_source_action(item, window, cx)),
+                    .child(primary),
             );
         }
         let search =

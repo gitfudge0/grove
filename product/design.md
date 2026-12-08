@@ -148,13 +148,13 @@ The app header contains workspace selection, sidebar expand/collapse and platfor
 
 Workspace Artifacts uses the stacked-gallery icon and opens a full-width workspace collection. Rows show the artifact title, type, project, worktree, originating conversation, and update age, ordered most recently updated first. Activating a whole row by pointer or keyboard opens the artifact and preserves the current search and filters. Search matches titles and readable content with highlighted matching excerpts. Project and worktree filters use checkout identities and combine with the query. An empty filtered list offers to clear both search and filters. The collection includes retained conversations, and follows History’s shared scope for sessions without a project.
 
-Both artifact lists open Grove publications, including retained reports and workflow documents, in the Grove artifact viewer. For linked local files, the default depends on the format:
+Both artifact lists open Grove publications, including retained reports and workflow documents, in the Grove artifact viewer. A deliverable link to the HTML file used for a publication shares the publication’s row. For linked local files, the default depends on the format:
 
 | Local artifact | Default action | Alternative |
 | --- | --- | --- |
 | Text, Markdown, CSV, TSV | Open in the Grove file viewer. Markdown offers rendered and source views. CSV and TSV display as delimited text. | Open in the associated app. |
 | PNG, JPEG, GIF, WebP | Preview the image in Grove. | Open in the associated app. |
-| HTML, HTM | Open in the default browser. | View the source in Grove. |
+| HTML, HTM | Open in the default browser. | |
 | PDF, Office and OpenDocument files | Open in the associated app. | |
 
 Returning from a local preview restores its originating list. If the viewer cannot display an existing file because of its size or contents, it explains the limitation and offers an external open action.

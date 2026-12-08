@@ -1,7 +1,7 @@
 //! Publish and reopen saved change analyses in their retained conversation's HTML viewer.
 use super::*;
 use crate::views::inline_html::WorkflowAction;
-use grove_core::{artifacts::FileOpening, change_artifacts::ResultDocument, visuals::Reference};
+use grove_core::{change_artifacts::ResultDocument, visuals::Reference};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -291,38 +291,6 @@ impl Sidebar {
 }
 
 impl Sidebar {
-    pub(super) fn artifact_source_action(
-        artifact: &grove_core::artifacts::Artifact,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if artifact.file_opening() != Some(FileOpening::Browser) {
-            return None;
-        }
-        let item = artifact.clone();
-        Some(
-            crate::views::components::transcript_action(
-                format!("artifact-source-{}", item.id),
-                "View source",
-                false,
-                window,
-                cx,
-            )
-            .icon(gpui_component::Icon::default().path("icons/file.svg"))
-            .debug_selector(|| "artifact-view-source".into())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let toast = this.runtime.read(cx).toast.clone();
-                crate::views::artifact_open::open_file(
-                    item.clone(),
-                    FileOpening::Preview,
-                    toast,
-                    cx,
-                )
-            }))
-            .into_any_element(),
-        )
-    }
-
     pub(super) fn open_catalog_document(
         &mut self,
         artifact: grove_core::artifacts::Artifact,

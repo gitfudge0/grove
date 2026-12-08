@@ -45,6 +45,27 @@ fn delivered(key: &str, project: &str, root: &Path, file: &str) -> SavedSession 
 }
 
 #[test]
+fn published_file_and_delivery_link_share_a_row() {
+    for (provider, tool) in [
+        (codex::Provider::Codex, "render_html"),
+        (codex::Provider::Claude, "mcp__grove_visuals__render_html"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut saved = delivered("catalog", "project", root.path(), "board.html");
+        saved.provider = provider;
+        saved.items.push(serde_json::json!({"id":"publish","type":"mcpToolCall","tool":tool,"arguments":{"path":root.path().join("board.html")}}));
+        assert_eq!(
+            conversation_artifacts(&saved)[0].file_opening(),
+            Some(FileOpening::Browser)
+        );
+        saved.visuals.push(serde_json::from_value(serde_json::json!({"scope":"scope","visual_id":"board","revision_id":"revision","publication_id":"publication","source_digest":"digest","item_id":"publish","turn_id":"turn","title":"Published board"})).unwrap());
+        let rows = conversation_artifacts(&saved);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "Published board");
+    }
+}
+
+#[test]
 fn local_artifact_routes_use_the_delivered_format() {
     let root = tempfile::tempdir().unwrap();
     for (extensions, expected) in [

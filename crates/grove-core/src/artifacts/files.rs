@@ -79,6 +79,22 @@ fn deliverable(brief: &str) -> Option<(String, String)> {
 pub(super) fn collect(out: &mut Inventory<'_>) {
     let saved = out.saved;
     let roots = Arc::new(crate::rich_plan::plan_roots(saved));
+    let published_items: std::collections::HashSet<_> =
+        saved.visuals.iter().map(|r| r.item_id.as_str()).collect();
+    let published_paths: std::collections::HashSet<_> = saved
+        .items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item["tool"].as_str(),
+                Some("render_html" | "mcp__grove_visuals__render_html")
+            ) && item["id"]
+                .as_str()
+                .is_some_and(|id| published_items.contains(id))
+        })
+        .filter_map(|item| item["arguments"]["path"].as_str())
+        .filter_map(|path| validated_file(&Path::new(&saved.cwd).join(path), &roots).ok())
+        .collect();
     for item in saved
         .items
         .iter()
@@ -113,6 +129,9 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         let Ok(path) = validated_file(&raw, &roots) else {
             continue;
         };
+        if published_paths.contains(&path) {
+            continue;
+        }
         let Some((kind, _)) = format(&path) else {
             continue;
         };

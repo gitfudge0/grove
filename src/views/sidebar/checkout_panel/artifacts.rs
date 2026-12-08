@@ -130,14 +130,7 @@ impl Sidebar {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_catalog_document((*item).clone(), window, cx);
             }));
-            section = section.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .child(primary)
-                    .children(Self::artifact_source_action(artifact, window, cx)),
-            );
+            section = section.child(div().w_full().flex().items_center().child(primary));
         }
         Some(section.into_any_element())
     }
