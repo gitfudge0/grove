@@ -1,22 +1,23 @@
 //! Only explicit, labeled deliverables are file artifacts. Ordinary citations stay in the transcript.
-use super::{documents::readable_html, modified, Inventory, Target};
+use super::{documents::readable_html, modified, FileOpening, Inventory, Target};
 use markdown::mdast::Node;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-fn kind(path: &Path) -> Option<&'static str> {
+pub(super) fn format(path: &Path) -> Option<(&'static str, FileOpening)> {
     Some(
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "html" | "htm" => "HTML",
-            "pdf" => "PDF",
-            "md" | "markdown" => "Markdown",
-            "txt" => "Text",
-            "csv" | "tsv" | "xlsx" | "ods" => "Spreadsheet",
-            "docx" | "odt" => "Document",
-            "pptx" | "odp" => "Presentation",
-            "png" | "jpg" | "jpeg" | "gif" | "webp" => "Image",
+            "html" | "htm" => ("HTML", FileOpening::Browser),
+            "pdf" => ("PDF", FileOpening::External),
+            "md" | "markdown" => ("Markdown", FileOpening::Preview),
+            "txt" => ("Text", FileOpening::Preview),
+            "csv" | "tsv" => ("Spreadsheet", FileOpening::Preview),
+            "xlsx" | "ods" => ("Spreadsheet", FileOpening::External),
+            "docx" | "odt" => ("Document", FileOpening::External),
+            "pptx" | "odp" => ("Presentation", FileOpening::External),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" => ("Image", FileOpening::Preview),
             _ => return None,
         },
     )
@@ -28,7 +29,7 @@ pub(super) fn validated_file(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, 
         return Err("Artifact requires a local file".into());
     }
     let absolute = crate::rich_plan::safe_path(Path::new(""), raw, roots)?;
-    if kind(&absolute).is_none() {
+    if format(&absolute).is_none() {
         return Err("Unsupported artifact file type".into());
     }
     Ok(absolute)
@@ -112,7 +113,7 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         let Ok(path) = validated_file(&raw, &roots) else {
             continue;
         };
-        let Some(kind) = kind(&path) else {
+        let Some((kind, _)) = format(&path) else {
             continue;
         };
         let content = if matches!(kind, "HTML" | "Markdown" | "Text")

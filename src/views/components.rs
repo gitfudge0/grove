@@ -17,6 +17,21 @@ pub fn content_header() -> Div {
         .gap(rpx(SPACE_LG))
 }
 
+/// Decorative leading icon for a title and supporting description.
+pub(crate) fn description_icon(glyph: impl IntoElement) -> Div {
+    div()
+        .size(rpx(CONTROL_H))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(rpx(RADIUS_GROUP))
+        .border_1()
+        .border_color(c::BORDER_SOFT())
+        .bg(c::FIELD_FILL())
+        .child(glyph)
+}
+
 /// A title yields to fixed navigation and actions in the same header.
 pub fn content_header_title(title: impl Into<gpui::SharedString>) -> Div {
     div()

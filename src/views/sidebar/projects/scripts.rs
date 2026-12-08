@@ -143,11 +143,11 @@ impl ProjectPanel {
             .hover(|s| s.bg(c::BG_HOVER()).text_color(c::FG()))
             .focus_visible(|s| s.bg(c::BG_HOVER()));
         if let Some(glyph) = glyph {
-            row = row.child(icon(
+            row = row.child(crate::views::components::description_icon(icon(
                 glyph,
                 ICON_MD,
                 if expanded { c::FG() } else { c::FG_DIM() },
-            ));
+            )));
         }
         let copy = div()
             .flex_1()

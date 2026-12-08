@@ -54,14 +54,7 @@ pub(super) fn integrated_report(source: &str) -> bool {
 /// Host theme as CSS custom properties, replaced in place on every change so
 /// appearance and zoom follow the app without reloading the document.
 fn report_script(window: &Window, expanded: bool) -> String {
-    report_script_at_size(window.rem_size(), expanded)
-}
-
-pub(super) fn browser_report_script() -> String {
-    report_script_at_size(gpui::px(crate::zoom::REM_BASE), true)
-}
-
-fn report_script_at_size(rem_size: gpui::Pixels, expanded: bool) -> String {
+    let rem_size = window.rem_size();
     fn color(value: gpui::Hsla) -> String {
         format!(
             "hsl({} {}% {}% / {})",

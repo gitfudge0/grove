@@ -1,7 +1,7 @@
 //! Publish and reopen saved change analyses in their retained conversation's HTML viewer.
 use super::*;
 use crate::views::inline_html::WorkflowAction;
-use grove_core::{change_artifacts::ResultDocument, visuals::Reference};
+use grove_core::{artifacts::FileOpening, change_artifacts::ResultDocument, visuals::Reference};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -291,12 +291,53 @@ impl Sidebar {
 }
 
 impl Sidebar {
+    pub(super) fn artifact_source_action(
+        artifact: &grove_core::artifacts::Artifact,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if artifact.file_opening() != Some(FileOpening::Browser) {
+            return None;
+        }
+        let item = artifact.clone();
+        Some(
+            crate::views::components::transcript_action(
+                format!("artifact-source-{}", item.id),
+                "View source",
+                false,
+                window,
+                cx,
+            )
+            .icon(gpui_component::Icon::default().path("icons/file.svg"))
+            .debug_selector(|| "artifact-view-source".into())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let toast = this.runtime.read(cx).toast.clone();
+                crate::views::artifact_open::open_file(
+                    item.clone(),
+                    FileOpening::Preview,
+                    toast,
+                    cx,
+                )
+            }))
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn open_catalog_document(
         &mut self,
         artifact: grove_core::artifacts::Artifact,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(opening) = artifact.file_opening() {
+            crate::views::artifact_open::open_file(
+                artifact,
+                opening,
+                self.runtime.read(cx).toast.clone(),
+                cx,
+            );
+            return;
+        }
         let owner = {
             let registry = self.runtime.read(cx).registry.read(cx);
             registry.all().iter().find_map(|meta| {
@@ -309,9 +350,8 @@ impl Sidebar {
             let (artifact, result) = cx
                 .background_spawn(async move {
                     let result = artifact.publication().and_then(|reference| {
-                        let Some(reference) = reference else {
-                            return Ok(None);
-                        };
+                        let reference =
+                            reference.ok_or_else(|| "Artifact is unavailable".to_owned())?;
                         let (_, workflow) = grove_core::visuals::read_with_provenance(&reference)?;
                         let historical = if workflow && owner.is_none() {
                             grove_core::codex::load_history_session(&artifact.session_key)
@@ -322,7 +362,7 @@ impl Sidebar {
                         } else {
                             None
                         };
-                        Ok(Some((reference, workflow, historical)))
+                        Ok((reference, workflow, historical))
                     });
                     (artifact, result)
                 })
@@ -332,7 +372,7 @@ impl Sidebar {
                     return;
                 }
                 match result {
-                    Ok(Some((reference, workflow, historical))) => {
+                    Ok((reference, workflow, historical)) => {
                         let owner = owner.or_else(|| {
                             historical.and_then(|saved| {
                                 this.runtime
@@ -385,11 +425,6 @@ impl Sidebar {
                             html.open_published(&reference, window, cx)
                         });
                     }
-                    Ok(None) => crate::views::artifact_open::open_artifact(
-                        artifact,
-                        this.runtime.read(cx).toast.clone(),
-                        cx,
-                    ),
                     Err(error) => this
                         .runtime
                         .read(cx)

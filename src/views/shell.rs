@@ -1073,8 +1073,8 @@ impl Shell {
                     .min_w_0()
                     .p(rpx(SPACE_2XL))
                     .flex()
-                    .flex_col()
-                    .gap(rpx(SPACE_SM))
+                    .items_center()
+                    .gap(rpx(SPACE_LG))
                     .rounded(rpx(RADIUS_GROUP))
                     .border_1()
                     .border_color(if self.backend_choice_index == index {
@@ -1092,22 +1092,29 @@ impl Shell {
                         window.prevent_default();
                         cx.stop_propagation();
                     })
+                    .child(crate::views::components::description_icon(
+                        crate::icons::icon("terminal", ICON_MD, c::FG_DIM()),
+                    ))
                     .child(
                         div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(rpx(TEXT_BODY))
-                            .text_color(c::FG())
+                            .flex_1()
+                            .min_w_0()
                             .flex()
-                            .items_center()
+                            .flex_col()
                             .gap(rpx(SPACE_SM))
-                            .child(crate::icons::icon("terminal", ICON_SM, c::FG_DIM()))
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .child(detail),
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(rpx(TEXT_BODY))
+                                    .text_color(c::FG())
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .text_size(rpx(TEXT_SMALL))
+                                    .text_color(c::FG_DIM())
+                                    .child(detail),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let _ = window;

@@ -1,4 +1,4 @@
-//! Native workspace collection, search controls, and single-action result rows.
+//! Native workspace collection, search controls, and artifact actions.
 use super::*;
 use crate::views::{components, sidebar::session_history::highlighted_match_text};
 use gpui_component::{
@@ -137,24 +137,27 @@ impl Sidebar {
                         .child(highlighted_match_text(excerpt, &query, 2)),
                 );
             }
-            list = list.child(
-                self.control(
+            let primary = self
+                .control(
                     format!("workspace-artifact-{}", item.id),
-                    format!("Open {} externally · {context}", item.title),
+                    format!("Open {} · {context}", item.title),
                     Action::OpenWorkspaceArtifact(item.id.clone()),
                     cx,
                 )
                 .debug_selector(move || format!("workspace-artifact-row-{index}"))
-                .w_full()
+                .flex_1()
+                .min_w_0()
                 .h_auto()
                 .py(rpx(SPACE_2XL))
                 .px(rpx(SPACE_LG))
                 .justify_start()
                 .gap(rpx(SPACE_LG))
-                .border_b_1()
-                .border_color(c::BORDER_SOFT())
                 .text_size(rpx(TEXT_BODY))
-                .child(icon("file", ICON_MD, c::FG_DIM()))
+                .child(crate::views::components::description_icon(icon(
+                    "file",
+                    ICON_MD,
+                    c::FG_DIM(),
+                )))
                 .child(identity)
                 .when(item.updated_at > 0, |r| {
                     r.child(
@@ -165,7 +168,16 @@ impl Sidebar {
                                 item.updated_at,
                             )),
                     )
-                }),
+                });
+            list = list.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(c::BORDER_SOFT())
+                    .child(primary)
+                    .children(Self::artifact_source_action(item, window, cx)),
             );
         }
         let search =

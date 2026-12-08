@@ -329,16 +329,21 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_switcher_target(target, workspace, window, cx)
             }));
+        let glyph = icon(
+            row.icon,
+            ICON_MD,
+            if matches!(row.target, SwitchTarget::Workspace(_)) {
+                c::FG_DIM()
+            } else {
+                c::MAGENTA()
+            },
+        );
         let row = overlay
-            .child(icon(
-                row.icon,
-                ICON_MD,
-                if matches!(row.target, SwitchTarget::Workspace(_)) {
-                    c::FG_DIM()
-                } else {
-                    c::MAGENTA()
-                },
-            ))
+            .child(if row.context.is_some() {
+                crate::views::components::description_icon(glyph).into_any_element()
+            } else {
+                glyph.into_any_element()
+            })
             .child(
                 div()
                     .min_w_0()

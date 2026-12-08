@@ -271,6 +271,7 @@ pub(in crate::views::sidebar) fn checkout_agent_row(
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
     let presentation = checkout_agent_presentation(agent);
+    let glyph_id = agent.id.clone();
     let name_id = agent.id.clone();
     let activity_id = agent.id.clone();
     let status_id = agent.id.clone();
@@ -291,59 +292,68 @@ pub(in crate::views::sidebar) fn checkout_agent_row(
         .px(rpx(SPACE_2XL))
         .py(rpx(SPACE_SM))
         .flex()
-        .flex_col()
+        .items_center()
+        .gap(rpx(SPACE_SM))
         .min_w_0()
         .text_size(rpx(TEXT_BODY))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(c::FG_DIM())
         .line_height(rpx(AGENT_LINE_H))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(rpx(SPACE_SM))
-                .min_w_0()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .child(icon(provider, ICON_SM, c::FG())),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("checkout-agent-name-{name_id}"))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(presentation.name),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("checkout-agent-status-{status_id}"))
-                        .w(rpx(AGENT_STATUS_W))
-                        .flex_shrink_0()
-                        .h(rpx(AGENT_LINE_H))
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .child(status_icon_sized(
-                            format!("checkout-agent-{}", agent.id).into(),
-                            presentation.status,
-                            ICON_MD,
-                            cx,
-                        )),
-                ),
+            crate::views::components::description_icon(icon(provider, ICON_SM, c::FG()))
+                .debug_selector(move || format!("checkout-agent-glyph-{glyph_id}")),
         )
-        // Reserve one compact supporting line so activity updates keep rows stable.
         .child(
             div()
-                .debug_selector(move || format!("checkout-agent-activity-{activity_id}"))
-                .h(rpx(AGENT_LINE_H))
-                .w_full()
+                .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(rpx(TEXT_SMALL))
-                .text_color(c::FG_DIM())
-                .group_hover("neutral-control", |text| text.text_color(c::FG()))
-                .child(presentation.activity.unwrap_or_default()),
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(rpx(SPACE_SM))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .debug_selector(move || format!("checkout-agent-name-{name_id}"))
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(presentation.name),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(move || {
+                                    format!("checkout-agent-status-{status_id}")
+                                })
+                                .w(rpx(AGENT_STATUS_W))
+                                .flex_shrink_0()
+                                .h(rpx(AGENT_LINE_H))
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .child(status_icon_sized(
+                                    format!("checkout-agent-{}", agent.id).into(),
+                                    presentation.status,
+                                    ICON_MD,
+                                    cx,
+                                )),
+                        ),
+                )
+                // Reserve one compact supporting line so activity updates keep rows stable.
+                .child(
+                    div()
+                        .debug_selector(move || format!("checkout-agent-activity-{activity_id}"))
+                        .h(rpx(AGENT_LINE_H))
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .group_hover("neutral-control", |text| text.text_color(c::FG()))
+                        .child(presentation.activity.unwrap_or_default()),
+                ),
         )
 }

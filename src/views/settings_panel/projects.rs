@@ -404,22 +404,6 @@ impl SettingsPanel {
                     .line_height(rpx(PROJECT_META_LINE_H))
                     .child(list_path(&project.path, home)),
             );
-        let leading_glyph = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .h(rpx(PROJECT_NAME_LINE_H))
-            .child(icon(
-                if project.archived {
-                    "folder"
-                } else if expanded {
-                    "chev-down"
-                } else {
-                    "chev-right"
-                },
-                ICON_SM,
-                c::FG_DIM(),
-            ));
         let tooltip_path = project.path.clone();
         let path_tooltip = move |window: &mut Window, cx: &mut App| {
             components::tooltip(tooltip_path.clone(), window).build(window, cx)
@@ -430,13 +414,17 @@ impl SettingsPanel {
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .items_start()
+                .items_center()
                 .gap(rpx(SPACE_XL))
                 .px(rpx(SPACE_MD))
                 .py(rpx(SPACE_LG))
                 .text_color(c::FG_DIM())
                 .tooltip(path_tooltip)
-                .child(leading_glyph)
+                .child(components::description_icon(icon(
+                    "folder",
+                    ICON_MD,
+                    c::FG_DIM(),
+                )))
                 .child(label)
                 .into_any_element();
         }
@@ -454,7 +442,7 @@ impl SettingsPanel {
         )
         .aria_expanded(expanded)
         .flex_1()
-        .items_start()
+        .items_center()
         .justify_start()
         .w_auto()
         .h_auto()
@@ -464,11 +452,13 @@ impl SettingsPanel {
         .py(rpx(SPACE_LG))
         .focus_visible(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
         .tooltip(path_tooltip)
-        .child(leading_glyph)
-        .child(components::project_symbol_for_path(
-            &project.path,
-            ICON_MD,
-            cx,
+        .child(icon(
+            if expanded { "chev-down" } else { "chev-right" },
+            ICON_SM,
+            c::FG_DIM(),
+        ))
+        .child(components::description_icon(
+            components::project_symbol_for_path(&project.path, ICON_MD, cx),
         ))
         .child(label)
         .on_click(cx.listener(move |this, _, window, cx| {

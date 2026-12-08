@@ -365,6 +365,12 @@ impl ScopePicker {
                 focus.focus(window, cx);
                 this.toggle(&path, cx);
             }))
+            .child(if unavailable {
+                components::description_icon(icon("git-branch", ICON_SM, c::FG_DIM()))
+                    .into_any_element()
+            } else {
+                icon("git-branch", ICON_SM, c::FG_DIM()).into_any_element()
+            })
             .child(
                 div()
                     .flex_1()
@@ -374,20 +380,13 @@ impl ScopePicker {
                     .gap(rpx(SPACE_XS))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(rpx(SPACE_SM))
-                            .child(icon("git-branch", ICON_SM, c::FG_DIM()))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(if target.branch.is_empty() {
-                                        "Detached checkout".to_owned()
-                                    } else {
-                                        target.branch.clone()
-                                    }),
-                            ),
+                            .min_w_0()
+                            .truncate()
+                            .child(if target.branch.is_empty() {
+                                "Detached checkout".to_owned()
+                            } else {
+                                target.branch.clone()
+                            }),
                     )
                     .when(unavailable, |row| {
                         row.child(

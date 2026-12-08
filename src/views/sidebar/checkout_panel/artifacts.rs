@@ -101,36 +101,42 @@ impl Sidebar {
             );
         for artifact in &state.rows {
             let item = artifact.clone();
+            let primary = checkout_action(
+                format!("checkout-artifact-{}", item.id),
+                item.title.clone(),
+                false,
+                window,
+                cx,
+            )
+            .debug_selector(|| "checkout-artifact-row".into())
+            .icon_only()
+            .flex_1()
+            .min_w_0()
+            .h(rpx(ROW_H))
+            .px(rpx(SPACE_2XL))
+            .child(crate::views::components::description_icon(icon(
+                "file",
+                ICON_MD,
+                c::FG_DIM(),
+            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(c::FG())
+                    .child(item.title.clone()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_catalog_document((*item).clone(), window, cx);
+            }));
             section = section.child(
-                checkout_action(
-                    format!("checkout-artifact-{}", item.id),
-                    item.title.clone(),
-                    false,
-                    window,
-                    cx,
-                )
-                .debug_selector(|| "checkout-artifact-row".into())
-                .icon_only()
-                .w_full()
-                .min_w_0()
-                .h(rpx(ROW_H))
-                .px(rpx(SPACE_2XL))
-                .child(div().w(rpx(ICON_LG)).flex_shrink_0().child(icon(
-                    "file",
-                    ICON_MD,
-                    c::FG_DIM(),
-                )))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(c::FG())
-                        .child(item.title.clone()),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_catalog_document((*item).clone(), window, cx);
-                })),
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .child(primary)
+                    .children(Self::artifact_source_action(artifact, window, cx)),
             );
         }
         Some(section.into_any_element())

@@ -45,6 +45,27 @@ fn delivered(key: &str, project: &str, root: &Path, file: &str) -> SavedSession 
 }
 
 #[test]
+fn local_artifact_routes_use_the_delivered_format() {
+    let root = tempfile::tempdir().unwrap();
+    for (extensions, expected) in [
+        (
+            "txt md markdown csv tsv png jpg jpeg gif webp",
+            FileOpening::Preview,
+        ),
+        ("html htm", FileOpening::Browser),
+        ("pdf xlsx ods docx odt pptx odp", FileOpening::External),
+    ] {
+        for ext in extensions.split_whitespace() {
+            let file = format!("sample.{}", ext.to_uppercase());
+            let session = delivered("catalog", "project", root.path(), &file);
+            let rows = conversation_artifacts(&session);
+            assert_eq!(rows.len(), 1, "{file}");
+            assert_eq!(rows[0].file_opening(), Some(expected), "{file}");
+        }
+    }
+}
+
+#[test]
 fn workspace_hydrates_scoped_archives_and_prefers_live_snapshots() {
     let tmp = tempfile::tempdir().unwrap();
     let active = tmp.path().join("active");

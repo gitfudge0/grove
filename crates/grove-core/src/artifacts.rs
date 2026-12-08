@@ -56,7 +56,28 @@ pub enum OpenDocument {
     Html(String),
     Local(PathBuf),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOpening {
+    Preview,
+    Browser,
+    External,
+}
+
 impl Artifact {
+    pub fn file_opening(&self) -> Option<FileOpening> {
+        let Target::File { path, .. } = &self.target else {
+            return None;
+        };
+        files::format(path).map(|(_, opening)| opening)
+    }
+
+    pub fn local_file(&self) -> Result<PathBuf, String> {
+        match &self.target {
+            Target::File { path, roots } => files::validated_file(path, roots),
+            _ => Err("Artifact is not a local file".into()),
+        }
+    }
+
     /// Resolve a durable reference, converting a retained workflow result on first open.
     pub fn publication(&self) -> Result<Option<visuals::Reference>, String> {
         match &self.target {
@@ -95,9 +116,7 @@ impl Artifact {
             Target::SavedPlan { session, revision } => {
                 visuals::read(&revision.publish_artifact(session)?).map(OpenDocument::Html)
             }
-            Target::File { path, roots } => {
-                files::validated_file(path, roots).map(OpenDocument::Local)
-            }
+            Target::File { .. } => self.local_file().map(OpenDocument::Local),
         }
     }
 }

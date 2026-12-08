@@ -297,31 +297,33 @@ impl CodexView {
                             .min_w_0()
                             .py(rpx(SPACE_MD))
                             .flex()
-                            .flex_col()
-                            .gap_0()
+                            .items_center()
+                            .gap(rpx(SPACE_LG))
                             .aria_label(label.clone())
+                            .child(crate::views::components::description_icon(
+                                crate::icons::icon(glyph, ICON_MD, c::FG_DIM()),
+                            ))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
-                                    .items_center()
-                                    .gap(rpx(SPACE_LG))
-                                    .child(crate::icons::icon(glyph, ICON_MD, c::FG_DIM()))
+                                    .flex_col()
                                     .child(
                                         div()
                                             .text_size(rpx(TEXT_BODY))
                                             .line_height(rpx(SPACE_3XL))
                                             .text_color(c::FG())
                                             .child(title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(rpx(TEXT_SMALL))
+                                            .line_height(rpx(SPACE_3XL))
+                                            .text_color(c::FG_MUTE())
+                                            .whitespace_normal()
+                                            .child(description.clone()),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .ml(rpx(ICON_MD + SPACE_LG))
-                                    .text_size(rpx(TEXT_SMALL))
-                                    .line_height(rpx(SPACE_3XL))
-                                    .text_color(c::FG_MUTE())
-                                    .whitespace_normal()
-                                    .child(description.clone()),
                             )
                     })
                     .checked(checked)
@@ -1042,16 +1044,11 @@ impl CodexView {
             .child(
                 div()
                     .flex()
-                    .items_start()
+                    .items_center()
                     .gap(rpx(SPACE_SM))
-                    .child(
-                        div()
-                            .w(rpx(CONTROL_H))
-                            .h(rpx(CONTROL_H))
-                            .flex()
-                            .items_center()
-                            .child(crate::icons::icon("lightning", ICON_MD, c::FG_MUTE())),
-                    )
+                    .child(crate::views::components::description_icon(
+                        crate::icons::icon("lightning", ICON_MD, c::FG_MUTE()),
+                    ))
                     .child(
                         header_control_frame(
                             "codex-card-model",

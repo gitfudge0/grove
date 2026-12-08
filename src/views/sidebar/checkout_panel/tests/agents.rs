@@ -715,6 +715,12 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
             let activity = cx
                 .debug_bounds("checkout-agent-activity-old-running")
                 .unwrap();
+            let glyph = cx.debug_bounds("checkout-agent-glyph-old-running").unwrap();
+            assert_eq!(name.left(), activity.left());
+            assert!(glyph.right() < name.left());
+            assert!(
+                (glyph.center().y - (name.top() + activity.bottom()) / 2.).abs() < gpui::px(1.)
+            );
             assert_eq!(name.top(), status.top());
             assert!(name.right() <= status.left());
             // One foreground identity/status line, then one smaller activity line.

@@ -954,17 +954,12 @@ impl Render for WorktreeLauncher {
                                     .when(index == self.selected, |row| row.bg(c::BG_HL()).text_color(c::FG()))
                                     .hover(|row| row.bg(c::BG_HOVER()).text_color(c::FG()))
                                     .child(
-                                        div().flex().flex_1().items_start().gap(rpx(SPACE_2XL)).min_w_0()
-                                            .child(
-                                                div()
-                                                    .size(rpx(if project_step { 28.0 } else { CONTROL_H }))
-                                                    .flex_shrink_0()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .when(project_step, |glyph| glyph.when_some(symbol, |glyph, symbol| glyph.child(super::components::project_symbol(symbol, 28.0))))
-                                                    .when(!project_step, |glyph| glyph.child(icon(icon_name, ICON_20, c::FG_DIM()))),
-                                            )
+                                        div().flex().flex_1().items_center().gap(rpx(SPACE_2XL)).min_w_0()
+                                            .child(super::components::description_icon(if project_step {
+                                                div().when_some(symbol, |slot, identity| slot.child(super::components::project_symbol(identity, ICON_20)))
+                                            } else {
+                                                div().child(icon(icon_name, ICON_20, c::FG_DIM()))
+                                            }))
                                             .child(div().flex().flex_1().flex_col().min_w_0().gap(rpx(SPACE_XS))
                                                 .child(div().line_height(rpx(SPACE_3XL)).text_size(rpx(TEXT_BODY)).text_color(c::FG()).truncate().child(label))
                                                 .child(div().line_height(rpx(SPACE_3XL)).text_size(rpx(TEXT_SMALL)).text_color(c::FG_MUTE()).truncate().child(detail)))

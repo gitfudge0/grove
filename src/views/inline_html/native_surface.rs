@@ -14,7 +14,9 @@ use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled,
 };
-use gpui::{div, App, AppContext as _, Bounds, Context, ElementId, EntityId, Pixels, Window};
+use gpui::{
+    div, App, AppContext as _, Bounds, Context, ElementId, EntityId, Focusable, Pixels, Window,
+};
 
 pub(super) fn recovery_action(
     id: &'static str,
@@ -254,52 +256,79 @@ impl Render for HtmlArtifact {
                 }
             }
             if let Some(input) = self.report_input.as_ref() {
-                feedback_editor = Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(rpx(SPACE_SM))
-                        .p(rpx(SPACE_SM))
-                        .child(
-                            div()
+                feedback_editor =
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(rpx(SPACE_SM))
+                            .p(rpx(SPACE_SM))
+                            .child(
+                                crate::views::components::project_field_well(
+                                    input.focus_handle(cx).is_focused(window),
+                                    false,
+                                )
+                                .h_auto()
+                                .py(rpx(SPACE_SM))
                                 .flex_1()
-                                .min_w_0()
-                                .child(gpui_component::input::Input::new(input)),
-                        )
-                        .child(
-                            recovery_action("report-send", "Send feedback", "check", window, cx)
-                                .disabled(self.report_sending)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let Some((reference, input)) =
-                                        this.publication.clone().zip(this.report_input.as_ref())
-                                    else {
-                                        return;
-                                    };
-                                    let text = input.read(cx).value().trim().to_owned();
-                                    if text.is_empty() || this.report_sending {
-                                        return;
-                                    }
-                                    this.report_sending = true;
-                                    let _ = this.session.update(cx, |_, cx| {
-                                        cx.emit(super::ReportFeedback { reference, text })
-                                    });
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            document_action(
-                                "report-cancel",
-                                "Cancel feedback",
-                                "close",
-                                window,
-                                cx,
+                                .child(
+                                    gpui_component::input::Input::new(input)
+                                        .file_drop_overlay(
+                                            crate::views::components::file_drop_overlay(),
+                                        )
+                                        .aria_label("Comment on this report")
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .focus_bordered(false)
+                                        .p_0(),
+                                ),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.report_input = None;
-                                cx.notify();
-                            })),
-                        ),
-                );
+                            .child(
+                                recovery_action(
+                                    "report-send",
+                                    "Send feedback",
+                                    "check",
+                                    window,
+                                    cx,
+                                )
+                                .disabled(self.report_sending)
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        let Some((reference, input)) = this
+                                            .publication
+                                            .clone()
+                                            .zip(this.report_input.as_ref())
+                                        else {
+                                            return;
+                                        };
+                                        let text = input.read(cx).value().trim().to_owned();
+                                        if text.is_empty() || this.report_sending {
+                                            return;
+                                        }
+                                        this.report_sending = true;
+                                        let _ = this.session.update(cx, |_, cx| {
+                                            cx.emit(super::ReportFeedback { reference, text })
+                                        });
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                document_action(
+                                    "report-cancel",
+                                    "Cancel feedback",
+                                    "close",
+                                    window,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.report_input = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    );
             } else {
                 header = header.child(
                     document_action("report-comment", "Comment on report", "edit", window, cx)
@@ -454,7 +483,9 @@ impl Render for HtmlArtifact {
                                 .flex_grow(1.)
                                 .flex_basis(rpx(ARTIFACT_IDENTITY_BASIS))
                                 .min_w_0()
-                                .child(crate::icons::icon("file", ICON_MD, c::FG_DIM()))
+                                .child(crate::views::components::description_icon(
+                                    crate::icons::icon("file", ICON_MD, c::FG_DIM()),
+                                ))
                                 .child(
                                     div()
                                         .flex_1()

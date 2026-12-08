@@ -695,7 +695,11 @@ impl WorkspaceManager {
                             .py(rpx(SPACE_LG))
                             .border_b_1()
                             .border_color(c::BORDER())
-                            .child(icon("folder", ICON_MD, c::FG_DIM()))
+                            .child(super::components::description_icon(icon(
+                                "folder",
+                                ICON_MD,
+                                c::FG_DIM(),
+                            )))
                             .child(
                                 div()
                                     .flex_1()

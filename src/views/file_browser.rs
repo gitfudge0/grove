@@ -328,6 +328,10 @@ enum ExplorerRow {
 
 pub(super) struct FileBrowser {
     pub(super) root: PathBuf,
+    artifact: Option<(
+        grove_core::artifacts::Artifact,
+        gpui::Entity<crate::entities::toast::ToastState>,
+    )>,
     directories: HashMap<PathBuf, Result<Arc<Vec<Entry>>, String>>,
     expanded: HashSet<PathBuf>,
     pending: HashSet<PathBuf>,
@@ -355,6 +359,7 @@ impl gpui::EventEmitter<FileBrowserEvent> for FileBrowser {}
 impl FileBrowser {
     pub fn new(root: PathBuf, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            artifact: None,
             root: root.clone(),
             directories: HashMap::new(),
             expanded: HashSet::from([root.clone()]),
@@ -382,7 +387,49 @@ impl FileBrowser {
         this.load_directory(root, cx);
         this
     }
-    fn open_in_browser(&self, cx: &mut Context<Self>) {
+    pub(super) fn artifact(
+        path: PathBuf,
+        artifact: grove_core::artifacts::Artifact,
+        toast: gpui::Entity<crate::entities::toast::ToastState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut viewer = Self::new(path.parent().unwrap_or(&path).to_owned(), window, cx);
+        viewer.artifact = Some((artifact, toast));
+        viewer.open(
+            FileTarget {
+                path,
+                line: None,
+                transcript_link: false,
+            },
+            window,
+            cx,
+        );
+        viewer
+    }
+    fn external_label(&self) -> Option<&'static str> {
+        if self.target.as_ref().is_some_and(FileTarget::is_html) {
+            Some("Open in browser")
+        } else {
+            self.artifact.as_ref().map(|(item, _)| {
+                if item.kind == "Spreadsheet" {
+                    "Open in spreadsheet app"
+                } else {
+                    "Open externally"
+                }
+            })
+        }
+    }
+    fn open_externally(&self, cx: &mut Context<Self>) {
+        if let Some((item, toast)) = &self.artifact {
+            let opening = if self.target.as_ref().is_some_and(FileTarget::is_html) {
+                grove_core::artifacts::FileOpening::Browser
+            } else {
+                grove_core::artifacts::FileOpening::External
+            };
+            super::artifact_open::open_file(item.clone(), opening, toast.clone(), cx);
+            return;
+        }
         let Some(target) = self.target.as_ref().filter(|target| target.is_html()) else {
             return;
         };
@@ -500,6 +547,10 @@ impl FileBrowser {
         cx.notify();
     }
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.artifact.is_some() {
+            window.remove_window();
+            return;
+        }
         self.visible = false;
         if let Some(focus) = self.return_focus.take() {
             focus.focus(window, cx);
@@ -799,6 +850,11 @@ impl Focusable for FileBrowser {
 }
 impl Render for FileBrowser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.artifact.is_some() {
+            if let Some(zoom) = cx.try_global::<crate::zoom::ZoomState>() {
+                window.set_rem_size(gpui::px(zoom.rem_size()));
+            }
+        }
         let path = self
             .target
             .as_ref()
@@ -938,7 +994,7 @@ impl Render for FileBrowser {
                         window.prevent_default();
                         cx.stop_propagation();
                     } else if this.browser_focus.is_focused(window) {
-                        this.open_in_browser(cx);
+                        this.open_externally(cx);
                         window.prevent_default();
                         cx.stop_propagation();
                     } else if this.source_focus.is_focused(window) {
@@ -955,9 +1011,10 @@ impl Render for FileBrowser {
                             ..
                         }
                     ) && !this.source_focus.is_focused(window)
+                        && !this.browser_focus.is_focused(window)
                     {
                         this.source_focus.focus(window, cx);
-                    } else if this.target.as_ref().is_some_and(FileTarget::is_html)
+                    } else if this.external_label().is_some()
                         && !this.browser_focus.is_focused(window)
                     {
                         this.browser_focus.focus(window, cx);
@@ -974,13 +1031,20 @@ impl Render for FileBrowser {
                     .px(rpx(SPACE_LG))
                     .py(rpx(SPACE_LG))
                     .child(
-                        header_control_with_label_tooltip("file-back", "Back to conversation")
-                            .debug_selector(|| "file-viewer-back".into())
-                            .track_focus(&self.back_focus)
-                            .tab_index(0)
-                            .focus_visible(|s| s.bg(c::BG_HOVER()))
-                            .child(icon("arrow-left", ICON_SM, c::FG_DIM()))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                        header_control_with_label_tooltip(
+                            "file-back",
+                            if self.artifact.is_some() {
+                                "Back to artifacts"
+                            } else {
+                                "Back to conversation"
+                            },
+                        )
+                        .debug_selector(|| "file-viewer-back".into())
+                        .track_focus(&self.back_focus)
+                        .tab_index(0)
+                        .focus_visible(|s| s.bg(c::BG_HOVER()))
+                        .child(icon("arrow-left", ICON_SM, c::FG_DIM()))
+                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     )
                     .child(
                         div()
@@ -994,23 +1058,17 @@ impl Render for FileBrowser {
                                 super::components::tooltip(path.clone(), window).build(window, cx)
                             }),
                     )
-                    .when(
-                        self.target.as_ref().is_some_and(FileTarget::is_html),
-                        |row| {
-                            row.child(
-                                header_control_with_label_tooltip(
-                                    "file-browser-open",
-                                    "Open in browser",
-                                )
+                    .when_some(self.external_label(), |row, label| {
+                        row.child(
+                            header_control_with_label_tooltip("file-browser-open", label)
                                 .child(icon("external-link", ICON_SM, c::FG_DIM()))
                                 .debug_selector(|| "file-viewer-browser".into())
                                 .track_focus(&self.browser_focus)
                                 .tab_index(0)
                                 .focus_visible(|s| s.bg(c::BG_HOVER()))
-                                .on_click(cx.listener(|this, _, _, cx| this.open_in_browser(cx))),
-                            )
-                        },
-                    )
+                                .on_click(cx.listener(|this, _, _, cx| this.open_externally(cx))),
+                        )
+                    })
                     .when(markdown, |row| {
                         row.child(
                             transcript_action(
