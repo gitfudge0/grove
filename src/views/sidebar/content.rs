@@ -902,7 +902,7 @@ impl Sidebar {
             let (title, description) = if no_projects {
                 (
                     "No projects",
-                    format!("Add a local project to {workspace_name}."),
+                    format!("Add a folder or clone a repository into {workspace_name}."),
                 )
             } else if empty_grid {
                 (

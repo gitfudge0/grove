@@ -799,6 +799,12 @@ for a repository and a first commit, shows the resolved base and folder, and
 keeps entered values on failure. A pending creation disables duplicate submission
 and navigation away from the form.
 
+Add project defaults to Local folder. Repository URL uses the same setup page,
+with the remote and local destination visible before cloning. Project details
+keeps the name, Symbol and Color controls for both sources. Clone and add starts
+the transfer. Show working status and cancellation within the form, retain the
+draft on failure, and register the checkout in the workspace that opened setup.
+
 The Edit project form omits the project-folder readout. One Scripts section groups
 setup, teardown and reusable shell/prompt entries, with one Add script action.
 Save/Cancel retain their existing meaning without additional save-explanation copy.

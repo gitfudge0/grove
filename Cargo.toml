@@ -172,6 +172,7 @@ copyright = "Copyright (c) 2026 Grove"
 deb_depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libx11-6", "libxext6", "xwayland"]
 
 [dependencies]
+url.workspace = true
 tempfile.workspace = true
 grove-core = { path = "crates/grove-core" }
 grove-terminal = { path = "crates/grove-terminal" }
@@ -278,3 +279,4 @@ zbus = { version = "5.15.0", default-features = false, features = ["async-io"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1.1", features = ["fs", "process"] }

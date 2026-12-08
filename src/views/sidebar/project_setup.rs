@@ -1,4 +1,5 @@
 //! Retained two-step project setup, scoped to the workspace that opened it.
+use crate::add_project::remote;
 use crate::{
     add_project::{self, ChooseOutcome, GitProbe, SubmitOutcome},
     icons::icon,
@@ -20,6 +21,10 @@ use gpui_component::{
     input::{InputEvent, InputState},
     scroll::ScrollableElement,
     Disableable,
+};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 use grove_core::storage::identity::{ProjectAppearance, ProjectIdentity, COLOR_COUNT, SYMBOLS};
@@ -45,6 +50,28 @@ pub(super) fn browse_action(window: &Window, cx: &App) -> gpui_component::button
     .icon(gpui_component::Icon::default().path("icons/folder.svg"))
 }
 
+fn readonly_project_field(id: &'static str, label: &'static str, value: String) -> gpui::Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .h(rpx(FIELD_H))
+        .px(rpx(FIELD_INSET_X))
+        .rounded(rpx(RADIUS_PANEL))
+        .bg(c::FIELD_FILL())
+        .border_1()
+        .border_color(c::BORDER_SOFT())
+        .flex()
+        .flex_col()
+        .justify_center()
+        .child(
+            div()
+                .text_size(rpx(TEXT_SMALL))
+                .text_color(c::FG_DIM())
+                .child(label),
+        )
+        .child(crate::views::components::readonly_value(id, value))
+}
+
 pub(in crate::views) enum ProjectSetupEvent {
     Completed { path: String, workspace: u64 },
     Cancelled,
@@ -56,6 +83,15 @@ pub(in crate::views) struct ProjectSetup {
     probe: GitProbe,
     path_input: Entity<InputState>,
     name_input: Entity<InputState>,
+    url_input: Entity<InputState>,
+    destination_input: Entity<InputState>,
+    remote: bool,
+    suggested_destination: String,
+    other_name: String,
+    other_appearance: Option<ProjectAppearance>,
+    destination_error: bool,
+    cancel_clone: Option<Arc<AtomicBool>>,
+    checkout_ready: bool,
     suggestions: Vec<String>,
     suggestions_dismissed: bool,
     focus: FocusHandle,
@@ -69,7 +105,11 @@ impl EventEmitter<ProjectSetupEvent> for ProjectSetup {}
 impl Focusable for ProjectSetup {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         if self.state.step == AddProjectStep::PickSource {
-            self.path_input.focus_handle(cx)
+            if self.remote {
+                self.url_input.focus_handle(cx)
+            } else {
+                self.path_input.focus_handle(cx)
+            }
         } else {
             self.name_input.focus_handle(cx)
         }
@@ -123,7 +163,71 @@ impl ProjectSetup {
             input.set_value(state.path.clone(), window, cx);
         });
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("my-project"));
+        let url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("https://example.com/team/project.git")
+        });
+        let destination_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("~/Projects/my-project"));
         let subscriptions = vec![
+            cx.subscribe_in(
+                &url_input,
+                window,
+                |this: &mut Self, _, event, window, cx| {
+                    if this.busy || !this.remote {
+                        return;
+                    }
+                    match event {
+                        InputEvent::Change => {
+                            this.state.note = None;
+                            let current = this.destination_input.read(cx).value();
+                            if current.is_empty() || current.as_ref() == this.suggested_destination
+                            {
+                                if let Ok(name) =
+                                    remote::repository_name(this.url_input.read(cx).value().trim())
+                                {
+                                    let parent = if std::path::Path::new(
+                                        &add_project::shellexpand_tilde("~/Projects"),
+                                    )
+                                    .is_dir()
+                                    {
+                                        "~/Projects"
+                                    } else {
+                                        "~"
+                                    };
+                                    this.suggested_destination = format!("{parent}/{name}");
+                                    this.destination_input.update(cx, |input, cx| {
+                                        input.set_value(
+                                            this.suggested_destination.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }
+                            }
+                            cx.notify();
+                        }
+                        InputEvent::PressEnter { .. } => this.choose(window, cx),
+                        _ => {}
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &destination_input,
+                window,
+                |this: &mut Self, _, event, window, cx| {
+                    if this.busy || !this.remote {
+                        return;
+                    }
+                    match event {
+                        InputEvent::Change => {
+                            this.state.note = None;
+                            cx.notify();
+                        }
+                        InputEvent::PressEnter { .. } => this.choose(window, cx),
+                        _ => {}
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &path_input,
                 window,
@@ -170,6 +274,15 @@ impl ProjectSetup {
             probe: GitProbe::NotRepo,
             path_input,
             name_input,
+            url_input,
+            destination_input,
+            remote: false,
+            suggested_destination: String::new(),
+            other_name: String::new(),
+            other_appearance: None,
+            destination_error: false,
+            cancel_clone: None,
+            checkout_ready: false,
             suggestions: Vec::new(),
             suggestions_dismissed: false,
             focus: cx.focus_handle(),
@@ -323,7 +436,7 @@ impl ProjectSetup {
         cx.notify();
     }
     fn refresh_suggestions(&mut self) {
-        self.suggestions = if self.state.path.trim().is_empty() {
+        self.suggestions = if self.remote || self.state.path.trim().is_empty() {
             Vec::new()
         } else {
             add_project::list_dirs(&self.state.path)
@@ -333,8 +446,55 @@ impl ProjectSetup {
         };
         self.suggestions_dismissed = false;
     }
+    fn set_remote(&mut self, remote: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.state.step != AddProjectStep::PickSource {
+            return;
+        }
+        if self.remote != remote {
+            std::mem::swap(&mut self.state.name, &mut self.other_name);
+            std::mem::swap(&mut self.appearance, &mut self.other_appearance);
+        }
+        self.remote = remote;
+        self.state.note = None;
+        if remote {
+            self.suggestions.clear();
+            self.url_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            self.state.path = self.path_input.read(cx).value().to_string();
+            self.refresh_suggestions();
+            self.path_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
+        cx.notify();
+    }
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.state.step != AddProjectStep::PickSource {
+            return;
+        }
+        if self.remote {
+            let url = self.url_input.read(cx).value();
+            self.destination_error = false;
+            let result = remote::repository_name(url.trim()).and_then(|name| {
+                self.destination_error = true;
+                let path = remote::destination(self.destination_input.read(cx).value().trim())?;
+                self.state.path = path;
+                self.state.step = AddProjectStep::Details;
+                self.state.note = None;
+                self.state.init_git = false;
+                if self.state.name.trim().is_empty() {
+                    self.state.name = name;
+                }
+                self.name_input.update(cx, |input, cx| {
+                    input.set_value(self.state.name.clone(), window, cx);
+                    input.focus(window, cx);
+                });
+                Ok(())
+            });
+            if let Err(error) = result {
+                self.state.note = Some(error);
+            }
+            cx.notify();
             return;
         }
         self.state.path = self.path_input.read(cx).value().to_string();
@@ -371,11 +531,19 @@ impl ProjectSetup {
         if self.busy {
             return;
         }
+        let remote = self.remote;
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose project folder".into()),
+            prompt: Some(
+                if remote {
+                    "Choose parent folder"
+                } else {
+                    "Choose project folder"
+                }
+                .into(),
+            ),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
@@ -386,7 +554,22 @@ impl ProjectSetup {
             };
             let path = path.to_string_lossy().to_string();
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.busy || this.state.step != AddProjectStep::PickSource {
+                if this.busy
+                    || this.remote != remote
+                    || this.state.step != AddProjectStep::PickSource
+                {
+                    return;
+                }
+                if remote {
+                    let leaf = remote::repository_name(this.url_input.read(cx).value().trim())
+                        .unwrap_or_else(|_| "my-project".into());
+                    let dest = std::path::Path::new(&path).join(leaf);
+                    this.destination_input.update(cx, |input, cx| {
+                        input.set_value(dest.to_string_lossy().to_string(), window, cx);
+                        input.focus(window, cx);
+                    });
+                    this.state.note = None;
+                    cx.notify();
                     return;
                 }
                 this.path_input
@@ -401,7 +584,14 @@ impl ProjectSetup {
             return;
         }
         self.state.name = self.name_input.read(cx).value().to_string();
+        if self.checkout_ready {
+            return;
+        }
         add_project::change_source(&mut self.state);
+        if self.remote {
+            self.set_remote(true, window, cx);
+            return;
+        }
         self.path_input.update(cx, |input, cx| {
             input.set_value(self.state.path.clone(), window, cx);
             input.focus(window, cx);
@@ -409,7 +599,7 @@ impl ProjectSetup {
         self.refresh_suggestions();
         cx.notify();
     }
-    fn submit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.state.step != AddProjectStep::Details {
             return;
         }
@@ -427,10 +617,23 @@ impl ProjectSetup {
             cx.notify();
             return;
         }
-        if !std::path::Path::new(&self.state.path).is_dir() {
-            self.state.note = Some(
-                "The selected folder no longer exists. Go back and choose another folder.".into(),
-            );
+        if (!self.remote || self.checkout_ready) && !std::path::Path::new(&self.state.path).is_dir()
+        {
+            if self.checkout_ready {
+                self.checkout_ready = false;
+                self.state.step = AddProjectStep::PickSource;
+                self.destination_error = true;
+                self.destination_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+                self.state.note = Some(
+                    "The checkout folder is missing. Choose a destination to clone again.".into(),
+                );
+            } else {
+                self.state.note = Some(
+                    "The selected folder no longer exists. Go back and choose another folder."
+                        .into(),
+                );
+            }
             cx.notify();
             return;
         }
@@ -462,15 +665,23 @@ impl ProjectSetup {
             cx.notify();
             return;
         }
+        let clone_request = (self.remote && !self.checkout_ready).then(|| {
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.cancel_clone = Some(cancel.clone());
+            (self.url_input.read(cx).value().trim().to_owned(), cancel)
+        });
+        let cloning = clone_request.is_some();
         self.busy = true;
         self.state.note = None;
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let init_path = path.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    if init_git {
+                    if let Some((url, cancel)) = clone_request {
+                        remote::clone_repository(&url, &init_path, &cancel)
+                    } else if init_git {
                         grove_core::git::init_if_needed(&init_path)
                             .map_err(|error| error.to_string())
                     } else {
@@ -478,13 +689,34 @@ impl ProjectSetup {
                     }
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 if let Err(error) = result {
-                    this.state.note = Some(format!("Could not initialize Git: {error}"));
+                    this.cancel_clone = None;
+                    let cancelled = cloning && error == remote::CANCELLED;
+                    if cloning && !cancelled {
+                        this.state.step = AddProjectStep::PickSource;
+                        this.destination_error = remote::destination(&path).is_err();
+                        let target = if this.destination_error {
+                            &this.destination_input
+                        } else {
+                            &this.url_input
+                        };
+                        target.update(cx, |input, cx| input.focus(window, cx));
+                    } else {
+                        this.name_input
+                            .update(cx, |input, cx| input.focus(window, cx));
+                    }
+                    this.state.note = if cloning {
+                        (!cancelled).then_some(error)
+                    } else {
+                        Some(format!("Could not initialize Git: {error}"))
+                    };
                     cx.notify();
                     return;
                 }
+                this.cancel_clone = None;
+                this.checkout_ready |= cloning;
                 let result = this.service.update(cx, |service, cx| {
                     service.register_project_with_appearance(
                         name,
@@ -499,12 +731,27 @@ impl ProjectSetup {
                         path,
                         workspace: this.workspace,
                     }),
-                    Err(error) => this.state.note = Some(error),
+                    Err(error) => {
+                        this.state.note = Some(if this.checkout_ready {
+                            format!(
+                                "The checkout is ready at {path}. Could not add project: {error}"
+                            )
+                        } else {
+                            error
+                        });
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+}
+impl Drop for ProjectSetup {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.cancel_clone {
+            cancel.store(true, Ordering::Release);
+        }
     }
 }
 impl Render for ProjectSetup {
@@ -518,7 +765,11 @@ impl Render for ProjectSetup {
         } else {
             "Project details"
         };
-        let body_description = if source {
+        let body_description = if self.remote && source {
+            "Choose a repository and where to clone it."
+        } else if self.remote {
+            "Confirm the name and checkout location."
+        } else if source {
             "Choose the folder Grove should manage."
         } else {
             "Confirm the name and repository state before adding it."
@@ -530,7 +781,58 @@ impl Render for ProjectSetup {
             .flex_col()
             .gap(rpx(SPACE_2XL));
         if source {
-            let path_focused = self.path_input.read(cx).focus_handle(cx).is_focused(window);
+            let mut sources = div().flex().gap(rpx(SPACE_SM));
+            for (remote, label, id) in [
+                (false, "Local folder", "setup-source-local"),
+                (true, "Repository URL", "setup-source-url"),
+            ] {
+                sources = sources.child(
+                    crate::views::components::settings_control(
+                        id,
+                        label,
+                        self.remote == remote,
+                        true,
+                    )
+                    .child(label)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.set_remote(remote, window, cx)),
+                    )
+                    .on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, window, cx| {
+                            if !event.is_held
+                                && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                            {
+                                this.set_remote(remote, window, cx);
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        },
+                    )),
+                );
+            }
+            fields = fields.child(sources);
+            let mut path_error = error.as_deref();
+            if self.remote {
+                let url_error = if self.destination_error {
+                    None
+                } else {
+                    path_error.take()
+                };
+                fields = fields.child(project_form_field(
+                    "setup-repo-url",
+                    "Repository URL",
+                    &self.url_input,
+                    url_error,
+                    window,
+                    cx,
+                ));
+            }
+            let (path_label, path_input) = if self.remote {
+                ("Clone into", &self.destination_input)
+            } else {
+                ("Project folder", &self.path_input)
+            };
+            let path_focused = path_input.read(cx).focus_handle(cx).is_focused(window);
             let path_fill = if path_focused {
                 c::BG_HOVER()
             } else {
@@ -540,8 +842,8 @@ impl Render for ProjectSetup {
                 .id("setup-path")
                 .debug_selector(|| "setup-path".into())
                 .role(gpui::Role::Group)
-                .aria_label("Project folder")
-                .when_some(error.as_deref(), |row, message| {
+                .aria_label(path_label)
+                .when_some(path_error, |row, message| {
                     row.aria_description(message.to_string())
                 })
                 .min_w_0()
@@ -550,7 +852,7 @@ impl Render for ProjectSetup {
                 .px(rpx(FIELD_INSET_X))
                 .rounded(rpx(RADIUS_PANEL))
                 .border_1()
-                .border_color(if error.is_some() {
+                .border_color(if path_error.is_some() {
                     c::FORM_ERROR()
                 } else {
                     c::BORDER_SOFT()
@@ -570,12 +872,12 @@ impl Render for ProjectSetup {
                             div()
                                 .text_size(rpx(TEXT_SMALL))
                                 .text_color(c::FG_DIM())
-                                .child("Project folder"),
+                                .child(path_label),
                         )
                         .child(
-                            Input::new(&self.path_input)
+                            Input::new(path_input)
                                 .file_drop_overlay(crate::views::components::file_drop_overlay())
-                                .aria_label("Project folder")
+                                .aria_label(path_label)
                                 .appearance(false)
                                 .bordered(false)
                                 .focus_bordered(false)
@@ -588,9 +890,34 @@ impl Render for ProjectSetup {
             fields = fields.child(crate::views::components::attached_validation(
                 "setup-path-validation",
                 path_field,
-                error.as_deref(),
+                path_error,
             ));
-            if error.is_none() {
+            if self.remote && path_error.is_some() {
+                let target =
+                    add_project::shellexpand_tilde(self.destination_input.read(cx).value().trim());
+                if std::path::Path::new(&target).is_dir() {
+                    fields = fields.child(
+                        form_action(
+                            "use-existing-project",
+                            "Use local folder",
+                            false,
+                            window,
+                            cx,
+                        )
+                        .icon(gpui_component::Icon::default().path("icons/folder.svg"))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.set_remote(false, window, cx);
+                                this.path_input.update(cx, |input, cx| {
+                                    input.set_value(target.clone(), window, cx);
+                                });
+                                this.choose(window, cx);
+                            },
+                        )),
+                    );
+                }
+            }
+            if error.is_none() && !self.remote {
                 fields = fields.child(
                     div()
                         .text_size(rpx(TEXT_SMALL))
@@ -598,7 +925,7 @@ impl Render for ProjectSetup {
                         .child("Grove uses this folder as the project root. Nothing is moved."),
                 );
             }
-            if !self.suggestions_dismissed && !self.suggestions.is_empty() {
+            if !self.remote && !self.suggestions_dismissed && !self.suggestions.is_empty() {
                 let mut suggestions = div()
                     .id("project-folder-suggestions")
                     .role(gpui::Role::ListBox)
@@ -689,85 +1016,82 @@ impl Render for ProjectSetup {
                     }
                 })
                 .current();
-            fields = fields
-                .child(project_form_field(
+            let name_field = if self.remote && self.busy {
+                readonly_project_field("setup-name-busy", "Project name", self.state.name.clone())
+                    .into_any_element()
+            } else {
+                project_form_field(
                     "setup-name",
                     "Project name",
                     &self.name_input,
                     error.as_deref(),
                     window,
                     cx,
-                ))
+                )
+                .into_any_element()
+            };
+            fields = fields
+                .child(name_field)
                 .child(self.render_icon_choices(appearance, cx));
-            fields = fields.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .h(rpx(FIELD_H))
-                    .px(rpx(FIELD_INSET_X))
-                    .rounded(rpx(RADIUS_PANEL))
-                    .bg(c::FIELD_FILL())
-                    .border_1()
-                    .border_color(c::BORDER_SOFT())
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .child(
-                        div()
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .child("Project folder"),
-                    )
-                    .child(crate::views::components::readonly_value(
-                        "setup-folder-value",
-                        self.state.path.clone(),
-                    )),
-            );
-            match &self.probe {
-                GitProbe::Repo { branch } => {
-                    fields = fields.child(
-                        div()
-                            .min_w_0()
-                            .py(rpx(SPACE_2XL))
-                            .border_b_1()
-                            .border_color(c::BORDER_SOFT())
-                            .flex()
-                            .items_center()
-                            .gap(rpx(SPACE_2XL))
-                            .child(crate::views::status::mark(
-                                "setup-git-detected",
-                                crate::views::status::StatusKind::Success,
-                                ICON_SM,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(rpx(SPACE_SM))
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(
-                                                crate::views::status::StatusKind::Success.color(),
-                                            )
-                                            .child("Git repository detected"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(rpx(TEXT_SMALL))
-                                            .text_color(c::FG_DIM())
-                                            .child(format!(
+            if self.remote {
+                fields = fields.child(readonly_project_field(
+                    "setup-repository-value",
+                    "Repository URL",
+                    self.url_input.read(cx).value().trim().to_owned(),
+                ));
+            }
+            fields = fields.child(readonly_project_field(
+                "setup-folder-value",
+                "Project folder",
+                self.state.path.clone(),
+            ));
+            if !self.remote {
+                match &self.probe {
+                    GitProbe::Repo { branch } => {
+                        fields = fields.child(
+                            div()
+                                .min_w_0()
+                                .py(rpx(SPACE_2XL))
+                                .border_b_1()
+                                .border_color(c::BORDER_SOFT())
+                                .flex()
+                                .items_center()
+                                .gap(rpx(SPACE_2XL))
+                                .child(crate::views::status::mark(
+                                    "setup-git-detected",
+                                    crate::views::status::StatusKind::Success,
+                                    ICON_SM,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(rpx(SPACE_SM))
+                                        .child(
+                                            div()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(
+                                                    crate::views::status::StatusKind::Success
+                                                        .color(),
+                                                )
+                                                .child("Git repository detected"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(rpx(TEXT_SMALL))
+                                                .text_color(c::FG_DIM())
+                                                .child(format!(
                                                 "{branch} · working tree at the selected folder"
                                             )),
-                                    ),
-                            ),
-                    );
-                }
-                GitProbe::NotRepo => {
-                    fields = fields.child(div()
+                                        ),
+                                ),
+                        );
+                    }
+                    GitProbe::NotRepo => {
+                        fields = fields.child(div()
                         .w_full().min_h(rpx(FIELD_H)).py(rpx(SPACE_2XL))
                         .border_b_1().border_color(c::BORDER_SOFT())
                         .flex().items_center().gap(rpx(SPACE_2XL))
@@ -783,6 +1107,7 @@ impl Render for ProjectSetup {
                         )))
                     .child(div().text_size(rpx(TEXT_SMALL)).text_color(c::FG_MUTE())
                         .child("Leave this off to start sessions in the folder without Git. Worktrees need Git."));
+                    }
                 }
             }
             if self.busy {
@@ -795,7 +1120,11 @@ impl Render for ProjectSetup {
                         .child(crate::views::status::label(
                             "setup-saving",
                             crate::views::status::StatusKind::Working,
-                            "Checking the folder and saving to Grove…",
+                            if self.cancel_clone.is_some() {
+                                "Cloning repository…"
+                            } else {
+                                "Checking the folder and saving to Grove…"
+                            },
                             ICON_SM,
                             cx,
                         )),
@@ -809,6 +1138,20 @@ impl Render for ProjectSetup {
                 .icon(gpui_component::Icon::default().path("icons/close.svg"))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectSetupEvent::Cancelled)))
                 .into_any_element()
+        } else if let Some(cancel) = self.cancel_clone.clone() {
+            form_action("cancel-clone", "Cancel clone", false, window, cx)
+                .icon(gpui_component::Icon::default().path("icons/close.svg"))
+                .disabled(cancel.load(Ordering::Acquire))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cancel.store(true, Ordering::Release);
+                    cx.notify();
+                }))
+                .into_any_element()
+        } else if self.checkout_ready {
+            form_action("close-project-setup", "Close", false, window, cx)
+                .icon(gpui_component::Icon::default().path("icons/close.svg"))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectSetupEvent::Cancelled)))
+                .into_any_element()
         } else {
             form_action("project-back", "Back", false, window, cx)
                 .icon(gpui_component::Icon::default().path("icons/arrow-left.svg"))
@@ -819,14 +1162,26 @@ impl Render for ProjectSetup {
         let primary = if source {
             form_action("project-choose", "Continue", true, window, cx)
                 .icon(gpui_component::Icon::default().path("icons/arrow-right.svg"))
-                .disabled(self.path_input.read(cx).value().trim().is_empty())
+                .disabled(if self.remote {
+                    self.url_input.read(cx).value().trim().is_empty()
+                } else {
+                    self.path_input.read(cx).value().trim().is_empty()
+                })
                 .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)))
                 .into_any_element()
         } else {
             form_action(
                 "project-submit",
                 if self.busy {
-                    "Adding project…"
+                    if self.cancel_clone.is_some() {
+                        "Cloning…"
+                    } else {
+                        "Adding project…"
+                    }
+                } else if self.checkout_ready {
+                    "Retry adding project"
+                } else if self.remote {
+                    "Clone and add"
                 } else {
                     "Add project"
                 },
@@ -853,7 +1208,9 @@ impl Render for ProjectSetup {
                 }
                 let key = event.keystroke.key.as_str();
                 if key == "escape" {
-                    if this.state.step == AddProjectStep::Details {
+                    if this.checkout_ready {
+                        cx.emit(ProjectSetupEvent::Cancelled);
+                    } else if this.state.step == AddProjectStep::Details {
                         this.back(window, cx);
                     } else if !this.suggestions_dismissed && !this.suggestions.is_empty() {
                         this.suggestions_dismissed = true;
@@ -955,6 +1312,10 @@ impl ProjectSetup {
 }
 
 #[cfg(test)]
+#[path = "project_setup/remote_tests.rs"]
+mod remote_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     struct TestDirectory(std::path::PathBuf);
@@ -1048,7 +1409,7 @@ mod tests {
         });
         assert!(!directory.path().join(".git").exists());
     }
-    fn fixture(
+    pub(super) fn fixture(
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<ProjectSetup>, &mut gpui::VisualTestContext) {
         cx.update(|cx| {

@@ -1,5 +1,7 @@
 //! The add-project wizard's pure half, ported from `src/gui/add_project.rs` plus its `src/app/util.rs` helpers.
 
+pub mod remote;
+
 use fs_err as fs;
 
 use crate::modal::{AddProjectState, AddProjectStep};
