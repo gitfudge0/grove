@@ -339,7 +339,7 @@ impl CodexView {
             .flex()
             .flex_col()
             .w_full()
-            .max_w(rpx(if kind == "userMessage" {
+            .max_w(rpx(if kind == "userMessage" && question_pairs.is_none() {
                 USER_BUBBLE_MAX_W
             } else {
                 CHAT_MAX_W
@@ -349,6 +349,12 @@ impl CodexView {
                 row.p(rpx(SPACE_2XL))
                     .rounded(rpx(RADIUS_PANEL))
                     .bg(c::BG_RAIL())
+                    .when(question_pairs.is_some(), |card| {
+                        card.px(rpx(SPACE_3XL))
+                            .rounded(rpx(crate::views::tokens::RADIUS_GROUP))
+                            .border_1()
+                            .border_color(c::BORDER())
+                    })
             });
         let text = if tool { data.detail() } else { text };
         let text = if kind == "userMessage" {
@@ -425,25 +431,41 @@ impl CodexView {
         let toggle = id.clone();
         if let Some(pairs) = &question_pairs {
             row = row.child(
-                super::status::label(
+                super::question_cards::sent_question_header(
                     format!("echoed-question-status-{index}"),
-                    super::StatusKind::Success,
-                    "Response sent",
-                    ICON_SM,
+                    provider,
                     cx,
                 )
-                .text_size(rpx(TEXT_SMALL)),
+                .pb(rpx(SPACE_LG))
+                .border_b_1()
+                .border_color(c::BORDER_SOFT()),
             );
             for (position, (question, answer)) in pairs.iter().enumerate() {
-                row = row.child(super::question_cards::labeled_answer_pair(
-                    position,
-                    pairs.len(),
-                    question,
-                    answer,
-                    false,
-                    None,
-                ));
+                row = row.child(
+                    super::question_cards::labeled_answer_pair(
+                        position,
+                        pairs.len(),
+                        question,
+                        answer,
+                        false,
+                        None,
+                    )
+                    .when(position > 0, |pair| {
+                        pair.border_t_1()
+                            .border_color(c::BORDER_SOFT())
+                            .pt(rpx(SPACE_LG))
+                    }),
+                );
             }
+            row = row.child(
+                div()
+                    .pt(rpx(SPACE_SM))
+                    .border_t_1()
+                    .border_color(c::BORDER_SOFT())
+                    .text_size(rpx(TEXT_SMALL))
+                    .text_color(c::FG_DIM())
+                    .child(super::question_cards::answer_count(pairs.len())),
+            );
         } else if kind != "agentMessage" {
             row = row.child(
                 div()

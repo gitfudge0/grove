@@ -491,6 +491,7 @@ struct QuestionGroupDraft {
     request_instance: u64,
     reviewing: bool,
     page: usize,
+    editing_review: bool,
     questions: Vec<QuestionDraft>,
     row_focus: Vec<FocusHandle>,
     anchor: usize,
