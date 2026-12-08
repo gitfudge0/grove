@@ -172,8 +172,22 @@ fn restored_codex_and_claude_keep_metadata_without_starting_transport(
                 metadata.title = Some("Retained title".into());
                 metadata.draft = "Retained draft".into();
                 metadata.thread_id = Some("retained-thread".into());
+                metadata.work_periods.push(codex::WorkPeriod {
+                    start_item: 0,
+                    end_item: Some(2),
+                    duration_ms: None,
+                    subagents: Vec::new(),
+                });
+                metadata.session_review.pending =
+                    Some(codex::ReviewCompletion { id: 1, period: 0 });
+                let plan_ready = provider == codex::Provider::Claude;
+                metadata.session_review.head_plan_ready = Some(plan_ready);
                 let expected = serde_json::to_value(&metadata).unwrap();
                 let session = cx.new(|cx| CodexSession::restored(metadata, Vec::new(), cx));
+                assert_eq!(
+                    session.read(cx).restoring_label,
+                    Some(if plan_ready { "Plan ready" } else { "Review" })
+                );
                 assert_eq!(
                     serde_json::to_value(&session.read(cx).state.saved).unwrap(),
                     expected

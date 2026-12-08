@@ -122,6 +122,9 @@ pub struct SavedSession {
 /// A monotonic receipt protects newer results from stale review actions.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SessionReview {
+    /// Navigation projection for a compact recovery head with no transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_plan_ready: Option<bool>,
     /// Exclusive transcript boundary acknowledged by the user.
     #[serde(default)]
     pub reviewed_through: usize,

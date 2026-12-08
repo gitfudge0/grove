@@ -275,7 +275,10 @@ fn strip_head(saved: &SavedSession) -> SavedSession {
     SavedSession {
         html_policy: saved.html_policy,
         visuals: saved.visuals.clone(),
-        session_review: saved.session_review.clone(),
+        session_review: super::SessionReview {
+            head_plan_ready: Some(saved.has_pending_plan()),
+            ..saved.session_review.clone()
+        },
         claude_subagents: HashMap::new(),
         side_chats: HashMap::new(),
         rich_plans: crate::rich_plan::PlanStore::default(),
@@ -344,6 +347,7 @@ fn decode(path: &Path, bytes: &[u8]) -> Result<(SavedSession, Option<Journal>), 
         }
         saved.items = items.into();
     }
+    saved.session_review.head_plan_ready = None;
     Ok((saved, reference.grove_transcript_journal))
 }
 pub(super) fn load(path: &Path) -> Result<SavedSession, String> {

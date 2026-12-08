@@ -137,7 +137,22 @@ pub fn load_session_history_metadata() -> Result<Recovery, String> {
 }
 /// Restore hidden sessions without replaying their transcripts or launching actors.
 pub fn load_sessions_metadata() -> Result<Recovery, String> {
-    load_metadata_from_dir(&recovery_dir()?)
+    let dir = recovery_dir()?;
+    let mut recovery = load_metadata_from_dir(&dir)?;
+    for session in &mut recovery.sessions {
+        if session.session_review.pending.is_some()
+            && session.session_review.head_plan_ready.is_none()
+        {
+            // Older heads kept plan metadata exclusively in the transcript journal.
+            match load_saved_session(&dir.join(format!("{}.json", session.key))) {
+                Ok(saved) => {
+                    session.session_review.head_plan_ready = Some(saved.has_pending_plan())
+                }
+                Err(error) => recovery.warnings.push(error),
+            }
+        }
+    }
+    Ok(recovery)
 }
 pub fn load_active_session(key: &str) -> Result<SavedSession, String> {
     if !valid_key(key) {

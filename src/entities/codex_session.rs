@@ -73,6 +73,7 @@ pub struct CodexSession {
     skill_startup_ready: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     restored: Option<DormantRestore>,
     restore_load: Option<Task<()>>,
+    pub(crate) restoring_label: Option<&'static str>,
     pub state: SessionSnapshot,
     pub catalog_loading: bool,
     pub catalog_error: Option<String>,
@@ -126,6 +127,7 @@ impl CodexSession {
             skill_startup_ready: None,
             restored: None,
             restore_load: None,
+            restoring_label: None,
             state: state.into(),
             handle,
             updates_task: poll,
@@ -593,6 +595,7 @@ impl CodexSession {
             skill_startup_ready: None,
             restored: None,
             restore_load: None,
+            restoring_label: None,
             state: state.into(),
             handle,
             updates_task: poll,
@@ -761,6 +764,9 @@ impl CodexSession {
         self.dashboard_launch == Some(DashboardLaunch::Ready)
     }
     fn accept_snapshot(&mut self, mut state: Snapshot) {
+        if state.status != codex::Status::Starting {
+            self.restoring_label = None;
+        }
         if let Some(skills) = &self.refreshed_skills {
             if &state.skills == skills {
                 self.refreshed_skills = None;

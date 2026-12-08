@@ -58,7 +58,7 @@ fn structured_sidebar_status_prioritizes_requests_and_preserves_stop_reasons() {
             .approvals
             .push(serde_json::json!({"id":"child-approval", "groveAgent":"child"}));
         assert_eq!(
-            structured_session_status(&state, ActivityState::Working),
+            navigation_status(state.session_status(), ActivityState::Working),
             "Approval needed"
         );
         state.elicitations.push(grove_core::elicitation::ElicitationRequest::parse_codex(
@@ -66,12 +66,12 @@ fn structured_sidebar_status_prioritizes_requests_and_preserves_stop_reasons() {
                 &serde_json::json!({"message":"Continue?", "requestedSchema":{"type":"object", "properties":{"answer":{"type":"boolean"}}}}),
             ).unwrap());
         assert_eq!(
-            structured_session_status(&state, ActivityState::Working),
+            navigation_status(state.session_status(), ActivityState::Working),
             "Approval needed"
         );
         state.approvals.clear();
         assert_eq!(
-            structured_session_status(&state, ActivityState::Working),
+            navigation_status(state.session_status(), ActivityState::Working),
             "Answer needed"
         );
         state.elicitations.clear();
@@ -83,7 +83,7 @@ fn structured_sidebar_status_prioritizes_requests_and_preserves_stop_reasons() {
         ] {
             state.status = status;
             assert_eq!(
-                structured_session_status(&state, ActivityState::Working),
+                navigation_status(state.session_status(), ActivityState::Working),
                 expected
             );
         }
@@ -97,26 +97,26 @@ fn structured_sidebar_status_prioritizes_requests_and_preserves_stop_reasons() {
             usage_url: None,
         });
         assert_eq!(
-            structured_session_status(&state, ActivityState::Exited),
+            navigation_status(state.session_status(), ActivityState::Exited),
             "Usage limit"
         );
         state.error = Some("Different failure".into());
         assert_eq!(
-            structured_session_status(&state, ActivityState::Exited),
+            navigation_status(state.session_status(), ActivityState::Exited),
             "Failed"
         );
         state.status = Status::Working;
         assert_eq!(
-            structured_session_status(&state, ActivityState::Working),
+            navigation_status(state.session_status(), ActivityState::Working),
             "Working"
         );
         state.status = Status::Done;
         assert_eq!(
-            structured_session_status(&state, ActivityState::Done),
+            navigation_status(state.session_status(), ActivityState::Done),
             "Ready"
         );
         assert_eq!(
-            structured_session_status(&state, ActivityState::Idle),
+            navigation_status(state.session_status(), ActivityState::Idle),
             "Ready"
         );
     }

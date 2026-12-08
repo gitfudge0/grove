@@ -15,6 +15,7 @@ impl CodexSession {
             skill_startup_ready: None,
             restored: None,
             restore_load: None,
+            restoring_label: None,
             state: state.into(),
             handle,
             updates_task: Task::ready(()),
@@ -54,7 +55,24 @@ impl CodexSession {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .try_send(());
         }));
+        let label = if saved
+            .session_review
+            .pending
+            .as_ref()
+            .is_some_and(|receipt| {
+                Some(receipt.period) == saved.work_periods.len().checked_sub(1)
+                    && saved.work_periods[receipt.period].end_item.is_some()
+            }) {
+            if saved.session_review.head_plan_ready == Some(true) {
+                "Plan ready"
+            } else {
+                "Review"
+            }
+        } else {
+            "Ready"
+        };
         let mut session = Self::history(saved, cx);
+        session.restoring_label = Some(label);
         session.state.status = codex::Status::Idle;
         session.handle = connection.handle.clone();
         session.restored = Some(DormantRestore {
@@ -124,8 +142,9 @@ impl CodexSession {
                             restore.connection,
                             validation,
                         );
-                        let replacement =
+                        let mut replacement =
                             Self::from_connection(Snapshot::new(saved), connection, cx);
+                        replacement.restoring_label = this.restoring_label;
                         this.replace_restored(replacement);
                         this.skill_startup_ready = Some(ready);
                         this.start_skill_watch(restore.args, cx);
@@ -151,6 +170,7 @@ impl CodexSession {
         let Some(restore) = self.restored.as_mut() else {
             return;
         };
+        self.restoring_label = None;
         restore.loading = false;
         for action in restore.connection.take_pending_actions() {
             match action {

@@ -275,11 +275,8 @@ fn managed_session_status(
 
 /// Pending interactions include requests forwarded from child agents. Their specific
 /// action outranks a coarse runtime state; terminal sessions retain the generic fallback.
-fn structured_session_status(
-    state: &grove_core::codex::Snapshot,
-    activity: ActivityState,
-) -> &'static str {
-    match state.session_status() {
+fn navigation_status(label: &'static str, activity: ActivityState) -> &'static str {
+    match label {
         "Review" if activity == ActivityState::Done => "Review · unread",
         label => label,
     }

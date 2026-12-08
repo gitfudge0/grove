@@ -421,6 +421,37 @@ pub(crate) fn next_interaction_epoch() -> u64 {
     static EPOCH: AtomicU64 = AtomicU64::new(1);
     EPOCH.fetch_add(1, Ordering::Relaxed)
 }
+impl SavedSession {
+    pub(crate) fn has_pending_plan(&self) -> bool {
+        let Some(receipt) = self.session_review.pending.as_ref() else {
+            return false;
+        };
+        let Some(period) = self.work_periods.get(receipt.period) else {
+            return false;
+        };
+        let mut latest = HashSet::new();
+        self.rich_plans.revisions.iter().rev().any(|plan| {
+            if !latest.insert(&plan.document.plan_id) || !plan.actionable_in(&self.key) {
+                return false;
+            }
+            let actionable = matches!(
+                plan.review.delivery,
+                crate::rich_plan::ResponseDelivery::Draft
+                    | crate::rich_plan::ResponseDelivery::Failed { .. }
+            ) && matches!(
+                plan.review.approval,
+                crate::rich_plan::ResponseDelivery::Draft
+                    | crate::rich_plan::ResponseDelivery::Failed { .. }
+            );
+            actionable
+                && self.items.iter().enumerate().any(|(index, item)| {
+                    index >= period.start_item
+                        && index < period.end_item.unwrap_or(0)
+                        && item["id"].as_str() == Some(plan.message_id.as_str())
+                })
+        })
+    }
+}
 impl Snapshot {
     /// Includes requests accepted locally but not yet acknowledged by the provider.
     pub fn provider_work_active(&self) -> bool {
@@ -573,33 +604,7 @@ impl Snapshot {
         if self.review_completion().is_none() {
             return false;
         }
-        let Some(receipt) = self.saved.session_review.pending.as_ref() else {
-            return false;
-        };
-        let Some(period) = self.saved.work_periods.get(receipt.period) else {
-            return false;
-        };
-        let mut latest = HashSet::new();
-        self.saved.rich_plans.revisions.iter().rev().any(|plan| {
-            if !latest.insert(&plan.document.plan_id) || !plan.actionable_in(&self.saved.key) {
-                return false;
-            }
-            let actionable = matches!(
-                plan.review.delivery,
-                crate::rich_plan::ResponseDelivery::Draft
-                    | crate::rich_plan::ResponseDelivery::Failed { .. }
-            ) && matches!(
-                plan.review.approval,
-                crate::rich_plan::ResponseDelivery::Draft
-                    | crate::rich_plan::ResponseDelivery::Failed { .. }
-            );
-            actionable
-                && self.saved.items.iter().enumerate().any(|(index, item)| {
-                    index >= period.start_item
-                        && index < period.end_item.unwrap_or(0)
-                        && item["id"].as_str() == Some(plan.message_id.as_str())
-                })
-        })
+        self.saved.has_pending_plan()
     }
     /// Waiting is proven by an open parent wait tool, never by a child roster.
     pub fn waiting_on_work(&self) -> bool {
