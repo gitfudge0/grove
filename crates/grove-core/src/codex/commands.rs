@@ -701,6 +701,7 @@ impl Actor {
                             Pending::AsyncAnswer {
                                 question_id: id.clone(),
                                 request_instance: request.instance,
+                                layout: request.answer_echo_layout(&text, &answers),
                                 ack: self.state.question_answer_ack(id),
                             },
                         )?;

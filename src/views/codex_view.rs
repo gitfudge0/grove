@@ -482,7 +482,6 @@ struct QuestionReceipt {
 
 #[derive(Clone, Debug)]
 struct QuestionReceiptAnswer {
-    header: String,
     prompt: String,
     values: Vec<String>,
 }
@@ -491,7 +490,7 @@ struct QuestionGroupDraft {
     activity_anchor: activity_request::RequestAnchor,
     request_instance: u64,
     reviewing: bool,
-    row_anchors: Vec<gpui::ScrollAnchor>,
+    page: usize,
     questions: Vec<QuestionDraft>,
     row_focus: Vec<FocusHandle>,
     anchor: usize,
@@ -504,10 +503,6 @@ fn question_has_answer(question: &codex::Question, answers: &codex::QuestionAnsw
     answers
         .get(&question.id)
         .is_some_and(|values| values.iter().any(|value| !value.trim().is_empty()))
-}
-
-fn question_answer_summary(question: &codex::Question, answers: &codex::QuestionAnswers) -> String {
-    question_answer_values(question, answers).join(", ")
 }
 
 fn question_answer_values(

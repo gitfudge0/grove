@@ -940,6 +940,29 @@ pub fn dense_disclosure_action(
     .focus_visible(|style| style.border_1().border_color(c::SEL_RING()))
 }
 
+#[derive(gpui::IntoElement)]
+pub(super) struct FirstLineMark {
+    pub(super) mark: gpui::AnyElement,
+    pub(super) size: f32,
+}
+
+impl gpui::RenderOnce for FirstLineMark {
+    fn render(self, window: &mut gpui::Window, _: &mut App) -> impl IntoElement {
+        // Resolve the inherited line height during layout, so different text roles
+        // and zoom levels center against the first line rather than the whole label.
+        div()
+            .w(rpx(self.size))
+            .h(window
+                .line_height()
+                .max(rpx(self.size).to_pixels(window.rem_size())))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(self.mark)
+    }
+}
+
 /// Neutral selectable row for native question forms. The owner supplies interaction.
 pub fn question_choice(
     id: impl Into<gpui::ElementId>,
@@ -970,6 +993,7 @@ pub fn question_choice(
         .min_w_0()
         .flex()
         .items_start()
+        .text_size(rpx(TEXT_BODY))
         .gap(rpx(SPACE_LG))
         .p(rpx(SPACE_LG))
         .rounded(rpx(RADIUS_CONTROL))
@@ -979,8 +1003,10 @@ pub fn question_choice(
         .focus_visible(|style| style.bg(c::BG_HOVER()).border_color(c::BORDER_STRONG()))
         .border_1()
         .border_color(c::BORDER_SOFT())
-        .child(
-            div()
+        .child(FirstLineMark {
+            size: ICON_MD,
+            mark: div()
+                .debug_selector(|| "question-choice-indicator".into())
                 .size(rpx(ICON_MD))
                 .flex_shrink_0()
                 .flex()
@@ -996,8 +1022,9 @@ pub fn question_choice(
                     } else {
                         shape.child(div().size(rpx(SPACE_MD)).rounded_full().bg(c::FG()))
                     }
-                }),
-        )
+                })
+                .into_any_element(),
+        })
         .child(
             div()
                 .flex_1()
@@ -1005,8 +1032,11 @@ pub fn question_choice(
                 .flex()
                 .flex_col()
                 .gap(rpx(SPACE_XS))
-                .text_size(rpx(TEXT_BODY))
-                .child(label)
+                .child(
+                    div()
+                        .debug_selector(|| "question-choice-label".into())
+                        .child(label),
+                )
                 .when(!description.is_empty(), |row| {
                     row.child(
                         div()

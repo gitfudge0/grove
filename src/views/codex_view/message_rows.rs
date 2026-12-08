@@ -321,6 +321,9 @@ impl CodexView {
         let approval = (kind == "userMessage")
             .then(|| state.saved.rich_plans.approval_for_payload(&text))
             .flatten();
+        let question_pairs = (kind == "userMessage")
+            .then(|| codex::echoed_question_pairs(&data.text, &item["groveAnswerLayout"]))
+            .flatten();
         let role = match kind {
             "userMessage" => "You",
             "agentMessage" => provider,
@@ -420,7 +423,28 @@ impl CodexView {
             text
         };
         let toggle = id.clone();
-        if kind != "agentMessage" {
+        if let Some(pairs) = &question_pairs {
+            row = row.child(
+                super::status::label(
+                    format!("echoed-question-status-{index}"),
+                    super::StatusKind::Success,
+                    "Response sent",
+                    ICON_SM,
+                    cx,
+                )
+                .text_size(rpx(TEXT_SMALL)),
+            );
+            for (position, (question, answer)) in pairs.iter().enumerate() {
+                row = row.child(super::question_cards::labeled_answer_pair(
+                    position,
+                    pairs.len(),
+                    question,
+                    answer,
+                    false,
+                    None,
+                ));
+            }
+        } else if kind != "agentMessage" {
             row = row.child(
                 div()
                     .flex()
@@ -493,7 +517,7 @@ impl CodexView {
                     }),
             );
         }
-        if !tool {
+        if !tool && question_pairs.is_none() {
             let html_message = item["id"]
                 .as_str()
                 .map_or_else(|| format!("message-{index}"), str::to_owned);

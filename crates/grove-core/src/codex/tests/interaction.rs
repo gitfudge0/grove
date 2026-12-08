@@ -470,6 +470,24 @@ fn async_question_answers_use_user_input_preserve_draft_and_retry() {
         .unwrap();
     assert!(actor.state.questions.is_empty());
     assert_eq!(actor.state.turn_id.as_deref(), Some("turn-2"));
+    // Responses are displayed with their roles intact, including after a saved-session reload.
+    let echo = sent["params"]["input"][0]["text"].as_str().unwrap();
+    actor.message(json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-2","item":{"type":"userMessage","id":"confirmed-echo","content":[{"type":"text","text":echo}]}}})).unwrap();
+    let saved = serde_json::to_value(&actor.state.saved).unwrap();
+    let item = saved["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "confirmed-echo")
+        .unwrap();
+    assert_eq!(
+        echoed_question_pairs(echo, &item["groveAnswerLayout"]),
+        Some(vec![
+            ("Which changes?", "All"),
+            ("Any details?", "Keep it tidy")
+        ])
+    );
+    assert!(echoed_question_pairs("Another message", &item["groveAnswerLayout"]).is_none());
     assert_eq!(actor.state.question_answer_acks.len(), 1);
     let ack = &actor.state.question_answer_acks[0];
     assert_eq!(ack.id, json!("async-question"));

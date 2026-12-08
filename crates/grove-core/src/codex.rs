@@ -251,6 +251,7 @@ enum Pending {
     AsyncAnswer {
         question_id: Value,
         request_instance: u64,
+        layout: Option<Value>,
         ack: QuestionAnswerAck,
     },
     Compact,

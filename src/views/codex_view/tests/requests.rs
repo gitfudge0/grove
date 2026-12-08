@@ -87,7 +87,12 @@ fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
     });
     draw(cx);
     assert!(cx.debug_bounds("question-input-0-0").is_some());
+    assert!(cx.debug_bounds("question-input-0-1").is_none());
+    let next = cx.debug_bounds("questions-next-0").unwrap();
+    cx.simulate_click(next.center(), gpui::Modifiers::default());
+    draw(cx);
     assert!(cx.debug_bounds("question-input-0-1").is_some());
+    assert!(cx.debug_bounds("question-input-0-0").is_none());
     let key = view.read_with(cx, |view, cx| {
         question_key(&view.session.read(cx).state, &request)
     });
@@ -115,9 +120,10 @@ fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
     assert!(actions_at_epoch(&actions, epoch)
         .into_iter()
         .all(|action| !matches!(action, Action::AnswerQuestions(_, _))));
+    let previous = cx.debug_bounds("questions-previous-0").unwrap();
+    cx.simulate_click(previous.center(), gpui::Modifiers::default());
+    draw(cx);
     assert!(cx.debug_bounds("questions-validation-0").is_some());
-    let next = cx.debug_bounds("questions-next-0").unwrap();
-    cx.simulate_click(next.center(), gpui::Modifiers::default());
     cx.update(|window, cx| {
         view.update(cx, |view, _| {
             assert!(view.question_drafts[&key].row_focus[0].is_focused(window));
@@ -549,17 +555,29 @@ fn question_review_keeps_all_types_and_request_local_edits_for_both_providers(
             });
         });
         draw(cx);
-        for selector in [
-            "question-row-0-0",
-            "question-row-0-1",
-            "question-row-0-2",
-            "question-row-0-3",
-            "question-row-0-4",
-        ] {
-            assert!(
-                cx.debug_bounds(selector).is_some(),
-                "{provider:?}: all question types render without a picker"
-            );
+        for index in 0..5 {
+            for (row, selector) in [
+                "question-row-0-0",
+                "question-row-0-1",
+                "question-row-0-2",
+                "question-row-0-3",
+                "question-row-0-4",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(
+                    cx.debug_bounds(selector).is_some(),
+                    row == index,
+                    "{provider:?}: only the active question is visible"
+                );
+            }
+            assert!(cx.debug_bounds("question-row-1-0").is_some());
+            if index < 4 {
+                let next = cx.debug_bounds("questions-next-0").unwrap();
+                cx.simulate_click(next.center(), gpui::Modifiers::default());
+                draw(cx);
+            }
         }
         let keys = view.read_with(cx, |view, cx| {
             view.session
@@ -655,7 +673,8 @@ fn grouped_questions_preserve_drafts_and_submit_all_answers(cx: &mut gpui::TestA
     assert!(questions.size.width <= messages.size.width);
     cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
     draw(cx);
-    for selector in ["questions-cancel-0", "questions-submit-0"] {
+    assert!(cx.debug_bounds("questions-submit-0").is_none());
+    for selector in ["questions-cancel-0", "questions-next-0"] {
         assert_eq!(
             cx.debug_bounds(selector).unwrap().size.height,
             gpui::px(CONTROL_H),

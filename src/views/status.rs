@@ -172,29 +172,6 @@ fn mark_inner(id: SharedString, kind: StatusKind, size: f32, cx: &App) -> AnyEle
         .into_any_element()
     }
 }
-#[derive(gpui::IntoElement)]
-struct FirstLineMark {
-    mark: AnyElement,
-    size: f32,
-}
-
-impl gpui::RenderOnce for FirstLineMark {
-    fn render(self, window: &mut gpui::Window, _: &mut App) -> impl IntoElement {
-        // Resolve the inherited line height during layout, so different text roles
-        // and zoom levels center against the first line rather than the whole label.
-        div()
-            .w(rpx(self.size))
-            .h(window
-                .line_height()
-                .max(rpx(self.size).to_pixels(window.rem_size())))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(self.mark)
-    }
-}
-
 /// Plain semantic icon and matching text, with no badge background.
 pub fn label(
     id: impl Into<SharedString>,
@@ -210,7 +187,7 @@ pub fn label(
         .gap(rpx(SPACE_SM))
         .min_w_0()
         .text_color(kind.color())
-        .child(FirstLineMark {
+        .child(super::components::FirstLineMark {
             mark: mark(id, kind, size, cx),
             size,
         })
@@ -247,6 +224,13 @@ mod tests {
                     )
                     .debug_selector(|| "alignment-label".into()),
                 )
+                .child(super::super::components::question_choice(
+                    "choice-alignment-probe",
+                    "An option title that wraps onto several lines".into(),
+                    "Supporting text must not shift the radio".into(),
+                    false,
+                    true,
+                ))
         }
     }
 
@@ -271,6 +255,14 @@ mod tests {
                 "mark must center on the first line within layout pixel rounding"
             );
             assert_eq!(f32::from(mark.size.width), 12. * scale);
+            let label = cx.debug_bounds("question-choice-label").unwrap();
+            let radio = cx.debug_bounds("question-choice-indicator").unwrap();
+            let first_line_height = ALIGNMENT_LINE_H * scale;
+            assert!(f32::from(label.size.height) > first_line_height);
+            assert!(
+                (f32::from(radio.center().y - label.top()) - first_line_height / 2.).abs() <= 0.5,
+                "radio must be centered on the first label line at rem {rem}"
+            );
         }
     }
 

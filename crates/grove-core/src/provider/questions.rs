@@ -132,6 +132,22 @@ impl QuestionRequest {
             .collect::<Vec<_>>()
             .join("\n\n")
     }
+    pub(crate) fn answer_echo_layout(
+        &self,
+        text: &str,
+        answers: &QuestionAnswers,
+    ) -> Option<Value> {
+        if self.questions.iter().any(|question| question.secret) {
+            return None;
+        }
+        let lengths: Vec<_> = self
+            .questions
+            .iter()
+            .map(|question| [question.text.len(), answers[&question.id].join(", ").len()])
+            .collect();
+        Some(json!({"digest": crate::visuals::digest(text.as_bytes()), "pairs": lengths}))
+    }
+
     /// The ordinary user message emitted when answering an asynchronous question.
     /// Never retain secret answers for transcript deduplication.
     pub fn answer_echo_text(&self, answers: &QuestionAnswers) -> Option<String> {
@@ -297,4 +313,60 @@ pub struct QuestionAnswerAck {
     pub id: Value,
     pub thread_id: Option<String>,
     pub turn_id: Option<String>,
+}
+
+impl super::Snapshot {
+    pub(crate) fn apply_async_answer_layout(&self, item: &mut Value, turn: &str) {
+        if item["type"] != "userMessage" {
+            return;
+        }
+        if let Some(layout) = self
+            .saved
+            .items
+            .iter()
+            .rev()
+            .find(|source| source["groveAnswerTurn"].as_str() == Some(turn))
+            .and_then(|source| source.get("groveAnswerLayout"))
+            .filter(|layout| echoed_question_pairs(&super::item_text(item), layout).is_some())
+        {
+            item["groveAnswerLayout"] = layout.clone();
+        }
+    }
+
+    /// The echoed user item may precede or follow the turn/start acknowledgement.
+    pub(crate) fn record_async_answer_layout(&mut self, id: &Value, turn: &str, layout: Value) {
+        for item in self.saved.items.iter_mut() {
+            if item["id"] == *id {
+                item["groveAnswerTurn"] = json!(turn);
+                item["groveAnswerLayout"] = layout.clone();
+            } else if item["type"] == "userMessage"
+                && item["groveTurnId"].as_str() == Some(turn)
+                && echoed_question_pairs(&super::item_text(item), &layout).is_some()
+            {
+                item["groveAnswerLayout"] = layout.clone();
+            }
+        }
+    }
+}
+
+/// Read the labeled parts of an acknowledged response from its unchanged message text.
+pub fn echoed_question_pairs<'a>(text: &'a str, layout: &Value) -> Option<Vec<(&'a str, &'a str)>> {
+    let lengths = layout["pairs"].as_array()?;
+    if layout["digest"].as_str()? != crate::visuals::digest(text.as_bytes()) {
+        return None;
+    }
+    let mut rest = text;
+    let mut pairs = Vec::new();
+    for lengths in lengths {
+        if !pairs.is_empty() {
+            rest = rest.strip_prefix("\n\n")?;
+        }
+        let (prompt, tail) = rest.split_at_checked(usize::try_from(lengths[0].as_u64()?).ok()?)?;
+        let (answer, tail) = tail
+            .strip_prefix('\n')?
+            .split_at_checked(usize::try_from(lengths[1].as_u64()?).ok()?)?;
+        pairs.push((prompt, answer));
+        rest = tail;
+    }
+    (!pairs.is_empty() && rest.is_empty()).then_some(pairs)
 }
