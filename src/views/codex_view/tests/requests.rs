@@ -88,7 +88,7 @@ fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
     draw(cx);
     assert!(cx.debug_bounds("question-input-0-0").is_some());
     assert!(cx.debug_bounds("question-input-0-1").is_none());
-    let next = cx.debug_bounds("questions-next-0").unwrap();
+    let next = cx.debug_bounds("questions-forward-0").unwrap();
     cx.simulate_click(next.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("question-input-0-1").is_some());

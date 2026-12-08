@@ -9,8 +9,8 @@ use super::{
 };
 use crate::views::components::focusable_inline_disclosure;
 use crate::views::tokens::{
-    CONTROL_H, ICON_SM, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL, SPACE_3XL, SPACE_LG, SPACE_SM,
-    TEXT_SMALL, TEXT_TITLE,
+    CONTROL_H, ICON_MD, ICON_SM, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL, SPACE_3XL, SPACE_LG,
+    SPACE_SM, TEXT_MICRO, TEXT_SMALL, TEXT_TITLE,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -587,9 +587,9 @@ impl CodexView {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(rpx(SPACE_LG))
-            .px(rpx(SPACE_3XL))
-            .py(rpx(SPACE_2XL))
+            .gap(rpx(SPACE_SM))
+            .px(rpx(SPACE_2XL))
+            .py(rpx(SPACE_SM))
             .rounded(rpx(RADIUS_GROUP))
             .border_1()
             .border_color(c::BORDER())
@@ -600,20 +600,23 @@ impl CodexView {
                     .flex_wrap()
                     .items_center()
                     .gap(rpx(SPACE_LG))
-                    .child(status::label(
-                        format!("question-status-{request_index}"),
-                        StatusKind::Answer,
-                        if reviewing {
-                            "Review response"
-                        } else {
-                            "Answer needed"
-                        },
-                        ICON_SM,
-                        cx,
-                    ))
+                    .child(
+                        status::label(
+                            format!("question-status-{request_index}"),
+                            StatusKind::Answer,
+                            if reviewing {
+                                "Review response"
+                            } else {
+                                "Answer needed"
+                            },
+                            ICON_SM,
+                            cx,
+                        )
+                        .text_size(rpx(TEXT_SMALL)),
+                    )
                     .child(
                         div()
-                            .text_size(rpx(TEXT_SMALL))
+                            .text_size(rpx(TEXT_MICRO))
                             .text_color(c::FG_DIM())
                             .child(
                                 state
@@ -684,10 +687,10 @@ impl CodexView {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(rpx(SPACE_LG))
+                .gap(rpx(SPACE_SM))
                 .border_t_1()
                 .border_color(c::BORDER_SOFT())
-                .py(rpx(SPACE_2XL))
+                .py(rpx(SPACE_SM))
                 .child(
                     div()
                         .min_w_0()
@@ -826,7 +829,7 @@ impl CodexView {
                 let multiple = question.multiple;
                 let choice_count = question.options.len();
                 field = field.child(
-                    div().flex().pl(rpx(SPACE_3XL + SPACE_LG)).child(
+                    div().flex().pl(rpx(ICON_MD + SPACE_LG)).child(
                         transcript_action(
                             gpui::SharedString::from(format!(
                                 "question-other-{request_index}-{question_index}"
@@ -840,11 +843,6 @@ impl CodexView {
                             false,
                             window,
                             cx,
-                        )
-                        .icon(
-                            gpui_component::Icon::default()
-                                .path("icons/edit.svg")
-                                .size(rpx(ICON_SM)),
                         )
                         .disabled(submitting)
                         .with_focus_handle(
@@ -946,14 +944,22 @@ impl CodexView {
                     )),
             );
         }
+        let forward_page = if page + 1 < count {
+            Some(page + 1)
+        } else {
+            answer_checks
+                .iter()
+                .position(Result::is_err)
+                .filter(|index| *index != page)
+        };
+        let forward_key = key.clone();
         let cancel_key = key.clone();
         let cancel_id = request.id.clone();
         let submit_key = key.clone();
         let submit_id = request.id.clone();
         group = group.child(
             div()
-                .px(rpx(SPACE_3XL))
-                .py(rpx(SPACE_2XL))
+                .pt(rpx(SPACE_SM))
                 .border_t_1()
                 .border_color(c::BORDER_SOFT())
                 .flex()
@@ -1009,6 +1015,38 @@ impl CodexView {
                         }
                         this.answer_questions(&cancel_key, cancel_id.clone(), true, cx);
                     })),
+                )
+                .when_some(
+                    forward_page.filter(|_| !ready && !reviewing),
+                    |footer, target| {
+                        footer.child(
+                            transcript_action(
+                                gpui::SharedString::from(format!(
+                                    "questions-forward-{request_index}"
+                                )),
+                                if target > page {
+                                    "Next question"
+                                } else {
+                                    "Next incomplete"
+                                },
+                                true,
+                                window,
+                                cx,
+                            )
+                            .icon(
+                                gpui_component::Icon::default()
+                                    .path("icons/chev-right.svg")
+                                    .size(rpx(ICON_SM)),
+                            )
+                            .debug_selector(move || format!("questions-forward-{request_index}"))
+                            .disabled(submitting)
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.toggle_question(&forward_key, target, window, cx);
+                                },
+                            )),
+                        )
+                    },
                 )
                 .when(ready || reviewing, |footer| {
                     footer.child(
