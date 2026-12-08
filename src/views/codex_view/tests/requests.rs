@@ -703,6 +703,10 @@ fn question_pager_preserves_custom_drafts_and_edits_the_selected_review_row(
         draw(cx);
         click("question-other-0-0", cx);
         assert!(cx.debug_bounds("question-input-0-0").is_some());
+        assert_eq!(
+            cx.debug_bounds("question-input-0-0").unwrap().origin.x,
+            cx.debug_bounds("question-other-0-0").unwrap().origin.x,
+        );
         // With all answers ready, an ordinary first page still advances to the next page.
         click("questions-forward-0", cx);
         click("questions-previous-0", cx);

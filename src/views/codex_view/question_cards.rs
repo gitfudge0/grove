@@ -9,8 +9,8 @@ use super::{
 };
 use crate::views::components::focusable_inline_disclosure;
 use crate::views::tokens::{
-    CONTROL_H, ICON_LG, ICON_MD, ICON_SM, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL, SPACE_3XL,
-    SPACE_LG, SPACE_MD, SPACE_SM, TEXT_SMALL, TEXT_TITLE,
+    CONTROL_H, ICON_LG, ICON_SM, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL, SPACE_3XL, SPACE_LG,
+    SPACE_MD, SPACE_SM, TEXT_SMALL, TEXT_TITLE,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -963,13 +963,7 @@ impl CodexView {
                         ),
                     field_error.map(String::as_str),
                 );
-                field = field.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .when(inline_custom, |row| row.pl(rpx(ICON_MD + 2.0 * SPACE_LG)))
-                        .child(custom_input),
-                );
+                field = field.child(custom_input);
             }
             group = group.child(field);
         }
