@@ -87,7 +87,12 @@ fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
     });
     draw(cx);
     assert!(cx.debug_bounds("question-input-0-0").is_some());
+    assert!(cx.debug_bounds("question-input-0-1").is_none());
+    let next = cx.debug_bounds("questions-forward-0").unwrap();
+    cx.simulate_click(next.center(), gpui::Modifiers::default());
+    draw(cx);
     assert!(cx.debug_bounds("question-input-0-1").is_some());
+    assert!(cx.debug_bounds("question-input-0-0").is_none());
     let key = view.read_with(cx, |view, cx| {
         question_key(&view.session.read(cx).state, &request)
     });
@@ -115,9 +120,10 @@ fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
     assert!(actions_at_epoch(&actions, epoch)
         .into_iter()
         .all(|action| !matches!(action, Action::AnswerQuestions(_, _))));
+    let previous = cx.debug_bounds("questions-previous-0").unwrap();
+    cx.simulate_click(previous.center(), gpui::Modifiers::default());
+    draw(cx);
     assert!(cx.debug_bounds("questions-validation-0").is_some());
-    let next = cx.debug_bounds("questions-next-0").unwrap();
-    cx.simulate_click(next.center(), gpui::Modifiers::default());
     cx.update(|window, cx| {
         view.update(cx, |view, _| {
             assert!(view.question_drafts[&key].row_focus[0].is_focused(window));
@@ -131,6 +137,9 @@ fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
     });
     draw(cx);
     assert!(cx.debug_bounds("questions-validation-0").is_none());
+    let next = cx.debug_bounds("questions-forward-0").unwrap();
+    cx.simulate_click(next.center(), gpui::Modifiers::default());
+    draw(cx);
     let submit = cx.debug_bounds("questions-submit-0").unwrap();
     cx.simulate_click(submit.center(), gpui::Modifiers::default());
     draw(cx);
@@ -283,6 +292,7 @@ fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui
                     for i in 0..2 {
                         view.select_question_choice(&key, i, Some(0), false, window, cx);
                     }
+                    view.toggle_question(&key, 1, window, cx);
                     view.scroll.scroll_to_bottom();
                 })
             });
@@ -293,16 +303,19 @@ fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui
                 assert!(card.left() >= transcript.left() && card.right() <= transcript.right());
                 let submit = cx.debug_bounds("questions-submit-0").unwrap();
                 let cancel = cx.debug_bounds("questions-cancel-0").unwrap();
-                for action in [submit, cancel] {
-                    assert!(
-                        card.contains(&action.center()) && action.bottom() <= card.bottom(),
-                        "{provider:?} review={reviewing}: action {action:?} exceeds card {card:?}"
-                    );
-                    assert!(
-                        action.top() >= transcript.top() && action.bottom() <= transcript.bottom(),
-                        "{provider:?} review={reviewing}: action {action:?} exceeds transcript {transcript:?}"
-                    );
-                }
+                assert!(card.contains(&cancel.center()));
+                assert!(
+                    cancel.bottom() < submit.top(),
+                    "cancel belongs in the header"
+                );
+                assert!(
+                    card.contains(&submit.center()) && submit.bottom() <= card.bottom(),
+                    "{provider:?} review={reviewing}: submit {submit:?} exceeds card {card:?}"
+                );
+                assert!(
+                    submit.top() >= transcript.top() && submit.bottom() <= transcript.bottom(),
+                    "{provider:?} review={reviewing}: submit {submit:?} exceeds transcript {transcript:?}"
+                );
                 assert!(view.read_with(cx, |view, cx| {
                     let key = question_key(&view.session.read(cx).state, &request);
                     view.question_drafts[&key].reviewing == reviewing
@@ -360,6 +373,7 @@ fn long_question_actions_and_receipts_stay_above_the_composer(cx: &mut gpui::Tes
                             input.set_value(answer.trim(), window, cx);
                         });
                 }
+                view.toggle_question(&key, request.questions.len() - 1, window, cx);
                 cx.notify();
             });
         });
@@ -549,17 +563,29 @@ fn question_review_keeps_all_types_and_request_local_edits_for_both_providers(
             });
         });
         draw(cx);
-        for selector in [
-            "question-row-0-0",
-            "question-row-0-1",
-            "question-row-0-2",
-            "question-row-0-3",
-            "question-row-0-4",
-        ] {
-            assert!(
-                cx.debug_bounds(selector).is_some(),
-                "{provider:?}: all question types render without a picker"
-            );
+        for index in 0..5 {
+            for (row, selector) in [
+                "question-row-0-0",
+                "question-row-0-1",
+                "question-row-0-2",
+                "question-row-0-3",
+                "question-row-0-4",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(
+                    cx.debug_bounds(selector).is_some(),
+                    row == index,
+                    "{provider:?}: only the active question is visible"
+                );
+            }
+            assert!(cx.debug_bounds("question-row-1-0").is_some());
+            if index < 4 {
+                let next = cx.debug_bounds("questions-forward-0").unwrap();
+                cx.simulate_click(next.center(), gpui::Modifiers::default());
+                draw(cx);
+            }
         }
         let keys = view.read_with(cx, |view, cx| {
             view.session
@@ -574,7 +600,7 @@ fn question_review_keeps_all_types_and_request_local_edits_for_both_providers(
             view.update(cx, |view, cx| {
                 view.select_question_choice(&keys[0], 0, None, false, window, cx);
                 assert!(view.question_drafts[&keys[0]].questions[0].custom);
-                view.select_question_choice(&keys[0], 0, None, false, window, cx);
+                view.select_question_choice(&keys[0], 0, Some(0), false, window, cx);
                 assert!(
                     !view.question_drafts[&keys[0]].questions[0].custom,
                     "suggested answers must disable custom mode"
@@ -611,6 +637,105 @@ fn question_review_keeps_all_types_and_request_local_edits_for_both_providers(
             );
         });
         assert!(actions.try_iter().all(|a| !matches!(a,Action::Interaction{action,..} if matches!(*action,Action::AnswerQuestions(_, _)))));
+    }
+}
+
+#[gpui::test]
+fn question_pager_preserves_custom_drafts_and_edits_the_selected_review_row(
+    cx: &mut gpui::TestAppContext,
+) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, actions, _) = fixture(cx);
+        let request = codex::QuestionRequest::from_codex(json!("placement"), &json!({"questions":[
+            {"id":"scope", "question":"What should ship?", "isOther":true, "options":[{"label":"Question UI"}]},
+            {"id":"checks", "question":"Which checks should run?", "options":[{"label":"Focused tests"},{"label":"Full suite"}]}
+        ]})).unwrap();
+        cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(880.)));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, cx| {
+                    session.state.saved.provider = provider;
+                    session.state.saved.draft = "Unrelated draft".into();
+                    session.state.status = Status::Waiting;
+                    session.state.questions.push(request.clone());
+                    cx.notify();
+                });
+            });
+        });
+        draw(cx);
+        let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+            let bounds = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            draw(cx);
+        };
+        let key = view.read_with(cx, |view, cx| {
+            question_key(&view.session.read(cx).state, &request)
+        });
+        let cancel = cx.debug_bounds("questions-cancel-0").unwrap();
+        let position = cx.debug_bounds("question-position-0").unwrap();
+        let option = cx.debug_bounds("question-option-0-0-0").unwrap();
+        let custom = cx.debug_bounds("question-other-0-0").unwrap();
+        let back = cx.debug_bounds("questions-previous-0").unwrap();
+        let next = cx.debug_bounds("questions-forward-0").unwrap();
+        assert!(cancel.bottom() <= position.top() && position.bottom() <= option.top());
+        assert!(option.bottom() <= custom.top() && custom.bottom() <= back.top());
+        assert!(back.right() <= next.left());
+        click("questions-previous-0", cx);
+        assert!(cx.debug_bounds("question-row-0-0").is_some());
+
+        // Pages can be explored before making a decision; the final action returns to missing input.
+        click("questions-forward-0", cx);
+        click("question-option-0-1-1", cx);
+        click("questions-forward-0", cx);
+        assert!(cx.debug_bounds("question-row-0-0").is_some());
+        click("question-other-0-0", cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.question_drafts[&key].questions[0]
+                    .input
+                    .update(cx, |input, cx| {
+                        input.set_value("Ship the labeled pairs", window, cx)
+                    });
+            })
+        });
+        draw(cx);
+        click("question-other-0-0", cx);
+        assert!(cx.debug_bounds("question-input-0-0").is_some());
+        // With all answers ready, an ordinary first page still advances to the next page.
+        click("questions-forward-0", cx);
+        click("questions-previous-0", cx);
+        view.read_with(cx, |view, cx| {
+            let draft = &view.question_drafts[&key].questions[0];
+            assert!(draft.custom);
+            assert_eq!(
+                draft.input.read(cx).value().as_ref(),
+                "Ship the labeled pairs"
+            );
+        });
+        click("questions-forward-0", cx);
+        click("questions-submit-0", cx);
+        assert!(cx.debug_bounds("questions-edit-0-0").is_some());
+        assert!(cx.debug_bounds("questions-edit-0-1").is_some());
+        assert!(cx.debug_bounds("questions-previous-0").is_none());
+        click("questions-edit-0-0", cx);
+        assert!(cx.debug_bounds("question-input-0-0").is_some());
+        assert!(cx.debug_bounds("question-row-0-1").is_none());
+        click("question-option-0-0-0", cx);
+        assert!(cx.debug_bounds("question-input-0-0").is_none());
+        click("questions-submit-0", cx);
+        let epoch = view.read_with(cx, |view, cx| view.session.read(cx).state.interaction_epoch);
+        assert!(actions_at_epoch(&actions, epoch)
+            .iter()
+            .all(|action| !matches!(action, Action::AnswerQuestions(_, _))));
+        click("questions-submit-0", cx);
+        let sent = actions_at_epoch(&actions, epoch);
+        assert!(sent.iter().any(|action| matches!(action, Action::AnswerQuestions(id, Some(answers))
+            if id == &request.id && answers["scope"] == ["Question UI"] && answers["checks"] == ["Full suite"])));
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.session.read(cx).state.saved.draft, "Unrelated draft")
+        });
     }
 }
 
@@ -655,11 +780,12 @@ fn grouped_questions_preserve_drafts_and_submit_all_answers(cx: &mut gpui::TestA
     assert!(questions.size.width <= messages.size.width);
     cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
     draw(cx);
-    for selector in ["questions-cancel-0", "questions-submit-0"] {
+    assert!(cx.debug_bounds("questions-submit-0").is_none());
+    for selector in ["questions-cancel-0", "questions-forward-0"] {
         assert_eq!(
             cx.debug_bounds(selector).unwrap().size.height,
-            gpui::px(CONTROL_H),
-            "question footer uses compact controls"
+            gpui::px(super::super::question_cards::QUESTION_ACTION_HEIGHT),
+            "question header and footer actions use the approved height"
         );
     }
     let key = view.read_with(cx, |view, cx| {

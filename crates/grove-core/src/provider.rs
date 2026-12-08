@@ -38,8 +38,8 @@ pub use subagents::{
 pub(crate) use persistence::Background as BackgroundPersistence;
 pub(crate) use questions::QuestionSource;
 pub use questions::{
-    Question, QuestionAnswerAck, QuestionAnswers, QuestionKind, QuestionNumber, QuestionOption,
-    QuestionRequest,
+    echoed_question_pairs, Question, QuestionAnswerAck, QuestionAnswers, QuestionKind,
+    QuestionNumber, QuestionOption, QuestionRequest,
 };
 /// Append provider text in place; malformed/missing text retains legacy empty-prefix behavior.
 pub(crate) fn append_json_text(value: &mut Value, suffix: &str) {

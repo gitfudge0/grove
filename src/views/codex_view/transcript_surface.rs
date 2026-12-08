@@ -536,11 +536,16 @@ impl CodexView {
                 message_id
             );
             let receipt = kind == "userMessage"
-                && state
-                    .saved
-                    .rich_plans
-                    .approval_for_payload(&codex::item_text(item))
-                    .is_some();
+                && (codex::echoed_question_pairs(
+                    &message_frame.prepared.item_data[index].text,
+                    &item["groveAnswerLayout"],
+                )
+                .is_some()
+                    || state
+                        .saved
+                        .rich_plans
+                        .approval_for_payload(&codex::item_text(item))
+                        .is_some());
             if !tool && !receipt {
                 rendered_selection_keys.insert(owner_key.clone());
             }

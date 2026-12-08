@@ -2,15 +2,15 @@
 
 use super::{
     action_key, activity_request, attached_validation, c, codex, project_field_well,
-    question_answer_summary, question_answer_values, question_choice, question_has_answer,
-    question_key, rpx, status, transcript_action, Action, CodexView, Disableable, HashMap, HashSet,
-    Input, InputEvent, InputState, QuestionDraft, QuestionGroupDraft, QuestionReceipt,
-    QuestionReceiptAnswer, StatusKind, CHAT_MAX_W,
+    question_answer_values, question_choice, question_has_answer, question_key, rpx, status,
+    transcript_action, Action, CodexView, Disableable, HashMap, HashSet, Input, InputEvent,
+    InputState, QuestionDraft, QuestionGroupDraft, QuestionReceipt, QuestionReceiptAnswer,
+    StatusKind, CHAT_MAX_W,
 };
 use crate::views::components::focusable_inline_disclosure;
 use crate::views::tokens::{
-    CONTROL_H, ICON_SM, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL, SPACE_3XL, SPACE_LG, SPACE_SM,
-    SPACE_XS, TEXT_BODY, TEXT_SMALL,
+    CONTROL_H, ICON_LG, ICON_MD, ICON_SM, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL, SPACE_3XL,
+    SPACE_LG, SPACE_MD, SPACE_SM, TEXT_SMALL, TEXT_TITLE,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -19,6 +19,10 @@ use gpui::prelude::{
 use gpui::AppContext as _;
 use gpui::{div, App, Context, Focusable, Window};
 use std::fmt::Write as _;
+
+const QUESTION_NARROW_WIDTH: f32 = 430.;
+const QUESTION_PROMPT_SIZE: f32 = 19.;
+pub(super) const QUESTION_ACTION_HEIGHT: f32 = 28.;
 
 impl CodexView {
     pub(super) fn sync_questions(
@@ -99,6 +103,7 @@ impl CodexView {
                 if state.error.is_some() && draft.submitting {
                     draft.submitting = false;
                     draft.reviewing = false;
+                    draft.editing_review = true;
                     draft.pending_receipt = None;
                 }
                 continue;
@@ -114,7 +119,7 @@ impl CodexView {
                             } else if question.options.is_empty() {
                                 "Type your answer…".into()
                             } else {
-                                "Type a different answer…".into()
+                                "Write your answer".into()
                             }
                         });
                         let mut input = InputState::new(window, cx).placeholder(placeholder);
@@ -161,11 +166,8 @@ impl CodexView {
                     activity_anchor: activity_request::RequestAnchor::new(&self.scroll, cx),
                     request_instance: request.instance(),
                     reviewing: false,
-                    row_anchors: request
-                        .questions
-                        .iter()
-                        .map(|_| gpui::ScrollAnchor::for_handle(self.scroll.clone()))
-                        .collect(),
+                    page: 0,
+                    editing_review: false,
                     questions,
                     row_focus: request
                         .questions
@@ -245,10 +247,8 @@ impl CodexView {
                 draft.selected.remove(&index);
             }
         } else {
-            draft.custom = !was_custom;
-            if draft.custom {
-                draft.input.focus_handle(cx).focus(window, cx);
-            } else if let Some(focus) = draft.choice_focus.last() {
+            draft.custom = !multiple || !was_custom;
+            if let Some(focus) = draft.choice_focus.last() {
                 focus.focus(window, cx);
             }
         }
@@ -287,7 +287,6 @@ impl CodexView {
                 .questions
                 .iter()
                 .map(|question| QuestionReceiptAnswer {
-                    header: question.header.clone(),
                     prompt: question.text.clone(),
                     values: question_answer_values(question, answers),
                 })
@@ -331,10 +330,11 @@ impl CodexView {
         let Some(group) = self.question_drafts.get_mut(key) else {
             return;
         };
-        if group.submitting {
+        if group.submitting || group.reviewing || index >= group.questions.len() {
             return;
         }
-        group.row_anchors[index].scroll_to(window, cx);
+        group.page = index;
+        group.activity_anchor.scroll.scroll_to(window, cx);
         group.row_focus[index].focus(window, cx);
         cx.notify();
     }
@@ -371,16 +371,11 @@ impl CodexView {
                 .pb(rpx(SPACE_LG))
                 .border_b_1()
                 .border_color(c::BORDER_SOFT())
-                .child(
-                    status::label(
-                        format!("question-receipt-status-{index}"),
-                        StatusKind::Success,
-                        "Answers sent",
-                        ICON_SM,
-                        cx,
-                    )
-                    .text_size(rpx(TEXT_SMALL)),
-                );
+                .child(sent_question_header(
+                    format!("question-receipt-status-{index}"),
+                    state.saved.provider.label(),
+                    cx,
+                ));
             if let Some(title) = &receipt.title {
                 header = header.child(
                     div()
@@ -388,56 +383,31 @@ impl CodexView {
                         .child(title.clone()),
                 );
             }
+            let expanded = receipt.expanded;
             let mut summary = div()
                 .debug_selector(move || format!("question-receipt-summary-{index}"))
                 .flex()
                 .flex_col()
-                .gap(rpx(SPACE_SM))
-                .child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child("Summary of your answers"),
-                );
-            for answer in &receipt.answers {
-                let label = if answer.header.trim().is_empty() {
-                    &answer.prompt
-                } else {
-                    &answer.header
-                };
+                .gap(rpx(SPACE_LG));
+            for (answer_index, answer) in receipt.answers.iter().enumerate() {
                 summary = summary.child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(rpx(SPACE_LG))
-                        .child(div().text_color(c::FG_DIM()).child("•"))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .text_size(rpx(TEXT_SMALL))
-                                        .text_color(c::FG_DIM())
-                                        .line_clamp(1)
-                                        .text_ellipsis()
-                                        .child(label.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .line_clamp(2)
-                                        .text_ellipsis()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(answer.values.join(", ")),
-                                ),
-                        ),
+                    labeled_answer_pair(
+                        answer_index,
+                        receipt.answers.len(),
+                        &answer.prompt,
+                        &answer.values.join("\n"),
+                        !expanded,
+                        expanded.then_some(index),
+                    )
+                    .pt(rpx(SPACE_MD))
+                    .pb(rpx(SPACE_LG))
+                    .when(answer_index > 0, |pair| {
+                        pair.border_t_1()
+                            .border_color(c::BORDER_SOFT())
+                            .pt(rpx(SPACE_LG + SPACE_MD))
+                    }),
                 );
             }
-            let expanded = receipt.expanded;
             let disclosure_label = if expanded {
                 "Hide questions and answers".into()
             } else if receipt.answers.len() == 1 {
@@ -445,7 +415,7 @@ impl CodexView {
             } else {
                 format!("View all {} questions and answers", receipt.answers.len())
             };
-            let mut group = div()
+            let group = div()
                 .id(("question-receipt", index))
                 .debug_selector(move || format!("question-receipt-{index}"))
                 .role(gpui::Role::Group)
@@ -469,6 +439,17 @@ impl CodexView {
                         .border_t_1()
                         .border_color(c::BORDER_SOFT())
                         .pt(rpx(SPACE_SM))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(rpx(SPACE_SM))
+                        .child(
+                            div()
+                                .text_size(rpx(TEXT_SMALL))
+                                .text_color(c::FG_DIM())
+                                .child(answer_count(receipt.answers.len())),
+                        )
                         .child(
                             focusable_inline_disclosure(
                                 ("question-receipt-toggle", index),
@@ -504,40 +485,6 @@ impl CodexView {
                             )),
                         ),
                 );
-            for (answer_index, answer) in receipt.answers.iter().enumerate().filter(|_| expanded) {
-                group = group.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(rpx(SPACE_XS))
-                        .child(
-                            div()
-                                .id(("question-receipt-question", answer_index))
-                                .debug_selector(move || {
-                                    format!("question-receipt-{index}-question-{answer_index}")
-                                })
-                                .text_size(rpx(TEXT_SMALL))
-                                .text_color(c::FG_DIM())
-                                .child(answer.prompt.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(("question-receipt-answer", answer_index))
-                                .debug_selector(move || {
-                                    format!("question-receipt-{index}-answer-{answer_index}")
-                                })
-                                .flex()
-                                .flex_col()
-                                .children(
-                                    answer
-                                        .values
-                                        .iter()
-                                        .cloned()
-                                        .map(|value| div().child(value)),
-                                ),
-                        ),
-                );
-            }
             // Resolve the transcript width before measuring wrapped receipt text.
             // A max-width on the flex card itself leaves its intrinsic height
             // based on the wider transcript, clipping the final answer.
@@ -565,7 +512,7 @@ impl CodexView {
                         .w(rpx(question_width))
                         .max_w_full()
                         .min_w_0()
-                        .child(self.question_group(state, index, window, cx))
+                        .child(self.question_group(state, index, question_width, window, cx))
                         .into_any_element(),
                 );
             }
@@ -584,6 +531,7 @@ impl CodexView {
         &mut self,
         state: &codex::Snapshot,
         request_index: usize,
+        question_width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -601,8 +549,15 @@ impl CodexView {
         let validation = request.validate(&answers);
         let ready = !submitting && validation.is_ok();
         let reviewing = draft.reviewing;
-        let next_index = answer_checks.iter().position(Result::is_err);
-        let next_key = key.clone();
+        let count = request.questions.len();
+        let page = draft.page;
+        let inset = if question_width <= QUESTION_NARROW_WIDTH {
+            crate::views::tokens::SPACE_XL
+        } else {
+            SPACE_3XL
+        };
+        let cancel_key = key.clone();
+        let cancel_id = request.id.clone();
         let mut group = div()
             .id(("agent-question-group", request_index))
             .track_focus(&draft.activity_anchor.focus)
@@ -621,20 +576,35 @@ impl CodexView {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(rpx(SPACE_LG))
+            .rounded(rpx(RADIUS_GROUP))
+            .border_1()
+            .border_color(c::BORDER())
+            .bg(c::BG_RAIL())
             .child(
                 div()
+                    .px(rpx(inset))
+                    .py(rpx(SPACE_LG))
+                    .border_b_1()
+                    .border_color(c::BORDER_SOFT())
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap(rpx(SPACE_LG))
-                    .child(status::label(
-                        format!("question-status-{request_index}"),
-                        StatusKind::NeedsInput,
-                        "Needs your input",
-                        ICON_SM,
-                        cx,
-                    ))
+                    .child(
+                        status::label(
+                            format!("question-status-{request_index}"),
+                            StatusKind::Answer,
+                            if reviewing {
+                                "Review response"
+                            } else {
+                                "Answer needed"
+                            },
+                            ICON_LG,
+                            cx,
+                        )
+                        .text_size(rpx(crate::views::tokens::TEXT_BODY))
+                        .font_weight(gpui::FontWeight::SEMIBOLD),
+                    )
                     .child(
                         div()
                             .text_size(rpx(TEXT_SMALL))
@@ -645,53 +615,29 @@ impl CodexView {
                                     .unwrap_or(state.saved.provider.label())
                                     .to_owned(),
                             ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(rpx(SPACE_LG))
-                    .child(
-                        div()
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .child(format!(
-                                "{ready_count} of {} ready · {}",
-                                request.questions.len(),
-                                if reviewing { "review" } else { "draft" }
-                            )),
                     )
+                    .child(div().flex_1())
                     .child(
                         transcript_action(
-                            gpui::SharedString::from(format!("questions-next-{request_index}")),
-                            "Next incomplete",
+                            gpui::SharedString::from(format!("questions-cancel-{request_index}")),
+                            "Cancel questions",
                             false,
                             window,
                             cx,
                         )
-                        .icon(
-                            gpui_component::Icon::default()
-                                .path("icons/chev-down.svg")
-                                .size(rpx(ICON_SM)),
-                        )
-                        .debug_selector(move || format!("questions-next-{request_index}"))
-                        .disabled(submitting || reviewing || next_index.is_none())
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                if let Some(index) = next_index {
-                                    this.toggle_question(&next_key, index, window, cx);
-                                }
-                            },
-                        )),
+                        .h(rpx(QUESTION_ACTION_HEIGHT))
+                        .disabled(submitting)
+                        .debug_selector(move || format!("questions-cancel-{request_index}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer_questions(&cancel_key, cancel_id.clone(), true, cx);
+                        })),
                     ),
             );
         if let Some(title) = &request.title {
             group = group.child(
                 div()
-                    .pb(rpx(SPACE_LG))
+                    .px(rpx(inset))
+                    .pt(rpx(SPACE_LG))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(title.clone()),
             );
@@ -699,40 +645,65 @@ impl CodexView {
         for (question_index, question) in request.questions.iter().enumerate() {
             let question_draft = &draft.questions[question_index];
             if reviewing {
-                let mut summary = div().flex().flex_col().gap(rpx(SPACE_XS));
-                if question.multiple && !question.secret {
-                    if let Some(values) = answers.get(&question.id) {
-                        for (index, value) in values.iter().enumerate() {
-                            if question_draft.custom && index + 1 == values.len() {
-                                summary = summary.child(
-                                    div()
-                                        .text_size(rpx(TEXT_SMALL))
-                                        .text_color(c::FG_DIM())
-                                        .child("Custom answer"),
-                                );
-                            }
-                            summary = summary.child(div().child(value.clone()));
-                        }
+                let mut values = question_answer_values(question, &answers);
+                if question.multiple
+                    && question_draft.custom
+                    && !question.secret
+                    && !question_draft.input.read(cx).value().trim().is_empty()
+                {
+                    if let Some(last) = values.last_mut() {
+                        *last = format!("Custom answer\n{last}");
                     }
-                } else {
-                    summary = summary.child(question_answer_summary(question, &answers));
                 }
+                let edit_key = key.clone();
                 group = group.child(
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(rpx(SPACE_SM))
-                        .border_t_1()
-                        .border_color(c::BORDER_SOFT())
-                        .py(rpx(SPACE_LG))
+                        .items_center()
+                        .gap(rpx(SPACE_LG))
+                        .px(rpx(inset))
+                        .py(rpx(SPACE_3XL))
+                        .when(question_index > 0, |row| {
+                            row.border_t_1().border_color(c::BORDER_SOFT())
+                        })
+                        .child(div().flex_1().min_w_0().child(labeled_answer_pair(
+                            question_index,
+                            count,
+                            &question.text,
+                            &values.join("\n"),
+                            false,
+                            None,
+                        )))
                         .child(
-                            div()
-                                .text_size(rpx(TEXT_SMALL))
-                                .text_color(c::FG_DIM())
-                                .child(question.text.clone()),
-                        )
-                        .child(summary),
+                            transcript_action(
+                                gpui::SharedString::from(format!(
+                                    "questions-edit-{request_index}-{question_index}"
+                                )),
+                                format!("Edit question {}", question_index + 1),
+                                false,
+                                window,
+                                cx,
+                            )
+                            .icon_only()
+                            .label("Edit")
+                            .disabled(submitting)
+                            .debug_selector(move || {
+                                format!("questions-edit-{request_index}-{question_index}")
+                            })
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    if let Some(group) = this.question_drafts.get_mut(&edit_key) {
+                                        group.reviewing = false;
+                                        group.editing_review = true;
+                                    }
+                                    this.toggle_question(&edit_key, question_index, window, cx);
+                                },
+                            )),
+                        ),
                 );
+                continue;
+            }
+            if question_index != page {
                 continue;
             }
             let mut field = div()
@@ -745,35 +716,38 @@ impl CodexView {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(rpx(SPACE_LG))
-                .border_t_1()
-                .border_color(c::BORDER_SOFT())
-                .py(rpx(SPACE_2XL))
+                .gap(rpx(SPACE_SM))
+                .px(rpx(inset))
+                .pt(rpx(SPACE_3XL))
+                .pb(rpx(SPACE_3XL + crate::views::tokens::SPACE_XS))
+                .when(count > 1, |field| {
+                    field.child(
+                        div()
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG_DIM())
+                            .debug_selector(move || format!("question-position-{request_index}"))
+                            .child(format!("Question {} of {count}", page + 1)),
+                    )
+                })
                 .child(
                     div()
-                        .flex()
-                        .items_start()
-                        .gap(rpx(SPACE_LG))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(rpx(TEXT_SMALL))
-                                .text_color(c::FG_DIM())
-                                .child(format!("{:02}", question_index + 1)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(rpx(TEXT_BODY))
-                                .child(question.text.clone()),
-                        ),
+                        .min_w_0()
+                        .text_size(rpx(QUESTION_PROMPT_SIZE))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child(question.text.clone()),
                 )
-                .anchor_scroll(Some(draft.row_anchors[question_index].clone()))
                 .track_focus(&draft.row_focus[question_index])
                 .tab_index(0)
                 .debug_selector(move || format!("question-row-{request_index}-{question_index}"))
                 .focus_visible(|style| style.bg(c::BG_HOVER()))
+                .when_some(question.description.as_ref(), |field, description| {
+                    field.child(
+                        div()
+                            .text_size(rpx(crate::views::tokens::TEXT_BODY))
+                            .text_color(c::FG_DIM())
+                            .child(description.clone()),
+                    )
+                })
                 .when(
                     !question.header.is_empty() || !question.options.is_empty(),
                     |field| {
@@ -799,14 +773,6 @@ impl CodexView {
                         )
                     },
                 );
-            if let Some(description) = &question.description {
-                field = field.child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(description.clone()),
-                );
-            }
             if let codex::QuestionKind::Number(number) = &question.kind {
                 let mut hint = format!("{}–{}", number.min, number.max);
                 if let Some(unit) = &number.unit {
@@ -844,6 +810,7 @@ impl CodexView {
                         multiple,
                         question_draft.selected.contains(&option_index),
                     )
+                    .py(rpx(crate::views::tokens::SPACE_XS))
                     .when(!question_draft.selected.contains(&option_index), |row| {
                         row.bg(gpui::transparent_black())
                             .border_color(gpui::transparent_black())
@@ -901,71 +868,66 @@ impl CodexView {
                 let multiple = question.multiple;
                 let choice_count = question.options.len();
                 field = field.child(
-                    div().flex().pl(rpx(SPACE_3XL + SPACE_LG)).child(
-                        transcript_action(
-                            gpui::SharedString::from(format!(
-                                "question-other-{request_index}-{question_index}"
-                            )),
-                            match (question_draft.custom, question.multiple) {
-                                (true, true) => "Remove custom answer",
-                                (true, false) => "Return to suggested answers",
-                                (false, true) => "Add a custom answer",
-                                (false, false) => "Use a custom answer instead",
-                            },
-                            false,
+                    question_choice(
+                        gpui::SharedString::from(format!(
+                            "question-other-{request_index}-{question_index}"
+                        )),
+                        if multiple {
+                            "Add a custom answer"
+                        } else {
+                            "Write my own answer"
+                        }
+                        .to_owned(),
+                        String::new(),
+                        multiple,
+                        question_draft.custom,
+                    )
+                    .py(rpx(crate::views::tokens::SPACE_XS))
+                    .when(!question_draft.custom, |row| {
+                        row.bg(gpui::transparent_black())
+                            .border_color(gpui::transparent_black())
+                    })
+                    .track_focus(&question_draft.choice_focus[choice_count])
+                    .when(submitting, |row| {
+                        row.cursor_default().opacity(OPACITY_DISABLED)
+                    })
+                    .debug_selector(move || {
+                        format!("question-other-{request_index}-{question_index}")
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_question_choice(
+                            &click_key,
+                            question_index,
+                            None,
+                            multiple,
                             window,
                             cx,
-                        )
-                        .icon(
-                            gpui_component::Icon::default()
-                                .path("icons/edit.svg")
-                                .size(rpx(ICON_SM)),
-                        )
-                        .disabled(submitting)
-                        .with_focus_handle(
-                            question_draft.choice_focus[question.options.len()].clone(),
-                        )
-                        .when(submitting, |row| {
-                            row.cursor_default().opacity(OPACITY_DISABLED)
-                        })
-                        .debug_selector(move || {
-                            format!("question-other-{request_index}-{question_index}")
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select_question_choice(
-                                &click_key,
-                                question_index,
-                                None,
-                                multiple,
-                                window,
-                                cx,
-                            );
-                        }))
-                        .on_key_down(cx.listener(
-                            move |this, event: &gpui::KeyDownEvent, window, cx| {
-                                if event.is_held {
-                                    return;
-                                }
-                                let choice = match event.keystroke.key.as_str() {
-                                    "enter" | "space" => Some(None),
-                                    "up" | "left" if !multiple => Some(Some(choice_count - 1)),
-                                    "down" | "right" if !multiple => Some(Some(0)),
-                                    _ => None,
-                                };
-                                if let Some(choice) = choice {
-                                    this.select_question_choice(
-                                        &keyboard_key,
-                                        question_index,
-                                        choice,
-                                        multiple,
-                                        window,
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                }
-                            },
-                        )),
-                    ),
+                        );
+                    }))
+                    .on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, window, cx| {
+                            if event.is_held {
+                                return;
+                            }
+                            let choice = match event.keystroke.key.as_str() {
+                                "enter" | "space" => Some(None),
+                                "up" | "left" if !multiple => Some(Some(choice_count - 1)),
+                                "down" | "right" if !multiple => Some(Some(0)),
+                                _ => None,
+                            };
+                            if let Some(choice) = choice {
+                                this.select_question_choice(
+                                    &keyboard_key,
+                                    question_index,
+                                    choice,
+                                    multiple,
+                                    window,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            }
+                        },
+                    )),
                 );
             }
             if question_draft.custom {
@@ -973,11 +935,18 @@ impl CodexView {
                     .then(|| answer_checks[question_index].as_ref().err())
                     .flatten();
                 let focused = question_draft.input.focus_handle(cx).is_focused(window);
-                field = field.child(attached_validation(
+                let inline_custom = !question.options.is_empty();
+                let custom_input = attached_validation(
                     gpui::SharedString::from(format!(
                         "question-validation-field-{request_index}-{question_index}"
                     )),
                     project_field_well(focused, field_error.is_some())
+                        .when(inline_custom && !question.secret, |well| {
+                            well.h_auto()
+                                .min_h(rpx(CONTROL_H * 2.0 + SPACE_3XL))
+                                .py(rpx(SPACE_LG))
+                                .justify_start()
+                        })
                         .debug_selector(move || {
                             format!("question-input-{request_index}-{question_index}")
                         })
@@ -993,11 +962,22 @@ impl CodexView {
                                 .p_0(),
                         ),
                     field_error.map(String::as_str),
-                ));
+                );
+                field = field.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .when(inline_custom, |row| row.pl(rpx(ICON_MD + 2.0 * SPACE_LG)))
+                        .child(custom_input),
+                );
             }
             group = group.child(field);
         }
-        if let Err(error) = validation {
+        if let Some(error) = request.questions.get(page).and_then(|question| {
+            question_has_answer(question, &answers)
+                .then(|| answer_checks[page].as_ref().err())
+                .flatten()
+        }) {
             group = group.child(
                 div()
                     .id(gpui::SharedString::from(format!(
@@ -1011,20 +991,31 @@ impl CodexView {
                     .child(status::label(
                         format!("question-error-status-{request_index}"),
                         StatusKind::Failed,
-                        error,
+                        error.clone(),
                         ICON_SM,
                         cx,
                     )),
             );
         }
-        let cancel_key = key.clone();
-        let cancel_id = request.id.clone();
+        let show_review = reviewing || (ready && draft.editing_review) || page + 1 >= count;
+        let forward_page = if !show_review {
+            Some(page + 1)
+        } else if !ready && !reviewing {
+            answer_checks
+                .iter()
+                .position(Result::is_err)
+                .filter(|index| *index != page)
+        } else {
+            None
+        };
+        let forward_key = key.clone();
+        let back_key = key.clone();
         let submit_key = key.clone();
         let submit_id = request.id.clone();
         group = group.child(
             div()
-                .px(rpx(SPACE_3XL))
-                .py(rpx(SPACE_2XL))
+                .px(rpx(inset))
+                .py(rpx(SPACE_LG))
                 .border_t_1()
                 .border_color(c::BORDER_SOFT())
                 .flex()
@@ -1033,72 +1024,198 @@ impl CodexView {
                 .items_center()
                 .gap(rpx(SPACE_LG))
                 .child(
-                    transcript_action(
-                        gpui::SharedString::from(format!("questions-cancel-{request_index}")),
-                        if reviewing {
-                            "Edit answers"
+                    div()
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(if reviewing {
+                            answer_count(count)
                         } else {
-                            "Cancel questions"
-                        },
-                        false,
-                        window,
-                        cx,
-                    )
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path(if reviewing {
-                                "icons/edit.svg"
-                            } else {
-                                "icons/close.svg"
-                            })
-                            .size(rpx(ICON_SM)),
-                    )
-                    .debug_selector(move || format!("questions-cancel-{request_index}"))
-                    .disabled(submitting)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(group) = this.question_drafts.get_mut(&cancel_key) {
-                            if group.reviewing {
-                                group.reviewing = false;
-                                cx.notify();
-                                return;
-                            }
-                        }
-                        this.answer_questions(&cancel_key, cancel_id.clone(), true, cx);
-                    })),
+                            format!("{ready_count} of {count} answered")
+                        }),
                 )
-                .child(
-                    transcript_action(
-                        gpui::SharedString::from(format!("questions-submit-{request_index}")),
-                        if submitting {
-                            "Sending…"
-                        } else if reviewing {
-                            "Send answers"
-                        } else {
-                            "Review response"
-                        },
-                        true,
-                        window,
-                        cx,
+                .child(div().flex_1())
+                .when(count > 1 && !reviewing, |footer| {
+                    footer.child(
+                        transcript_action(
+                            gpui::SharedString::from(format!("questions-previous-{request_index}")),
+                            "Back",
+                            false,
+                            window,
+                            cx,
+                        )
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path("icons/chev-left.svg")
+                                .size(rpx(ICON_SM)),
+                        )
+                        .h(rpx(QUESTION_ACTION_HEIGHT))
+                        .debug_selector(move || format!("questions-previous-{request_index}"))
+                        .disabled(submitting || page == 0)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if let Some(target) = page.checked_sub(1) {
+                                    this.toggle_question(&back_key, target, window, cx);
+                                }
+                            },
+                        )),
                     )
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path("icons/check.svg")
-                            .size(rpx(ICON_SM)),
+                })
+                .when_some(forward_page, |footer, target| {
+                    footer.child(
+                        transcript_action(
+                            gpui::SharedString::from(format!("questions-forward-{request_index}")),
+                            if target > page {
+                                "Next  ›".to_owned()
+                            } else {
+                                format!("Go to question {}  ›", target + 1)
+                            },
+                            true,
+                            window,
+                            cx,
+                        )
+                        .h(rpx(QUESTION_ACTION_HEIGHT))
+                        .debug_selector(move || format!("questions-forward-{request_index}"))
+                        .disabled(submitting)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.toggle_question(&forward_key, target, window, cx);
+                            },
+                        )),
                     )
-                    .debug_selector(move || format!("questions-submit-{request_index}"))
-                    .disabled(!ready)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(group) = this.question_drafts.get_mut(&submit_key) {
-                            if !group.reviewing {
-                                group.reviewing = true;
-                                cx.notify();
-                                return;
-                            }
-                        }
-                        this.answer_questions(&submit_key, submit_id.clone(), false, cx);
-                    })),
-                ),
+                })
+                .when(show_review && forward_page.is_none(), |footer| {
+                    footer.child(
+                        transcript_action(
+                            gpui::SharedString::from(format!("questions-submit-{request_index}")),
+                            if submitting {
+                                "Sending…"
+                            } else if reviewing {
+                                "Send answers"
+                            } else {
+                                "Review response"
+                            },
+                            true,
+                            window,
+                            cx,
+                        )
+                        .h(rpx(QUESTION_ACTION_HEIGHT))
+                        .debug_selector(move || format!("questions-submit-{request_index}"))
+                        .disabled(!ready)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if let Some(group) = this.question_drafts.get_mut(&submit_key) {
+                                    if !group.reviewing {
+                                        group.reviewing = true;
+                                        group.editing_review = false;
+                                        group.activity_anchor.focus.focus(window, cx);
+                                        cx.notify();
+                                        return;
+                                    }
+                                }
+                                this.answer_questions(&submit_key, submit_id.clone(), false, cx);
+                            },
+                        )),
+                    )
+                }),
         );
         group
     }
+}
+
+pub(super) fn sent_question_header(id: String, provider: &'static str, cx: &App) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(rpx(SPACE_LG))
+        .child(
+            status::label(id, StatusKind::Success, "Response sent", ICON_SM, cx)
+                .text_size(rpx(TEXT_SMALL)),
+        )
+        .child(
+            div()
+                .text_size(rpx(TEXT_SMALL))
+                .text_color(c::FG_DIM())
+                .child(provider),
+        )
+}
+
+pub(super) fn answer_count(count: usize) -> String {
+    if count == 1 {
+        "1 answer".to_owned()
+    } else {
+        format!("{count} answers")
+    }
+}
+
+/// Align the role labels across a receipt and allow each value to wrap independently.
+pub(super) fn labeled_answer_pair(
+    position: usize,
+    count: usize,
+    prompt: &str,
+    answer: &str,
+    compact: bool,
+    expanded_receipt: Option<usize>,
+) -> gpui::Div {
+    let label = |text: String| {
+        div()
+            .w(gpui::relative(0.20))
+            .min_w(rpx(60.))
+            .max_w(rpx(72.))
+            .flex_shrink_0()
+            .text_size(rpx(TEXT_SMALL))
+            .text_color(c::FG_DIM())
+            .child(text)
+    };
+    let question = if count == 1 {
+        "Question".to_owned()
+    } else {
+        format!("Question {}", position + 1)
+    };
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(rpx(SPACE_SM))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(rpx(SPACE_SM))
+                .child(label(question))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(c::FG_DIM())
+                        .when(compact, |d| d.truncate())
+                        .when_some(expanded_receipt, |d, i| {
+                            d.debug_selector(move || {
+                                format!("question-receipt-{i}-question-{position}")
+                            })
+                        })
+                        .child(prompt.to_owned()),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(rpx(SPACE_SM))
+                .child(label("Your answer".to_owned()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(c::FG())
+                        .text_size(rpx(TEXT_TITLE))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .when(compact, |d| d.line_clamp(2).text_ellipsis())
+                        .when_some(expanded_receipt, |d, i| {
+                            d.debug_selector(move || {
+                                format!("question-receipt-{i}-answer-{position}")
+                            })
+                        })
+                        .child(answer.to_owned()),
+                ),
+        )
 }

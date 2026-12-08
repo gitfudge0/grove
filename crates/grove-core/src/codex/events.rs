@@ -629,15 +629,23 @@ impl Actor {
                 if let Some(turns) = result["thread"]["turns"].as_array() {
                     let items = turns
                         .iter()
-                        .filter_map(|t| t["items"].as_array())
-                        .flatten()
-                        .cloned()
+                        .flat_map(|turn| {
+                            turn["items"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .cloned()
+                                .map(move |item| (turn["id"].as_str(), item))
+                        })
                         .collect::<Vec<_>>();
                     if !items.is_empty() {
                         // History carries no Grove metadata; keep known compaction figures.
                         let items = items
                             .into_iter()
-                            .map(|mut item| {
+                            .map(|(turn, mut item)| {
+                                if let Some(turn) = turn {
+                                    self.state.apply_async_answer_layout(&mut item, turn);
+                                }
                                 if let Some(old) = self
                                     .state
                                     .saved
@@ -646,6 +654,13 @@ impl Actor {
                                     .find(|old| old["id"] == item["id"])
                                 {
                                     stamp_message_received(&mut item, Some(old));
+                                    for marker in
+                                        ["groveAnswerTurn", "groveAnswerLayout", "groveTurnId"]
+                                    {
+                                        if let Some(value) = old.get(marker) {
+                                            item[marker] = value.clone();
+                                        }
+                                    }
                                     for marker in ["groveQuestionResolved", "groveQuestionPending"]
                                     {
                                         if old[marker] == true {
@@ -728,6 +743,7 @@ impl Actor {
             Pending::AsyncAnswer {
                 question_id,
                 request_instance,
+                layout,
                 mut ack,
             } => {
                 // A cancelled or expired request cannot become an answered receipt.
@@ -744,6 +760,10 @@ impl Actor {
                         .map_or(1, |old| old.sequence + 1);
                     self.state.question_answer_acks.push(ack);
                     self.state.resolve_async_question(&question_id);
+                    if let (Some(turn), Some(layout)) = (result["turn"]["id"].as_str(), layout) {
+                        self.state
+                            .record_async_answer_layout(&question_id, turn, layout);
+                    }
                 }
                 if let Some(turn) = result["turn"]["id"]
                     .as_str()

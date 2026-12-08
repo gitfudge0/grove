@@ -321,6 +321,11 @@ impl Snapshot {
                         .map(AsRef::as_ref),
                 );
                 if let Some(old) = self.saved.items.iter().find(|old| old["id"] == item["id"]) {
+                    for marker in ["groveAnswerTurn", "groveAnswerLayout"] {
+                        if let Some(value) = old.get(marker) {
+                            item[marker] = value.clone();
+                        }
+                    }
                     for marker in [
                         "groveQuestionResolved",
                         "groveQuestionPending",
@@ -342,6 +347,9 @@ impl Snapshot {
                             self.status = Status::Waiting;
                         }
                     }
+                }
+                if let Some(turn) = p["turnId"].as_str() {
+                    self.apply_async_answer_layout(&mut item, turn);
                 }
                 if self.saved.title.is_none() && item["type"] == "userMessage" {
                     self.saved.title = prompt_title(&item_text(&item));

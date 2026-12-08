@@ -321,6 +321,9 @@ impl CodexView {
         let approval = (kind == "userMessage")
             .then(|| state.saved.rich_plans.approval_for_payload(&text))
             .flatten();
+        let question_pairs = (kind == "userMessage")
+            .then(|| codex::echoed_question_pairs(&data.text, &item["groveAnswerLayout"]))
+            .flatten();
         let role = match kind {
             "userMessage" => "You",
             "agentMessage" => provider,
@@ -336,7 +339,7 @@ impl CodexView {
             .flex()
             .flex_col()
             .w_full()
-            .max_w(rpx(if kind == "userMessage" {
+            .max_w(rpx(if kind == "userMessage" && question_pairs.is_none() {
                 USER_BUBBLE_MAX_W
             } else {
                 CHAT_MAX_W
@@ -346,6 +349,12 @@ impl CodexView {
                 row.p(rpx(SPACE_2XL))
                     .rounded(rpx(RADIUS_PANEL))
                     .bg(c::BG_RAIL())
+                    .when(question_pairs.is_some(), |card| {
+                        card.px(rpx(SPACE_3XL))
+                            .rounded(rpx(crate::views::tokens::RADIUS_GROUP))
+                            .border_1()
+                            .border_color(c::BORDER())
+                    })
             });
         let text = if tool { data.detail() } else { text };
         let text = if kind == "userMessage" {
@@ -420,7 +429,46 @@ impl CodexView {
             text
         };
         let toggle = id.clone();
-        if kind != "agentMessage" {
+        if let Some(pairs) = &question_pairs {
+            row = row.child(
+                super::question_cards::sent_question_header(
+                    format!("echoed-question-status-{index}"),
+                    provider,
+                    cx,
+                )
+                .pb(rpx(SPACE_LG))
+                .border_b_1()
+                .border_color(c::BORDER_SOFT()),
+            );
+            for (position, (question, answer)) in pairs.iter().enumerate() {
+                row = row.child(
+                    super::question_cards::labeled_answer_pair(
+                        position,
+                        pairs.len(),
+                        question,
+                        answer,
+                        false,
+                        None,
+                    )
+                    .pt(rpx(SPACE_MD))
+                    .pb(rpx(SPACE_LG))
+                    .when(position > 0, |pair| {
+                        pair.border_t_1()
+                            .border_color(c::BORDER_SOFT())
+                            .pt(rpx(SPACE_LG + SPACE_MD))
+                    }),
+                );
+            }
+            row = row.child(
+                div()
+                    .pt(rpx(SPACE_SM))
+                    .border_t_1()
+                    .border_color(c::BORDER_SOFT())
+                    .text_size(rpx(TEXT_SMALL))
+                    .text_color(c::FG_DIM())
+                    .child(super::question_cards::answer_count(pairs.len())),
+            );
+        } else if kind != "agentMessage" {
             row = row.child(
                 div()
                     .flex()
@@ -493,7 +541,7 @@ impl CodexView {
                     }),
             );
         }
-        if !tool {
+        if !tool && question_pairs.is_none() {
             let html_message = item["id"]
                 .as_str()
                 .map_or_else(|| format!("message-{index}"), str::to_owned);
