@@ -72,7 +72,8 @@ impl Default for PresentationOptions {
 }
 impl Input {
     pub fn presentation_options(&self) -> PresentationOptions {
-        let mode = self.presentation.unwrap_or_default();
+        // Saved references without presentation metadata retain their legacy dashboard layout.
+        let mode = self.presentation.unwrap_or(Presentation::Document);
         let (width, height) = mode.viewport();
         PresentationOptions {
             mode,
@@ -592,7 +593,7 @@ pub fn prepare(
         return Err("Visual bundle exceeds 10 MiB".into());
     }
     let mut html = String::from_utf8(output).map_err(|e| e.to_string())?;
-    if input.presentation == Some(Presentation::Document) {
+    if input.presentation_options().mode == Presentation::Document {
         // Use the same layout in previews and publications. Author-provided markup
         // always remains ordinary sandboxed HTML, with no workflow authority.
         if let Some(head) = html.find("</head>") {
@@ -704,6 +705,29 @@ mod tests {
                 ),
                 mode.viewport()
             );
+        }
+    }
+    #[test]
+    fn omitted_presentation_uses_shared_document_in_preview_and_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let mut i = input("<html><body><h1>Review</h1></body></html>");
+        let source = prepare(&i, root.path(), &[], false).unwrap();
+        assert!(source.contains("grove-document-layout"));
+        let reference =
+            publish(root.path(), "session", "tool", "turn", &i, source.clone()).unwrap();
+        assert_eq!(reference.presentation.mode, Presentation::Document);
+        assert_eq!(read_in(root.path(), &reference).unwrap(), source);
+        i.presentation = Some(Presentation::Document);
+        assert_eq!(prepare(&i, root.path(), &[], false).unwrap(), source);
+        for mode in [
+            Presentation::Dashboard,
+            Presentation::Canvas,
+            Presentation::Inline,
+        ] {
+            i.presentation = Some(mode);
+            assert!(!prepare(&i, root.path(), &[], false)
+                .unwrap()
+                .contains("grove-document-layout"));
         }
     }
     #[test]

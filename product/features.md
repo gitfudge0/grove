@@ -117,7 +117,7 @@ no native capture loop and returns an unavailable error rather than a fake image
 
 ## Report artifacts
 
-A standalone report uses document presentation in the existing HTML publication tool. Grove supplies the offline document runtime for headings, the contents rail, reading progress and section feedback. An ordinary HTML body with a title and headings is sufficient. Dashboard and canvas artifacts retain their own layout. Both the preview and the saved artifact use the same prepared bytes.
+Authored HTML artifacts default to the shared document UI in both preview and publication. Codex and Claude use another presentation only when the user or an applicable skill specifies one. Grove supplies the offline document runtime for headings, the contents rail, reading progress and section feedback. An ordinary HTML body with a title and headings is sufficient. Dashboard and canvas artifacts retain their own layout. Both the preview and the saved artifact use the same prepared bytes.
 
 Report comments can be entered in the viewer. A response composed inside an authored report opens in an editable native field. Send feedback submits that field to the owning conversation and preserves its composer draft.
 
