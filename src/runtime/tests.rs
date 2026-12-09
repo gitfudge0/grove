@@ -147,22 +147,41 @@ fn pending_fixture(path: &str) -> PendingManagedLaunch {
 }
 
 #[gpui::test]
-fn rewind_reservation_blocks_new_sessions_before_provider_dispatch(cx: &mut gpui::TestAppContext) {
+async fn rewind_reservation_blocks_new_sessions_before_provider_dispatch(
+    cx: &mut gpui::TestAppContext,
+) {
     let repo = git_fixture();
     let root = repo.path().canonicalize().unwrap();
     let path = root.to_string_lossy().into_owned();
-    let reservation = grove_core::checkpoint::acquire_restore(&[root]).unwrap();
-    cx.update(|cx| {
+    let reservation = grove_core::checkpoint::acquire_restore(std::slice::from_ref(&root)).unwrap();
+    let (runtime, terminal) = cx.update(|cx| {
         let runtime = init_script_runtime(cx, script_project(&path, "true"));
-        runtime.update(cx, |runtime, cx| {
-            assert!(!runtime.spawn_session_in("script fixture".into(), path, Agent::Terminal, cx));
-            assert!(runtime.registry.read(cx).is_empty());
+        // The backend picker can reject the request before preflight on a
+        // host with tmux. Exercise the actual native terminal launch instead.
+        cx.global_mut::<SettingsState>().store.tmux_enabled = Some(false);
+        let terminal = runtime.update(cx, |runtime, cx| {
+            assert!(runtime.spawn_session_in("script fixture".into(), path, Agent::Terminal, cx));
+            assert!(!runtime.has_pending_managed_launch());
+            let registry = runtime.registry.read(cx);
+            assert_eq!(registry.len(), 1);
+            registry.session(registry.all()[0].id).unwrap().clone()
         });
+        (runtime, terminal)
     });
+    // Registration is only a pending canvas. The checkout preflight runs on
+    // the startup worker before that canvas can attach a process.
+    cx.condition(&terminal, |terminal, _| !terminal.is_starting())
+        .await;
+    terminal.read_with(cx, |terminal, _| {
+        assert_eq!(
+            terminal.spawn_error(),
+            Some("Wait for workspace restoration to finish before starting another session here.")
+        );
+        assert_eq!(terminal.root_pid(), None);
+    });
+    drop(runtime);
     drop(reservation);
-    assert!(!grove_core::checkpoint::restore_blocked(&[repo
-        .path()
-        .into()]));
+    assert!(!grove_core::checkpoint::restore_blocked(&[root]));
 }
 
 #[gpui::test]
