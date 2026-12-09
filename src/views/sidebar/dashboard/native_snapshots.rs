@@ -26,7 +26,7 @@ fn dashboard_native_snapshots() {
     }
     let path = repo.path().to_string_lossy().into_owned();
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );

@@ -458,7 +458,7 @@ impl ChangedGitRepo {
             std::process::id()
         ));
         fs_err::create_dir(&path).unwrap();
-        let repo = Self(path);
+        let repo = Self(path.canonicalize().unwrap());
         repo.git(&["init", "-q"]);
         fs_err::write(repo.0.join("tracked.txt"), "first\n").unwrap();
         repo.git(&["add", "tracked.txt"]);
@@ -676,7 +676,7 @@ fn assert_session_list_cards(cx: &mut gpui::TestAppContext, list_only: bool) {
         sidebar.read_with(cx, |sidebar, cx| {
             assert_eq!(
                 sidebar.visible_session_order(cx),
-                vec![SessionId::from_raw(2), SessionId::from_raw(1)]
+                vec![SessionId::from_raw(1), SessionId::from_raw(2)]
             );
             let grouped: Vec<_> = sidebar
                 .list_session_groups(cx)
@@ -685,7 +685,7 @@ fn assert_session_list_cards(cx: &mut gpui::TestAppContext, list_only: bool) {
                 .collect();
             assert_eq!(
                 grouped,
-                vec![SessionId::from_raw(2), SessionId::from_raw(1)]
+                vec![SessionId::from_raw(1), SessionId::from_raw(2)]
             );
             assert_eq!(sidebar.multi_project_sessions(cx).len(), 1);
         });
@@ -856,6 +856,9 @@ for line in sys.stdin:
         );
         return;
     }
+    // This integration fixture deliberately runs a real provider actor on an
+    // OS thread. Its transport wakes the GPUI foreground receiver from there.
+    cx.executor().allow_parking();
     let path = std::env::var("GROVE_NATIVE_LAUNCH_TEST_CHILD").unwrap();
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -899,7 +902,7 @@ for line in sys.stdin:
     loop {
         cx.executor().advance_clock(Duration::from_millis(50));
         draw(cx);
-        let (status, error) = sidebar.read_with(cx, |sidebar, cx| {
+        let (status, thread_id, error) = sidebar.read_with(cx, |sidebar, cx| {
             let registry = sidebar.runtime.read(cx).registry.read(cx);
             let id = registry.all()[0].id;
             assert!(
@@ -907,14 +910,19 @@ for line in sys.stdin:
                 "Codex must not attach a PTY"
             );
             let state = &registry.codex(id).unwrap().read(cx).state;
-            (state.status, state.error.clone())
+            (
+                state.status,
+                state.saved.thread_id.clone(),
+                state.error.clone(),
+            )
         });
-        if status == grove_core::codex::Status::Idle {
+        if status == grove_core::codex::Status::Idle && thread_id.as_deref() == Some("fixture-chat")
+        {
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "Native launch did not become ready: status={status:?}, error={error:?}"
+            "Native launch did not become ready: status={status:?}, thread={thread_id:?}, error={error:?}"
         );
         std::thread::sleep(Duration::from_millis(10));
     }

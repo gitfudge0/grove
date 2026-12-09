@@ -2,6 +2,14 @@ use super::*;
 
 #[gpui::test]
 fn rewind_confirmation_blocks_background_and_preserves_composer(cx: &mut gpui::TestAppContext) {
+    fn reveal_edit(cx: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+        let edit = cx.debug_bounds("codex-edit-message-0").unwrap();
+        // Pointer entry reveals the message actions before the button press.
+        cx.simulate_mouse_move(edit.center(), None, gpui::Modifiers::default());
+        draw(cx);
+        cx.debug_bounds("codex-edit-message-0").unwrap()
+    }
+
     let (view, cx, actions, _) = fixture(cx);
     cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
     cx.update(|window, cx| view.update(cx, |view, cx| {
@@ -20,7 +28,7 @@ fn rewind_confirmation_blocks_background_and_preserves_composer(cx: &mut gpui::T
             });
         }));
     draw(cx);
-    let edit = cx.debug_bounds("codex-edit-message-0").unwrap();
+    let edit = reveal_edit(cx);
     cx.simulate_click(edit.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("codex-inline-editor").is_none());
@@ -65,7 +73,7 @@ fn rewind_confirmation_blocks_background_and_preserves_composer(cx: &mut gpui::T
         action,
         Action::RewindMessage { .. } | Action::PromptInline { .. }
     )));
-    let source = cx.debug_bounds("codex-edit-message-0").unwrap();
+    let source = reveal_edit(cx);
     cx.simulate_click(source.center(), gpui::Modifiers::default());
     draw(cx);
     let keep = cx.debug_bounds("codex-keep-files").unwrap();

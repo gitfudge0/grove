@@ -1225,8 +1225,8 @@ mod tests {
 
     #[test]
     fn activity_labels_fit_without_premature_truncation() {
-        let platform = gpui_platform::current_platform(true);
-        let text_system = std::sync::Arc::new(gpui::TextSystem::new(platform.text_system()));
+        let text_system =
+            std::sync::Arc::new(gpui::TextSystem::new(crate::platform::test_text_system()));
         let font = crate::assets::Assets
             .load("fonts/DMSans-Regular.ttf")
             .unwrap()

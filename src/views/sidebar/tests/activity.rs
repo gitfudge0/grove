@@ -200,8 +200,8 @@ fn session_status_spinner_advances_only_for_busy_states_and_respects_reduced_mot
     let (preview, cx) = cx.add_window_view(|_, _| StatusPreview("Working"));
     draw(cx);
     assert!(cx.debug_bounds("session-spinner-phase-1-0").is_some());
-    // GPUI Animation uses wall-clock Instant, not the executor's virtual clock.
-    std::thread::sleep(SESSION_SPINNER_PERIOD / 4);
+    // GPUI Animation samples the test executor clock.
+    cx.executor().advance_clock(SESSION_SPINNER_PERIOD / 4);
     assert!(cx.update(Window::simulate_next_frame) > 0);
     draw(cx);
     assert!(
@@ -220,7 +220,7 @@ fn session_status_spinner_advances_only_for_busy_states_and_respects_reduced_mot
     draw(cx);
     assert!(cx.debug_bounds("session-spinner-phase-1-0").is_some());
     assert_eq!(cx.update(Window::simulate_next_frame), 0);
-    std::thread::sleep(SESSION_SPINNER_PERIOD / 4);
+    cx.executor().advance_clock(SESSION_SPINNER_PERIOD / 4);
     draw(cx);
     assert!(cx.debug_bounds("session-spinner-phase-1-0").is_some());
     assert!(cx.debug_bounds("session-spinner-phase-1-3").is_none());
@@ -232,7 +232,7 @@ fn session_status_spinner_advances_only_for_busy_states_and_respects_reduced_mot
         });
     });
     draw(cx);
-    std::thread::sleep(SESSION_SPINNER_PERIOD / 4);
+    cx.executor().advance_clock(SESSION_SPINNER_PERIOD / 4);
     assert!(cx.update(Window::simulate_next_frame) > 0);
     draw(cx);
     assert!(

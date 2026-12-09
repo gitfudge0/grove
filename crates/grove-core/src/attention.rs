@@ -487,8 +487,16 @@ mod tests {
         fs::write(&path, "done\n").unwrap();
         assert_eq!(read_state(&path), Some(AttentionState::Done));
         acknowledge(&path);
-        fs::remove_file(&path).unwrap();
-        fs::write(&path, "needs-you\n").unwrap();
+        // Allocate before replacing: unlinking first can let Linux reuse the
+        // same inode, which does not exercise a different file identity.
+        let replacement = path.with_extension("replacement");
+        fs::write(&replacement, "needs-you\n").unwrap();
+        #[cfg(unix)]
+        assert_ne!(
+            FileIdentity::from_metadata(&fs::metadata(&path).unwrap()),
+            FileIdentity::from_metadata(&fs::metadata(&replacement).unwrap()),
+        );
+        fs::rename(&replacement, &path).unwrap();
         assert_eq!(read_state(&path), Some(AttentionState::NeedsYou));
     }
 

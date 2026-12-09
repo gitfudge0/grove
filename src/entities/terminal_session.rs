@@ -503,7 +503,12 @@ impl TerminalSession {
             return Task::ready(());
         };
         if cfg!(test) {
-            drop(rx);
+            // Keep the PTY's master reader alive for interactive shell fixtures.
+            // Drain on a plain thread without scheduling GPUI repaint work.
+            let _ = std::thread::Builder::new()
+                .name("grove-test-pty-drain".into())
+                .spawn(move || while rx.recv().is_ok() {})
+                .unwrap_or_else(|error| panic!("Failed to start test PTY drain: {error}"));
             return Task::ready(());
         }
         // Parse on the bridge thread and queue only a bounded damage wake. The

@@ -1161,7 +1161,8 @@ mod tests {
             "offscreen labels are not materialized"
         );
         let browser = fixture.read_with(cx, |fixture, _| fixture.browser.clone());
-        let last = root.path().join("0199.rs");
+        // Explorer rows carry canonical paths, including macOS's /private/var alias.
+        let last = root.path().join("0199.rs").canonicalize().unwrap();
         cx.update(|window, cx| {
             browser.update(cx, |browser, cx| {
                 assert_eq!(

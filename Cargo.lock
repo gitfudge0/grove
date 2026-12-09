@@ -3087,6 +3087,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui-component",
+ "gpui_apple",
  "gpui_linux",
  "gpui_platform",
  "grove-core",

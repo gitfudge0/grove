@@ -393,8 +393,8 @@ fn effective_width_clamps_desktop_and_temporarily_caps_narrow_windows() {
 #[test]
 fn heading_intrinsic_width_does_not_trigger_geist_truncation() {
     use gpui::AssetSource as _;
-    let platform = gpui_platform::current_platform(true);
-    let text_system = std::sync::Arc::new(gpui::TextSystem::new(platform.text_system()));
+    let text_system =
+        std::sync::Arc::new(gpui::TextSystem::new(crate::platform::test_text_system()));
     let fonts = ["fonts/DMSans-Regular.ttf", "fonts/DMSans-Medium.ttf"]
         .map(|path| crate::assets::Assets.load(path).unwrap().unwrap());
     text_system.add_fonts(fonts.into()).unwrap();
@@ -735,10 +735,13 @@ fn archived_panel_dismisses_on_sidebar_navigation(cx: &mut gpui::TestAppContext)
     });
     draw(cx);
     assert!(cx.debug_bounds("project-panel").is_some());
-    let project = cx.debug_bounds("global-nav-projects").unwrap();
-    cx.simulate_click(project.center(), gpui::Modifiers::default());
+    let home = cx.debug_bounds("global-nav-home").unwrap();
+    cx.simulate_click(home.center(), gpui::Modifiers::default());
     draw(cx);
-    assert!(sidebar.read_with(cx, |sidebar, _| sidebar.project_panel.is_none()));
+    sidebar.read_with(cx, |sidebar, _| {
+        assert!(sidebar.project_panel.is_none());
+        assert_eq!(sidebar.destination, global_navigation::Destination::Home);
+    });
     assert!(cx.debug_bounds("project-panel").is_none());
     cx.update(|window, cx| {
         sidebar.update(cx, |sidebar, cx| {

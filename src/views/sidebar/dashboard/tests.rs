@@ -16,6 +16,7 @@ fn activity_triage_shows_mixed_session_facts_and_routes_the_pending_request(
     });
     let mut ids = Vec::new();
     let mut actions = Vec::new();
+    let mut provider_updates = Vec::new();
     let (sidebar, cx) = cx.add_window_view(|window, cx| {
         let runtime = cx.new(Runtime::new);
         let mut sidebar = Sidebar::new(runtime, window, cx);
@@ -70,7 +71,8 @@ fn activity_triage_shows_mixed_session_facts_and_routes_the_pending_request(
             }
             let (handle, receive_actions) = grove_core::codex::Handle::channel();
             actions.push(receive_actions);
-            let (_updates, receive) = std::sync::mpsc::channel();
+            let (updates, receive) = std::sync::mpsc::channel();
+            provider_updates.push(updates);
             let session = cx.new(|cx| CodexSession::from_connection(state, grove_core::codex::Connection { handle: handle.clone(), updates: receive.into() }, cx));
             let cwd = session.read(cx).state.saved.cwd.clone();
             ids.push(registry.update(cx, |registry, _| {
@@ -131,15 +133,35 @@ fn activity_triage_shows_mixed_session_facts_and_routes_the_pending_request(
             );
         }
     }
-    let request_button = cx
-        .debug_bounds(Box::leak(
-            format!("dashboard-review-request-{}", request.raw()).into_boxed_str(),
-        ))
-        .unwrap();
-    cx.simulate_click(request_button.center(), gpui::Modifiers::default());
+    let request_selector: &'static str =
+        Box::leak(format!("dashboard-review-request-{}", request.raw()).into_boxed_str());
+    let viewport = cx.debug_bounds("dashboard-page").unwrap();
+    let request_point = cx.debug_bounds(request_selector).unwrap().center();
+    // The request can be below the fold on a narrow pane with larger type.
+    // Use the same row anchor as returning to this request from its transcript.
+    if !viewport.contains(&request_point) {
+        cx.update(|window, cx| {
+            let sidebar = sidebar.read(cx);
+            let anchor =
+                &sidebar.dashboard_timelines.row_anchors[&(sidebar.active_workspace, *request)];
+            anchor.clone().scroll_to(window, cx);
+            window.simulate_next_frame(cx);
+            let _ = window.draw(cx);
+        });
+    }
+    let request_point = cx.debug_bounds(request_selector).unwrap().center();
+    assert!(
+        viewport.contains(&request_point),
+        "request button must be in view before activation"
+    );
+    cx.simulate_click(request_point, gpui::Modifiers::default());
     cx.run_until_parked();
     cx.update(|window, cx| {
         let _ = window.draw(cx);
+        assert!(
+            !sidebar.read(cx).dashboard_open,
+            "request activation must leave Dashboard"
+        );
         assert_eq!(sidebar.read(cx).selected_session(), Some(*request));
         assert!(sidebar.read(cx).codex_views.contains_key(request));
     });
@@ -415,7 +437,7 @@ fn adopted_session_routes_fork_event(
         let toast = sidebar.runtime.read(cx).toast.read(cx).current();
         assert_eq!(
             toast.map(|toast| toast.message.as_str()),
-            Some("This conversation boundary is unavailable."),
+            Some("This conversation boundary is unavailable for forking."),
             "the adopted view must route Fork to the runtime instead of silently dropping it"
         );
     });
@@ -634,9 +656,38 @@ fn project_picker_restores_distinct_codex_and_claude_models_without_replacing_th
 
 struct InsetDashboardFixture(Entity<Sidebar>);
 impl Render for InsetDashboardFixture {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().pt(gpui::px(100.)).child(self.0.clone())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dashboard = self
+            .0
+            .update(cx, |sidebar, cx| sidebar.render_dashboard(window, cx));
+        div().size_full().pt(gpui::px(100.)).child(dashboard)
     }
+}
+
+fn settled_inset_dashboard(
+    window: &mut Window,
+    cx: &mut Context<InsetDashboardFixture>,
+) -> InsetDashboardFixture {
+    let runtime = cx.new(Runtime::new);
+    let sidebar = cx.new(|cx| {
+        let mut sidebar = Sidebar::new(runtime, window, cx);
+        // This fixture mounts Dashboard without Sidebar's startup render.
+        sidebar.open_dashboard(window, cx);
+        sidebar
+    });
+    cx.observe(&sidebar, |_, _, cx| cx.notify()).detach();
+    InsetDashboardFixture(sidebar)
+}
+
+fn settle_inset_dashboard_preparation(fixture: &Entity<InsetDashboardFixture>, cx: &mut App) {
+    let sidebar = fixture.read(cx).0.clone();
+    let dashboard = sidebar.read(cx).dashboard.as_ref().unwrap();
+    let session = dashboard.session.clone();
+    let tray = dashboard.tray.clone();
+    session.update(cx, CodexSession::settle_draft_catalog_for_test);
+    tray.update(cx, |tray, cx| {
+        tray.set_preparation_for_test(false, None, cx);
+    });
 }
 
 #[gpui::test]
@@ -657,23 +708,10 @@ fn dashboard_position_uses_its_own_inset_viewport(cx: &mut gpui::TestAppContext)
         store.assign_project_to_active_workspace(path);
         cx.set_global(SettingsState::new(store));
     });
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        let runtime = cx.new(Runtime::new);
-        let sidebar = cx.new(|cx| Sidebar::new(runtime, window, cx));
-        InsetDashboardFixture(sidebar)
-    });
+    let (fixture, cx) = cx.add_window_view(settled_inset_dashboard);
     cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(900.)));
     cx.run_until_parked();
-    cx.update(|_, cx| {
-        let sidebar = fixture.read(cx).0.clone();
-        let session = sidebar.read(cx).dashboard.as_ref().unwrap().session.clone();
-        session.update(cx, |session, cx| {
-            session.catalog_loading = false;
-            session.catalog_error = Some("Provider options unavailable".into());
-            session.state.error = Some("Launch failed".into());
-            cx.notify();
-        });
-    });
+    cx.update(|_, cx| settle_inset_dashboard_preparation(&fixture, cx));
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
@@ -709,13 +747,10 @@ fn dashboard_adoption_keeps_composer_anchored_on_first_frame(cx: &mut gpui::Test
         store.assign_project_to_active_workspace(path);
         cx.set_global(SettingsState::new(store));
     });
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        let runtime = cx.new(Runtime::new);
-        let sidebar = cx.new(|cx| Sidebar::new(runtime, window, cx));
-        InsetDashboardFixture(sidebar)
-    });
+    let (fixture, cx) = cx.add_window_view(settled_inset_dashboard);
     cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(900.)));
     cx.run_until_parked();
+    cx.update(|_, cx| settle_inset_dashboard_preparation(&fixture, cx));
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
@@ -769,6 +804,7 @@ fn dashboard_adoption_keeps_composer_anchored_on_first_frame(cx: &mut gpui::Test
     cx.run_until_parked();
     cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1000.)));
     cx.run_until_parked();
+    cx.update(|_, cx| settle_inset_dashboard_preparation(&fixture, cx));
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });

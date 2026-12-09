@@ -602,7 +602,7 @@ fn global_search_disambiguates_duplicate_titles_and_opens_exact_session(
 fn capture_workspace_switcher_states() {
     use gpui::Styled as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );

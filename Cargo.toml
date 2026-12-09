@@ -276,6 +276,10 @@ gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "7961eb5d2d5
 raw-window-handle = "0.6"
 zbus = { version = "5.15.0", default-features = false, features = ["async-io"] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Offscreen test font shaping uses CoreText without initializing AppKit.
+gpui_apple = { git = "https://github.com/zed-industries/zed", rev = "7961eb5d2d5b0ad69295872b97cd293e66fd59b3", features = ["font-kit"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The isolated transcript benchmark collects GPUI's native CPU draw events.
 gpui = { workspace = true, features = ["profiler"] }

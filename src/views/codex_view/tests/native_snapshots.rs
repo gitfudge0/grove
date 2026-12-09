@@ -8,7 +8,7 @@ use super::*;
 fn speed_card_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -114,7 +114,7 @@ fn speed_card_native_snapshots() {
 fn effort_card_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -255,7 +255,7 @@ fn effort_card_native_snapshots() {
 fn composer_markdown_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -341,7 +341,7 @@ fn composer_markdown_native_snapshots() {
 fn snippet_copy_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -474,7 +474,7 @@ fn snippet_copy_native_snapshots() {
 fn composer_access_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -599,7 +599,7 @@ fn composer_access_native_snapshots() {
 fn approval_tray_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -692,7 +692,7 @@ fn approval_tray_native_snapshots() {
 fn plan_approval_receipt_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -768,7 +768,7 @@ fn plan_approval_receipt_native_snapshots() {
 fn transcript_activity_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -864,7 +864,7 @@ fn transcript_activity_native_snapshots() {
 fn selection_reference_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -972,7 +972,7 @@ fn selection_reference_native_snapshots() {
 fn question_receipt_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -1060,7 +1060,7 @@ fn question_receipt_native_snapshots() {
 fn task_strip_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );

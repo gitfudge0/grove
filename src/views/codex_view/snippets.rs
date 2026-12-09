@@ -1078,6 +1078,7 @@ mod tests {
                     // No item revision or render occurs between the directory
                     // appearing and activation of its original offscreen action.
                     fs_err::create_dir(&directory).unwrap();
+                    let canonical_directory = directory.canonicalize().unwrap();
                     view.activate_snippet_control(&key, SnippetControl::Run, window, cx);
                     let snippet = &view.snippets[&key];
                     assert!(snippet.cwd_available);
@@ -1085,7 +1086,7 @@ mod tests {
                     assert_eq!(snippet.runs.len(), 1);
                     assert_eq!(
                         snippet.runs[0].terminal.read(cx).initial_cwd(),
-                        directory.to_str()
+                        canonical_directory.to_str()
                     );
                     assert!(view.snippet_requires_eager(&key));
                     assert_eq!(view.input.read(cx).value().as_ref(), "keep my draft");

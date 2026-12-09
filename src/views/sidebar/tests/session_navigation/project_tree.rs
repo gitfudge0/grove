@@ -298,7 +298,7 @@ fn project_folder_toggle_hides_only_its_descendants_and_preserves_selection(
         assert_eq!(sidebar.selection, initial);
         assert_eq!(
             sidebar.visible_session_order(cx),
-            vec![SessionId::from_raw(2), SessionId::from_raw(1)]
+            vec![SessionId::from_raw(1), SessionId::from_raw(2)]
         );
         assert!(sidebar.menu.is_none());
     });
@@ -337,10 +337,11 @@ fn project_folder_toggle_hides_only_its_descendants_and_preserves_selection(
         .debug_bounds("worktree-/grove-folder-toggle-one")
         .is_none());
     assert!(cx.debug_bounds("session-1").is_none());
-    assert!(
-        sidebar.read_with(cx, |sidebar, _| sidebar.selection.is_none()),
-        "disclosure preserves the unselected Projects landing after workspace return"
-    );
+    sidebar.read_with(cx, |sidebar, _| {
+        assert_eq!(sidebar.selection, initial);
+        assert!(sidebar.dashboard_open);
+        assert_eq!(sidebar.destination, global_navigation::Destination::Home);
+    });
     cx.simulate_keystrokes("space");
     draw(cx);
     assert!(cx
@@ -353,10 +354,13 @@ fn project_folder_toggle_hides_only_its_descendants_and_preserves_selection(
     draw(cx);
     cx.update(|_, cx| cx.global_mut::<SettingsState>().store.workspaces.select(1));
     draw(cx);
-    assert!(
-        sidebar.read_with(cx, |sidebar, _| sidebar.selection.is_none()),
-        "configured Projects landing is unselected after a workspace switch"
-    );
+    sidebar.read_with(cx, |sidebar, _| {
+        // The legacy Projects preference opens Home, with the first visible
+        // session retained for shortcuts when there is no saved selection.
+        assert!(sidebar.dashboard_open);
+        assert_eq!(sidebar.destination, global_navigation::Destination::Home);
+        assert_eq!(sidebar.selection, initial);
+    });
     cx.update(|window, cx| {
         cx.global_mut::<SettingsState>().store.projects.remove(0);
         sidebar.update(cx, |sidebar, cx| sidebar.sync(window, cx));

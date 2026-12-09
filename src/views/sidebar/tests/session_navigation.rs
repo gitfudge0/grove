@@ -140,12 +140,12 @@ fn hidden_cross_project_sections_preserve_workspace_session_inventory(
             sidebar.mode = ViewMode::Project;
             assert_eq!(
                 sidebar.visible_session_order(cx),
-                vec![SessionId::from_raw(2), SessionId::from_raw(1)]
+                vec![SessionId::from_raw(1), SessionId::from_raw(2)]
             );
             sidebar.mode = ViewMode::List;
             assert_eq!(
                 sidebar.visible_session_order(cx),
-                vec![SessionId::from_raw(2), SessionId::from_raw(1)]
+                vec![SessionId::from_raw(1), SessionId::from_raw(2)]
             );
             sidebar.mode = ViewMode::Project;
             assert_eq!(sidebar.multi_project_sessions(cx).len(), 1);
@@ -681,11 +681,9 @@ fn run_script_excluded_from_sidebar_and_normal_canvas_lifecycle(cx: &mut gpui::T
             assert_eq!(sidebar.selection, Some(Selection::Session(first_id)));
             sidebar.act(Action::Close(first_id), window, cx);
             sidebar.act(Action::ConfirmClose(first_id), window, cx);
-            assert!(!sidebar.dashboard_open);
-            assert_eq!(
-                sidebar.destination,
-                global_navigation::Destination::Projects
-            );
+            sidebar.sync(window, cx);
+            assert!(sidebar.dashboard_open);
+            assert_eq!(sidebar.destination, global_navigation::Destination::Home);
             assert!(sidebar.selection.is_none());
             let registry = sidebar.runtime.read(cx).registry.read(cx);
             assert!(registry.meta(first_id).is_none());
@@ -694,11 +692,9 @@ fn run_script_excluded_from_sidebar_and_normal_canvas_lifecycle(cx: &mut gpui::T
             assert_eq!(sidebar.selection, Some(Selection::Session(second_id)));
             sidebar.act(Action::Close(second_id), window, cx);
             sidebar.act(Action::ConfirmClose(second_id), window, cx);
-            assert!(!sidebar.dashboard_open);
-            assert_eq!(
-                sidebar.destination,
-                global_navigation::Destination::Projects
-            );
+            sidebar.sync(window, cx);
+            assert!(sidebar.dashboard_open);
+            assert_eq!(sidebar.destination, global_navigation::Destination::Home);
             assert!(sidebar.selection.is_none());
             assert!(sidebar.runtime.read(cx).registry.read(cx).all().is_empty());
         });

@@ -498,6 +498,9 @@ impl Sidebar {
         } else {
             motion::fast(header, format!("terminal-header-enter-{}", id.raw()), cx)
         };
+        let reserve_composer = native_view.is_some()
+            && self.checkout_panel.narrow_content.is_some()
+            && self.checkout_panel.side_chat_owner == Some(Selection::Session(id));
         let mut pane = div()
             .id(gpui::SharedString::from(format!(
                 "terminal-pane-{}",
@@ -687,6 +690,9 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
+                    .when(reserve_composer, |body| {
+                        body.min_h(rpx(CHROME_CONTROL_H + 2. * SPACE_3XL))
+                    })
                     .p(rpx(SPACE_3XL))
                     .overflow_hidden()
                     .child(terminal),

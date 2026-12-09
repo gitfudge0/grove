@@ -203,11 +203,20 @@ pub fn observe(
         &target,
         doc.fixture.scale,
     );
-    assert_eq!(rest, released, "release must return native fill to rest");
+    let palette = |role: &str| {
+        s.colors_rgba[role].map(|channel| {
+            (f64::from(channel) * 255.)
+                .round_ties_even()
+                .clamp(0., 255.) as u8
+        })
+    };
+    assert_eq!(rest, palette("rail"), "native rest must use the rail fill");
     assert_eq!(
-        rest, hover,
-        "pointer hover must retain the actual native rest fill"
+        hover,
+        palette("hover"),
+        "native hover must use the hover fill"
     );
+    assert_eq!(rest, released, "release must return native fill to rest");
     cases.push(serde_json::json!({"name":"hover_release","status":"passed","observed":{"rest":rest,"hover":hover,"released":released}}));
     let before = log.borrow().len();
     click(cx, window, &target);

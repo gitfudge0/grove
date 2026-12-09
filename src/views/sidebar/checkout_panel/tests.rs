@@ -872,7 +872,7 @@ fn scripts_register_limits_rows_preserves_actions_and_opens_editor(cx: &mut gpui
 fn checkout_scripts_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -1018,7 +1018,7 @@ fn checkout_pr_native_snapshots() {
         }
     }
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -1166,7 +1166,8 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
         }
         assert!(cx.debug_bounds("checkout-summary").is_none());
         let panel = cx.debug_bounds("checkout-panel").unwrap();
-        assert_eq!(panel.top(), gpui::px(0.));
+        let canvas = cx.debug_bounds("sidebar-canvas").unwrap();
+        assert_eq!(panel.top(), canvas.top());
         assert_eq!(panel.size.width, gpui::px(CARD_WIDTH));
         assert!(cx.debug_bounds("side-chat-toggle").is_some());
         let toggle = cx.debug_bounds("session-panel-toggle").unwrap();
@@ -1565,7 +1566,8 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
     });
     let header = cx.debug_bounds("terminal-header-1").unwrap();
     let panel = cx.debug_bounds("checkout-panel").unwrap();
-    assert_eq!(header.top(), gpui::px(0.));
+    let canvas = cx.debug_bounds("sidebar-canvas").unwrap();
+    assert_eq!(header.top(), canvas.top());
     assert!(panel.top() >= header.bottom());
     assert!(cx.debug_bounds("checkout-summary").is_none());
     let narrow_card = cx.debug_bounds("checkout-card").unwrap();

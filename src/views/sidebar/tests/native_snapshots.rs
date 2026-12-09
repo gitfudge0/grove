@@ -8,7 +8,7 @@ use super::*;
 fn update_header_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -86,7 +86,7 @@ fn update_header_native_snapshots() {
 fn session_list_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -300,7 +300,7 @@ fn session_list_native_snapshots() {
 fn single_sidebar_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -482,7 +482,7 @@ fn single_sidebar_native_snapshots() {
 #[ignore = "requires macOS Metal renderer; writes worktree removal screenshots to /tmp"]
 fn worktree_removal_native_snapshots() {
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );

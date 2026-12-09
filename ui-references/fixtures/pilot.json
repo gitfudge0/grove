@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "design_system": "grove",
-  "contract_hash": "9ebd7c4e9f148020e282730d7d43430bf54ce6378d6f3041df0728cafa159e36",
+  "contract_hash": "8880cda5ffe058fff477185c3458e5570bec38a84de4ca2167323e6370ae8c46",
   "owners": {
     "build.rs": "2b669e2e4112f08b7966a3dfda310ddafaadf23be51521f021df3e77b053d9d2",
-    "native-engine": "7f8881056992be7be3dec77079dd603e2d2a0ad9a03dd1f2af1c76a30a991df8",
+    "native-engine": "bb6ca422837218f4a5290711fe56ceb72afa2c8706c132510a8420c4f6268115",
     "product/design.md": "b7958680c97e9ccb5c96bafe72b84a0a6becb93e0b129395f7a1de8da80a37bb",
     "reference/compose": "04cd53d2ec55676cf3a356b4d353a6aa7cbd9bd4ba741b872098c6aff7bd07e6",
     "reference/contract": "be75d072404fec0184e3eecb813313a9059eb8b814a765e4ece33d0fe4286703",
@@ -23,14 +23,14 @@
     "src/fonts.rs": "8ca23a29739e9e23e4679f10c147a3a8be1483930396712bfacce59900570579",
     "src/icons.rs": "29545128b480b4fa209ee9079517615eb4ebf709308c6bed597a27f842251e59",
     "src/theme.rs": "4698160e3e7cbdd517179132de4635c2c44b1189b8f0097c4b2ac1b4cff96066",
-    "src/views/components.rs": "9594105f51d8ebe01e78f27dd749e602c04050b41b2ccccace6611528b9c396c",
+    "src/views/components.rs": "728fe38c4f435f5548de0d9b6cef512c489c7ac32cace78b8b6b0343861eaca6",
     "src/views/tokens.rs": "bc26925034cca832078abd5525c788133d5be05fead1dee70bd28d7c580d9951",
     "vendor/button": "1d5c4d36bc2737e7a6e34f30e862fa57878ac3b2507465099d1a17aed2e78749",
     "vendor/button_icon": "c06691783cc32da565c3caf88cd895840225e44b952403c16e92427509df3758",
     "vendor/icon": "5eff4a7bf6e088c290f796da09511943a172d26b9851924e331a0a7adf1a671a",
     "vendor/spinner": "2382b14913ad80f0493b03e92047b876fe80eabf2aa2182230eaa39273f0dfef",
     "vendor/styled": "7dc2d4bef4bdbf980f18d40f1a1c3149e391771da8e86ceda97d4b028fdfde60",
-    "workspace-manifest": "0c34dafdc95d589b9711e1e7cf216f8d5a7bf98c4fd118f9ee2b0888e28f0e67"
+    "workspace-manifest": "67d40115677d31adbc186836abe3101d6243c2353ce3affdf2bbe0cd7440c356"
   },
   "fixture": {
     "viewport": {

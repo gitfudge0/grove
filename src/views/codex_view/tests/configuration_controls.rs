@@ -447,7 +447,7 @@ fn model_label_native_layout_preserves_full_text_at_every_zoom() {
         }
     }
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );

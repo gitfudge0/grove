@@ -6,6 +6,11 @@ fn reviewing_a_remote_preserves_source_drafts_without_creating_a_checkout(
 ) {
     let directory = tempfile::tempdir().unwrap();
     let destination = directory.path().join("chosen-checkout");
+    let canonical_destination = directory
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("chosen-checkout");
     let (setup, cx) = tests::fixture(cx);
     cx.update(|window, cx| {
         setup.update(cx, |setup, cx| {
@@ -35,7 +40,10 @@ fn reviewing_a_remote_preserves_source_drafts_without_creating_a_checkout(
             setup.set_remote(true, window, cx);
             setup.choose(window, cx);
             assert_eq!(setup.name_input.read(cx).value().as_ref(), "Atlas tools");
-            assert_eq!(std::path::Path::new(&setup.state.path), destination);
+            assert_eq!(
+                std::path::Path::new(&setup.state.path),
+                canonical_destination
+            );
         });
     });
     assert!(!destination.exists());

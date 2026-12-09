@@ -414,8 +414,8 @@ impl Sidebar {
                 .debug_selector(|| "side-chat-checkout-required".into())
                 .when(wide, |panel| panel.w(rpx(SIDE_CHAT_WIDTH)))
                 .relative()
-                .flex_shrink_0()
-                .when(wide, gpui::Styled::h_full)
+                .min_h_0()
+                .when(wide, |panel| panel.flex_shrink_0().h_full())
                 .when(!wide, |panel| {
                     panel
                         .w_full()
@@ -900,7 +900,7 @@ impl Sidebar {
         };
         let input_label = format!("Ask about this session or worktree. {context_disclosure}");
         let panel = div().id("side-chat-panel").debug_selector(|| "side-chat-panel".into())
-            .relative().flex_shrink_0().min_h_0()
+            .relative().min_h_0().when(wide, gpui::Styled::flex_shrink_0)
             .when(!wide, |panel| panel.child(gpui::canvas(move |bounds, _, _| measured_height.set(bounds.size.height), |_, (), _, _| {}).absolute().inset_0()))
             .when(wide, |panel| panel.w(rpx(SIDE_CHAT_WIDTH)).h_full().pt(rpx(SIDE_PANEL_TOP_INSET)))
             .when(!wide, |panel| panel.w_full().h(rpx(SIDE_CHAT_NARROW_HEIGHT)).max_h(gpui::relative(SIDE_CHAT_MAX_HEIGHT_FRACTION)).overflow_y_scroll().track_scroll(&panel_scroll).pt(rpx(SPACE_3XL)))

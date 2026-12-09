@@ -45,7 +45,7 @@ impl Render for ButtonRecipeProbe {
 fn project_scripts_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );

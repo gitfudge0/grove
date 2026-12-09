@@ -22,6 +22,8 @@ use std::fmt::Write as _;
 
 const QUESTION_NARROW_WIDTH: f32 = 430.;
 const QUESTION_PROMPT_SIZE: f32 = 19.;
+const ANSWER_PAIR_LABEL_MIN_W: f32 = 60.;
+const ANSWER_PAIR_LABEL_MAX_W: f32 = 72.;
 pub(super) const QUESTION_ACTION_HEIGHT: f32 = 28.;
 
 impl CodexView {
@@ -625,6 +627,11 @@ impl CodexView {
                             window,
                             cx,
                         )
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path("icons/close.svg")
+                                .size(rpx(ICON_SM)),
+                        )
                         .h(rpx(QUESTION_ACTION_HEIGHT))
                         .disabled(submitting)
                         .debug_selector(move || format!("questions-cancel-{request_index}"))
@@ -686,6 +693,11 @@ impl CodexView {
                             )
                             .icon_only()
                             .label("Edit")
+                            .icon(
+                                gpui_component::Icon::default()
+                                    .path("icons/edit.svg")
+                                    .size(rpx(ICON_SM)),
+                            )
                             .disabled(submitting)
                             .debug_selector(move || {
                                 format!("questions-edit-{request_index}-{question_index}")
@@ -1059,13 +1071,18 @@ impl CodexView {
                         transcript_action(
                             gpui::SharedString::from(format!("questions-forward-{request_index}")),
                             if target > page {
-                                "Next  ›".to_owned()
+                                "Next".to_owned()
                             } else {
-                                format!("Go to question {}  ›", target + 1)
+                                format!("Go to question {}", target + 1)
                             },
                             true,
                             window,
                             cx,
+                        )
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path("icons/chev-right.svg")
+                                .size(rpx(ICON_SM)),
                         )
                         .h(rpx(QUESTION_ACTION_HEIGHT))
                         .debug_selector(move || format!("questions-forward-{request_index}"))
@@ -1091,6 +1108,11 @@ impl CodexView {
                             true,
                             window,
                             cx,
+                        )
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path("icons/check.svg")
+                                .size(rpx(ICON_SM)),
                         )
                         .h(rpx(QUESTION_ACTION_HEIGHT))
                         .debug_selector(move || format!("questions-submit-{request_index}"))
@@ -1153,8 +1175,8 @@ pub(super) fn labeled_answer_pair(
     let label = |text: String| {
         div()
             .w(gpui::relative(0.20))
-            .min_w(rpx(60.))
-            .max_w(rpx(72.))
+            .min_w(rpx(ANSWER_PAIR_LABEL_MIN_W))
+            .max_w(rpx(ANSWER_PAIR_LABEL_MAX_W))
             .flex_shrink_0()
             .text_size(rpx(TEXT_SMALL))
             .text_color(c::FG_DIM())

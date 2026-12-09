@@ -1269,7 +1269,7 @@ mod native_snapshots {
     #[ignore = "requires macOS Metal renderer; writes native Pele fixture screenshots to /tmp"]
     fn pele_native_snapshots() {
         let mut cx = gpui::HeadlessAppContext::with_platform(
-            gpui_platform::current_platform(true).text_system(),
+            crate::platform::test_text_system(),
             Arc::new(crate::assets::Assets),
             gpui_platform::current_headless_renderer,
         );

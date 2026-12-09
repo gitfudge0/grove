@@ -999,9 +999,26 @@ mod tests {
     fn picker_enter_and_space_activate_once_per_press_release(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let (manager, cx) = cx.add_window_view(WorkspaceManager::new);
-        cx.update(|window, cx| manager.update(cx, |manager, cx| manager.close(window, cx)));
+        // GPUI reconciles hover for stationary pointers during layout. Move
+        // the default corner pointer away so this exercises keyboard opening.
+        cx.simulate_mouse_move(
+            gpui::point(gpui::px(500.), gpui::px(500.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        cx.update(|window, cx| {
+            manager.update(cx, |manager, cx| {
+                manager.close(window, cx);
+                manager.focus.focus(window, cx);
+            });
+        });
         draw(cx);
         for key in ["enter", "space"] {
+            assert_eq!(
+                manager.read_with(cx, |manager, _| manager.panel),
+                Panel::Closed,
+                "{key} must start without a pointer-opened menu"
+            );
             let keystroke = gpui::Keystroke::parse(key).unwrap();
             cx.simulate_event(gpui::KeyDownEvent {
                 keystroke: keystroke.clone(),

@@ -68,8 +68,10 @@ fn dashboard_session_entrance_measures_once_and_finishes_without_replay(
         let _ = window.draw(cx);
     });
     let before_motion = cx.debug_bounds("entrance-following").unwrap().top();
-    // GPUI Animation uses wall-clock Instant, independently of executor timers.
-    std::thread::sleep(std::time::Duration::from_millis(30));
+    // GPUI animation and the completion task now share the executor clock.
+    let motion_step_ms = 30;
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(motion_step_ms));
     cx.update(|window, cx| {
         probe.update(cx, |_, cx| cx.notify());
         let _ = window.draw(cx);
@@ -79,7 +81,9 @@ fn dashboard_session_entrance_measures_once_and_finishes_without_replay(
     assert!(during_motion < composer.bottom() + gpui::px(90.));
     assert_eq!(cx.debug_bounds("entrance-composer").unwrap(), composer);
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(SESSION_ENTRANCE_MS - 1));
+        .advance_clock(std::time::Duration::from_millis(
+            SESSION_ENTRANCE_MS - motion_step_ms - 1,
+        ));
     cx.run_until_parked();
     cx.update(|_, cx| {
         assert!(probe
@@ -330,7 +334,7 @@ fn completed_task_hover_keyboard_and_click_preserve_geometry(cx: &mut gpui::Test
 fn task_activity_native_snapshots() {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         std::sync::Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );

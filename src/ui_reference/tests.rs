@@ -552,7 +552,7 @@ fn capture() {
         "generated pilot is stale; generate and compile the actual output first"
     );
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );

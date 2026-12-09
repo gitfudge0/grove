@@ -498,7 +498,7 @@ fn capture_native_side_chat() {
             ("zoomed", 1600., 1125., 20.),
         ] {
             let mut cx = gpui::HeadlessAppContext::with_platform(
-                gpui_platform::current_platform(true).text_system(),
+                crate::platform::test_text_system(),
                 Arc::new(crate::assets::Assets),
                 gpui_platform::current_headless_renderer,
             );

@@ -480,10 +480,16 @@ impl Sidebar {
         let has_plan = !self.dashboard_open && !self.selected_plan_artifacts(cx).is_empty();
         let no_project = targets.is_empty()
             && (self.dashboard_open
-                || matches!(
-                    self.selection,
-                    Some(Selection::Session(_) | Selection::Home(_))
-                ));
+                || self.selection.as_ref().is_some_and(|selection| {
+                    let registry = self.runtime.read(cx).registry.read(cx);
+                    match selection {
+                        Selection::Session(id) => registry.meta(*id).is_some(),
+                        Selection::Home(id) => {
+                            registry.home_terminals().iter().any(|meta| meta.id == *id)
+                        }
+                        _ => false,
+                    }
+                }));
         let agents_only = self.is_zen() || targets.is_empty();
         if agents_only {
             self.branch_entry = None;

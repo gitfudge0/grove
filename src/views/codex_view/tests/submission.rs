@@ -564,7 +564,20 @@ fn async_metadata_renders_native_choices_and_custom_answer_without_replacing_com
         .expect("async choices include custom answer");
     cx.simulate_click(other.center(), gpui::Modifiers::default());
     draw(cx);
-    assert!(cx.debug_bounds("question-input-0-0").is_some());
+    // Selecting the radio reveals the field but preserves choice navigation.
+    // Click its first text line before typing into the newly visible input.
+    let input = cx.debug_bounds("question-input-0-0").unwrap();
+    cx.simulate_click(
+        gpui::point(input.center().x, input.top() + input.size.height / 3.),
+        gpui::Modifiers::default(),
+    );
+    draw(cx);
+    cx.update(|window, cx| {
+        view.read_with(cx, |view, cx| {
+            let group = view.question_drafts.values().next().unwrap();
+            assert!(group.questions[0].input.focus_handle(cx).is_focused(window));
+        });
+    });
     cx.simulate_input("Only focus and scrolling");
     draw(cx);
     let original_key = view.read_with(cx, |view, _| {
