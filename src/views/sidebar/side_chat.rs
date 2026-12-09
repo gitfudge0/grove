@@ -958,15 +958,40 @@ mod tests {
     #[gpui::test]
     fn conversation_and_pending_status_have_room_above_composer(cx: &mut gpui::TestAppContext) {
         let fixture = tempfile::tempdir().unwrap();
-        let path = fixture.path().to_string_lossy().into_owned();
-        assert!(std::process::Command::new("git")
-            .arg("-C")
-            .arg(&path)
-            .args(["init", "-b", "main"])
-            .output()
-            .unwrap()
-            .status
-            .success());
+        let root = fixture.path().canonicalize().unwrap();
+        let path = root.join("main").to_string_lossy().into_owned();
+        let second_path = root.join("second").to_string_lossy().into_owned();
+        fs_err::create_dir(&path).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&path)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-b", "main"]);
+        git(&[
+            "-c",
+            "user.name=Grove Test",
+            "-c",
+            "user.email=grove@example.invalid",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "Side chat fixture",
+        ]);
+        // The sidebar polls Git during layout, so both paths must be real
+        // before rendering to keep the ambiguous checkout state stable.
+        git(&["worktree", "add", "-b", "other", &second_path]);
+        let worktrees = grove_core::git::list_worktrees_checked(&path).unwrap();
+        assert_eq!(worktrees.len(), 2);
         cx.update(|cx| {
             gpui_component::init(cx);
             cx.set_reduce_motion(true);
@@ -992,15 +1017,7 @@ mod tests {
                 registry.insert_meta("Side chat".into(), path.clone(), Agent::Codex)
             });
             runtime.read(cx).tree.clone().update(cx, |tree, _| {
-                tree.set_active_worktrees(
-                    0,
-                    vec![grove_core::git::Worktree {
-                        path: path.clone(),
-                        branch: "main".into(),
-                        mtime: None,
-                        is_main: true,
-                    }],
-                );
+                tree.set_active_worktrees(0, worktrees);
             });
             let saved = grove_core::codex::SavedSession {
                 html_policy: grove_core::visuals::HtmlPolicy::Legacy,
@@ -1426,12 +1443,10 @@ mod tests {
             cx.set_reduce_motion(true);
         });
         // An ambiguous multi-checkout session must not overflow a narrow window.
-        let second_path = fixture.path().join("second").to_string_lossy().into_owned();
         cx.update(|_, cx| {
             sidebar.update(cx, |sidebar, cx| {
                 let runtime = sidebar.runtime.read(cx);
                 let registry = runtime.registry.clone();
-                let tree = runtime.tree.clone();
                 let id = registry.update(cx, |registry, _| {
                     registry.insert_meta_with_context(
                         "Side chat".into(),
@@ -1444,25 +1459,6 @@ mod tests {
                         None,
                     )
                 });
-                tree.update(cx, |tree, _| {
-                    tree.set_active_worktrees(
-                        0,
-                        vec![
-                            grove_core::git::Worktree {
-                                path: path.clone(),
-                                branch: "main".into(),
-                                mtime: None,
-                                is_main: true,
-                            },
-                            grove_core::git::Worktree {
-                                path: second_path.clone(),
-                                branch: "other".into(),
-                                mtime: None,
-                                is_main: false,
-                            },
-                        ],
-                    );
-                });
                 sidebar.selection = Some(Selection::Session(id));
                 sidebar.checkout_panel.side_chat_owner = sidebar.selection.clone();
                 sidebar.checkout_panel.chosen_root = None;
@@ -1474,6 +1470,12 @@ mod tests {
         cx.update(|window, cx| {
             window.simulate_next_frame(cx);
             let _ = window.draw(cx);
+        });
+        sidebar.read_with(cx, |sidebar, cx| {
+            assert_eq!(
+                sidebar.checkout_targets(cx),
+                vec![(0, path.clone()), (0, second_path.clone())]
+            );
         });
         let required = cx.debug_bounds("side-chat-checkout-required").unwrap();
         assert!(
