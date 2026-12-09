@@ -67,7 +67,7 @@ fn transcript_linux_frame_benchmark() {
                     let arena = window.draw(cx);
                     let elapsed = start.elapsed();
                     let diagram_materializations = super::super::super::mermaid::take_materialization_count();
-                    arena.clear();
+                    arena.clear(cx);
                     let view = chat.read(cx);
                     assert_eq!(view.session.read(cx).state.saved.items.len(), item_count);
                     assert!(view.session.read(cx).state.error.is_none());
@@ -89,7 +89,7 @@ fn transcript_linux_frame_benchmark() {
                 // Let the native loop submit each completed scene and process follow-up layout.
                 cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
             }
-            if let Some(events) = std::env::var("GROVE_PERF_WHEEL_EVENTS").ok().and_then(|n| n.parse::<usize>().ok()).filter(|n| *n >= 2 && n % 2 == 0) {
+            if let Some(events) = std::env::var("GROVE_PERF_WHEEL_EVENTS").ok().and_then(|n| n.parse::<usize>().ok()).filter(|n| *n >= 2 && n.is_multiple_of(2)) {
                 cx.update_window(window.into(), |_, _, cx| {
                     chat.update(cx, |view, cx| {
                         view.scroll.set_offset(gpui::Point::default());
@@ -97,8 +97,9 @@ fn transcript_linux_frame_benchmark() {
                     });
                 }).unwrap();
                 cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
-                gpui::set_frame_trace_enabled(true);
-                let mut collector = gpui::FrameTimingCollector::new();
+                let trace_changed = gpui::profiler::set_trace_enabled(true);
+                let mut collector = gpui::profiler::FrameTimingCollector::new();
+                let window_id = gpui::AnyWindowHandle::from(window).window_id();
                 let started = Instant::now();
                 let mut furthest = gpui::px(0.);
                 for event in 0..events {
@@ -119,8 +120,17 @@ fn transcript_linux_frame_benchmark() {
                     cx.background_executor().timer(deadline.saturating_duration_since(Instant::now())).await;
                 }
                 cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
-                let frames = collector.collect_unseen();
-                gpui::set_frame_trace_enabled(false);
+                // Presentation is a separate event in this version of GPUI.
+                // Keep CPU draw samples for this window only.
+                let frames: Vec<_> = collector.collect_unseen().into_iter().filter_map(|event| {
+                    match event {
+                        gpui::profiler::FrameEvent::Draw(timing) if timing.window_id == window_id => Some(timing),
+                        _ => None,
+                    }
+                }).collect();
+                if trace_changed {
+                    gpui::profiler::set_trace_enabled(false);
+                }
                 assert!(!frames.is_empty(), "native wheel events must produce frames");
                 assert!(furthest < gpui::px(-100.), "wheel input must scroll transcript content");
                 let final_offset = cx.update_window(window.into(), |_, _, cx| {

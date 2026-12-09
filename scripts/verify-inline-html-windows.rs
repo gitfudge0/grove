@@ -158,6 +158,59 @@ fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
     }
 }
 
+fn check_workflow_response(document: &backend::Document) {
+    eprintln!("WebView2 probe: reading a workflow response once");
+    evaluate(
+        document,
+        r#"(() => {
+            let response = "Review ✓";
+            globalThis.__groveTakeResponse = () => {
+                const result = response;
+                response = null;
+                return result;
+            };
+        })()"#,
+    );
+    let mut response = None;
+    pump_until(|| {
+        response = document.take_workflow_response();
+        response.is_some()
+    });
+    assert_eq!(response.as_deref(), Some("Review ✓"));
+    assert_eq!(evaluate(document, "__groveTakeResponse()"), "null");
+    assert_eq!(document.take_workflow_response(), None);
+}
+
+fn check_capture() {
+    eprintln!("WebView2 probe: capturing an independent document");
+    let capture = backend::Capture::new(
+        r#"<!doctype html><html><body style="margin:0;background:#3b325b"><script>
+        globalThis.__groveInitialViewReady = false;
+        addEventListener('grove:activate-view', () => {
+            document.body.style.height = '37px';
+            globalThis.__groveInitialViewReady = true;
+        }, { once: true });
+        </script></body></html>"#,
+        96,
+        64,
+    )
+    .expect("create isolated WebView2 capture");
+    let mut captured = None;
+    pump_until(|| {
+        captured = capture.poll();
+        captured.is_some()
+    });
+    let (png, metadata) = captured.unwrap().expect("capture WebView2 screenshot");
+    assert!(
+        png.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "missing PNG signature"
+    );
+    assert_eq!(&png[12..16], b"IHDR", "missing PNG header");
+    assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 96);
+    assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 64);
+    assert_eq!(metadata["contentHeight"], 37);
+}
+
 fn main() {
     // The message pump's deadline cannot fire while a native COM/Win32 call
     // is blocked (for example in a modal loop). Bound the whole probe too.
@@ -225,6 +278,7 @@ fn main() {
     );
     pump_until(|| document.status() != LoadStatus::Loading);
     assert_eq!(document.status(), LoadStatus::Ready);
+    check_workflow_response(&document);
     eprintln!("WebView2 probe: checking security and clipping");
     assert!(document.failure_reason().is_none());
     let viewport = bounds(20., 30., 600., 400.);
@@ -486,7 +540,10 @@ fn main() {
     unsafe {
         DestroyWindow(parent).unwrap();
     }
-    println!("PASS: native loading, 2 MiB source, fresh-realm guards, network denial, full viewport clipping/hit regions, focus and retained frame lifecycle, report measurement and wheel bridge");
+    check_capture();
+    println!(
+        "PASS: native loading, 2 MiB source, fresh-realm guards, network denial, full viewport clipping/hit regions, focus and retained frame lifecycle, report measurement and wheel bridge, workflow response, and isolated PNG capture"
+    );
 }
 
 fn screen(parent: windows::Win32::Foundation::HWND, x: i32, y: i32) -> isize {
