@@ -83,7 +83,7 @@ Applied to all three manifests:
    workspace features `Wdk`/`Wdk_System`/`Wdk_System_SystemServices` merged
    into the per-crate feature list).
 3. **`gpui` and `gpui_macros` re-pointed at Grove's pinned ZED_REV**
-   (`git = "https://github.com/zed-industries/zed", rev = "1a246efd7e1b83ab568ec5e3e6c1a43a42e1abba"`).
+   (`git = "https://github.com/zed-industries/zed", rev = "7961eb5d2d5b0ad69295872b97cd293e66fd59b3"`).
    This is the entire point of the exercise: exactly one `gpui` in the graph.
 4. `gpui-component-macros` / `gpui-component-assets` re-pointed at the sibling
    vendored paths (`../macros`, `../assets`).
@@ -279,3 +279,16 @@ Applied to `ui/src` (source, not manifests):
     later recovery. An open fenced block remains readable as plain code; syntax
     highlighting runs after a matching closing fence, with prefix edits reused
     by the language highlighter.
+
+25. **Use Jiff in the date widgets.**
+    The calendar and date picker now accept Jiff civil dates instead of
+    unmaintained Chrono dates. The picker still uses system-local today and
+    the calendar retains its Sunday-first grid, range selection and disabled
+    date matching. Neither widget is mounted by Grove.
+
+26. **Adapt custom elements to the newer GPUI pin.**
+    Use GPUI's blanket element conversion, non-generic paths, window-local
+    inspector renderer factories and the current paint, input and wrap APIs.
+    Preserve the existing scrollbar clipping and continuation indent behavior.
+    Load secondary Enter bindings through the active platform rather than the
+    static constructor, which requires explicit modifiers.

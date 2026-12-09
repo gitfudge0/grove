@@ -436,13 +436,13 @@ pub fn is_current(path: &Path, description: &Description) -> Result<bool, String
 /// Lightweight UI freshness probe. Destructive/publication guards deliberately
 /// continue to call `snapshot_is_current`, which always hashes current bytes.
 pub fn snapshot_is_current_for_poll(path: &Path, snapshot: &Snapshot) -> Result<bool, String> {
-    if snapshot.fingerprint.is_empty() {
-        return Err("The historical result has no captured snapshot identity".into());
-    }
     type Probe = (String, Instant, bool);
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<(std::path::PathBuf, String), Probe>>,
     > = std::sync::OnceLock::new();
+    if snapshot.fingerprint.is_empty() {
+        return Err("The historical result has no captured snapshot identity".into());
+    }
     if !matches!(snapshot.scope, Scope::Local) {
         return snapshot_is_current(path, snapshot);
     }
@@ -1298,7 +1298,7 @@ mod tests {
         // Existing generated payloads and saved results both omit the new field.
         let (_dir, snapshot) = conversation_fixture();
         let result = validate(snapshot.clone(), prediction(&snapshot)).unwrap();
-        assert!(result.content.is_empty());
+        assert_eq!(result.content, "");
         let mut saved = serde_json::to_value(&result).unwrap();
         saved.as_object_mut().unwrap().remove("content");
         assert_eq!(

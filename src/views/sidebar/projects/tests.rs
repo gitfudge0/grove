@@ -827,7 +827,7 @@ fn project_editor_archive_restore_and_removal_keep_path_identity(cx: &mut gpui::
         panel.update(cx, |panel, cx| {
             let status = panel.service.read(cx).removal_status(&path).unwrap();
             assert!(status.finished && status.unregistered);
-            assert!(status.errors.is_empty());
+            assert_eq!(status.errors, [] as [String; 0]);
             assert!(std::path::Path::new(&path).exists());
             panel.remove(cx);
             assert!(
@@ -860,7 +860,7 @@ fn project_editor_archive_restore_and_removal_keep_path_identity(cx: &mut gpui::
     panel.read_with(cx, |panel, cx| {
         let status = panel.service.read(cx).removal_status(&path).unwrap();
         assert!(status.finished);
-        assert!(status.errors.is_empty());
+        assert_eq!(status.errors, [] as [String; 0]);
         assert!(status.unregistered);
     });
     assert!(cx.debug_bounds("project-panel").is_some());

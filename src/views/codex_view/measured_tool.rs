@@ -177,12 +177,6 @@ impl MeasuredTool {
         });
     }
 }
-impl IntoElement for MeasuredTool {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for MeasuredTool {
     type RequestLayoutState = ToolLayout;
     type PrepaintState = ();
@@ -399,7 +393,7 @@ mod tests {
             );
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
-                    window.blur();
+                    window.blur(cx);
                     view.toggle_expansion("tool-command", cx);
                 });
             });

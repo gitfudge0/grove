@@ -287,8 +287,7 @@ impl PlanStore {
                     .document
                     .finalized_from
                     .as_ref()
-                    .map(|from| from.answers.clone())
-                    .unwrap_or_default()
+                    .map_or_default(|from| from.answers.clone())
             } else {
                 revision.resolved_answers()
             };

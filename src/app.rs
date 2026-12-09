@@ -239,7 +239,7 @@ pub fn boot(cx: &mut gpui::App) {
     crate::theme::sync_component_theme(cx);
     crate::platform::text_preferences::sync_component_size(cx);
 
-    cx.bind_keys(crate::keymap::bindings());
+    cx.bind_keys(crate::keymap::bindings(cx));
 }
 
 #[cfg(test)]

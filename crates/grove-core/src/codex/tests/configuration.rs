@@ -46,7 +46,7 @@ fn side_chat_profile_has_no_workflow_or_inherited_mcp_tools() {
     output.read_line(&mut line).unwrap();
     let response: Value = serde_json::from_str(&line).unwrap();
     assert!(response.get("error").is_some());
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
 }
 
 #[test]

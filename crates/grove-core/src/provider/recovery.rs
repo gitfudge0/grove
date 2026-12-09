@@ -146,7 +146,7 @@ pub fn load_sessions_metadata() -> Result<Recovery, String> {
             // Older heads kept plan metadata exclusively in the transcript journal.
             match load_saved_session(&dir.join(format!("{}.json", session.key))) {
                 Ok(saved) => {
-                    session.session_review.head_plan_ready = Some(saved.has_pending_plan())
+                    session.session_review.head_plan_ready = Some(saved.has_pending_plan());
                 }
                 Err(error) => recovery.warnings.push(error),
             }

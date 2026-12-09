@@ -154,9 +154,7 @@ fn sessions_list_polls_real_git_changes_and_swaps_worktree_diff_for_launchers(
                 } else {
                     Vec::new()
                 };
-                let states = state
-                    .map(|state| HashMap::from([(path.clone(), state)]))
-                    .unwrap_or_default();
+                let states = state.map_or_default(|state| HashMap::from([(path.clone(), state)]));
                 sidebar
                     .runtime
                     .read(cx)

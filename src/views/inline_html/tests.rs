@@ -51,7 +51,7 @@ fn link_fixture(
 fn draw_links(cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
 }
 
@@ -684,7 +684,7 @@ fn os_text_scale_keeps_native_and_report_sizes_aligned(cx: &mut gpui::TestAppCon
             cx.set_global(state);
             crate::platform::text_preferences::sync_component_size(cx);
             window.set_rem_size(gpui::px(rem));
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
             let body = f32::from(rpx(TEXT_BODY).to_pixels(window.rem_size()));
             assert_eq!(body, TEXT_BODY * (rem / crate::zoom::REM_BASE));
             assert!(report_script(window, false).contains(&format!("--grove-body:{body}px")));
@@ -762,14 +762,14 @@ fn native_html_surface_lease_survives_arena_clear_and_retires_when_omitted(
         }),
         mounted: true,
     });
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
         visible.get(),
         "clearing the just-presented GPUI arena must not retire its visible native surface"
     );
     cx.update(|window, cx| {
         fixture.update(cx, |_, cx| cx.notify());
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     assert!(
         visible.get(),
@@ -780,7 +780,7 @@ fn native_html_surface_lease_survives_arena_clear_and_retires_when_omitted(
             fixture.mounted = false;
             cx.notify();
         });
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     assert!(
         !visible.get(),
@@ -791,7 +791,7 @@ fn native_html_surface_lease_survives_arena_clear_and_retires_when_omitted(
             fixture.mounted = true;
             cx.notify();
         });
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     assert!(
         visible.get(),
@@ -1005,19 +1005,19 @@ fn inline_documents_omit_toolbar_and_expanded_documents_retain_controls(
             cx,
         )
     });
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("html-document-toolbar").is_none());
     cx.update(|window, cx| {
         artifact.update(cx, |artifact, cx| {
             artifact.report = true;
             cx.notify();
         });
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     assert!(cx.debug_bounds("html-document-toolbar").is_none());
     cx.update(|window, cx| {
         artifact.update(cx, |artifact, cx| artifact.toggle_expand(window, cx));
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     assert!(cx.debug_bounds("html-document-toolbar").is_some());
     drop(owner);

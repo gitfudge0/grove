@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use chrono::NaiveDate;
 use gpui::{
     App, AppContext, ClickEvent, Context, ElementId, Empty, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _,
@@ -18,7 +17,7 @@ use crate::{
     v_flex,
 };
 
-use super::calendar::{Calendar, CalendarEvent, CalendarState, Date, Matcher};
+use super::calendar::{Calendar, CalendarEvent, CalendarState, CivilDate, Date, Matcher};
 
 const CONTEXT: &'static str = "DatePicker";
 pub(crate) fn init(cx: &mut App) {
@@ -37,8 +36,8 @@ pub enum DatePickerEvent {
 
 #[derive(Clone)]
 pub enum DateRangePresetValue {
-    Single(NaiveDate),
-    Range(NaiveDate, NaiveDate),
+    Single(CivilDate),
+    Range(CivilDate, CivilDate),
 }
 
 #[derive(Clone)]
@@ -48,13 +47,13 @@ pub struct DateRangePreset {
 }
 
 impl DateRangePreset {
-    pub fn single(label: impl Into<SharedString>, date: NaiveDate) -> Self {
+    pub fn single(label: impl Into<SharedString>, date: CivilDate) -> Self {
         DateRangePreset {
             label: label.into(),
             value: DateRangePresetValue::Single(date),
         }
     }
-    pub fn range(label: impl Into<SharedString>, start: NaiveDate, end: NaiveDate) -> Self {
+    pub fn range(label: impl Into<SharedString>, start: CivilDate, end: CivilDate) -> Self {
         DateRangePreset {
             label: label.into(),
             value: DateRangePresetValue::Range(start, end),

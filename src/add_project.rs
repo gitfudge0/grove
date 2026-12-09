@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn list_dirs_on_an_unreadable_path_is_empty_not_a_panic() {
-        assert!(list_dirs("/definitely/not/here/at/all/").is_empty());
+        assert_eq!(list_dirs("/definitely/not/here/at/all/"), [] as [String; 0]);
     }
 
     #[test]

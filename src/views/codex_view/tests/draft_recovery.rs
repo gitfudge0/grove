@@ -243,7 +243,7 @@ fn clear_waits_for_actor_ack_and_preserves_rejected_draft(cx: &mut gpui::TestApp
     draw(cx);
     view.read_with(cx, |view, cx| {
         assert!(view.input.read(cx).value().is_empty());
-        assert!(view.images.is_empty());
+        assert_eq!(view.images, [] as [String; 0]);
     });
 }
 

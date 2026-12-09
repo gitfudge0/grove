@@ -261,8 +261,8 @@ fn independent_review_factory_keeps_selected_model_and_source_draft() {
         assert_eq!(session.cwd, source.checkout);
         assert!(session.thread_id.is_none());
         assert!(session.items.is_empty());
-        assert!(session.draft.is_empty());
-        assert!(session.draft_images.is_empty());
+        assert_eq!(session.draft, "");
+        assert_eq!(session.draft_images, [] as [String; 0]);
         assert_eq!(serde_json::to_value(&original).unwrap(), before);
     }
 }

@@ -1063,7 +1063,7 @@ mod projectless_recovery_tests {
                 }))
                 .unwrap();
             assert!(super::restore_session_project(&mut saved, &[]));
-            assert!(saved.project.is_empty());
+            assert_eq!(saved.project, "");
             assert_eq!(saved.draft, "keep this draft");
             assert_eq!(saved.thread_id.as_deref(), Some("retained-thread"));
             saved.cwd = directory

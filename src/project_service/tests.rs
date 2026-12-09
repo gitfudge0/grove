@@ -1364,7 +1364,10 @@ fn removal_blocks_runtime_launch_and_sweeps_late_metadata(cx: &mut gpui::TestApp
                 .finished = true;
             assert!(!service.is_removing("/grove-removal-fixture"));
         });
-        assert!(registry.read(cx).by_project("removing").is_empty());
+        assert_eq!(
+            registry.read(cx).by_project("removing"),
+            [] as [crate::entities::session_registry::SessionId; 0]
+        );
         assert_eq!(registry.read(cx).by_project("other").len(), 1);
     });
 }

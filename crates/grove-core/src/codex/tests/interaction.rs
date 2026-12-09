@@ -51,7 +51,7 @@ fn fresh_yolo_options_survive_saved_session_resume_for_both_providers() {
         } else {
             crate::claude::launch_options(&args).unwrap().0
         };
-        assert!(!options.is_empty());
+        assert_ne!(options, [] as [String; 0]);
         let mut session = saved();
         session.provider = provider;
         session.native_config_version = 1;
@@ -273,7 +273,7 @@ fn completed_turn_expires_approvals_and_clears_active_turn() {
     state.approvals.push(json!({"id":1}));
     state.apply(&json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"interrupted"}}}));
     assert_eq!(state.status, Status::Interrupted);
-    assert!(state.approvals.is_empty());
+    assert_eq!(state.approvals, [] as [serde_json::Value; 0]);
     assert!(state.turn_id.is_none());
 }
 
@@ -283,7 +283,7 @@ fn disconnect_invalidates_all_permissions() {
     state.approvals.push(json!({"id":1}));
     state.fail("lost connection".into());
     assert_eq!(state.status, Status::Disconnected);
-    assert!(state.approvals.is_empty());
+    assert_eq!(state.approvals, [] as [serde_json::Value; 0]);
     assert!(state.turn_id.is_none());
 }
 
@@ -302,9 +302,9 @@ fn approval_routes_exact_turn_and_unsupported_request_fails_closed() {
     let mut actor = actor();
     actor.process = Some(fixture_process());
     actor.message(json!({"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread-1","turnId":"old"}})).unwrap();
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
     actor.message(json!({"id":8,"method":"item/tool/requestUserInput","params":{"threadId":"thread-1","turnId":"turn-1"}})).unwrap();
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
     assert!(actor
         .state
         .error
@@ -314,7 +314,7 @@ fn approval_routes_exact_turn_and_unsupported_request_fails_closed() {
     actor.message(json!({"id":9,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread-1","turnId":"turn-1"}})).unwrap();
     assert_eq!(actor.state.approvals.len(), 1);
     actor.action(Action::Approval(json!(9), false)).unwrap();
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
     assert_eq!(actor.state.status, Status::Working);
 }
 
@@ -329,9 +329,9 @@ fn child_approval_requires_its_exact_turn_and_survives_parent_completion() {
         .interaction_children
         .start("child-1", Some("child-turn"));
     actor.message(json!({"id":70,"method":"item/commandExecution/requestApproval","params":{"threadId":"child-1"}})).unwrap();
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
     actor.message(json!({"id":71,"method":"item/commandExecution/requestApproval","params":{"threadId":"child-1","turnId":"stale-turn"}})).unwrap();
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
     actor.message(json!({"id":72,"method":"item/commandExecution/requestApproval","params":{"threadId":"child-1","turnId":"child-turn"}})).unwrap();
     assert_eq!(actor.state.approvals.len(), 1);
     assert_eq!(
@@ -342,7 +342,7 @@ fn child_approval_requires_its_exact_turn_and_survives_parent_completion() {
     assert_eq!(actor.state.approvals.len(), 1);
     assert_eq!(actor.state.status, Status::Waiting);
     actor.message(json!({"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn","status":"completed"}}})).unwrap();
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
     assert!(actor.state.interaction_owners.is_empty());
     assert_eq!(actor.state.status, Status::Idle);
 }
@@ -584,7 +584,7 @@ fn question_requests_roundtrip_grouped_answers_and_expire() {
     actor.message(request).unwrap();
     assert_eq!(actor.state.questions.len(), 1);
     assert_eq!(actor.state.status, Status::Waiting);
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
     assert!(actor
         .action(Action::AnswerQuestions(
             json!(81),
@@ -710,7 +710,7 @@ fn question_validation_rejects_ambiguous_ids_and_unoffered_answers() {
 fn launch_preserves_defaults_and_only_maps_explicit_permission_bypass() {
     assert_eq!(launch_options(&[]).unwrap(), (Vec::new(), None));
     let args = crate::agent::Agent::Codex.launch_args(false, false);
-    assert!(launch_options(&args).unwrap().0.is_empty());
+    assert_eq!(launch_options(&args).unwrap().0, [] as [String; 0]);
     let args = crate::agent::Agent::Codex.launch_args(true, false);
     let (args, _) = launch_options(&args).unwrap();
     assert!(args.contains(&"sandbox_mode=\"danger-full-access\"".into()));
@@ -727,6 +727,6 @@ fn resolved_server_request_expires_approval_immediately() {
     state.apply(
         &json!({"method":"serverRequest/resolved","params":{"threadId":"thread-1","requestId":7}}),
     );
-    assert!(state.approvals.is_empty());
+    assert_eq!(state.approvals, [] as [serde_json::Value; 0]);
     assert_eq!(state.status, Status::Working);
 }

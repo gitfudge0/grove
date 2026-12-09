@@ -307,7 +307,7 @@ impl Render for HtmlArtifact {
                                         }
                                         this.report_sending = true;
                                         let _ = this.session.update(cx, |_, cx| {
-                                            cx.emit(super::ReportFeedback { reference, text })
+                                            cx.emit(super::ReportFeedback { reference, text });
                                         });
                                         cx.notify();
                                     },
@@ -707,12 +707,6 @@ pub(super) struct NativeElement {
     pub(super) artifact: EntityId,
     pub(super) surface: Rc<Surface>,
     pub(super) paused: Rc<Cell<bool>>,
-}
-impl IntoElement for NativeElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 impl gpui::Element for NativeElement {
     type RequestLayoutState = ();

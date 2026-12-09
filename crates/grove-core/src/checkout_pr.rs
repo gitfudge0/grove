@@ -1065,7 +1065,7 @@ else:
             let mode = std::env::var("GROVE_PR_FIXTURE_MODE").unwrap();
             let request = inspect(path, &state).unwrap().unwrap();
             assert!(request.can_merge(&state));
-            assert!(request.readiness_reasons(&state).is_empty());
+            assert_eq!(request.readiness_reasons(&state), [] as [&str; 0]);
             for gate in 0..9 {
                 let mut changed = request.clone();
                 match gate {
@@ -1086,7 +1086,7 @@ else:
                     }
                 }
                 assert!(!changed.can_merge(&state));
-                assert!(!changed.readiness_reasons(&state).is_empty());
+                assert_ne!(changed.readiness_reasons(&state), [] as [&str; 0]);
                 let mut grouped = changed.remote_readiness_reasons();
                 grouped.extend(changed.local_readiness_reasons(&state));
                 assert_eq!(changed.readiness_reasons(&state), grouped);
@@ -1100,8 +1100,8 @@ else:
                     _ => changed.behind = Some(1),
                 }
                 assert!(!request.can_merge(&changed));
-                assert!(!request.readiness_reasons(&changed).is_empty());
-                assert!(request.remote_readiness_reasons().is_empty());
+                assert_ne!(request.readiness_reasons(&changed), [] as [&str; 0]);
+                assert_eq!(request.remote_readiness_reasons(), [] as [&str; 0]);
                 assert_eq!(
                     request.readiness_reasons(&changed),
                     request.local_readiness_reasons(&changed)

@@ -25,6 +25,7 @@ wry = { version = "=0.57.0", default-features = false, features = ["os-webview"]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 raw-window-handle = "0.6"
+base64 = "0.22"
 serde_json = "1"
 tempfile = "3"
 '@ | Set-Content (Join-Path $probe 'Cargo.toml')

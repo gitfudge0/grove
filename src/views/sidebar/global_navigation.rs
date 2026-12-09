@@ -380,8 +380,7 @@ impl Sidebar {
             let refs = references
                 .iter()
                 .position(|(existing, _)| *existing == label)
-                .map(|index| references.remove(index).1)
-                .unwrap_or_default();
+                .map_or_default(|index| references.remove(index).1);
             if ids.is_empty() && refs.is_empty() {
                 continue;
             }
@@ -955,11 +954,12 @@ mod tests {
             last.bottom() > scroll.bottom(),
             "fixture must overflow History list"
         );
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: scroll.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         draw(cx);
         let first_after = cx.debug_bounds("session-history-codex-record").unwrap();

@@ -255,7 +255,8 @@ impl Sidebar {
                 Action::ConfirmClose(id),
                 self.session_close_bounds.get(&id)?.get(),
             )
-        } else if let Some(id) = self.pending_home_close {
+        } else {
+            let id = self.pending_home_close?;
             let registry = self.runtime.read(cx).registry.read(cx);
             let meta = registry
                 .home_terminals()
@@ -270,8 +271,6 @@ impl Sidebar {
                 Action::ConfirmHome(id),
                 self.home_close_bounds.get(&id)?.get(),
             )
-        } else {
-            return None;
         };
         let popup = self.confirmation_popup(&message, action, source, window, cx);
         Some(

@@ -1573,17 +1573,14 @@ pub fn item_text(item: &Value) -> String {
         return String::new();
     }
     match item["type"].as_str().unwrap_or_default() {
-        "userMessage" => item["content"]
-            .as_array()
-            .map(|parts| {
-                parts
-                    .iter()
-                    .filter_map(|p| p["text"].as_str())
-                    .filter(|text| !crate::review_brief::is_context(text))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default(),
+        "userMessage" => item["content"].as_array().map_or_default(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .filter(|text| !crate::review_brief::is_context(text))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }),
         "agentMessage" | "plan" | "providerNotice" => {
             item["text"].as_str().unwrap_or_default().into()
         }
@@ -1631,22 +1628,19 @@ pub fn item_text(item: &Value) -> String {
             item["command"].as_str().unwrap_or_default(),
             item["aggregatedOutput"].as_str().unwrap_or_default()
         ),
-        "fileChange" => item["changes"]
-            .as_array()
-            .map(|changes| {
-                changes
-                    .iter()
-                    .map(|change| {
-                        format!(
-                            "{}\n{}",
-                            change["path"].as_str().unwrap_or_default(),
-                            change["diff"].as_str().unwrap_or_default()
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            })
-            .unwrap_or_default(),
+        "fileChange" => item["changes"].as_array().map_or_default(|changes| {
+            changes
+                .iter()
+                .map(|change| {
+                    format!(
+                        "{}\n{}",
+                        change["path"].as_str().unwrap_or_default(),
+                        change["diff"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        }),
         _ => item["text"].as_str().map_or_else(
             || {
                 format!(

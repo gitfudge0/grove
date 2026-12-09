@@ -106,8 +106,7 @@ impl ConnectionContext {
             .environment
             .iter()
             .find(|(key, _)| key == "HOME" || key == "USERPROFILE")
-            .map(|(_, value)| PathBuf::from(value))
-            .unwrap_or_default();
+            .map_or_default(|(_, value)| PathBuf::from(value));
         let store = self
             .environment
             .iter()
@@ -757,8 +756,7 @@ impl ConnectionContext {
             let output = state
                 .lock()
                 .ok()
-                .map(|snapshot| strip_ansi(&snapshot.output))
-                .unwrap_or_default();
+                .map_or_default(|snapshot| strip_ansi(&snapshot.output));
             return Err(auth_failure(&output));
         }
         if let Ok(mut s) = state.lock() {
@@ -999,8 +997,7 @@ fn credential_key(provider: Provider, environment: &[(String, String)]) -> Strin
     let home = environment
         .iter()
         .find(|(key, _)| key == "HOME" || key == "USERPROFILE")
-        .map(|(_, value)| PathBuf::from(value))
-        .unwrap_or_default();
+        .map_or_default(|(_, value)| PathBuf::from(value));
     let store = explicit.unwrap_or_else(|| {
         home.join(if provider == Provider::Codex {
             ".codex"
@@ -1406,7 +1403,7 @@ fi
         let job = context.start(ConnectionAction::Login).unwrap();
         let state = finished(&job);
         assert!(state.result.unwrap().is_err());
-        assert!(state.output.is_empty());
+        assert_eq!(state.output, "");
         assert!(state.authorization_url.is_none());
         drop(job);
         let (_dir,context)=fake_context("if [ \"$1 $2\" = 'login status' ]; then if [ -f connected ];then echo 'Logged in using ChatGPT' >&2;else echo 'Not logged in' >&2;exit 1;fi;elif [ \"$1\" = login ];then touch connected;elif [ \"$1\" = logout ];then rm -f connected;fi");
@@ -1439,7 +1436,7 @@ fi
         job.cancel();
         let state = finished(&job);
         assert!(state.phase == JobPhase::Canceled);
-        assert!(state.output.is_empty());
+        assert_eq!(state.output, "");
         assert!(state.authorization_url.is_none());
         std::thread::sleep(Duration::from_millis(100));
         assert!(job.snapshot().unwrap().phase == JobPhase::Canceled);
@@ -1448,11 +1445,13 @@ fi
     #[test]
     fn malformed_inventory_and_command_words_do_not_invent_connected_status() {
         assert!(parse_claude_servers("unexpected provider response").is_err());
-        assert!(parse_claude_servers(
-            "No MCP servers configured. Use `claude mcp add` to add a server."
-        )
-        .unwrap()
-        .is_empty());
+        assert_eq!(
+            parse_claude_servers(
+                "No MCP servers configured. Use `claude mcp add` to add a server."
+            )
+            .unwrap(),
+            [] as [crate::connections::ServerStatus; 0]
+        );
         let rows = parse_claude_servers("jira: https://Connected.invalid/api - unknown\n").unwrap();
         assert_eq!(rows[0].state, ServerState::Unknown);
         assert!(!rows[0].oauth);

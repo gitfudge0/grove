@@ -855,17 +855,13 @@ impl Render for FileBrowser {
                 window.set_rem_size(gpui::px(zoom.rem_size()));
             }
         }
-        let path = self
-            .target
-            .as_ref()
-            .map(|t| {
-                t.path
-                    .strip_prefix(&self.root)
-                    .unwrap_or(&t.path)
-                    .display()
-                    .to_string()
-            })
-            .unwrap_or_default();
+        let path = self.target.as_ref().map_or_default(|t| {
+            t.path
+                .strip_prefix(&self.root)
+                .unwrap_or(&t.path)
+                .display()
+                .to_string()
+        });
         let markdown = matches!(
             &self.content,
             Content::Text {
@@ -1158,7 +1154,7 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(gpui::px(300.), gpui::px(260.)));
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("file-row-0000.rs").is_some());
         assert!(
             cx.debug_bounds("file-row-0199.rs").is_none(),
@@ -1180,7 +1176,7 @@ mod tests {
         // settle their reveal request before checking presented row geometry.
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         let bounds = cx.debug_bounds("file-row-0199.rs").unwrap();
         assert!(
@@ -1195,7 +1191,7 @@ mod tests {
         cx.update(|window, _| window.set_rem_size(gpui::px(24.)));
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         let zoomed = cx.debug_bounds("file-row-0199.rs").unwrap();
         assert!(zoomed.top() >= gpui::px(0.) && zoomed.bottom() <= gpui::px(260.));

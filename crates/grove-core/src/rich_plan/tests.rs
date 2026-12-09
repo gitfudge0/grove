@@ -228,7 +228,7 @@ fn injected_authoring_example_imports_with_complete_v1_shapes() {
     let mut store = PlanStore::default();
     import(&mut store, dir.path()).unwrap();
     let doc = &store.revisions[0].document;
-    assert!(doc.claims.is_empty());
+    assert_eq!(doc.claims, [] as [crate::rich_plan::Claim; 0]);
     assert!(doc.markdown_body().starts_with("# Outcome"));
     assert!(doc.markdown_body().contains("verification"));
     assert!(store.errors.is_empty());
@@ -678,7 +678,10 @@ fn changing_finalized_decisions_blocks_approval_until_a_new_decision_cycle() {
         unchanged.revisions[2].resolved_answers()["choice"],
         "Use inline"
     );
-    assert!(unchanged.revisions[2].unanswered_decisions().is_empty());
+    assert_eq!(
+        unchanged.revisions[2].unanswered_decisions(),
+        [] as [String; 0]
+    );
     assert!(
         unchanged.prepare_approval("plan", "r3").is_err(),
         "retained explicit answers still require a new finalized revision"
@@ -1269,8 +1272,8 @@ fn claude_plan_import_trusts_only_the_owning_scratchpad() {
     let temp = temp.path().canonicalize().unwrap();
     let private = temp.join(format!("claude-{}", unsafe { libc::geteuid() }));
     let scratch = private.join("-work--checkout/session-1/scratchpad");
-    std::fs::create_dir_all(&scratch).unwrap();
-    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    fs_err::create_dir_all(&scratch).unwrap();
+    fs_err::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut saved: SavedSession = serde_json::from_value(serde_json::json!({
         "provider":"claude","key":"test","project":"test","cwd":"/work/.checkout",
         "label":"test","roots":[],"thread_id":"session-1","items":[]
@@ -1278,7 +1281,7 @@ fn claude_plan_import_trusts_only_the_owning_scratchpad() {
     .unwrap();
     let root = super::import::claude_scratchpad(&saved, &temp).unwrap();
     let source = scratch.join("plan.grove-plan.json");
-    std::fs::write(&source, serde_json::to_vec(&document()).unwrap()).unwrap();
+    fs_err::write(&source, serde_json::to_vec(&document()).unwrap()).unwrap();
     let source = source.to_str().unwrap();
     let mut store = PlanStore::default();
     assert!(store.import("m", source, &saved.cwd, &[]).is_err());
@@ -1289,7 +1292,7 @@ fn claude_plan_import_trusts_only_the_owning_scratchpad() {
     saved.provider = crate::provider::Provider::Claude;
     saved.thread_id = Some("session-2".into());
     let sibling = private.join("-work--checkout/session-2");
-    std::fs::create_dir(&sibling).unwrap();
+    fs_err::create_dir(&sibling).unwrap();
     symlink(&scratch, sibling.join("scratchpad")).unwrap();
     assert!(super::import::claude_scratchpad(&saved, &temp).is_none());
 }
@@ -1381,7 +1384,7 @@ fn workflow_plan_input_is_anchored_and_feedback_is_bound_to_publication_and_revi
     assert_eq!(plan.review.approval, ResponseDelivery::Draft);
     restored
         .rich_plans
-        .save_artifact_draft(&reference, Default::default(), "{}")
+        .save_artifact_draft(&reference, std::collections::BTreeMap::new(), "{}")
         .unwrap();
     assert!(restored.rich_plans.revisions[0]
         .review

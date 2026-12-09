@@ -157,9 +157,7 @@ impl Sidebar {
             .iter()
             .flat_map(|project| &project.worktrees)
             .find(|worktree| worktree.path == meta.wt_path);
-        let branch = worktree
-            .map(|worktree| worktree.branch.clone())
-            .unwrap_or_default();
+        let branch = worktree.map_or_default(|worktree| worktree.branch.clone());
         let location =
             worktree.map_or_else(|| meta.wt_path.clone(), |worktree| worktree.name.clone());
         let launch_location = worktree.map_or_else(

@@ -45,7 +45,7 @@ fn minimap_bounds(
 ) -> Option<gpui::Bounds<gpui::Pixels>> {
     cx.update(|window, cx| {
         window.refresh();
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     cx.debug_bounds(selector)
 }
@@ -470,7 +470,7 @@ fn selection_reply_pointer_fixture(cx: &mut gpui::TestAppContext, provider: code
     cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::default());
     draw(cx);
     let selected = cx.update(gpui_component::WindowExt::selected_text);
-    assert!(!selected.is_empty());
+    assert_ne!(selected, "");
     let reply = cx
         .debug_bounds("codex-selection-reply")
         .expect("release reveals action");

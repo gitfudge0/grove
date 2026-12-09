@@ -221,7 +221,7 @@ impl CodexView {
                             let identity =
                                 format!("plan-asset:{}:{key}", event.reference.publication_id);
                             this.html.update(cx, |html, cx| {
-                                html.open_snapshot(identity, source, window, cx)
+                                html.open_snapshot(identity, source, window, cx);
                             });
                         }
                     }
@@ -275,7 +275,7 @@ impl CodexView {
                     Err("Reopen this report in its owning conversation to send feedback.".into())
                 };
                 html.update(cx, |html, cx| {
-                    html.finish_report_feedback(reference, result, cx)
+                    html.finish_report_feedback(reference, result, cx);
                 });
             },
         ));

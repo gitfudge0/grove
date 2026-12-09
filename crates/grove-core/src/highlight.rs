@@ -386,7 +386,10 @@ mod tests {
 
     #[test]
     fn empty_file_yields_no_lines() {
-        assert!(highlight_file("", "sample.rs").is_empty());
+        assert_eq!(
+            highlight_file("", "sample.rs"),
+            [] as [Vec<crate::highlight::Span>; 0]
+        );
     }
 
     #[test]
@@ -401,13 +404,19 @@ mod tests {
     #[test]
     fn oversize_guard_returns_empty_for_too_many_lines() {
         let src = "x\n".repeat(DIFF_MAX_LINES as usize + 1);
-        assert!(highlight_file(&src, "sample.rs").is_empty());
+        assert_eq!(
+            highlight_file(&src, "sample.rs"),
+            [] as [Vec<crate::highlight::Span>; 0]
+        );
     }
 
     #[test]
     fn oversize_guard_returns_empty_for_too_many_bytes() {
         let src = "a".repeat(DIFF_MAX_BYTES as usize + 1);
-        assert!(highlight_file(&src, "sample.rs").is_empty());
+        assert_eq!(
+            highlight_file(&src, "sample.rs"),
+            [] as [Vec<crate::highlight::Span>; 0]
+        );
     }
 
     fn line(kind: LineKind, old_no: Option<u32>, new_no: Option<u32>) -> Line {
@@ -481,7 +490,10 @@ mod tests {
             let table = vec![row.clone(); len];
             for number in [None, Some(0), Some(len as u32 + 1), Some(u32::MAX)] {
                 for kind in [LineKind::Add, LineKind::Del, LineKind::Context] {
-                    assert!(line_spans(&line(kind, number, number), &table, &table).is_empty());
+                    assert_eq!(
+                        line_spans(&line(kind, number, number), &table, &table),
+                        [] as [crate::highlight::Span; 0]
+                    );
                 }
             }
         }

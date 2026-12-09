@@ -465,8 +465,8 @@ fn clear_conversation_persists_fresh_identity_and_fences_old_transport() {
     assert!(restored.items.is_empty());
     assert!(restored.title.is_none());
     assert!(restored.context.is_none());
-    assert!(restored.draft.is_empty());
-    assert!(restored.draft_images.is_empty());
+    assert_eq!(restored.draft, "");
+    assert_eq!(restored.draft_images, [] as [String; 0]);
     assert!(actor.process.is_none());
     assert!(actor.pending.is_empty());
     assert_eq!(actor.state.cleared_conversations, 1);

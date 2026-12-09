@@ -211,7 +211,7 @@ fn dispatch_wheel(wheel: Wheel, cx: &mut gpui::App) {
                 return false;
             }
             let scale = f64::from(window.scale_factor());
-            let event = gpui::ScrollWheelEvent {
+            let event = gpui::ScrollEvent {
                 position: gpui::point(
                     gpui::px((wheel.x / scale) as f32),
                     gpui::px((wheel.y / scale) as f32),
@@ -219,8 +219,9 @@ fn dispatch_wheel(wheel: Wheel, cx: &mut gpui::App) {
                 delta: gpui::ScrollDelta::Lines(delta),
                 modifiers,
                 touch_phase: gpui::TouchPhase::default(),
+                source: gpui::ScrollSource::Pointer,
             };
-            let _ = window.dispatch_event(gpui::PlatformInput::ScrollWheel(event), cx);
+            let _ = window.dispatch_event(gpui::PlatformInput::Scroll(event), cx);
             true
         });
         if dispatched.unwrap_or(false) {

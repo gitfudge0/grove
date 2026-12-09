@@ -173,7 +173,7 @@ fn byte_excerpt(text: &str, budget: usize) -> String {
 fn refresh_context(saved: &SavedSession) -> Value {
     let state = saved.title_generation.as_ref();
     let mut data = json!({"relevanceCheck":true,"previousTitle":byte_excerpt(saved.title.as_deref().unwrap_or_default(),320),
-        "previousGoal":byte_excerpt(state.map(|state| state.goal.as_str()).unwrap_or_default(),400),"messages":[]});
+        "previousGoal":byte_excerpt(state.map_or_default(|state| state.goal.as_str()),400),"messages":[]});
     // Build newest-first by priority, then restore chronological order. Reserving
     // assistant space lets a short 'do that' user request be interpreted.
     let sections: Vec<_> = saved
@@ -857,7 +857,7 @@ mod tests {
         saved.items[0]["content"][0]["text"] = json!("界".repeat(10_000));
         let (_, data) = context(&saved, true).unwrap();
         assert!(data.to_string().len() + instructions().len() + 100 <= input_budget());
-        assert!(!data["user"].as_str().unwrap().is_empty());
+        assert_ne!(data["user"].as_str().unwrap(), "");
         assert_eq!(data["assistant"], "");
     }
     #[test]

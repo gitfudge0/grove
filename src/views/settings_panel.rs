@@ -150,8 +150,8 @@ enum Page {
 
 /// The reference lists only actions the replacement shell handles. The numbered
 /// row is display-only in `SHORTCUTS`, but `shell_bindings` generates its keys.
-fn handled_shortcuts() -> Vec<(usize, &'static keymap::ShortcutDef)> {
-    let bound: HashSet<String> = keymap::shell_bindings()
+fn handled_shortcuts(cx: &App) -> Vec<(usize, &'static keymap::ShortcutDef)> {
+    let bound: HashSet<String> = keymap::shell_bindings(cx)
         .iter()
         .map(|binding| binding.action().name().to_string())
         .collect();
@@ -742,8 +742,7 @@ impl SettingsPanel {
                 let query = self
                     .theme_search
                     .as_ref()
-                    .map(|input| input.read(cx).value().to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|input| input.read(cx).value().to_string());
                 let indices: Vec<_> = app_theme::CATALOG
                     .iter()
                     .enumerate()

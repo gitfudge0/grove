@@ -298,10 +298,13 @@ mod tests {
     fn rejects_ambiguous_owners_and_invalid_or_mismatched_results() {
         let mut ambiguous = plan();
         ambiguous["plan"][1]["step"] = json!("Inspect");
-        assert!(steps(&[ambiguous, event("s", "Inspect", "completed", "Inspected")]).is_empty());
+        assert_eq!(
+            steps(&[ambiguous, event("s", "Inspect", "completed", "Inspected")]),
+            [] as [crate::activity::Step; 0]
+        );
         let mut event = event("s", "a", "completed", "Inspected");
         event["arguments"]["label"] = json!("Other");
-        assert!(steps(&[plan(), event]).is_empty());
+        assert_eq!(steps(&[plan(), event]), [] as [crate::activity::Step; 0]);
         assert!(validate_report(
             &json!({"id":"s","task_id":"a","status":"completed","label":"long\nline"})
         )

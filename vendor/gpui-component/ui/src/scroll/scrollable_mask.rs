@@ -1,7 +1,7 @@
 use gpui::{
     App, Axis, BorderStyle, Bounds, ContentMask, Edges, Element, ElementId, GlobalElementId,
     Hitbox, Hsla, InteractiveElement as _, IntoElement, IsZero as _, LayoutId, PaintQuad,
-    ParentElement as _, Point, Position, ScrollHandle, ScrollWheelEvent,
+    ParentElement as _, Point, Position, ScrollEvent, ScrollHandle,
     StatefulInteractiveElement as _, Style, StyleRefinement, Styled as _, Window, div, px,
     relative,
 };
@@ -51,14 +51,6 @@ impl ScrollableMask {
     #[allow(dead_code)]
     pub fn debug(mut self) -> Self {
         self.debug = Some(gpui::yellow());
-        self
-    }
-}
-
-impl IntoElement for ScrollableMask {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }
@@ -143,7 +135,7 @@ impl Element for ScrollableMask {
                 let scroll_handle = self.scroll_handle.clone();
                 let hitbox_id = hitbox.id;
 
-                move |event: &ScrollWheelEvent, phase, window, cx| {
+                move |event: &ScrollEvent, phase, window, cx| {
                     // Capture phase, since `gpui::list` registers listeners after children and would consume first in bubble phase.
                     if !(phase.capture() && hitbox_id.should_handle_scroll(window)) {
                         return;
@@ -195,7 +187,7 @@ impl Element for ScrollableMask {
 mod tests {
     use super::*;
     use gpui::{
-        Context, IntoElement, ListAlignment, ListState, Render, ScrollDelta, ScrollWheelEvent,
+        Context, IntoElement, ListAlignment, ListState, Render, ScrollDelta, ScrollEvent,
         TestAppContext, VisualTestContext, Window, div, list, point, px,
     };
 
@@ -229,7 +221,7 @@ mod tests {
             _ = window.draw(cx);
         });
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
             ..Default::default()
@@ -300,7 +292,7 @@ mod tests {
         let list_state = ListState::new(10, ListAlignment::Top, px(0.));
         let cx = setup_list_test(cx, &scroll_handle, &list_state, false);
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(-40.), px(-10.))),
             ..Default::default()
@@ -317,7 +309,7 @@ mod tests {
         let list_state = ListState::new(10, ListAlignment::Top, px(0.));
         let cx = setup_list_test(cx, &scroll_handle, &list_state, false);
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(-10.), px(-40.))),
             ..Default::default()
@@ -340,7 +332,7 @@ mod tests {
         });
 
         // The mask must still cover the viewport, not slide away with the scrolled content.
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(90.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(-40.), px(-10.))),
             ..Default::default()
@@ -362,7 +354,7 @@ mod tests {
             _ = window.draw(cx);
         });
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(-40.), px(-10.))),
             ..Default::default()
@@ -378,7 +370,7 @@ mod tests {
         let list_state = ListState::new(10, ListAlignment::Top, px(0.));
         let cx = setup_list_test(cx, &scroll_handle, &list_state, true);
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(-40.), px(-10.))),
             ..Default::default()
@@ -402,7 +394,7 @@ mod tests {
             _ = window.draw(cx);
         });
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(-40.), px(0.))),
             ..Default::default()
@@ -473,7 +465,7 @@ mod tests {
         let inner_handle = ScrollHandle::new();
         let cx = setup_nested_vertical_test(cx, &outer_handle, &inner_handle, px(300.));
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
             ..Default::default()
@@ -494,7 +486,7 @@ mod tests {
             _ = window.draw(cx);
         });
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
             ..Default::default()
@@ -513,7 +505,7 @@ mod tests {
         let inner_handle = ScrollHandle::new();
         let cx = setup_nested_vertical_test(cx, &outer_handle, &inner_handle, px(40.));
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
             ..Default::default()
@@ -539,7 +531,7 @@ mod tests {
 
         // Two events with no redraw between: the first leaves the offset unclamped past the edge, which must not swallow the second.
         for _ in 0..2 {
-            cx.simulate_event(ScrollWheelEvent {
+            cx.simulate_event(ScrollEvent {
                 position: point(px(10.), px(10.)),
                 delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
                 ..Default::default()
@@ -606,7 +598,7 @@ mod tests {
             _ = window.draw(cx);
         });
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
             ..Default::default()

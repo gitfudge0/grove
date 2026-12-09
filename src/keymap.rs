@@ -1,7 +1,7 @@
 //! The shortcut registry and the `KeyBinding` set generated from it. `ShortcutDef`/`Scope`/`Screen`/`SHORTCUTS` are
 //! ported from `src/gui/update/shortcuts.rs:104-...` unchanged in content (spec §5).
 
-use gpui::{actions, KeyBinding};
+use gpui::{actions, App, KeyBinding, KeyBindingContextPredicate};
 
 /// Cmd on macOS, Ctrl+Shift elsewhere (so plain Ctrl chords stay free for the PTY). Port of `global_mods`.
 pub fn platform_mod_prefix() -> &'static str {
@@ -672,29 +672,47 @@ pub fn grid_swap_prefixes() -> Vec<String> {
     }
 }
 
-fn grid_bindings() -> Vec<KeyBinding> {
+/// Resolve the registry's generated chords with the active platform keyboard mapper.
+fn key_binding(
+    keystrokes: &str,
+    action: impl gpui::Action,
+    context: Option<&str>,
+    cx: &App,
+) -> KeyBinding {
+    let context = context.map(|context| {
+        KeyBindingContextPredicate::parse(context)
+            .unwrap_or_else(|error| panic!("Invalid Grove keybinding context {context:?}: {error}"))
+            .into()
+    });
+    KeyBinding::load(keystrokes, Box::new(action), context, false, None, cx)
+        .unwrap_or_else(|error| panic!("Invalid Grove keybinding chord {keystrokes:?}: {error}"))
+}
+
+fn grid_bindings(cx: &App) -> Vec<KeyBinding> {
     let ctx = Some(Screen::Grid.key_context());
     let prefix = platform_mod_prefix();
     let swap_prefixes = grid_swap_prefixes();
     let mut out = Vec::new();
     for &(key, dx, dy) in GRID_DIRECTIONS {
-        out.push(KeyBinding::new(
+        out.push(key_binding(
             &format!("{prefix}{key}"),
             GridMove { dx, dy },
             ctx,
+            cx,
         ));
         for sp in &swap_prefixes {
-            out.push(KeyBinding::new(
+            out.push(key_binding(
                 &format!("{sp}{key}"),
                 GridSwap { dx, dy },
                 ctx,
+                cx,
             ));
         }
     }
     out
 }
 
-fn grid_resize_bindings() -> Vec<KeyBinding> {
+fn grid_resize_bindings(cx: &App) -> Vec<KeyBinding> {
     let ctx = Some(GRID_RESIZE_CONTEXT);
     let mut out = Vec::new();
     for &(key, dx, dy) in GRID_DIRECTIONS {
@@ -707,10 +725,11 @@ fn grid_resize_bindings() -> Vec<KeyBinding> {
             },
             ctx,
         ));
-        out.push(KeyBinding::new(
+        out.push(key_binding(
             &format!("shift-{key}"),
             GridResize { dx, dy, fine: true },
             ctx,
+            cx,
         ));
     }
     out.push(KeyBinding::new("enter", ExitGridResize, ctx));
@@ -730,12 +749,12 @@ fn term_panel_bindings() -> Vec<KeyBinding> {
 }
 
 /// Focus only, not open/close — scoped to `Zen` so the same chords stay free for `AdjustTermPanel` elsewhere.
-fn zen_focus_bindings() -> Vec<KeyBinding> {
+fn zen_focus_bindings(cx: &App) -> Vec<KeyBinding> {
     let ctx = Some(Screen::Zen.key_context());
     let prefix = platform_mod_prefix();
     vec![
-        KeyBinding::new(&format!("{prefix}right"), FocusSidePanel, ctx),
-        KeyBinding::new(&format!("{prefix}left"), FocusAgentPane, ctx),
+        key_binding(&format!("{prefix}right"), FocusSidePanel, ctx, cx),
+        key_binding(&format!("{prefix}left"), FocusAgentPane, ctx, cx),
     ]
 }
 
@@ -766,71 +785,77 @@ pub fn modal_input_bindings() -> Vec<KeyBinding> {
     out
 }
 
-fn select_session_bindings() -> Vec<KeyBinding> {
+fn select_session_bindings(cx: &App) -> Vec<KeyBinding> {
     let prefix = alt_chord_prefix();
     let mut out = Vec::new();
     for index in 1..=9usize {
         let key = index.to_string();
-        out.push(KeyBinding::new(
+        out.push(key_binding(
             &format!("{prefix}{key}"),
             SelectSession { index },
             None,
+            cx,
         ));
     }
     out
 }
 
 /// `None` for the dynamic-chord shortcuts, which never reach a static binding.
-fn binding_for(keystroke: &str, sc: GlobalShortcut, ctx: Option<&str>) -> Option<KeyBinding> {
+fn binding_for(
+    keystroke: &str,
+    sc: GlobalShortcut,
+    ctx: Option<&str>,
+    cx: &App,
+) -> Option<KeyBinding> {
     use GlobalShortcut as S;
     Some(match sc {
-        S::NewSession => KeyBinding::new(keystroke, NewSession, ctx),
-        S::OpenNavigation1 => KeyBinding::new(keystroke, OpenNavigation1, ctx),
-        S::OpenNavigation3 => KeyBinding::new(keystroke, OpenNavigation3, ctx),
-        S::OpenNavigation2 => KeyBinding::new(keystroke, OpenNavigation2, ctx),
-        S::NewSessionInWorktree => KeyBinding::new(keystroke, NewSessionInWorktree, ctx),
-        S::SwitchSession => KeyBinding::new(keystroke, SwitchSession, ctx),
-        S::NextSession => KeyBinding::new(keystroke, NextSession, ctx),
-        S::PrevSession => KeyBinding::new(keystroke, PrevSession, ctx),
-        S::ToggleGrid => KeyBinding::new(keystroke, ToggleGrid, ctx),
-        S::EnterGridResize => KeyBinding::new(keystroke, EnterGridResize, ctx),
-        S::ToggleZen => KeyBinding::new(keystroke, ToggleZen, ctx),
-        S::Settings => KeyBinding::new(keystroke, Settings, ctx),
-        S::ZoomIn => KeyBinding::new(keystroke, ZoomIn, ctx),
-        S::ZoomOut => KeyBinding::new(keystroke, ZoomOut, ctx),
-        S::ZoomReset => KeyBinding::new(keystroke, ZoomReset, ctx),
-        S::ShortcutOverlay => KeyBinding::new(keystroke, ShortcutOverlay, ctx),
-        S::CloseFocusedSession => KeyBinding::new(keystroke, CloseFocusedSession, ctx),
-        S::ToggleTerminal => KeyBinding::new(keystroke, ToggleTerminal, ctx),
-        S::ToggleTermPanel => KeyBinding::new(keystroke, ToggleTermPanel, ctx),
-        S::ToggleRailMode => KeyBinding::new(keystroke, ToggleRailMode, ctx),
-        S::ToggleSidebar => KeyBinding::new(keystroke, ToggleSidebar, ctx),
-        S::NewHomeTerminal => KeyBinding::new(keystroke, NewHomeTerminal, ctx),
-        S::JumpToWaitingSession => KeyBinding::new(keystroke, JumpToWaitingSession, ctx),
-        S::ScrollHalfPage(true) => KeyBinding::new(keystroke, ScrollHalfPageUp, ctx),
-        S::ScrollHalfPage(false) => KeyBinding::new(keystroke, ScrollHalfPageDown, ctx),
+        S::NewSession => key_binding(keystroke, NewSession, ctx, cx),
+        S::OpenNavigation1 => key_binding(keystroke, OpenNavigation1, ctx, cx),
+        S::OpenNavigation3 => key_binding(keystroke, OpenNavigation3, ctx, cx),
+        S::OpenNavigation2 => key_binding(keystroke, OpenNavigation2, ctx, cx),
+        S::NewSessionInWorktree => key_binding(keystroke, NewSessionInWorktree, ctx, cx),
+        S::SwitchSession => key_binding(keystroke, SwitchSession, ctx, cx),
+        S::NextSession => key_binding(keystroke, NextSession, ctx, cx),
+        S::PrevSession => key_binding(keystroke, PrevSession, ctx, cx),
+        S::ToggleGrid => key_binding(keystroke, ToggleGrid, ctx, cx),
+        S::EnterGridResize => key_binding(keystroke, EnterGridResize, ctx, cx),
+        S::ToggleZen => key_binding(keystroke, ToggleZen, ctx, cx),
+        S::Settings => key_binding(keystroke, Settings, ctx, cx),
+        S::ZoomIn => key_binding(keystroke, ZoomIn, ctx, cx),
+        S::ZoomOut => key_binding(keystroke, ZoomOut, ctx, cx),
+        S::ZoomReset => key_binding(keystroke, ZoomReset, ctx, cx),
+        S::ShortcutOverlay => key_binding(keystroke, ShortcutOverlay, ctx, cx),
+        S::CloseFocusedSession => key_binding(keystroke, CloseFocusedSession, ctx, cx),
+        S::ToggleTerminal => key_binding(keystroke, ToggleTerminal, ctx, cx),
+        S::ToggleTermPanel => key_binding(keystroke, ToggleTermPanel, ctx, cx),
+        S::ToggleRailMode => key_binding(keystroke, ToggleRailMode, ctx, cx),
+        S::ToggleSidebar => key_binding(keystroke, ToggleSidebar, ctx, cx),
+        S::NewHomeTerminal => key_binding(keystroke, NewHomeTerminal, ctx, cx),
+        S::JumpToWaitingSession => key_binding(keystroke, JumpToWaitingSession, ctx, cx),
+        S::ScrollHalfPage(true) => key_binding(keystroke, ScrollHalfPageUp, ctx, cx),
+        S::ScrollHalfPage(false) => key_binding(keystroke, ScrollHalfPageDown, ctx, cx),
         S::SelectSession(_) | S::GridMove(..) | S::GridSwap(..) => return None,
     })
 }
 
 /// The registry is the only source of key bindings; a row with no binding here is a bug (asserted below).
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(cx: &App) -> Vec<KeyBinding> {
     let mut out = Vec::new();
     for def in SHORTCUTS {
         let Some(sc) = def.action else { continue };
         for ctx in contexts_for(def) {
             for ks in keystrokes_for(def) {
-                if let Some(b) = binding_for(&ks, sc, ctx) {
+                if let Some(b) = binding_for(&ks, sc, ctx, cx) {
                     out.push(b);
                 }
             }
         }
     }
-    out.extend(select_session_bindings());
-    out.extend(grid_bindings());
-    out.extend(grid_resize_bindings());
+    out.extend(select_session_bindings(cx));
+    out.extend(grid_bindings(cx));
+    out.extend(grid_resize_bindings(cx));
     out.extend(term_panel_bindings());
-    out.extend(zen_focus_bindings());
+    out.extend(zen_focus_bindings(cx));
     // Last, so a modal's `"… > Input"` binding out-ranks anything above on a tie.
     out.extend(modal_input_bindings());
     out
@@ -838,7 +863,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 
 /// Only bind actions the replacement shell can currently perform. Grid chords
 /// require its key context; unsupported terminal shortcuts stay with the PTY.
-pub fn shell_bindings() -> Vec<KeyBinding> {
+pub fn shell_bindings(cx: &App) -> Vec<KeyBinding> {
     use GlobalShortcut as S;
     let supported = |action| {
         matches!(
@@ -872,14 +897,14 @@ pub fn shell_bindings() -> Vec<KeyBinding> {
         };
         for context in contexts_for(def) {
             for chord in keystrokes_for(def) {
-                if let Some(binding) = binding_for(&chord, action, context) {
+                if let Some(binding) = binding_for(&chord, action, context, cx) {
                     out.push(binding);
                 }
             }
         }
     }
-    out.extend(select_session_bindings());
-    out.extend(grid_bindings());
+    out.extend(select_session_bindings(cx));
+    out.extend(grid_bindings(cx));
     out
 }
 
@@ -888,9 +913,59 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    fn with_test_app<T>(f: impl FnOnce(&App) -> T) -> T {
+        gpui::TestAppContext::single().update(|cx| f(cx))
+    }
+
+    fn host_os() -> gpui::OperatingSystem {
+        if cfg!(target_os = "macos") {
+            gpui::OperatingSystem::Mac
+        } else if cfg!(target_os = "windows") {
+            gpui::OperatingSystem::Windows
+        } else {
+            gpui::OperatingSystem::Linux
+        }
+    }
+
+    #[test]
+    fn component_input_binds_secondary_enter_for_each_desktop() {
+        use gpui::{KeyContext, Keystroke, OperatingSystem, PlatformInfo, PlatformTarget};
+        use gpui_component::input::Enter;
+
+        for (os, primary_modified) in [
+            (OperatingSystem::Mac, "cmd-enter"),
+            (OperatingSystem::Linux, "ctrl-enter"),
+            (OperatingSystem::Windows, "ctrl-enter"),
+        ] {
+            let mut cx = gpui::TestAppContext::single();
+            cx.set_platform_info(PlatformInfo {
+                os,
+                target: PlatformTarget::Native,
+            });
+            cx.update(|cx| {
+                gpui_component::init(cx);
+                let context = [KeyContext::try_from("Input").unwrap()];
+                let keymap = cx.key_bindings();
+                let keymap = keymap.borrow();
+                for (chord, secondary) in [("enter", false), (primary_modified, true)] {
+                    let key = Keystroke::parse_with_os(chord, os).unwrap();
+                    let (bindings, _) = keymap.bindings_for_input(&[key], &context);
+                    let enter = bindings
+                        .first()
+                        .and_then(|binding| binding.action().as_any().downcast_ref::<Enter>());
+                    assert_eq!(
+                        enter.map(|enter| (enter.secondary, enter.shift)),
+                        Some((secondary, false)),
+                        "{os:?}: {chord}"
+                    );
+                }
+            });
+        }
+    }
+
     #[test]
     fn shell_bindings_cover_live_actions_without_claiming_pty_keys() {
-        let bindings = shell_bindings();
+        let bindings = with_test_app(shell_bindings);
         let names: HashSet<_> = bindings
             .iter()
             .map(|binding| binding.action().name())
@@ -928,7 +1003,7 @@ mod tests {
                 binding
                     .keystrokes()
                     .iter()
-                    .map(gpui::KeybindingKeystroke::unparse)
+                    .map(|stroke| stroke.unparse(host_os()))
                     .collect::<Vec<_>>()
                     .join(" ")
             })
@@ -942,10 +1017,10 @@ mod tests {
 
     #[test]
     fn grid_context_shadows_global_session_navigation_only_in_grid() {
-        let keymap = gpui::Keymap::new(shell_bindings());
+        let keymap = gpui::Keymap::new(with_test_app(shell_bindings));
         let grid = [gpui::KeyContext::try_from("Grid").unwrap()];
         let winner = |chord: &str, contexts: &[gpui::KeyContext]| {
-            let key = gpui::Keystroke::parse(chord).unwrap();
+            let key = gpui::Keystroke::parse_with_os(chord, host_os()).unwrap();
             let (bindings, _) = keymap.bindings_for_input(&[key], contexts);
             bindings
                 .first()
@@ -978,9 +1053,9 @@ mod tests {
             .find(|def| def.action == Some(GlobalShortcut::ToggleSidebar))
             .expect("sidebar shortcut registry row");
         assert_eq!(def.scopes, G);
-        let keymap = gpui::Keymap::new(shell_bindings());
+        let keymap = gpui::Keymap::new(with_test_app(shell_bindings));
         for chord in keystrokes_for(def) {
-            let key = gpui::Keystroke::parse(&chord).unwrap();
+            let key = gpui::Keystroke::parse_with_os(&chord, host_os()).unwrap();
             let (bindings, _) = keymap.bindings_for_input(&[key], &[]);
             assert_eq!(bindings.len(), 1, "ambiguous sidebar shortcut: {chord}");
             assert!(bindings[0].action().name().ends_with("ToggleSidebar"));
@@ -1020,12 +1095,12 @@ mod tests {
             );
             for k in &ks {
                 assert!(
-                    binding_for(k, sc, None).is_some(),
+                    with_test_app(|cx| binding_for(k, sc, None, cx)).is_some(),
                     "{sc:?} has no KeyBinding arm"
                 );
             }
         }
-        assert!(!bindings().is_empty());
+        assert!(!with_test_app(bindings).is_empty());
     }
 
     /// Carried amendment 3: no registry action is left without a `KeyBinding`, no exceptions.
@@ -1034,26 +1109,35 @@ mod tests {
         for def in SHORTCUTS {
             let Some(sc) = def.action else { continue };
             assert!(
-                binding_for("ctrl-x", sc, None).is_some(),
+                with_test_app(|cx| binding_for("ctrl-x", sc, None, cx)).is_some(),
                 "{sc:?} has no binding"
             );
         }
-        let sel = select_session_bindings();
+        let sel = with_test_app(select_session_bindings);
         assert_eq!(sel.len(), 9);
-        let strokes: Vec<_> = sel
-            .iter()
-            .map(|binding| binding.keystrokes()[0].unparse())
-            .collect();
+        let mut strokes = sel.iter().map(|binding| binding.keystrokes()[0].inner());
+        let platform_one = gpui::Keystroke::parse(if cfg!(target_os = "macos") {
+            "cmd-1"
+        } else {
+            "ctrl-shift-1"
+        })
+        .unwrap();
         assert!(strokes
-            .iter()
-            .any(|stroke| stroke.contains("alt-") && stroke.ends_with("-1")));
-        assert!(!strokes.contains(&format!("{}1", platform_mod_prefix())));
+            .clone()
+            .any(|stroke| stroke.modifiers.alt && stroke.key == "1"));
+        assert!(!strokes.any(|stroke| stroke == &platform_one));
         // 8 directions × (1 move + 1 swap chord per platform modifier set).
         let per_dir = 1 + grid_swap_prefixes().len();
-        assert_eq!(grid_bindings().len(), GRID_DIRECTIONS.len() * per_dir);
-        assert_eq!(grid_resize_bindings().len(), GRID_DIRECTIONS.len() * 2 + 2);
+        assert_eq!(
+            with_test_app(grid_bindings).len(),
+            GRID_DIRECTIONS.len() * per_dir
+        );
+        assert_eq!(
+            with_test_app(grid_resize_bindings).len(),
+            GRID_DIRECTIONS.len() * 2 + 2
+        );
         assert_eq!(term_panel_bindings().len(), 2);
-        assert_eq!(zen_focus_bindings().len(), 2);
+        assert_eq!(with_test_app(zen_focus_bindings).len(), 2);
     }
 
     /// h/j/k/l must agree with their arrow twins (`shortcuts.rs:446-463`).
@@ -1078,14 +1162,14 @@ mod tests {
 
     #[test]
     fn grid_resize_has_coarse_fine_and_exit_bindings_only_in_its_context() {
-        let bindings = grid_resize_bindings();
+        let bindings = with_test_app(grid_resize_bindings);
         let strokes: Vec<String> = bindings
             .iter()
             .map(|binding| {
                 binding
                     .keystrokes()
                     .iter()
-                    .map(gpui::KeybindingKeystroke::unparse)
+                    .map(|stroke| stroke.unparse(host_os()))
                     .collect::<Vec<_>>()
                     .join(" ")
             })
@@ -1134,7 +1218,7 @@ mod tests {
             unreachable!("the panel-resize row must stay in the registry");
         };
         assert!(row.action.is_none());
-        assert!(keystrokes_for(row).is_empty());
+        assert_eq!(keystrokes_for(row), [] as [String; 0]);
         assert_eq!(row.scopes, &[Scope::Screen(Screen::Workspace)]);
         assert!(!scope_allows(row.scopes, Screen::Grid));
         assert!(!scope_allows(row.scopes, Screen::Zen));
@@ -1144,8 +1228,8 @@ mod tests {
     #[test]
     fn the_screen_model_has_exactly_three_states() {
         for screen in [Screen::Grid, Screen::Workspace, Screen::Zen] {
-            assert!(!screen.key_context().is_empty());
-            assert!(!screen.label().is_empty());
+            assert_ne!(screen.key_context(), "");
+            assert_ne!(screen.label(), "");
         }
         for def in SHORTCUTS {
             for ctx in contexts_for(def).into_iter().flatten() {
@@ -1222,7 +1306,7 @@ mod tests {
         if needs_shifted_twins() {
             assert_eq!(twin_prefix(p), "ctrl-");
         }
-        assert!(!bindings().is_empty());
+        assert!(!with_test_app(bindings).is_empty());
         assert_eq!(shifted_twin("1").as_deref(), Some("!"));
         assert_eq!(shifted_twin("enter"), None);
         assert_eq!(shifted_twin("a"), None);
@@ -1236,7 +1320,7 @@ mod tests {
         else {
             unreachable!("GlobalShortcut::ToggleZen must have a registry row");
         };
-        assert!(zen.triggers.is_empty());
+        assert_eq!(zen.triggers, [] as [&str; 0]);
         assert_eq!(
             keystrokes_for(zen),
             vec![format!("{}enter", platform_mod_prefix())]

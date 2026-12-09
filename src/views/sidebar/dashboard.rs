@@ -285,8 +285,7 @@ impl Sidebar {
             let mut composer = defaults
                 .as_ref()
                 .filter(|defaults| defaults.project == idx && defaults.provider == provider)
-                .map(|defaults| defaults.composer.clone())
-                .unwrap_or_default();
+                .map_or_default(|defaults| defaults.composer.clone());
             if composer.model != model {
                 composer.model = model;
                 composer.effort = None;
@@ -331,15 +330,12 @@ impl Sidebar {
                 context: None,
                 context_details: None,
                 key,
-                project: project.map(|p| p.name).unwrap_or_default(),
+                project: project.map_or_default(|p| p.name),
                 cwd: checkout.clone(),
                 label: provider.label().into(),
                 title: None,
                 title_generation: None,
-                roots: defaults
-                    .as_ref()
-                    .map(|d| scope_roots(&d.scope))
-                    .unwrap_or_default(),
+                roots: defaults.as_ref().map_or_default(|d| scope_roots(&d.scope)),
                 thread_id: None,
                 items: Vec::new().into(),
                 work_periods: Vec::new(),
@@ -349,8 +345,7 @@ impl Sidebar {
                 config_args: defaults
                     .as_ref()
                     .filter(|defaults| defaults.project == idx && defaults.provider == provider)
-                    .map(|defaults| defaults.config_args.clone())
-                    .unwrap_or_default(),
+                    .map_or_default(|defaults| defaults.config_args.clone()),
                 native_config_version: 1,
                 activity_reporting: false,
             };
@@ -371,10 +366,7 @@ impl Sidebar {
                     tray.worktrees = worktrees;
                     tray.preserve_on_refresh = true;
                 }
-                tray.scope = defaults
-                    .as_ref()
-                    .map(|d| d.scope.clone())
-                    .unwrap_or_default();
+                tray.scope = defaults.as_ref().map_or_default(|d| d.scope.clone());
                 tray
             });
             let view = cx.new(|cx| CodexView::new(session.clone(), window, cx));
@@ -806,8 +798,7 @@ impl Sidebar {
                 scope: self
                     .dashboard
                     .as_ref()
-                    .map(|d| d.tray.read(cx).scope.clone())
-                    .unwrap_or_default(),
+                    .map_or_default(|d| d.tray.read(cx).scope.clone()),
                 handoffs: {
                     let mut handoffs = view.read(cx).dashboard_handoff_sessions(cx);
                     handoffs.push(session.clone());
@@ -854,9 +845,7 @@ impl Sidebar {
                 .find(|(_, project)| &project.path == path)
                 .map(|(_, project)| project)
         });
-        let name = project
-            .map(|project| project.name.clone())
-            .unwrap_or_default();
+        let name = project.map_or_default(|project| project.name.clone());
         let remembered = project.and_then(|project| project.dashboard_model.clone());
         let changed_project = d.preference_project != identity;
         d.preference_project = identity;
@@ -1081,8 +1070,9 @@ impl Sidebar {
         self.dashboard_timelines.review_order = groups
             .iter()
             .find(|(section, _)| *section == "Review")
-            .map(|(_, indices)| indices.iter().map(|index| sessions[*index].0.id).collect())
-            .unwrap_or_default();
+            .map_or_default(|(_, indices)| {
+                indices.iter().map(|index| sessions[*index].0.id).collect()
+            });
         let summary = div()
             .id("dashboard-summary")
             .debug_selector(|| "dashboard-summary".into())

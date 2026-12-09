@@ -599,8 +599,7 @@ fn parse_releases(json: &str, limit: usize) -> Result<Vec<ReleaseNote>> {
             .get("published_at")
             .and_then(|p| p.as_str())
             .filter(|s| s.len() >= 10)
-            .map(|s| s[..10].to_string())
-            .unwrap_or_default();
+            .map_or_default(|s| s[..10].to_string());
         let body = el
             .get("body")
             .and_then(|b| b.as_str())

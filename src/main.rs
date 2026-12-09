@@ -101,7 +101,7 @@ fn main() {
                 .reduce_motion
                 .unwrap_or(false);
             cx.set_reduce_motion(reduce_motion);
-            cx.bind_keys(keymap::shell_bindings());
+            cx.bind_keys(keymap::shell_bindings(cx));
             #[cfg(debug_assertions)]
             cx.bind_keys([gpui::KeyBinding::new(
                 if cfg!(target_os = "macos") {
@@ -123,7 +123,11 @@ fn main() {
                     None,
                 ),
                 gpui::KeyBinding::new(
-                    &format!("{}q", keymap::platform_mod_prefix()),
+                    if cfg!(target_os = "macos") {
+                        "cmd-q"
+                    } else {
+                        "ctrl-shift-q"
+                    },
                     views::shell::Quit,
                     None,
                 ),

@@ -488,7 +488,7 @@ mod tests {
         cx.run_until_parked();
         updates.read_with(cx, |updates, cx| {
             assert!(updates.stopping_task.is_some());
-            assert!(!updates.active_sessions(Agent::Codex, cx).is_empty());
+            assert_ne!(updates.active_sessions(Agent::Codex, cx), [] as [String; 0]);
         });
         sender.send(()).unwrap();
         drop(sender);
@@ -496,7 +496,7 @@ mod tests {
         cx.run_until_parked();
         updates.read_with(cx, |updates, cx| {
             assert!(updates.stopping_task.is_none());
-            assert!(updates.active_sessions(Agent::Codex, cx).is_empty());
+            assert_eq!(updates.active_sessions(Agent::Codex, cx), [] as [String; 0]);
         });
     }
     #[gpui::test]

@@ -268,13 +268,6 @@ impl MeasuredBody {
     }
 }
 
-impl IntoElement for MeasuredBody {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for MeasuredBody {
     type RequestLayoutState = BodyLayout;
     type PrepaintState = bool;

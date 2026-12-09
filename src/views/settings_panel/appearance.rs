@@ -45,8 +45,7 @@ impl SettingsPanel {
             let query = self
                 .theme_search
                 .as_ref()
-                .map(|input| input.read(cx).value().to_string())
-                .unwrap_or_default();
+                .map_or_default(|input| input.read(cx).value().to_string());
             if !item.matches(&query, self.theme_filter) {
                 self.theme_filter = None;
                 if let Some(input) = &self.theme_search {
@@ -65,8 +64,7 @@ impl SettingsPanel {
         let query = self
             .theme_search
             .as_ref()
-            .map(|input| input.read(cx).value().to_string())
-            .unwrap_or_default();
+            .map_or_default(|input| input.read(cx).value().to_string());
         let active = grove_core::theme::current();
         let mut body = div().flex().flex_col().gap(rpx(SPACE_LG));
         if let Some(input) = &self.theme_search {

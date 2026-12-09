@@ -89,7 +89,7 @@ pub fn verify_snapshot(snapshot: &grove_core::change_description::Snapshot) -> R
             Ok(true) => return Ok(()),
             Ok(false) => return Err("The captured source changed during the live smoke".into()),
             Err(_) if remote && attempt < 2 => {
-                std::thread::sleep(Duration::from_secs(1 << attempt))
+                std::thread::sleep(Duration::from_secs(1 << attempt));
             }
             Err(error) => return Err(error),
         }

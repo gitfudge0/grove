@@ -1260,7 +1260,7 @@ mod tests {
                 }),
             );
             panel.update(cx, |panel, cx| {
-                panel.open_project_worktrees(Some(root), window, cx)
+                panel.open_project_worktrees(Some(root), window, cx);
             });
         });
         draw(cx);

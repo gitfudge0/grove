@@ -921,7 +921,10 @@ mod history_filter_tests {
             vec![3..12]
         );
         assert_eq!(history_match_ranges("İ", "i"), vec![0..2]);
-        assert!(history_match_ranges("anything", "").is_empty());
+        assert_eq!(
+            history_match_ranges("anything", ""),
+            [] as [std::ops::Range<usize>; 0]
+        );
     }
     #[test]
     fn uses_concise_checkout_names() {
@@ -959,12 +962,10 @@ fn history_in_scope(
     if project.is_empty() {
         return project_filter.is_none();
     }
-    grove_core::session_meta::project_owner(&store.projects, cwd)
-        .ok()
-        .is_some_and(|owner| {
-            store.project_workspace_id(&owner.path) == workspace
-                && project_filter.is_none_or(|path| path == owner.path)
-        })
+    grove_core::session_meta::project_owner(&store.projects, cwd).is_ok_and(|owner| {
+        store.project_workspace_id(&owner.path) == workspace
+            && project_filter.is_none_or(|path| path == owner.path)
+    })
 }
 
 #[cfg(test)]

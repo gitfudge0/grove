@@ -284,7 +284,10 @@ mod tests {
         .unwrap();
         assert_eq!(scope.projects, "SERVER + WEB");
         assert_eq!(scope.shared, "SIP-381");
-        assert!(scope.exceptions.is_empty());
+        assert_eq!(
+            scope.exceptions,
+            [] as [crate::views::sidebar::session_scope::ScopeException; 0]
+        );
     }
 
     #[test]

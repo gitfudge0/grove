@@ -26,7 +26,10 @@ fn composer_markdown_styles_nested_unicode_source_without_overlapping_ranges() {
     for decoration in decorations {
         assert!(source.get(decoration.range).is_some());
     }
-    assert!(super::super::composer_markdown_decorations("**unfinished").is_empty());
+    assert_eq!(
+        super::super::composer_markdown_decorations("**unfinished"),
+        [] as [gpui_component::input::TextDecoration; 0]
+    );
 }
 
 #[test]
@@ -47,7 +50,10 @@ fn composer_markdown_projects_headings_lists_and_inline_syntax() {
         "Heading 2\n• A bold item with code and link\n1. Ordered 🦀"
     );
     assert!(replacements.iter().any(|r| r.font_scale > 1.));
-    assert!(super::super::composer_markdown_replacements("**unfinished").is_empty());
+    assert_eq!(
+        super::super::composer_markdown_replacements("**unfinished"),
+        [] as [gpui_component::input::TextReplacement; 0]
+    );
 }
 
 #[test]
@@ -75,8 +81,8 @@ fn fuzzy_completion_matches_skills_and_commands_for_both_providers() {
             .iter()
             .any(|(name, _)| name == &format!("{prefix}ship-pr-auto-0")));
         assert!(!choices.iter().any(|(name, _)| name.contains("disabled")));
-        assert!(skill_choices(&state, "zzzz").is_empty());
-        assert!(skill_choices(&state, "uapihs").is_empty());
+        assert_eq!(skill_choices(&state, "zzzz"), [] as [(String, String); 0]);
+        assert_eq!(skill_choices(&state, "uapihs"), [] as [(String, String); 0]);
         assert_eq!(skill_choices(&state, "dscch")[0].0, "$describe-changes");
         assert_eq!(slash_choices(&state, "CMP")[0].0, "/compact");
         assert_eq!(slash_choices(&state, "rvw")[0].0, "/review");
@@ -90,7 +96,7 @@ fn fuzzy_completion_matches_skills_and_commands_for_both_providers() {
         if provider == codex::Provider::Claude {
             assert_eq!(slash_choices(&state, "shipau")[0].0, "/shipau-exact");
         } else {
-            assert!(slash_choices(&state, "shipau").is_empty());
+            assert_eq!(slash_choices(&state, "shipau"), [] as [(String, String); 0]);
         }
     }
 }
@@ -126,9 +132,12 @@ fn attachment_file_choices_search_nested_worktree_files() {
         );
     }
     assert!(!file_choices(cwd, "add_task").contains(&"ignored/add_task.js".into()));
-    assert!(file_choices(cwd, "no_such_file").is_empty());
+    assert_eq!(file_choices(cwd, "no_such_file"), [] as [String; 0]);
     let other = tempfile::tempdir().unwrap();
-    assert!(file_choices(other.path().to_str().unwrap(), "add_task").is_empty());
+    assert_eq!(
+        file_choices(other.path().to_str().unwrap(), "add_task"),
+        [] as [String; 0]
+    );
 }
 
 #[gpui::test]
@@ -308,7 +317,10 @@ fn composer_markdown_keeps_literal_draft_caret_and_picked_tokens(cx: &mut gpui::
     view.read_with(cx, |view, cx| {
         assert_eq!(view.input.read(cx).value().as_ref(), source);
         assert_eq!(view.input.read(cx).cursor(), 4);
-        assert!(!view.markdown_decorations.get_ranges(cx).is_empty());
+        assert_ne!(
+            view.markdown_decorations.get_ranges(cx),
+            [] as [std::ops::Range<usize>; 0]
+        );
         assert_eq!(view.picked_tokens[0].decoration.get_ranges(cx), vec![range]);
     });
 }
@@ -441,7 +453,7 @@ fn completion_rows_remain_available_during_typing(cx: &mut gpui::TestAppContext)
                 view.input
                     .update(cx, |input, cx| input.set_value("plain", window, cx));
                 view.refresh_files(cx);
-                assert!(view.file_suggestions.is_empty());
+                assert_eq!(view.file_suggestions, [] as [String; 0]);
                 assert!(view.file_lookup.is_none());
                 assert!(view
                     .suggestion_choices(&view.session.read(cx).state, cx)
@@ -633,7 +645,7 @@ fn shell_shortcut_steers_only_from_main_input_and_preserves_zen_elsewhere(
     }
     cx.update(|cx| {
         gpui_component::init(cx);
-        cx.bind_keys(crate::keymap::shell_bindings());
+        cx.bind_keys(crate::keymap::shell_bindings(cx));
     });
     let (handle, actions) = Handle::channel();
     let (_updates, receive) = mpsc::channel();
@@ -753,7 +765,7 @@ fn removing_images_removes_and_renumbers_inline_references(cx: &mut gpui::TestAp
             view.remove_image(0, window, cx);
             assert_eq!(view.input.read(cx).value().as_ref(), "Compare  with ");
             assert!(view.picked_tokens.is_empty());
-            assert!(view.images.is_empty());
+            assert_eq!(view.images, [] as [String; 0]);
         });
     });
 }

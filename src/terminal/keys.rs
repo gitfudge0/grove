@@ -388,8 +388,8 @@ mod tests {
 
     #[test]
     fn arrow_moves_to_the_same_column_emit_nothing() {
-        assert!(arrow_moves(4, 4, false).is_empty());
-        assert!(arrow_moves(4, 4, true).is_empty());
+        assert_eq!(arrow_moves(4, 4, false), [] as [u8; 0]);
+        assert_eq!(arrow_moves(4, 4, true), [] as [u8; 0]);
     }
 
     #[test]

@@ -249,7 +249,7 @@ fn stale_reader_blocks_publish_and_preview_restores_focus(cx: &mut gpui::TestApp
         sidebar.update(cx, |sidebar, cx| {
             let key = sidebar.descriptions.open.clone().unwrap();
             sidebar.open_description_preview(&key, window, cx);
-        })
+        });
     });
     draw(cx);
     sidebar.read_with(cx, |sidebar, _| {
@@ -279,7 +279,7 @@ fn stale_reader_blocks_publish_and_preview_restores_focus(cx: &mut gpui::TestApp
         sidebar.update(cx, |sidebar, cx| {
             let key = sidebar.descriptions.open.clone().unwrap();
             sidebar.open_description_preview(&key, window, cx);
-        })
+        });
     });
     draw(cx);
     cx.update(|window, cx| {
@@ -617,7 +617,7 @@ fn stale_linked_description_keeps_panel_action_and_never_leaks_to_another_sessio
             fixture.sidebar.update(cx, |sidebar, cx| {
                 let key = sidebar.descriptions.open.clone().unwrap();
                 sidebar.open_description_preview(&key, window, cx);
-            })
+            });
         });
         draw(cx);
         fixture.sidebar.read_with(cx, |sidebar, _| {
@@ -1161,7 +1161,7 @@ fn describe_controls_linux_native_capture() {
 
 #[cfg(target_os = "linux")]
 fn controls_press_key(window: &mut Window, cx: &mut App, name: &str) {
-    let keystroke = gpui::Keystroke::parse(name).unwrap();
+    let keystroke = gpui::Keystroke::parse_with_os(name, cx.platform_info().os).unwrap();
     window.dispatch_event(
         gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
             keystroke: keystroke.clone(),

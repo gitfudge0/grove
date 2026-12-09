@@ -101,8 +101,7 @@ impl Sidebar {
         let popup = self
             .usage_panel
             .as_ref()
-            .map(|p| p.read(cx).bounds.get())
-            .unwrap_or_default();
+            .map_or_default(|p| p.read(cx).bounds.get());
         anchor.contains(&point)
             || popup.contains(&point)
             || (point.x >= anchor.left().max(popup.left())
@@ -169,8 +168,7 @@ impl Sidebar {
                 let args = selected
                     .as_ref()
                     .filter(|s| s.read(cx).state.saved.provider == provider)
-                    .map(|s| s.read(cx).state.saved.config_args.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|s| s.read(cx).state.saved.config_args.clone());
                 // An alternate provider uses this checkout's default configuration,
                 // never an arbitrary matching session's account override.
                 let session = selected
@@ -336,12 +334,14 @@ mod tests {
                     .args,
                 ["dashboard-configuration"]
             );
-            assert!(sources
-                .iter()
-                .find(|source| source.provider != provider)
-                .unwrap()
-                .args
-                .is_empty());
+            assert_eq!(
+                sources
+                    .iter()
+                    .find(|source| source.provider != provider)
+                    .unwrap()
+                    .args,
+                [] as [String; 0]
+            );
             dashboard.tray.update(cx, |tray, _| tray.path = old_path);
             dashboard
                 .session

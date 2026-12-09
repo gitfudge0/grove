@@ -259,8 +259,7 @@ impl Sidebar {
         self.checkout_panel
             .source_bounds
             .get(source)
-            .map(|bounds| bounds.get())
-            .unwrap_or_default()
+            .map_or_default(|bounds| bounds.get())
     }
     pub(super) fn checkout_confirmation_open(&self) -> bool {
         self.checkout_panel.publish.is_some()
@@ -296,8 +295,7 @@ impl Sidebar {
                         .iter()
                         .any(|worktree| worktree.path == *path)
                 })
-                .map(|_| vec![(*idx, path.clone())])
-                .unwrap_or_default();
+                .map_or_default(|_| vec![(*idx, path.clone())]);
         }
         if let Some(Selection::Session(id) | Selection::Home(id)) = self.selection {
             let registry = self.runtime.read(cx).registry.read(cx);

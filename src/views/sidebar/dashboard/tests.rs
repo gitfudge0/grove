@@ -1,4 +1,5 @@
 use super::*;
+use crate::views::settings_panel::{SettingsPanel, SettingsPanelEvent};
 
 #[gpui::test]
 fn activity_triage_shows_mixed_session_facts_and_routes_the_pending_request(
@@ -319,7 +320,7 @@ async fn dashboard_revisit_reuses_worktrees_and_retry_forces_refresh(
         let tray = &sidebar.read(cx).dashboard.as_ref().unwrap().tray;
         assert!(tray.read(cx).error.is_none());
         assert!(tray.read(cx).worktree_discovery.fetched_at.is_some());
-        assert!(!tray.read(cx).worktrees.is_empty());
+        assert_ne!(tray.read(cx).worktrees, [] as [(String, String); 0]);
     });
     let (workspace, discarded_generation) = cx.update(|_, cx| {
         sidebar.update(cx, |sidebar, cx| {
@@ -558,7 +559,7 @@ fn project_picker_restores_distinct_codex_and_claude_models_without_replacing_th
                 assert_eq!(saved.draft_images, ["retain-image"]);
                 assert_eq!(saved.composer.model.as_deref(), Some("codex-choice"));
                 assert!(saved.composer.effort.is_none());
-                assert!(saved.config_args.is_empty());
+                assert_eq!(saved.config_args, [] as [String; 0]);
                 assert_eq!(
                     sidebar.dashboard_destination_for_test(cx),
                     Some((1, "/tmp/picker-second".into()))
@@ -943,8 +944,8 @@ fn sequential_dashboard_adoption(
                 assert_eq!(next.composer.access.as_deref(), Some("fixture-permission"));
                 assert_eq!(next.composer.speed, Some(grove_core::codex::Speed::Fast));
                 assert_eq!(next.config_args, ["fixture-configuration"]);
-                assert!(next.draft.is_empty());
-                assert!(next.draft_images.is_empty());
+                assert_eq!(next.draft, "");
+                assert_eq!(next.draft_images, [] as [String; 0]);
                 assert!(next.draft_reference.is_none());
                 assert!(next.thread_id.is_none());
                 assert!(next.items.is_empty());
@@ -1137,7 +1138,6 @@ fn worktree_round_trip(cx: &mut gpui::TestAppContext, provider: grove_core::code
     });
     let (sidebar, cx) = cx.add_window_view(|window, cx| {
         let runtime = cx.new(Runtime::new);
-        use crate::views::settings_panel::{SettingsPanel, SettingsPanelEvent};
 
         let settings = cx.new(|cx| SettingsPanel::new(runtime.clone(), cx));
         let mut sidebar = Sidebar::new(runtime, window, cx);
@@ -1445,11 +1445,12 @@ fn dashboard_opens_at_startup_and_groups_content(cx: &mut gpui::TestAppContext) 
     });
     let page = cx.debug_bounds("dashboard-page").unwrap();
     let recent_top = cx.debug_bounds("dashboard-recent").unwrap().top();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: page.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-300.))),
         modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -1508,7 +1509,7 @@ fn destination_popup_rise_cleanup_cannot_unmount_a_new_menu(cx: &mut gpui::TestA
     cx.update(|window, cx| {
         tray.update(cx, |tray, cx| {
             assert!(tray.popup.is_some());
-            assert!(tray.open_selector == Some(1));
+            assert_eq!(tray.open_selector, Some(1));
             cx.set_reduce_motion(true);
             tray.close_popup(cx);
             assert!(tray.closing_popup.is_none());
@@ -1700,12 +1701,11 @@ fn dashboard_status_follows_adopted_codex_and_claude_sessions(cx: &mut gpui::Tes
         );
         sidebar.read_with(cx, |sidebar, cx| {
             let dashboard = sidebar.dashboard.as_ref().unwrap();
-            assert!(dashboard.session.read(cx).state.saved.draft.is_empty());
-            assert!(dashboard
-                .view
-                .read(cx)
-                .dashboard_handoff_sessions(cx)
-                .is_empty());
+            assert_eq!(dashboard.session.read(cx).state.saved.draft, "");
+            assert_eq!(
+                dashboard.view.read(cx).dashboard_handoff_sessions(cx),
+                [] as [gpui::Entity<crate::entities::codex_session::CodexSession>; 0]
+            );
         });
     }
 }

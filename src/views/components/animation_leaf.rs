@@ -36,12 +36,6 @@ struct IsolatedAnimation {
     id: ElementId,
     draw: Draw,
 }
-impl IntoElement for IsolatedAnimation {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for IsolatedAnimation {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();

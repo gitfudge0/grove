@@ -282,7 +282,7 @@ fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui
                         session.state.status = Status::Waiting;
                         session.state.questions.push(request.clone());
                         cx.notify();
-                    })
+                    });
                 });
             });
             draw(cx);
@@ -294,7 +294,7 @@ fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui
                     }
                     view.toggle_question(&key, 1, window, cx);
                     view.scroll.scroll_to_bottom();
-                })
+                });
             });
             draw(cx);
             for reviewing in [false, true] {
@@ -389,11 +389,12 @@ fn long_question_actions_and_receipts_stay_above_the_composer(cx: &mut gpui::Tes
             content
         };
         let position = cx.debug_bounds("codex-messages").unwrap().center();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-10000.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         draw(cx);
         cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(480.)));
@@ -696,9 +697,9 @@ fn question_pager_preserves_custom_drafts_and_edits_the_selected_review_row(
                 view.question_drafts[&key].questions[0]
                     .input
                     .update(cx, |input, cx| {
-                        input.set_value("Ship the labeled pairs", window, cx)
+                        input.set_value("Ship the labeled pairs", window, cx);
                     });
-            })
+            });
         });
         draw(cx);
         click("question-other-0-0", cx);
@@ -738,7 +739,7 @@ fn question_pager_preserves_custom_drafts_and_edits_the_selected_review_row(
         assert!(sent.iter().any(|action| matches!(action, Action::AnswerQuestions(id, Some(answers))
             if id == &request.id && answers["scope"] == ["Question UI"] && answers["checks"] == ["Full suite"])));
         view.read_with(cx, |view, cx| {
-            assert_eq!(view.session.read(cx).state.saved.draft, "Unrelated draft")
+            assert_eq!(view.session.read(cx).state.saved.draft, "Unrelated draft");
         });
     }
 }
@@ -918,11 +919,12 @@ fn pending_approval_buttons_are_visible_and_clicks_emit_one_typed_response(
                 } else {
                     -100000.0
                 };
-                cx.simulate_event(gpui::ScrollWheelEvent {
+                cx.simulate_event(gpui::ScrollEvent {
                     position: controls.center(),
                     delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(delta))),
                     modifiers: gpui::Modifiers::default(),
                     touch_phase: gpui::TouchPhase::Moved,
+                    source: gpui::ScrollSource::Pointer,
                 });
                 draw(cx);
             }
@@ -1152,7 +1154,7 @@ fn command_approval_linux_capture() {
             cx.update_window(window.into(), |_, window, cx| { let _ = window.draw(cx); }).unwrap();
             timer.timer(std::time::Duration::from_millis(200)).await;
             assert!(std::process::Command::new("import").args(["-window", "Grove approval QA", &output]).status().unwrap().success());
-            cx.update_window(window.into(), |_, window, _| { window.blur(); window.refresh(); }).unwrap();
+            cx.update_window(window.into(), |_, window, cx| { window.blur(cx); window.refresh(); }).unwrap();
             timer.timer(std::time::Duration::from_millis(200)).await;
             cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
             drop(chat);

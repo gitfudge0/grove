@@ -860,7 +860,7 @@ mod tests {
                 }
                 // Clear the platform text handler before releasing the fixture's input entity.
                 cx.update_window(window.into(), |_, window, cx| {
-                    window.blur();
+                    window.blur(cx);
                     window.replace_root(cx, |_, _| gpui::Empty);
                     let _ = window.draw(cx);
                     let _ = window.draw(cx);

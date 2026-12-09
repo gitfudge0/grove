@@ -245,7 +245,7 @@ fn dashboard_scope_changed_preserves_codex_and_claude_drafts_and_blocks_missing_
                 assert_eq!(saved.draft_images, ["fixture-image"]);
                 assert_eq!(saved.composer.model.as_deref(), Some("checkout-choice"));
                 assert!(saved.composer.effort.is_none());
-                assert!(saved.config_args.is_empty());
+                assert_eq!(saved.config_args, [] as [String; 0]);
                 sidebar.launch_dashboard(false, window, cx);
                 assert!(sidebar
                     .content_error
@@ -352,7 +352,7 @@ fn dashboard_scope_replacement_preserves_same_project_worktrees_and_chosen_cwd(
                 assert_eq!(saved.cwd, topic);
                 assert_eq!(saved.provider, provider);
                 assert_eq!(saved.composer.model.as_deref(), Some("fixture-model"));
-                assert!(saved.draft.is_empty());
+                assert_eq!(saved.draft, "");
                 assert!(!next.session.read(cx).has_transport());
                 let registry = sidebar.runtime.read(cx).registry.read(cx);
                 assert_eq!(

@@ -34,15 +34,12 @@ fn prose(node: &Node, include_links: bool) -> String {
         Node::Break(_) => " ".into(),
         Node::Link(_) | Node::LinkReference(_) if !include_links => String::new(),
         Node::Image(_) | Node::ImageReference(_) | Node::Html(_) | Node::Code(_) => String::new(),
-        _ => node
-            .children()
-            .map(|children| {
-                children
-                    .iter()
-                    .map(|child| prose(child, include_links))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        _ => node.children().map_or_default(|children| {
+            children
+                .iter()
+                .map(|child| prose(child, include_links))
+                .collect()
+        }),
     }
 }
 fn destination(target: &str, cwd: &Path) -> Option<String> {
@@ -686,7 +683,7 @@ mod tests {
             "[View **mock**][artifact]\n\n[artifact]: mock.html",
             dir.path(),
         );
-        assert!(summary.text.is_empty());
+        assert_eq!(summary.text, "");
         assert_eq!(summary.links[0].label, "View mock");
         assert_eq!(
             summary.links[0].url,

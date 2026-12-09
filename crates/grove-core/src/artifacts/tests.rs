@@ -8,7 +8,7 @@ fn explicit_deliverable_survives_for_both_providers_and_open_rechecks_file() {
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("report.pdf");
-        std::fs::write(&path, b"%PDF-1.7").unwrap();
+        fs_err::write(&path, b"%PDF-1.7").unwrap();
         let mut saved = SavedSession::empty(
             "test".into(),
             provider,
@@ -27,13 +27,13 @@ fn explicit_deliverable_survives_for_both_providers_and_open_rechecks_file() {
             rows[0].open_document(),
             Ok(OpenDocument::Local(_))
         ));
-        std::fs::remove_file(&path).unwrap();
+        fs_err::remove_file(&path).unwrap();
         assert!(rows[0].open_document().is_err());
     }
 }
 
 fn delivered(key: &str, project: &str, root: &Path, file: &str) -> SavedSession {
-    std::fs::write(root.join(file), format!("{project} {file}")).unwrap();
+    fs_err::write(root.join(file), format!("{project} {file}")).unwrap();
     let mut saved = SavedSession::empty(
         key.into(),
         codex::Provider::Codex,
@@ -91,8 +91,8 @@ fn workspace_hydrates_scoped_archives_and_prefers_live_snapshots() {
     let tmp = tempfile::tempdir().unwrap();
     let active = tmp.path().join("active");
     let archive = tmp.path().join("archive");
-    std::fs::create_dir_all(&active).unwrap();
-    std::fs::create_dir_all(&archive).unwrap();
+    fs_err::create_dir_all(&active).unwrap();
+    fs_err::create_dir_all(&archive).unwrap();
     for (dir, key, project, file) in [
         (&active, "current", "App", "previous.txt"),
         (&active, "dormant", "App", "dormant.txt"),
@@ -100,7 +100,7 @@ fn workspace_hydrates_scoped_archives_and_prefers_live_snapshots() {
         (&archive, "other", "Elsewhere", "other.txt"),
     ] {
         let saved = delivered(key, project, tmp.path(), file);
-        std::fs::write(
+        fs_err::write(
             dir.join(format!("{key}.json")),
             serde_json::to_vec(&saved).unwrap(),
         )
@@ -155,9 +155,9 @@ fn replacing_a_delivered_file_with_a_symlink_cannot_open_an_external_target() {
     let saved = delivered("owner", "App", root.path(), "report.txt");
     let rows = conversation_artifacts(&saved);
     let target = other.path().join("outside.txt");
-    std::fs::write(&target, "External").unwrap();
+    fs_err::write(&target, "External").unwrap();
     let path = root.path().join("report.txt");
-    std::fs::remove_file(&path).unwrap();
+    fs_err::remove_file(&path).unwrap();
     std::os::unix::fs::symlink(&target, &path).unwrap();
     assert!(rows[0].open_document().is_err());
     assert!(conversation_artifacts(&saved).is_empty());

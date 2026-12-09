@@ -148,11 +148,12 @@ fn child_preview_wheel_browsing_survives_updates_for_both_providers(cx: &mut gpu
         });
         let wheel = |delta, cx: &mut gpui::VisualTestContext| {
             let bounds = cx.debug_bounds("codex-messages").unwrap();
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: bounds.center(),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(delta))),
                 modifiers: gpui::Modifiers::default(),
                 touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
             });
             draw(cx);
             draw(cx);
@@ -767,8 +768,8 @@ fn plan_composer_linux_capture() {
                     eprintln!("Native plan capture: {path}");
                 }
                 // Render an unfocused frame so the platform releases its text-input handler.
-                cx.update_window(window.into(), |_, window, _| {
-                    window.blur();
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.blur(cx);
                     window.refresh();
                 })
                 .unwrap();
@@ -1200,7 +1201,7 @@ fn verify_report_feedback_owner(provider: codex::Provider, cx: &mut gpui::TestAp
                 cx.emit(crate::views::inline_html::ReportFeedback {
                     reference,
                     text: "Clarify the third result.".into(),
-                })
+                });
             });
         });
         cx.run_until_parked();

@@ -650,7 +650,7 @@ impl Render for ScopePicker {
             .items_center()
             .justify_center()
             .capture_key_down(cx.listener(Self::key))
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.dismiss(ScopePickerEvent::Cancelled, cx)),
@@ -721,7 +721,7 @@ mod tests {
                 assert_eq!(picker.cwd, path);
                 assert!(picker.can_apply());
                 picker.toggle(&path, cx);
-                assert!(picker.selected.is_empty());
+                assert_eq!(picker.selected, [] as [String; 0]);
                 assert_eq!(picker.cwd, "");
                 assert!(!picker.can_apply());
             });

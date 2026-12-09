@@ -1,4 +1,5 @@
 //! Transient provider-reported account allowance, separate from conversation context.
+use jiff::{tz::TimeZone, Timestamp};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,17 +34,49 @@ pub fn now() -> u64 {
 
 /// Absolute local reset time; expiration never fabricates a renewed allowance.
 pub fn reset_label(at: i64, current: u64) -> String {
-    use chrono::TimeZone as _;
+    reset_label_in(at, current, TimeZone::system())
+}
+
+fn reset_label_in(at: i64, current: u64, timezone: TimeZone) -> String {
     if at <= 0 {
         return "Reset time unavailable".into();
     }
     if u64::try_from(at).is_ok_and(|at| at <= current) {
         return "Reset time passed · awaiting provider update".into();
     }
-    chrono::Local.timestamp_opt(at, 0).single().map_or_else(
-        || "Reset time unavailable".into(),
-        |time| format!("Resets {}", time.format("%a, %-d %b · %-I:%M %p")),
+    Timestamp::from_second(at).map_or_else(
+        |_| "Reset time unavailable".into(),
+        |time| {
+            format!(
+                "Resets {}",
+                time.to_zoned(timezone).strftime("%a, %-d %b · %-I:%M %p")
+            )
+        },
     )
+}
+
+// Jiff also accepts Temporal strings; the provider contract is RFC 3339.
+fn rfc3339_second(text: &str) -> Option<i64> {
+    let (base, suffix) = text.as_bytes().split_at_checked(19)?;
+    if base[4] != b'-' || base[7] != b'-' || base[13] != b':' || base[16] != b':' {
+        return None;
+    }
+    let offset = if let Some(fraction) = suffix.strip_prefix(b".") {
+        let digits = fraction
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if digits == 0 {
+            return None;
+        }
+        &fraction[digits..]
+    } else {
+        suffix
+    };
+    if !matches!(offset, [b'Z' | b'z'] | [b'+' | b'-', _, _, b':', _, _]) {
+        return None;
+    }
+    text.parse::<Timestamp>().ok().map(Timestamp::as_second)
 }
 
 fn remaining(used: Option<f64>, scale: f64) -> Option<f64> {
@@ -139,8 +172,7 @@ pub(crate) fn claude_read(value: &Value, observed_at: u64) -> Option<AccountUsag
         let remaining_percent = remaining(value["utilization"].as_f64(), 100.0);
         let resets_at = value["resets_at"]
             .as_str()
-            .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
-            .map(|time| time.timestamp())
+            .and_then(rfc3339_second)
             .filter(|time| *time > 0);
         (remaining_percent.is_some() || resets_at.is_some()).then_some(UsageWindow {
             name,
@@ -240,6 +272,29 @@ mod tests {
         );
         assert_eq!(reset_label(0, 124), "Reset time unavailable");
         assert!(reset_label(200, 124).starts_with("Resets "));
+        assert_eq!(reset_label(i64::MAX, 124), "Reset time unavailable");
+        let east = TimeZone::fixed(jiff::tz::Offset::from_seconds(19_800).unwrap());
+        assert_eq!(
+            reset_label_in(1_795_168_800, 124, east),
+            "Resets Fri, 20 Nov · 3:30 PM"
+        );
+    }
+
+    #[test]
+    fn usage_reset_requires_rfc3339_and_truncates_fractional_seconds() {
+        assert_eq!(
+            rfc3339_second("2026-11-20T15:30:00.900+05:30"),
+            Some(1_795_168_800)
+        );
+        for invalid in [
+            "2026-11-20T15:30:00",
+            "2026-11-20T15:30:00+05",
+            "2026-11-20T15:30:00+0530",
+            "2026-11-20T15:30:00.Z",
+            "2026-11-20T15:30:00Z[UTC]",
+        ] {
+            assert_eq!(rfc3339_second(invalid), None, "{invalid}");
+        }
     }
 
     #[test]

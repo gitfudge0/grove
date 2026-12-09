@@ -256,8 +256,7 @@ impl Sidebar {
             .projects
             .iter()
             .find(|p| p.path == project_path)
-            .map(|p| p.scripts.effective_entries())
-            .unwrap_or_default()
+            .map_or_default(|p| p.scripts.effective_entries())
             .into_iter()
             .filter(|e| matches!(e.kind, grove_core::storage::ProjectActionKind::Shell { .. }))
             .collect::<Vec<_>>();

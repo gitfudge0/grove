@@ -300,7 +300,7 @@ fn picker_escape_clears_multi_selection_before_single_launch(cx: &mut gpui::Test
         let view = launcher.read(cx);
         assert_eq!(view.mode, PaletteMode::Root);
         assert_eq!(view.selected_worktrees.count(), 0);
-        assert!(view.query.is_empty());
+        assert_eq!(view.query, "");
         assert!(view.input.focus_handle(cx).is_focused(window));
     });
     cx.update(|window, cx| {
@@ -327,7 +327,7 @@ fn single_no_match_and_multi_empty_selection_do_not_launch(cx: &mut gpui::TestAp
             view.open(window, cx);
             enter_picker(view, PaletteRow::NewSession, window, cx);
             view.update_query("no matching worktree".into(), cx);
-            assert!(view.rows(cx).is_empty());
+            assert_eq!(view.rows(cx), [] as [crate::launcher::PaletteRow; 0]);
             view.activate(window, cx);
             assert!(view.is_open());
             assert!(view.runtime.read(cx).registry.read(cx).all().is_empty());
@@ -387,12 +387,14 @@ fn rows_scope_filter_and_validate_recents(cx: &mut gpui::TestAppContext) {
         WorktreeLauncher::new(runtime, sidebar, window, cx)
     });
     cx.update(|_, cx| {
-        assert!(launcher
-            .read(cx)
-            .sidebar
-            .read(cx)
-            .visible_session_targets(cx)
-            .is_empty());
+        assert_eq!(
+            launcher
+                .read(cx)
+                .sidebar
+                .read(cx)
+                .visible_session_targets(cx),
+            [] as [(crate::entities::session_registry::SessionId, String); 0]
+        );
         let rows = launcher.read(cx).rows(cx);
         assert!(matches!(
             rows.first(),
@@ -434,7 +436,7 @@ fn rows_scope_filter_and_validate_recents(cx: &mut gpui::TestAppContext) {
                 identity
             );
             launcher.update_query("absent query".into(), cx);
-            assert!(launcher.rows(cx).is_empty());
+            assert_eq!(launcher.rows(cx), [] as [crate::launcher::PaletteRow; 0]);
         });
     });
 }
@@ -727,12 +729,12 @@ fn space_selection_survives_filter_and_agent_back(cx: &mut gpui::TestAppContext)
     cx.update(|_, cx| {
         let view = launcher.read(cx);
         assert_eq!(view.selected_worktrees.count(), 1);
-        assert!(view.query.is_empty());
+        assert_eq!(view.query, "");
     });
     cx.update(|_, cx| {
         launcher.update(cx, |launcher, cx| {
             launcher.update_query("no matching worktree".into(), cx);
-            assert!(launcher.rows(cx).is_empty());
+            assert_eq!(launcher.rows(cx), [] as [crate::launcher::PaletteRow; 0]);
             assert_eq!(launcher.selected_worktrees.count(), 1);
         });
     });

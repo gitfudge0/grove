@@ -1356,11 +1356,12 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
         assert!(cx.debug_bounds("checkout-merge-total").is_none());
         assert!(cx.debug_bounds("checkout-pr-readiness").is_none());
         let panel = cx.debug_bounds("checkout-panel").unwrap();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: panel.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -1400,7 +1401,7 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
             let panel = cx.debug_bounds("checkout-panel").unwrap();
             let group_row = cx.debug_bounds(group.label()).unwrap();
             if group_row.bottom() > panel.bottom() || group_row.top() < panel.top() {
-                cx.simulate_event(gpui::ScrollWheelEvent {
+                cx.simulate_event(gpui::ScrollEvent {
                     position: panel.center(),
                     delta: gpui::ScrollDelta::Pixels(gpui::point(
                         gpui::px(0.),
@@ -1408,6 +1409,7 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
                     )),
                     modifiers: gpui::Modifiers::default(),
                     touch_phase: gpui::TouchPhase::Moved,
+                    source: gpui::ScrollSource::Pointer,
                 });
                 cx.run_until_parked();
                 cx.update(|window, cx| {
@@ -1435,11 +1437,12 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
             });
         }
         let panel = cx.debug_bounds("checkout-panel").unwrap();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: panel.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -1587,7 +1590,7 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
                 sidebar.update(cx, |sidebar, cx| {
                     sidebar.selection = selection;
                     sidebar.checkout_panel.expanded = true;
-                    assert!(sidebar.checkout_targets(cx).is_empty());
+                    assert_eq!(sidebar.checkout_targets(cx), [] as [(usize, String); 0]);
                     cx.notify();
                 });
             });

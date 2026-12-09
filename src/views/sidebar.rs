@@ -629,7 +629,7 @@ impl Sidebar {
             context_panel: context_panel::ContextPanel::default(),
             descriptions: change_description::Descriptions::default(),
             reviews: change_review::Reviews::default(),
-            change_artifacts: Default::default(),
+            change_artifacts: change_artifact::Documents::default(),
             files_active: false,
             files_owner: None,
             files_toggle_focus: None,

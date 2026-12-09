@@ -182,8 +182,7 @@ impl ProjectPanel {
         ];
         let script_entries: Vec<_> = project
             .as_ref()
-            .map(|p| p.scripts.effective_entries())
-            .unwrap_or_default()
+            .map_or_default(|p| p.scripts.effective_entries())
             .into_iter()
             .map(|entry| {
                 let (prompt, content) = match entry.kind {

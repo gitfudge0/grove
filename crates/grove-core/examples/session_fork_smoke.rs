@@ -86,8 +86,7 @@ fn main() -> Result<(), String> {
         .iter()
         .rev()
         .find(|item| item["type"] == "agentMessage")
-        .map(|item| codex::item_text(item))
-        .unwrap_or_default();
+        .map_or_default(|item| codex::item_text(item));
     if !nested_reply.contains("MARIGOLD") {
         return Err(format!("Nested fork lost context: {nested_reply}"));
     }
@@ -107,8 +106,7 @@ fn main() -> Result<(), String> {
         .iter()
         .rev()
         .find(|item| item["type"] == "agentMessage")
-        .map(|item| codex::item_text(item))
-        .unwrap_or_default();
+        .map_or_default(|item| codex::item_text(item));
     if !reply.contains("MARIGOLD") || reply.contains("BLUEBELL") {
         return Err(format!("Incorrect fork context: {reply}"));
     }
@@ -125,8 +123,7 @@ fn main() -> Result<(), String> {
         .iter()
         .rev()
         .find(|item| item["type"] == "agentMessage")
-        .map(|item| codex::item_text(item))
-        .unwrap_or_default();
+        .map_or_default(|item| codex::item_text(item));
     if !original_reply.contains("BLUEBELL") {
         return Err(format!("Fork changed source context: {original_reply}"));
     }

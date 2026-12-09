@@ -437,7 +437,10 @@ fn queued_edit_and_remove_respect_provider_sending_lock() {
     assert_eq!(actor.state.queued_prompts.len(), 1);
     actor.state.queue_sending.clear();
     actor.action(Action::RemoveQueued(41)).unwrap();
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
 }
 
 #[test]
@@ -473,7 +476,7 @@ fn startup_failure_retains_unsent_queue_for_explicit_resume_after_reconnect() {
     actor.fail("Claude Code initialization timed out".into());
     assert_eq!(actor.state.queued_prompts[0].text, "retain");
     assert_eq!(actor.state.queued_prompts[0].images, images);
-    assert!(actor.state.queue_uncertain.is_empty());
+    assert_eq!(actor.state.queue_uncertain, [] as [u64; 0]);
     assert!(!actor.drain_queue());
     let mut reader = transport(&mut actor);
     actor.pending.insert("retry".into(), "initialize".into());
@@ -488,7 +491,10 @@ fn startup_failure_retains_unsent_queue_for_explicit_resume_after_reconnect() {
     );
     assert!(!actor.drain_queue());
     actor.acknowledge_input(&sent["uuid"]);
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
 }
 
 #[test]

@@ -58,7 +58,7 @@ impl Question {
                 })
                 && pieces.next().is_none();
             let valid = decimal
-                && text.parse::<f64>().ok().is_some_and(|value| {
+                && text.parse::<f64>().is_ok_and(|value| {
                     value.is_finite() && value >= number.min && value <= number.max
                 });
             if !valid {
@@ -335,7 +335,7 @@ impl super::Snapshot {
 
     /// The echoed user item may precede or follow the turn/start acknowledgement.
     pub(crate) fn record_async_answer_layout(&mut self, id: &Value, turn: &str, layout: Value) {
-        for item in self.saved.items.iter_mut() {
+        for item in &mut self.saved.items {
             if item["id"] == *id {
                 item["groveAnswerTurn"] = json!(turn);
                 item["groveAnswerLayout"] = layout.clone();

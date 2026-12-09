@@ -20,8 +20,11 @@ fn native_plan_approval_stale_queue_never_reaches_provider() {
     assert!(actor.drain_queue());
     assert!(actor.state.error.as_deref().unwrap().contains("outdated"));
     assert!(actor.in_flight.is_none());
-    assert!(actor.state.queue_sending.is_empty());
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(actor.state.queue_sending, [] as [u64; 0]);
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert!(matches!(
         actor.state.saved.rich_plans.revisions[0].review.approval,
         crate::rich_plan::ResponseDelivery::Failed { .. }
@@ -40,7 +43,10 @@ fn native_plan_actor_journals_queues_and_confirms_one_review_without_touching_dr
     assert!(actor
         .send_plan_response("plan", "r1", |_| Err("disk full".into()))
         .is_err());
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     let journal = std::cell::RefCell::new(Vec::new());
     for _ in 0..2 {
         actor
@@ -66,7 +72,10 @@ fn native_plan_actor_journals_queues_and_confirms_one_review_without_touching_dr
         .to_string()
         .contains("Plan review: Native"));
     actor.acknowledge_input(&wire["uuid"]);
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert!(matches!(
         actor.state.saved.rich_plans.revisions[0].review.delivery,
         crate::rich_plan::ResponseDelivery::Sent { .. }
@@ -76,7 +85,10 @@ fn native_plan_actor_journals_queues_and_confirms_one_review_without_touching_dr
             panic!("confirmed feedback must not be journaled again")
         })
         .unwrap();
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert_eq!(actor.state.saved.draft, "independent composer");
     let mut restarted = Snapshot::new(
         serde_json::from_slice(&serde_json::to_vec(&actor.state.saved).unwrap()).unwrap(),
@@ -101,7 +113,10 @@ fn native_plan_approval_journals_queues_and_confirms_without_touching_draft() {
     assert!(actor
         .deliver_plan("plan", "r1", true, |_| Err("disk full".into()))
         .is_err());
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     let journal = std::cell::RefCell::new(Vec::new());
     for _ in 0..2 {
         actor
@@ -127,7 +142,10 @@ fn native_plan_approval_journals_queues_and_confirms_without_touching_draft() {
         .to_string()
         .contains("Explicit plan approval: Native"));
     actor.acknowledge_input(&wire["uuid"]);
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert!(matches!(
         actor.state.saved.rich_plans.revisions[0].review.approval,
         crate::rich_plan::ResponseDelivery::Sent { .. }
@@ -137,7 +155,10 @@ fn native_plan_approval_journals_queues_and_confirms_without_touching_draft() {
             panic!("confirmed feedback must not be journaled again")
         })
         .unwrap();
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert_eq!(actor.state.saved.draft, "independent composer");
     let mut restarted = Snapshot::new(
         serde_json::from_slice(&serde_json::to_vec(&actor.state.saved).unwrap()).unwrap(),
@@ -171,7 +192,7 @@ fn forked_plan_artifact_is_read_only_at_the_actor_boundary() {
         title: "Plan".into(),
         item_id: "m".into(),
         turn_id: "t".into(),
-        presentation: Default::default(),
+        presentation: crate::visuals::PresentationOptions::default(),
     };
     plan.publication = Some(reference.clone());
     actor.state.saved.rich_plans.revisions.push(plan);
@@ -192,12 +213,12 @@ fn forked_plan_artifact_is_read_only_at_the_actor_boundary() {
         },
         Action::PlanArtifactFeedback {
             reference: reference.clone(),
-            answers: Default::default(),
+            answers: std::collections::BTreeMap::new(),
             response: "response".into(),
         },
         Action::SavePlanArtifactDraft {
             reference,
-            answers: Default::default(),
+            answers: std::collections::BTreeMap::new(),
             comments: "{}".into(),
         },
         Action::ApprovePlan {
@@ -216,5 +237,8 @@ fn forked_plan_artifact_is_read_only_at_the_actor_boundary() {
     }
     let review = &actor.state.saved.rich_plans.revisions[0].review;
     assert_eq!(review, &crate::rich_plan::ReviewState::default());
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
 }

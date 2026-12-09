@@ -327,14 +327,6 @@ impl Element for TooltipOverlayPositioner {
     }
 }
 
-impl IntoElement for TooltipOverlayPositioner {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct TooltipContent {
     pub build: Rc<dyn Fn(&mut Window, &mut App) -> AnyView>,

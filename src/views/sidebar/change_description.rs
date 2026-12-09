@@ -508,7 +508,7 @@ impl Sidebar {
                 toast.set_error(
                     "The PR snapshot must be current before previewing an update.".to_string(),
                     cx,
-                )
+                );
             });
         }
     }
@@ -591,7 +591,7 @@ impl Sidebar {
                             entry.freshness = None;
                             entry.checking = false;
                             this.runtime.read(cx).toast.clone().update(cx, |toast, cx| {
-                                toast.set_toast("PR description updated", cx)
+                                toast.set_toast("PR description updated", cx);
                             });
                             entry.checked_at = None;
                         }

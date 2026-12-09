@@ -124,7 +124,7 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # host here should be a deliberate, reviewed decision.
 allow-git = [
     # gpui itself plus its in-repo sibling crates (gpui_macros, sum_tree,
-    # http_client, ...). Pinned to rev 1a246ef.
+    # http_client, ...). Pinned to rev 7961eb5.
     "https://github.com/zed-industries/zed",
     # Zed's fork of alacritty_terminal, used by gpui's terminal support.
     "https://github.com/zed-industries/alacritty",
@@ -132,7 +132,9 @@ allow-git = [
     "https://github.com/zed-industries/font-kit",
     # Zed's fork of xim-rs, X11 input-method support for gpui on Linux.
     "https://github.com/zed-industries/xim-rs.git",
-    # Upstream proptest at an unreleased rev, required by gpui's test-support
-    # feature. Dev/test only.
-    "https://github.com/proptest-rs/proptest",
+    # GPUI's cross-platform GPU stack and shaders, pinned by Zed to
+    # upstream wgpu revision 40f4aac8.
+    "https://github.com/gfx-rs/wgpu",
+    # Zed's oo7 fork, pinned to 731c1215 for the Linux secret-service backend.
+    "https://github.com/zed-industries/oo7",
 ]

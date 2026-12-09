@@ -345,7 +345,7 @@ fn legacy_sessions_landing_opens_main_screen(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn numbered_destinations_route_and_respect_blocking_overlays(cx: &mut gpui::TestAppContext) {
     cx.update(init);
-    cx.update(|cx| cx.bind_keys(k::shell_bindings()));
+    cx.update(|cx| cx.bind_keys(k::shell_bindings(cx)));
     let (shell, cx) = cx.add_window_view(Shell::new);
     draw(cx);
     for (key, destination) in [("2", "history-list-scroll"), ("1", "dashboard-page")] {
@@ -631,7 +631,7 @@ fn header_controls_support_keyboard_and_restore_settings_source(cx: &mut gpui::T
 fn sidebar_collapse_shortcut_toggles_and_respects_blocking(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         init_projects(cx);
-        cx.bind_keys(k::shell_bindings());
+        cx.bind_keys(k::shell_bindings(cx));
         cx.global_mut::<crate::settings::SettingsState>()
             .store
             .sidebar_width = Some(300.0);
@@ -1512,7 +1512,10 @@ fn canvas_session_scope_changes_before_sidebar_render(cx: &mut gpui::TestAppCont
         });
         // No draw or artificial entity notification between changing the
         // active workspace and the canvas's scope read.
-        assert!(sidebar.read(cx).active_canvas_sessions(cx).is_empty());
+        assert_eq!(
+            sidebar.read(cx).active_canvas_sessions(cx),
+            [] as [(crate::entities::session_registry::SessionId, bool); 0]
+        );
         cx.update_global::<crate::settings::SettingsState, _>(|settings, _| {
             settings.store.workspaces.select(1);
         });
@@ -1697,7 +1700,7 @@ fn removed_header_launcher_preserves_selected_canvas_alignment(cx: &mut gpui::Te
 fn collapsed_close_shortcut_confirms_from_terminal_focus(cx: &mut gpui::TestAppContext) {
     cx.update(init);
     cx.update(|cx| {
-        cx.bind_keys(k::shell_bindings());
+        cx.bind_keys(k::shell_bindings(cx));
         cx.global_mut::<crate::settings::SettingsState>()
             .store
             .sidebar_collapsed = false;
@@ -1794,7 +1797,7 @@ fn new_session_shortcut_focuses_dashboard_after_closing_session_without_click(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(init);
-    cx.update(|cx| cx.bind_keys(k::shell_bindings()));
+    cx.update(|cx| cx.bind_keys(k::shell_bindings(cx)));
     let (shell, cx) = cx.add_window_view(Shell::new);
     let selected = cx.update(|_, cx| {
         let registry = shell.read(cx).runtime.read(cx).registry.clone();
@@ -1855,7 +1858,7 @@ fn new_session_shortcut_focuses_dashboard_after_closing_session_without_click(
 #[gpui::test]
 fn settings_shortcut_opens_panel_and_escape_restores_focus(cx: &mut gpui::TestAppContext) {
     cx.update(init);
-    cx.update(|cx| cx.bind_keys(k::shell_bindings()));
+    cx.update(|cx| cx.bind_keys(k::shell_bindings(cx)));
     let (shell, cx) = cx.add_window_view(Shell::new);
     draw(cx);
     let prior = cx.update(|window, cx| {

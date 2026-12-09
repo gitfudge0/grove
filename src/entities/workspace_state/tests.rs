@@ -634,7 +634,7 @@ fn zen_entered_from_the_workspace_returns_to_the_workspace() {
     assert!(!w.grid_view_before_zen());
     w.toggle_zen(&l, &[]);
     assert_eq!(w.screen(), Screen::Workspace);
-    assert!(w.tile_order().is_empty());
+    assert_eq!(w.tile_order(), []);
 }
 
 /// An empty grid still drops out of grid view rather than stacking zen on a chrome-less grid (`layout.rs:88-95`).
@@ -678,7 +678,7 @@ fn exit_grid_carries_the_focused_tile_into_the_active_session() {
     w.set_grid_focus(Some(sid(3)));
     w.toggle_grid(&l, &[]);
     assert_eq!(w.active_session(), Some(sid(3)));
-    assert!(w.tile_order().is_empty());
+    assert_eq!(w.tile_order(), []);
     assert_eq!(w.grid_focused(), None);
     assert_eq!(
         w.take_grid_order_to_persist(),
@@ -730,7 +730,7 @@ fn teardown_with_nothing_left_falls_out_of_grid_view() {
     let mut w = WorkspaceState::default();
     w.toggle_grid(&l, &[]);
     w.reconcile_after_teardown(&[], &keys(&[1]));
-    assert!(w.tile_order().is_empty());
+    assert_eq!(w.tile_order(), []);
     assert_eq!(w.grid_focused(), None);
     assert!(!w.grid_view());
     assert_eq!(w.screen(), Screen::Workspace);
@@ -744,7 +744,7 @@ fn teardown_outside_the_grid_just_clears_the_bookkeeping() {
         ..WorkspaceState::default()
     };
     w.reconcile_after_teardown(&live(&[1]), &[]);
-    assert!(w.tile_order().is_empty());
+    assert_eq!(w.tile_order(), []);
     assert_eq!(w.grid_focused(), None);
 }
 

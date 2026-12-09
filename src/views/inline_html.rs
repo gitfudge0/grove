@@ -54,7 +54,6 @@ pub(super) fn integrated_report(source: &str) -> bool {
 /// Host theme as CSS custom properties, replaced in place on every change so
 /// appearance and zoom follow the app without reloading the document.
 fn report_script(window: &Window, expanded: bool) -> String {
-    let rem_size = window.rem_size();
     fn color(value: gpui::Hsla) -> String {
         format!(
             "hsl({} {}% {}% / {})",
@@ -64,6 +63,7 @@ fn report_script(window: &Window, expanded: bool) -> String {
             value.a
         )
     }
+    let rem_size = window.rem_size();
     let px = |value: f32| f32::from(rpx(value).to_pixels(rem_size));
     let css = format!(
         ":root{{--grove-bg:{};--grove-fg:{};--grove-muted:{};--grove-surface:{};\
@@ -893,7 +893,7 @@ impl HtmlArtifact {
                                         action: payload.action,
                                         answers: payload.answers,
                                         response: payload.response,
-                                    })
+                                    });
                                 });
                             } else if !this.workflow
                                 && visible

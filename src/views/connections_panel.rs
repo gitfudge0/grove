@@ -927,8 +927,7 @@ impl ConnectionsPanel {
             if meta.agent == self.provider.agent() {
                 let args = registry
                     .codex(meta.id)
-                    .map(|s| s.read(cx).state.saved.config_args.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|s| s.read(cx).state.saved.config_args.clone());
                 contexts.push((meta.wt_path.clone(), args));
             }
         }

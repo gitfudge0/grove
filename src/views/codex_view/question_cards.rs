@@ -1181,7 +1181,7 @@ pub(super) fn labeled_answer_pair(
                         .flex_1()
                         .min_w_0()
                         .text_color(c::FG_DIM())
-                        .when(compact, |d| d.truncate())
+                        .when(compact, gpui::Styled::truncate)
                         .when_some(expanded_receipt, |d, i| {
                             d.debug_selector(move || {
                                 format!("question-receipt-{i}-question-{position}")

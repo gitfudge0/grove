@@ -16,9 +16,10 @@ fn permission_probe_reuses_success_and_preserves_cancellation() {
         vec!["plan"]
     );
     stopping.store(true, Ordering::SeqCst);
-    assert!(cache
-        .get("cli".into(), &stopping, || panic!("canceled probe spawned"))
-        .is_empty());
+    assert_eq!(
+        cache.get("cli".into(), &stopping, || panic!("canceled probe spawned")),
+        [] as [String; 0]
+    );
 }
 
 #[test]
@@ -83,7 +84,7 @@ fn side_chat_profile_denies_commands_and_permission_requests() {
             "{line}"
         );
     }
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
 }
 
 #[test]
@@ -92,16 +93,16 @@ fn permission_mode_discovery_times_out_and_honors_cancellation() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "sleep 10"]);
     let started = Instant::now();
-    assert!(
-        discover_permission_modes(command, &AtomicBool::new(false), Duration::from_millis(50))
-            .is_empty()
+    assert_eq!(
+        discover_permission_modes(command, &AtomicBool::new(false), Duration::from_millis(50)),
+        [] as [String; 0]
     );
     assert!(started.elapsed() < Duration::from_secs(2));
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "sleep 10"]);
-    assert!(
-        discover_permission_modes(command, &AtomicBool::new(true), Duration::from_secs(2))
-            .is_empty()
+    assert_eq!(
+        discover_permission_modes(command, &AtomicBool::new(true), Duration::from_secs(2)),
+        [] as [String; 0]
     );
 }
 
@@ -584,7 +585,7 @@ fn failed_or_interrupted_turn_pauses_queue_and_clears_approvals() {
     actor.message(json!({"type":"result","is_error":true,"errors":["auth failed"],"session_id":"persisted-id"})).unwrap();
     assert_eq!(actor.state.status, Status::Failed);
     assert!(!actor.queue_ready);
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
     assert_eq!(actor.state.saved.thread_id.as_deref(), Some("persisted-id"));
     assert_eq!(actor.state.error.as_deref(), Some("auth failed"));
 }
@@ -613,7 +614,7 @@ fn approvals_roundtrip_exact_input_and_reject_expired_ids() {
     assert!(actor
         .action(Action::Approval(json!("approval"), true))
         .is_err());
-    assert!(actor.state.approvals.is_empty());
+    assert_eq!(actor.state.approvals, [] as [serde_json::Value; 0]);
 }
 
 #[test]

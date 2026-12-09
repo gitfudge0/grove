@@ -176,8 +176,7 @@ fn main() -> Result<(), String> {
         .iter()
         .rev()
         .find(|item| item["type"] == "agentMessage")
-        .map(|item| codex::item_text(item))
-        .unwrap_or_default();
+        .map_or_default(|item| codex::item_text(item));
     if !reply.contains("MARIGOLD") {
         return Err("Missing streamed agent response".into());
     }
@@ -215,8 +214,7 @@ fn main() -> Result<(), String> {
         .iter()
         .rev()
         .find(|item| item["type"] == "agentMessage")
-        .map(|item| codex::item_text(item))
-        .unwrap_or_default();
+        .map_or_default(|item| codex::item_text(item));
     if !last.contains("MARIGOLD") {
         return Err(format!("Resumed thread did not remember context: {last}"));
     }
@@ -233,8 +231,7 @@ fn main() -> Result<(), String> {
             .iter()
             .rev()
             .find(|item| item["type"] == "agentMessage")
-            .map(|item| codex::item_text(item))
-            .unwrap_or_default();
+            .map_or_default(|item| codex::item_text(item));
         if !reply.to_lowercase().contains("red") {
             return Err(format!("Image attachment was not understood: {reply}"));
         }

@@ -501,8 +501,7 @@ impl Sidebar {
         let data = self
             .task_glances
             .get(&id)
-            .map(super::task_glance::TaskGlanceCache::timeline)
-            .unwrap_or_default();
+            .map_or_default(super::task_glance::TaskGlanceCache::timeline);
         let accessible = format!("Activity history · {}", metadata.context);
         let review_completion = dashboard_review_completion(metadata);
         let request = matches!(metadata.display_status, "Approval needed" | "Answer needed")

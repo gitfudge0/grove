@@ -395,7 +395,7 @@ fn review_controls_linux_native_capture() {
 
 #[cfg(target_os = "linux")]
 fn controls_press_key(window: &mut Window, cx: &mut App, name: &str) {
-    let keystroke = gpui::Keystroke::parse(name).unwrap();
+    let keystroke = gpui::Keystroke::parse_with_os(name, cx.platform_info().os).unwrap();
     window.dispatch_event(
         gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
             keystroke: keystroke.clone(),

@@ -86,7 +86,10 @@ fn claude_mode_discovery_requires_advertised_choices() {
         ),
         vec!["acceptEdits", "manual", "plan"]
     );
-    assert!(permission_modes_from_help("unknown CLI version").is_empty());
+    assert_eq!(
+        permission_modes_from_help("unknown CLI version"),
+        [] as [String; 0]
+    );
 }
 
 #[test]
@@ -133,7 +136,10 @@ fn dismissing_uncertain_deferred_input_prevents_replay_after_configuration_failu
     assert_eq!(actor.state.queue_uncertain, vec![41]);
     actor.action(Action::DismissUncertainQueued(41)).unwrap();
     assert!(actor.deferred.is_none());
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert!(!actor.queue_ready);
 }
 
@@ -269,7 +275,10 @@ fn advanced_tool_and_mcp_controls_roundtrip_and_cancel() {
     actor
         .message(json!({"type":"control_cancel_request","request_id":"form"}))
         .unwrap();
-    assert!(actor.state.elicitations.is_empty());
+    assert_eq!(
+        actor.state.elicitations,
+        [] as [crate::elicitation::ElicitationRequest; 0]
+    );
     assert!(actor
         .action(Action::RespondElicitation {
             id: json!("form"),
@@ -307,14 +316,16 @@ fn rich_context_full_effective_window_survives_result_capacity_and_model_switche
     assert!(actor.state.saved.context.is_none());
     actor.message(json!({"type":"result","is_error":false,"modelUsage":{"child-a":{"contextWindow":1000000},"child-b":{"contextWindow":200000}}})).unwrap();
     assert!(actor.state.saved.context.is_none());
-    assert!(actor
-        .state
-        .saved
-        .context_details
-        .as_ref()
-        .unwrap()
-        .categories
-        .is_empty());
+    assert_eq!(
+        actor
+            .state
+            .saved
+            .context_details
+            .as_ref()
+            .unwrap()
+            .categories,
+        [] as [crate::provider::ContextCategory; 0]
+    );
 }
 
 #[test]

@@ -295,7 +295,7 @@ fn record_text(
         "only certified single-line text is supported"
     );
     let shaped = &lines[0];
-    assert!(shaped.wrap_boundaries().is_empty());
+    assert_eq!(shaped.wrap_boundaries(), []);
     let bounds = layout.bounds();
     let height: f32 = layout.line_height().into();
     let baseline = f32::from(bounds.origin.y)

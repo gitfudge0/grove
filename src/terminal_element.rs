@@ -97,13 +97,6 @@ pub struct PrepaintState {
     background: Hsla,
 }
 
-impl IntoElement for TerminalElement {
-    type Element = Self;
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TerminalElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -319,32 +312,29 @@ impl Element for TerminalElement {
                 | (u32::from((sb_c * 255.0) as u8) << 8)
                 | u32::from((sa * 255.0) as u8),
         );
-        let selection_quads: Vec<PaintQuad> = self
-            .selection
-            .map(|(a, head)| {
-                let rows = dims.0 as usize;
-                let cols = dims.1 as usize;
-                let to_view = |c: AbsCell| AbsCell {
-                    // Inverse of `pixel_to_abs`.
-                    a_row: rows
-                        .saturating_sub(1)
-                        .saturating_sub(c.a_row.saturating_sub(scrollback)),
-                    col: c.col,
-                };
-                mouse::selection_rects(to_view(a), to_view(head), rows, cols, cell_w, cell_h)
-                    .into_iter()
-                    .map(|(x, y, w, h)| {
-                        fill(
-                            Bounds::new(
-                                point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
-                                size(px(w), px(h)),
-                            ),
-                            wash,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let selection_quads: Vec<PaintQuad> = self.selection.map_or_default(|(a, head)| {
+            let rows = dims.0 as usize;
+            let cols = dims.1 as usize;
+            let to_view = |c: AbsCell| AbsCell {
+                // Inverse of `pixel_to_abs`.
+                a_row: rows
+                    .saturating_sub(1)
+                    .saturating_sub(c.a_row.saturating_sub(scrollback)),
+                col: c.col,
+            };
+            mouse::selection_rects(to_view(a), to_view(head), rows, cols, cell_w, cell_h)
+                .into_iter()
+                .map(|(x, y, w, h)| {
+                    fill(
+                        Bounds::new(
+                            point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                            size(px(w), px(h)),
+                        ),
+                        wash,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
 
         // `GroveTerm::cursor` already folds the display offset in, so a scrolled-back view leaves the caret parked on its line.
         let cursor = if self.cursor_visible && !cur_hidden && (cur_row as usize) < dims.0 as usize {

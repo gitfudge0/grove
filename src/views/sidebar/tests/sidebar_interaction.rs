@@ -414,10 +414,17 @@ fn heading_intrinsic_width_does_not_trigger_geist_truncation() {
                 &run,
                 &window_text_system,
             );
-            let mut wrapper = text_system.line_wrapper(run.font, size);
+            let mut wrapper = text_system.line_wrapper(run.font.clone(), size);
+            let (visible_label, _) = wrapper.truncate_line(
+                label.into(),
+                width,
+                "…",
+                std::slice::from_ref(&run),
+                gpui::TruncateFrom::End,
+            );
             assert_eq!(
-                wrapper.should_truncate_line(label, width, "…", gpui::TruncateFrom::End),
-                None,
+                visible_label.as_str(),
+                label,
                 "{label} incorrectly truncates at {zoom}x with preferred width {width:?}"
             );
         }

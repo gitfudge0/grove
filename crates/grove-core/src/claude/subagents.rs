@@ -596,8 +596,7 @@ impl ChildTranscript {
                 let blocks = content.as_array().cloned().unwrap_or_else(|| {
                     content
                         .as_str()
-                        .map(|text| vec![json!({"type":"text","text":text})])
-                        .unwrap_or_default()
+                        .map_or_default(|text| vec![json!({"type":"text","text":text})])
                 });
                 let visible: Vec<Value> = blocks
                     .iter()

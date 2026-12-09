@@ -27,8 +27,7 @@ impl CommitSlot {
         let id = state
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.commits[index].id.clone())
-            .unwrap_or_default();
+            .map_or_default(|snapshot| snapshot.commits[index].id.clone());
         let mut proxy =
             div()
                 .track_focus(&focus)
@@ -50,12 +49,6 @@ impl CommitSlot {
             focus,
             interactivity: std::mem::take(proxy.interactivity()),
         }
-    }
-}
-impl IntoElement for CommitSlot {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 impl Element for CommitSlot {

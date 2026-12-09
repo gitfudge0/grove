@@ -1,6 +1,6 @@
 # Grove Linux platform patch
 
-Source: Zed gpui_linux at 1a246efd7e1b83ab568ec5e3e6c1a43a42e1abba.
+Source: Zed gpui_linux at 7961eb5d2d5b0ad69295872b97cd293e66fd59b3.
 Apache-2.0 license is retained. Inherited manifest dependencies resolve to the
 same upstream versions and pinned git sources.
 
@@ -18,11 +18,6 @@ its renderer. Glyph painting can occur while an X11 client callback holds the
 client borrow; querying that client again from the glyph path panics. The
 renderer-owned capability avoids the reentrant borrow without changing the GPU
 feature decision. Verify by launching the native app on X11 and drawing text.
-
-The dispatcher removes two copied `nightly_coverage` attributes from its
-`ChannelError` forwarding methods. This vendored crate does not define that
-feature; the unsupported annotations fail stable CI with dependency warnings
-denied. Removing them does not change runtime behavior.
 
 X11 startup scale selection preserves `GPUI_X11_SCALE_FACTOR` as the explicit
 override (including `randr` mode). Otherwise it uses a valid `GDK_SCALE`, then

@@ -398,7 +398,7 @@ fn composer_choices_dispatch_configuration_and_commands_without_prompts(
 #[test]
 fn composer_effort_stops_use_only_the_effective_catalog() {
     let mut state = snapshot();
-    assert!(CodexView::effort_choices(&state).is_empty());
+    assert_eq!(CodexView::effort_choices(&state), [] as [String; 0]);
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
         state.saved.provider = provider;
         state.model = Some("alias".into());
@@ -416,7 +416,7 @@ fn composer_effort_stops_use_only_the_effective_catalog() {
         );
         assert!(!CodexView::effort_choices(&state).contains(&"__configured".into()));
         state.models[0]["supportedReasoningEfforts"] = json!([]);
-        assert!(CodexView::effort_choices(&state).is_empty());
+        assert_eq!(CodexView::effort_choices(&state), [] as [String; 0]);
     }
     assert_eq!(effort_stop(-1.0, 3), 0);
     assert_eq!(effort_stop(0.5, 3), 1);

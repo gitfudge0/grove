@@ -316,7 +316,11 @@ impl TextWrapper {
                 base += source_line.len() + 1;
                 if spans.is_empty() {
                     return line_wrapper
-                        .wrap_line(&[LineFragment::text(line_str)], wrap_width)
+                        .wrap_line(
+                            &[LineFragment::text(line_str)],
+                            wrap_width,
+                            gpui::IndentAdjustment::SameIndent,
+                        )
                         .collect();
                 }
                 let lines = text_system

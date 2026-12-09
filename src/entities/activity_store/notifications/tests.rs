@@ -44,7 +44,10 @@ fn live_provider_requests_have_independent_identities() {
         );
 
         state.reconnecting = true;
-        assert!(Alert::structured(&state).is_empty());
+        assert_eq!(
+            Alert::structured(&state),
+            [] as [crate::entities::activity_store::notifications::Alert; 0]
+        );
     }
 }
 
@@ -53,7 +56,10 @@ fn retry_and_idle_are_quiet_but_blocked_activity_has_a_recovery_alert() {
     for provider in [Provider::Codex, Provider::Claude] {
         let mut state = snapshot(provider);
         state.status = Status::Working;
-        assert!(Alert::structured(&state).is_empty());
+        assert_eq!(
+            Alert::structured(&state),
+            [] as [crate::entities::activity_store::notifications::Alert; 0]
+        );
 
         state.status = Status::Disconnected;
         state.error = Some("Connection lost".into());
@@ -67,7 +73,10 @@ fn retry_and_idle_are_quiet_but_blocked_activity_has_a_recovery_alert() {
             vec![Alert::UncertainDelivery(13)]
         );
         state.queue_uncertain.clear();
-        assert!(Alert::structured(&state).is_empty());
+        assert_eq!(
+            Alert::structured(&state),
+            [] as [crate::entities::activity_store::notifications::Alert; 0]
+        );
 
         state.status = Status::Failed;
         state.error = Some("Quota exhausted".into());

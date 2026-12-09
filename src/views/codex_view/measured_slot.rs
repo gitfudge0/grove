@@ -88,12 +88,6 @@ struct ControlAlias {
     layout: LayoutId,
     proxy: FocusProxy,
 }
-impl IntoElement for ControlAlias {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for ControlAlias {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -409,12 +403,6 @@ impl MeasuredTranscriptSlot {
         });
     }
 }
-impl IntoElement for MeasuredTranscriptSlot {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for MeasuredTranscriptSlot {
     type RequestLayoutState = SlotLayout;
     type PrepaintState = ();
@@ -720,12 +708,6 @@ impl MeasuredResponseFooter {
             focus,
             copy_focus,
         }
-    }
-}
-impl IntoElement for MeasuredResponseFooter {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 impl Element for MeasuredResponseFooter {
@@ -1062,12 +1044,6 @@ impl MeasuredWorkHeader {
             cache.borrow_mut().pending = false;
             let _ = view.update(cx, |_, cx| cx.notify());
         });
-    }
-}
-impl IntoElement for MeasuredWorkHeader {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 impl Element for MeasuredWorkHeader {

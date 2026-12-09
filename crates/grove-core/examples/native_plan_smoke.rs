@@ -157,7 +157,7 @@ fn main() -> Result<(), String> {
     ))?;
     connection.handle.send(Action::PlanArtifactFeedback {
         reference: reference.clone(),
-        answers: Default::default(),
+        answers: std::collections::BTreeMap::new(),
         response: "NATIVE_REVIEW_MARIGOLD: acknowledge this review only; no implementation.".into(),
     })?;
     let delivered = wait(&connection, |s| {

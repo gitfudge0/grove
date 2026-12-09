@@ -31,13 +31,12 @@ pub fn render_with_meta(
     if !meta.is_empty() {
         metadata.push_str("<dl class=\"document-meta\">");
         for (label, value) in meta {
-            write!(
+            let _ = write!(
                 metadata,
                 "<div><dt>{}</dt><dd>{}</dd></div>",
                 escape(label),
                 escape(value)
-            )
-            .expect("writing to String succeeds");
+            );
         }
         metadata.push_str("</dl>");
     }

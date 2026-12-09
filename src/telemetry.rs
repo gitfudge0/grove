@@ -195,8 +195,7 @@ pub fn install_panic_hook() {
             .unwrap_or_else(|| "unknown panic".to_string());
         let location = info
             .location()
-            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-            .unwrap_or_default();
+            .map_or_default(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
         tracing::error!(panic = %msg, location = %location, "grove-gpui panicked");
         track_blocking("panic", vec![("location", scrub_paths(&location).into())]);
         previous(info);

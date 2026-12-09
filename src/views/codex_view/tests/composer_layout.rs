@@ -338,7 +338,7 @@ fn composer_ambient_focus_native_capture() {
                         }
                     }
                 }
-                cx.update_window(window.into(), |_, window, _| {window.blur();window.refresh();}).unwrap();
+                cx.update_window(window.into(), |_, window, cx| {window.blur(cx);window.refresh();}).unwrap();
                 cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
                 cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
                 drop(chat);

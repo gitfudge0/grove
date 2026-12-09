@@ -123,8 +123,7 @@ impl CodexView {
                 .rewind_target(target.index)
                 .ok()
                 .and_then(|target| target.files)
-                .map(|files| files.roots())
-                .unwrap_or_default();
+                .map_or_default(|files| files.roots());
             match grove_core::checkpoint::acquire_restore(&roots) {
                 Ok(reservation) => Some(reservation),
                 Err(error) => {
@@ -234,7 +233,7 @@ impl CodexView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     gpui::canvas(
@@ -484,11 +483,5 @@ impl gpui::Element for EditConfirmationTray {
         if let Some(panel) = &mut self.placed {
             panel.paint(window, cx);
         }
-    }
-}
-impl gpui::IntoElement for EditConfirmationTray {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }

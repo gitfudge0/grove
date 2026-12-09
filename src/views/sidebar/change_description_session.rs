@@ -126,12 +126,10 @@ impl Sidebar {
                 let equal = match (&source.scope, &candidate.scope) {
                     (Scope::PullRequest { .. }, Scope::PullRequest { .. }) => candidate
                         .normalized()
-                        .ok()
-                        .is_some_and(|candidate| candidate.scope == source.scope),
+                        .is_ok_and(|candidate| candidate.scope == source.scope),
                     (Scope::Local, Scope::Local) => candidate
                         .normalized()
-                        .ok()
-                        .is_some_and(|candidate| candidate.checkout == source.checkout),
+                        .is_ok_and(|candidate| candidate.checkout == source.checkout),
                     _ => false,
                 };
                 equal.then_some((entry.session?, target.clone()))
@@ -194,8 +192,7 @@ impl Sidebar {
                 &path,
             )
             .ok()
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
+            .map_or_default(|p| p.name.clone());
             let mut saved = template.map_or_else(
                 || SavedSession::empty(new_key.clone(), provider, project.clone(), path.clone()),
                 |seed| seed.independent_conversation(new_key.clone()),
@@ -513,7 +510,7 @@ impl Sidebar {
                                                 && item["id"] == published.item_id
                                         }) {
                                             owner.update(cx, |s, cx| {
-                                                s.send(Action::AttachChangeArtifact(published), cx)
+                                                s.send(Action::AttachChangeArtifact(published), cx);
                                             });
                                         }
                                         install_result(entry, description, cx);

@@ -104,10 +104,11 @@ fn transcript_linux_frame_benchmark() {
                 for event in 0..events {
                     cx.update_window(window.into(), |_, window, cx| {
                         let position = chat.read(cx).scroll.bounds().center();
-                        window.dispatch_event(gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                        window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
                             position,
                             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(if event < events / 2 { -24. } else { 24. }))),
                             touch_phase: if event == 0 { gpui::TouchPhase::Started } else if event + 1 == events { gpui::TouchPhase::Ended } else { gpui::TouchPhase::Moved },
+                            source: gpui::ScrollSource::Pointer,
                             ..Default::default()
                         }), cx);
                         furthest = furthest.min(chat.read(cx).scroll.offset().y);
@@ -143,7 +144,7 @@ fn transcript_linux_frame_benchmark() {
                 assert!(std::process::Command::new("import").args(["-window", "Grove performance QA", &path]).status().unwrap().success());
                 eprintln!("Native performance capture: {path}");
             }
-            cx.update_window(window.into(), |_, window, _| { window.blur(); window.refresh(); }).unwrap();
+            cx.update_window(window.into(), |_, window, cx| { window.blur(cx); window.refresh(); }).unwrap();
             cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
             cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
             drop(chat);

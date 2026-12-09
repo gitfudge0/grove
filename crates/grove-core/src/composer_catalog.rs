@@ -1426,8 +1426,8 @@ mod tests {
         request.composer.effort = Some("high".into());
         let request = metadata_request(request);
         assert!(request.thread_id.is_none());
-        assert!(request.draft.is_empty());
-        assert!(request.draft_images.is_empty());
+        assert_eq!(request.draft, "");
+        assert_eq!(request.draft_images, [] as [String; 0]);
         assert!(request.composer.model.is_none());
         assert!(request.composer.effort.is_none());
     }

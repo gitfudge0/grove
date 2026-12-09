@@ -28,16 +28,13 @@ fn item_text(item: &serde_json::Value) -> String {
     if let Some(text) = item["text"].as_str() {
         return text.to_owned();
     }
-    item["content"]
-        .as_array()
-        .map(|parts| {
-            parts
-                .iter()
-                .filter_map(|part| part["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
+    item["content"].as_array().map_or_default(|parts| {
+        parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 fn delivered_both(snapshot: &Snapshot) -> bool {
     let items = &snapshot.saved.items;

@@ -739,7 +739,7 @@ mod tests {
     fn init(cx: &mut App) {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
-        cx.bind_keys(crate::keymap::shell_bindings());
+        cx.bind_keys(crate::keymap::shell_bindings(cx));
         cx.set_global(crate::zoom::CurrentPtyDims::default());
         cx.set_global(crate::settings::SettingsState::new(
             grove_core::storage::Store::default(),

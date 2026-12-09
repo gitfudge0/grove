@@ -46,7 +46,7 @@ fn explicit_scale_overrides_all_desktop_sources_without_querying_randr() {
 
 #[test]
 fn randr_override_bypasses_desktop_sources_even_when_unavailable() {
-    for value in ["randr", "RaNdR"] {
+    for value in ["randr", "RANDR"] {
         let selected =
             select_scale(Some(value), Some("2"), Some("144"), || Some(2.5), |_| {}).unwrap();
         assert_eq!(selected.factor, 2.5);

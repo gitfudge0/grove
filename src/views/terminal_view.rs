@@ -281,7 +281,7 @@ impl Render for TerminalView {
                     this.stop_drag();
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                 let dy = match event.delta {
                     gpui::ScrollDelta::Lines(p) => p.y,
                     gpui::ScrollDelta::Pixels(p) => {

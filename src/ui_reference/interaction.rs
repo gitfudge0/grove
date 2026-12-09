@@ -19,8 +19,8 @@ fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     .unwrap();
 }
 fn key(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
-    let k = Keystroke::parse(key).unwrap();
     cx.update_window(window, |_, window, cx| {
+        let k = Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
         window.dispatch_event(
             PlatformInput::KeyDown(KeyDownEvent {
                 keystroke: k.clone(),

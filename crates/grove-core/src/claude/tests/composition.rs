@@ -28,8 +28,10 @@ fn grove_workflow_guidance_preserves_custom_prompts_on_start_and_resume() {
             assert!(appended[0][1].contains("You are running inside Grove."));
             assert!(appended[0][1]
                 .contains("even when a skill prescribes a different format or handoff"));
-            assert!(appended[0][1].contains("Include exactly one complete grove-plan fenced JSON block"));
-            assert!(appended[0][1].contains("The reader can send answers and comments from the artifact"));
+            assert!(appended[0][1]
+                .contains("Include exactly one complete grove-plan fenced JSON block"));
+            assert!(appended[0][1]
+                .contains("The reader can send answers and comments from the artifact"));
             assert!(appended[0][1].contains("does not override explicit user preferences"));
             assert!(appended[0][1].contains("TodoWrite or TaskCreate/TaskUpdate"));
             assert!(appended[0][1].contains("select:TaskCreate,TaskUpdate"));
@@ -97,7 +99,7 @@ fn reference_quote_only_interrupt_before_echo_retains_raw_draft_for_retry() {
         .message(json!({"type":"result","is_error":false}))
         .unwrap();
     assert_eq!(actor.state.rejected_submission, Some(91));
-    assert!(actor.state.saved.draft.is_empty());
+    assert_eq!(actor.state.saved.draft, "");
     assert_eq!(actor.state.saved.draft_reference, Some(reference.clone()));
     actor
         .submit(92, reference.serialize(&actor.state.saved.draft), vec![])
@@ -297,8 +299,11 @@ fn redirected_queue_locks_until_echo_and_preserves_independent_draft() {
     assert!(actor.action(Action::RemoveQueued(12)).is_err());
     assert_eq!(actor.state.queue_steering, vec![12]);
     actor.acknowledge_input(&sent["uuid"]);
-    assert!(actor.state.queue_steering.is_empty());
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(actor.state.queue_steering, [] as [u64; 0]);
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert_eq!(actor.state.saved.draft, "independent");
 }
 
@@ -339,7 +344,10 @@ fn queued_ack_preserves_independent_same_text_composer() {
     actor.state.saved.draft = "repeat".into();
     actor.acknowledge_input(&sent["uuid"]);
     assert_eq!(actor.state.saved.draft, "repeat");
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
 }
 
 #[test]
@@ -400,7 +408,10 @@ fn activity_reply_rejects_a_changed_turn_without_queuing() {
         })
         .is_err());
     assert_eq!(actor.state.rejected_submission, Some(53));
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert!(actor
         .action(Action::ActivityPrompt {
             id: 54,
@@ -409,7 +420,10 @@ fn activity_reply_rejects_a_changed_turn_without_queuing() {
             expected_turn: None
         })
         .is_err());
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
 }
 
 #[test]
@@ -430,7 +444,7 @@ fn project_prompt_preserves_composer_and_uses_native_queue() {
     assert_eq!(actor.state.queued_prompts[0].text, "same text");
     assert_eq!(actor.state.saved.draft, "same text");
     assert_eq!(actor.state.saved.draft_images.len(), 1);
-    assert!(actor.state.queue_sending.is_empty());
+    assert_eq!(actor.state.queue_sending, [] as [u64; 0]);
 }
 
 #[test]
@@ -479,7 +493,10 @@ fn startup_queue_waits_for_handshake_and_sends_images_once_in_order() {
     actor
         .message(json!({"type":"result","is_error":false}))
         .unwrap();
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert!(!actor.drain_queue());
 }
 

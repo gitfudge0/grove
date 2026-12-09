@@ -184,7 +184,7 @@ fn clear_conversation_drops_resume_identity_and_old_event_receiver() {
     assert!(restored.thread_id.is_none());
     assert!(restored.items.is_empty());
     assert!(restored.title.is_none());
-    assert!(restored.draft.is_empty());
+    assert_eq!(restored.draft, "");
     assert!(actor.process.is_none());
     assert_eq!(actor.state.cleared_conversations, 1);
     assert_eq!(launch_options(&actor.args).unwrap().1, None);
@@ -409,7 +409,10 @@ fn rich_context_missing_optional_fields_and_invalid_measurements_are_distinct() 
     let (usage, details) =
         context_measurement(&json!({"totalTokens":0,"maxTokens":200000})).unwrap();
     assert_eq!(usage.used, 0);
-    assert!(details.categories.is_empty());
+    assert_eq!(
+        details.categories,
+        [] as [crate::provider::ContextCategory; 0]
+    );
     assert_eq!(details.auto_compact_enabled, None);
     for data in [
         json!({"totalTokens":12}),
@@ -467,14 +470,16 @@ fn rich_context_query_preserves_old_measurement_and_rejects_late_results() {
         .unwrap();
     assert!(!actor.state.context_query_pending);
     assert_eq!(actor.state.saved.context.unwrap().used, 160000);
-    assert!(actor
-        .state
-        .saved
-        .context_details
-        .as_ref()
-        .unwrap()
-        .categories
-        .is_empty());
+    assert_eq!(
+        actor
+            .state
+            .saved
+            .context_details
+            .as_ref()
+            .unwrap()
+            .categories,
+        [] as [crate::provider::ContextCategory; 0]
+    );
 }
 
 #[test]

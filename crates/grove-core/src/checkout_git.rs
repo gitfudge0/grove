@@ -1586,9 +1586,10 @@ mod tests {
             "keep me\n"
         );
         assert!(!checkout.path().join(":(glob)added").exists());
-        assert!(git(checkout.path(), &["diff", "--cached", "--name-only"])
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            git(checkout.path(), &["diff", "--cached", "--name-only"]).unwrap(),
+            ""
+        );
         assert_eq!(
             inspect(checkout.path()).unwrap().changed_files,
             vec!["untracked"]

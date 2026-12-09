@@ -1,11 +1,12 @@
 //! Account-wide GitHub commit activity; independent of any local checkout.
-use chrono::{Datelike, Local, Months, NaiveDate, TimeZone};
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::{civil::Date, Timestamp, ToSpan, Zoned};
 use serde::Deserialize;
 use std::fmt::Write as _;
 
 #[derive(Clone, Debug)]
 pub struct Day {
-    pub date: NaiveDate,
+    pub date: Date,
     pub commits: u64,
 }
 #[derive(Clone, Debug)]
@@ -37,10 +38,10 @@ struct Counts {
     repositories: u64,
 }
 
-pub fn window(today: NaiveDate) -> Vec<NaiveDate> {
-    let start = today.checked_sub_months(Months::new(4)).unwrap_or(today);
+pub fn window(today: Date) -> Vec<Date> {
+    let start = today.checked_sub(4.months()).unwrap_or(today);
     start
-        .iter_days()
+        .series(1.day())
         .take_while(|date| *date <= today)
         .collect()
 }
@@ -49,48 +50,52 @@ pub fn window(today: NaiveDate) -> Vec<NaiveDate> {
 // which also counts PRs, issues and reviews. No repository-list cap/pagination.
 const QUERY_DAYS: usize = 40;
 
-fn boundary<T: TimeZone>(date: NaiveDate, timezone: &T) -> Result<String, String> {
+fn boundary(date: Date, timezone: &TimeZone) -> Result<Zoned, String> {
     // Resolve each date separately so DST changes do not shift subsequent days.
-    timezone
-        .from_local_datetime(&date.and_time(chrono::NaiveTime::MIN))
-        .earliest()
-        .map(|time| time.fixed_offset().to_rfc3339())
-        .ok_or_else(|| "Local midnight is unavailable for an activity date".into())
+    let midnight = timezone.to_ambiguous_zoned(date.at(0, 0, 0, 0));
+    let unavailable = "Local midnight is unavailable for an activity date";
+    if matches!(midnight.offset(), AmbiguousOffset::Gap { .. }) {
+        return Err(unavailable.into());
+    }
+    midnight.earlier().map_err(|_| unavailable.into())
 }
 
-fn query<T: TimeZone>(dates: &[NaiveDate], offset: usize, timezone: &T) -> Result<String, String> {
+fn local_range(start: Date, end: Date, timezone: &TimeZone) -> Result<(String, String), String> {
+    let start = boundary(start, timezone)?;
+    let next_day = end
+        .tomorrow()
+        .map_err(|_| "Activity date exceeds the supported calendar")?;
+    let end = boundary(next_day, timezone)?;
+    // GitHub expects the inclusive endpoint attached to the following
+    // midnight's offset, including where that midnight changes the offset.
+    let inclusive_end = end
+        .timestamp()
+        .checked_sub(1.second())
+        .map_err(|_| "Activity date exceeds the supported calendar")?;
+    Ok((
+        start
+            .timestamp()
+            .display_with_offset(start.offset())
+            .to_string(),
+        inclusive_end.display_with_offset(end.offset()).to_string(),
+    ))
+}
+
+fn query(dates: &[Date], offset: usize, timezone: &TimeZone) -> Result<String, String> {
     let mut q = String::from("query { viewer { login ");
     if let (Some(start), Some(end)) = (dates.first().filter(|_| offset == 0), dates.last()) {
-        let start = boundary(*start, timezone)?;
-        let end = boundary(
-            end.succ_opt()
-                .ok_or("Activity date exceeds the supported calendar")?,
-            timezone,
-        )?;
-        let end = (chrono::DateTime::parse_from_rfc3339(&end)
-            .map_err(|error| format!("Could not parse activity boundary: {error}"))?
-            - chrono::Duration::seconds(1))
-        .to_rfc3339();
+        let (start, end) = local_range(*start, *end, timezone)?;
         let _ = write!(q, "summary: contributionsCollection(from: \"{start}\", to: \"{end}\") {{ totalCommitContributions totalPullRequestContributions totalRepositoriesWithContributedCommits }} ");
     }
     for (i, date) in dates.iter().enumerate().skip(offset).take(QUERY_DAYS) {
-        let start = boundary(*date, timezone)?;
-        let end = boundary(
-            date.succ_opt()
-                .ok_or("Activity date exceeds the supported calendar")?,
-            timezone,
-        )?;
-        let end = (chrono::DateTime::parse_from_rfc3339(&end)
-            .map_err(|error| format!("Could not parse activity boundary: {error}"))?
-            - chrono::Duration::seconds(1))
-        .to_rfc3339();
+        let (start, end) = local_range(*date, *date, timezone)?;
         let _ = write!(q, "d{i}: contributionsCollection(from: \"{start}\", to: \"{end}\") {{ totalCommitContributions }} ");
     }
     q.push_str("} }");
     Ok(q)
 }
 
-pub fn parse(text: &str, dates: &[NaiveDate]) -> Result<Activity, String> {
+pub fn parse(text: &str, dates: &[Date]) -> Result<Activity, String> {
     let root: serde_json::Value =
         serde_json::from_str(text).map_err(|_| "Invalid GitHub activity response")?;
     if root.get("errors").is_some() {
@@ -131,12 +136,13 @@ pub fn parse(text: &str, dates: &[NaiveDate]) -> Result<Activity, String> {
 }
 
 pub fn load() -> Result<Activity, String> {
-    let dates = window(Local::now().date_naive());
+    let timezone = TimeZone::system();
+    let dates = window(Timestamp::now().to_zoned(timezone.clone()).date());
     let mut merged = serde_json::Map::new();
     let responses = std::thread::scope(|scope| {
         let requests = (0..dates.len())
             .step_by(QUERY_DAYS)
-            .map(|offset| query(&dates, offset, &Local))
+            .map(|offset| query(&dates, offset, &timezone))
             .collect::<Result<Vec<_>, _>>()?;
         let handles: Vec<_> = requests
             .into_iter()
@@ -194,46 +200,69 @@ fn merge_batch(
     Ok(())
 }
 
-pub fn weekday(date: NaiveDate) -> usize {
-    date.weekday().num_days_from_sunday() as usize
+pub fn weekday(date: Date) -> usize {
+    date.weekday().to_sunday_zero_offset() as usize
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
+    use jiff::{civil::date, tz};
     use serde_json::json;
     #[test]
     fn calendar_window_clamps_month_ends_and_crosses_years() {
-        let dates = window(NaiveDate::from_ymd_opt(2026, 1, 31).unwrap());
+        let dates = window(Date::new(2026, 1, 31).unwrap());
         assert_eq!(dates[0].to_string(), "2025-09-30");
         assert_eq!(dates.len(), 124);
         assert_eq!(weekday(dates[0]), 2);
         assert_eq!(
-            window(NaiveDate::from_ymd_opt(2024, 6, 30).unwrap())[0].to_string(),
+            window(Date::new(2024, 6, 30).unwrap())[0].to_string(),
             "2024-02-29"
         );
     }
-    fn fixture() -> (String, Vec<NaiveDate>) {
-        let dates = (0..5)
-            .map(|n| NaiveDate::from_ymd_opt(2026, 1, n + 1).unwrap())
-            .collect();
+    fn fixture() -> (String, Vec<Date>) {
+        let dates = (0..5).map(|n| Date::new(2026, 1, n + 1).unwrap()).collect();
         (json!({"data":{"viewer":{"login":"account","summary":{"totalCommitContributions":10,"totalPullRequestContributions":4,"totalRepositoriesWithContributedCommits":3},"d0":{"totalCommitContributions":1},"d1":{"totalCommitContributions":2},"d2":{"totalCommitContributions":0},"d3":{"totalCommitContributions":5},"d4":{"totalCommitContributions":2}}}}).to_string(), dates)
     }
     #[test]
     fn local_boundaries_use_offsets_across_utc_dates() {
-        use chrono::FixedOffset;
-        let date = NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
-        let east = FixedOffset::east_opt(19800).unwrap();
-        let west = FixedOffset::west_opt(28800).unwrap();
-        assert_eq!(boundary(date, &east).unwrap(), "2026-11-09T00:00:00+05:30");
-        assert_eq!(boundary(date, &west).unwrap(), "2026-11-09T00:00:00-08:00");
-        let q = query(&[date], 0, &east).unwrap();
-        assert!(q.contains("2026-11-09T23:59:59+05:30"));
+        let date = date(2026, 11, 9);
+        let east = TimeZone::fixed(tz::Offset::from_seconds(19_800).unwrap());
+        let west = TimeZone::fixed(tz::offset(-8));
+        for (zone, start, end) in [
+            (
+                &east,
+                "2026-11-09T00:00:00+05:30",
+                "2026-11-09T23:59:59+05:30",
+            ),
+            (
+                &west,
+                "2026-11-09T00:00:00-08:00",
+                "2026-11-09T23:59:59-08:00",
+            ),
+        ] {
+            let q = query(&[date], 0, zone).unwrap();
+            assert!(q.contains(&format!(
+                "d0: contributionsCollection(from: \"{start}\", to: \"{end}\")"
+            )));
+        }
     }
+
+    #[test]
+    fn local_midnight_chooses_first_fold_and_rejects_a_gap() {
+        let havana = TimeZone::get("America/Havana").unwrap();
+        let fall = date(2024, 11, 3);
+        let (start, end) = local_range(fall, fall, &havana).unwrap();
+        assert_eq!(start, "2024-11-03T00:00:00-04:00");
+        assert_eq!(end, "2024-11-03T23:59:59-05:00");
+        let spring = date(2024, 3, 10);
+        assert!(query(&[spring], 0, &havana).is_err());
+        assert!(query(&[spring.yesterday().unwrap()], 0, &havana).is_err());
+    }
+
     #[test]
     fn query_rejects_calendar_overflow_without_panicking() {
-        assert!(query(&[NaiveDate::MAX], 0, &Utc).is_err());
+        assert!(query(&[Date::MAX], 0, &TimeZone::UTC).is_err());
     }
 
     #[test]
@@ -245,7 +274,7 @@ mod tests {
             (10, 4, 3, 2)
         );
         assert_eq!(a.busiest().unwrap().date, dates[3]);
-        let q = query(&dates, 0, &Utc).unwrap();
+        let q = query(&dates, 0, &TimeZone::UTC).unwrap();
         assert!(!q.contains("contributionCalendar"));
         assert!(!q.contains("repository("));
     }
@@ -265,9 +294,9 @@ mod tests {
     }
     #[test]
     fn batches_cover_four_months_and_reject_account_changes() {
-        let dates = window(NaiveDate::from_ymd_opt(2026, 11, 9).unwrap());
+        let dates = window(Date::new(2026, 11, 9).unwrap());
         for offset in (0..dates.len()).step_by(QUERY_DAYS) {
-            let q = query(&dates, offset, &Utc).unwrap();
+            let q = query(&dates, offset, &TimeZone::UTC).unwrap();
             assert_eq!(q.contains("summary:"), offset == 0);
             for i in 0..dates.len() {
                 assert_eq!(

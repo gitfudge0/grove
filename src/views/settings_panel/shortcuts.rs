@@ -20,7 +20,7 @@ impl SettingsPanel {
 
     pub(super) fn shortcuts_body(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut body = div().flex().flex_col().gap(rpx(SPACE_SM));
-        for (index, shortcut) in handled_shortcuts() {
+        for (index, shortcut) in handled_shortcuts(cx) {
             let scopes = shortcut
                 .scopes
                 .iter()

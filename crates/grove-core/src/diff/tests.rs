@@ -655,7 +655,7 @@ fn word_runs_whole_line_replacement_no_common_affix() {
 #[test]
 fn word_runs_empty_old() {
     let (old, new) = word_runs("", "new text");
-    assert!(old.is_empty());
+    assert_eq!(old, [] as [crate::diff::projection::Run; 0]);
     assert_eq!(reconstruct(&new), "new text");
     assert!(new.iter().all(|r| r.changed));
 }
@@ -664,15 +664,15 @@ fn word_runs_empty_old() {
 fn word_runs_empty_new() {
     let (old, new) = word_runs("old text", "");
     assert_eq!(reconstruct(&old), "old text");
-    assert!(new.is_empty());
+    assert_eq!(new, [] as [crate::diff::projection::Run; 0]);
     assert!(old.iter().all(|r| r.changed));
 }
 
 #[test]
 fn word_runs_both_empty() {
     let (old, new) = word_runs("", "");
-    assert!(old.is_empty());
-    assert!(new.is_empty());
+    assert_eq!(old, [] as [crate::diff::projection::Run; 0]);
+    assert_eq!(new, [] as [crate::diff::projection::Run; 0]);
 }
 
 #[test]
@@ -761,7 +761,7 @@ fn reconcile_a_newly_appeared_file_does_not_steal_selection() {
     let new = vec![fc("a.rs"), fc("new.rs")];
     let r = reconcile(&old, &new, Some("a.rs"));
     assert_eq!(r.selected.as_deref(), Some("a.rs"));
-    assert!(r.evicted.is_empty());
+    assert_eq!(r.evicted, [] as [String; 0]);
 }
 
 #[test]
@@ -776,7 +776,7 @@ fn reconcile_selects_first_file_when_nothing_was_selected() {
 fn reconcile_none_selected_and_no_files_stays_none() {
     let r = reconcile(&[], &[], None);
     assert_eq!(r.selected, None);
-    assert!(r.evicted.is_empty());
+    assert_eq!(r.evicted, [] as [String; 0]);
 }
 
 #[test]
@@ -794,7 +794,7 @@ fn reconcile_untouched_list_evicts_nothing() {
     let old = vec![fc("a.rs")];
     let new = vec![fc("a.rs")];
     let r = reconcile(&old, &new, Some("a.rs"));
-    assert!(r.evicted.is_empty());
+    assert_eq!(r.evicted, [] as [String; 0]);
     assert_eq!(r.selected.as_deref(), Some("a.rs"));
 }
 
@@ -825,7 +825,7 @@ fn files(rows: &[TreeNode]) -> Vec<&str> {
 fn flatten_flat_files_have_no_dir_rows() {
     let files_in = vec![fc("a.rs"), fc("b.rs")];
     let rows = flatten_file_tree(&files_in, &HashSet::new());
-    assert!(dirs(&rows).is_empty());
+    assert_eq!(dirs(&rows), [] as [(&str, usize, bool); 0]);
     assert_eq!(files(&rows), vec!["a.rs", "b.rs"]);
 }
 

@@ -317,7 +317,7 @@ pub(super) fn spawn_profile(
             }
             actor_thread.unpark();
         }
-        let detail = tail.lock().map(|v| v.trim().to_owned()).unwrap_or_default();
+        let detail = tail.lock().map_or_default(|v| v.trim().to_owned());
         let _ = send.send(Err(if detail.is_empty() {
             "Claude Code disconnected".into()
         } else {

@@ -75,8 +75,8 @@ pub(crate) fn open_file(
         }
         .await;
         if let Err(error) = result {
-            let _ = toast.update(cx, |toast, cx| {
-                toast.set_error(format!("Couldn't open artifact: {error}"), cx)
+            toast.update(cx, |toast, cx| {
+                toast.set_error(format!("Couldn't open artifact: {error}"), cx);
             });
         }
     })

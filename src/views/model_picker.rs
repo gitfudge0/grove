@@ -1691,11 +1691,12 @@ mod tests {
             "last model is visible without scrolling"
         );
         let before = last;
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: panel.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-200.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         draw(cx);
         assert_eq!(cx.debug_bounds("model-picker-row-7").unwrap(), before);
@@ -2093,7 +2094,7 @@ mod tests {
                                 "refresh preserves the other provider"
                             );
                         });
-                        window.blur();
+                        window.blur(cx);
                         window.refresh();
                     })
                     .unwrap();

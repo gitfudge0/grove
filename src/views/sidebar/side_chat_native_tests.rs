@@ -88,7 +88,7 @@ fn capture_motion(
     provider: &str,
 ) {
     cx.update_window(window, |_, window, cx| {
-        window.blur();
+        window.blur(cx);
         cx.set_reduce_motion(false);
         sidebar.update(cx, |sidebar, cx| {
             let chat = sidebar
@@ -262,7 +262,7 @@ fn verify_stream_reveal(
     let mut initial = String::new();
     let mut identity = None;
     cx.update_window(window, |_, window, cx| {
-        window.blur();
+        window.blur(cx);
         cx.set_reduce_motion(false);
         sidebar.update(cx, |sidebar, cx| {
             let chat = sidebar
@@ -669,7 +669,7 @@ fn capture_native_side_chat() {
             // executor are still alive, as in the other native capture fixtures.
             cx.update_window(window.into(), |_, window, cx| {
                 cx.set_reduce_motion(true);
-                window.blur();
+                window.blur(cx);
                 window.simulate_next_frame(cx);
                 let _ = window.draw(cx);
             })

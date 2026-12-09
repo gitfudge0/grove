@@ -156,7 +156,7 @@ pub(super) fn render_expanded(window: &Window, cx: &App) -> Option<AnyElement> {
             .bg(c::BG())
             .child(ui.viewer.clone()?)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .into_any_element(),
     )
 }
@@ -1186,7 +1186,7 @@ mod native_snapshots {
             div()
                 .id("transcript-fixture")
                 .on_key_down(super::super::shell::traverse_unhandled_tab)
-                .on_scroll_wheel(move |_, _, _| wheel.set(wheel.get() + 1))
+                .on_scroll(move |_, _, _| wheel.set(wheel.get() + 1))
                 .w_full()
                 .h_full()
                 .p(rpx(SPACE_LG))
@@ -1253,7 +1253,7 @@ mod native_snapshots {
             }),
         );
     }
-    fn key(cx: &mut gpui::HeadlessAppContext, window: gpui::AnyWindowHandle, key: &str) {
+    fn key(cx: &mut gpui::HeadlessAppContext, window: gpui::AnyWindowHandle, key: &'static str) {
         dispatch(
             cx,
             window,
@@ -1478,11 +1478,12 @@ mod native_snapshots {
                 dispatch(
                     &mut cx,
                     window.into(),
-                    gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
                         position: start,
                         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-30.))),
                         modifiers: gpui::Modifiers::default(),
                         touch_phase: gpui::TouchPhase::Moved,
+                        source: gpui::ScrollSource::Pointer,
                     }),
                 );
                 assert!(
@@ -1607,11 +1608,12 @@ mod native_snapshots {
                 dispatch(
                     &mut cx,
                     window.into(),
-                    gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
                         position: fullscreen_bounds.center(),
                         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-30.))),
                         modifiers: gpui::Modifiers::default(),
                         touch_phase: gpui::TouchPhase::Moved,
+                        source: gpui::ScrollSource::Pointer,
                     }),
                 );
                 assert_eq!(

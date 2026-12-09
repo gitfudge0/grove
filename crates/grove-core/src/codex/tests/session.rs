@@ -244,8 +244,8 @@ fn pasted_images_validate_and_survive_rejected_turn_until_ack() {
     actor
         .message(json!({"id":10,"result":{"turn":{"id":"accepted"}}}))
         .unwrap();
-    assert!(actor.state.saved.draft.is_empty());
-    assert!(actor.state.saved.draft_images.is_empty());
+    assert_eq!(actor.state.saved.draft, "");
+    assert_eq!(actor.state.saved.draft_images, [] as [String; 0]);
 }
 
 #[test]
@@ -512,7 +512,10 @@ fn additional_controls_roundtrip_exact_wire_and_lifecycle() {
     );
     actor.message(request).unwrap();
     actor.state.fail("Disconnected".into());
-    assert!(actor.state.elicitations.is_empty());
+    assert_eq!(
+        actor.state.elicitations,
+        [] as [crate::elicitation::ElicitationRequest; 0]
+    );
     actor
         .message(json!({"id":904,"method":"item/tool/call","params":{"tool":"unregistered"}}))
         .unwrap();

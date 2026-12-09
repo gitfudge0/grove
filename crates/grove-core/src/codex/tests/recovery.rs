@@ -76,8 +76,8 @@ fn forks_preserve_destination_prefix_and_draft_for_both_providers() {
             assert!(!active.can_fork_at(4, false));
         }
         let response = active.saved.fork_at(2, false).unwrap();
-        assert!(response.draft.is_empty());
-        assert!(response.draft_images.is_empty());
+        assert_eq!(response.draft, "");
+        assert_eq!(response.draft_images, [] as [String; 0]);
         if provider == Provider::Codex {
             assert_eq!(
                 response.fork_origin.unwrap().last_turn.as_deref(),
@@ -138,7 +138,7 @@ fn review_briefs_accumulate_until_review_and_survive_restore() {
             restored.saved.session_review.reviewed_through,
             restored.saved.items.len()
         );
-        assert!(restored.saved.session_review.summary.is_empty());
+        assert_eq!(restored.saved.session_review.summary, "");
         complete(
             &mut restored,
             "<grove-review-summary>Added keyboard navigation.</grove-review-summary>",
@@ -149,7 +149,7 @@ fn review_briefs_accumulate_until_review_and_survive_restore() {
         );
         let fresh = restored.saved.fresh_conversation();
         assert_eq!(fresh.session_review.reviewed_through, 0);
-        assert!(fresh.session_review.summary.is_empty());
+        assert_eq!(fresh.session_review.summary, "");
     }
 }
 
@@ -859,8 +859,8 @@ fn old_recovery_without_new_optional_fields_is_compatible() {
         value.as_object_mut().unwrap().remove(key);
     }
     let restored: SavedSession = serde_json::from_value(value).unwrap();
-    assert!(restored.draft.is_empty());
-    assert!(restored.config_args.is_empty());
+    assert_eq!(restored.draft, "");
+    assert_eq!(restored.config_args, [] as [String; 0]);
     assert!(restored.context.is_none());
     assert!(restored.work_periods.is_empty());
 }
@@ -958,7 +958,7 @@ fn manual_compaction_preserves_recovery_and_edit_guards() {
         // Unrelated completions cannot release this compaction's inputs.
         actor.message(json!({"method":"turn/completed","params":{"threadId":"other","turn":{"id":"compact-turn","status":"completed"}}})).unwrap();
         actor.message(json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"old-turn","status":"completed"}}})).unwrap();
-        assert!(actor.state.queue_sending.is_empty());
+        assert_eq!(actor.state.queue_sending, [] as [u64; 0]);
         match guard {
             "uncertain" => actor.state.queue_uncertain.push(41),
             "stop" => {
@@ -1095,7 +1095,7 @@ fn inline_edit_preserves_composer_through_restore_and_submission_ack() {
         .message(json!({"id":id,"result":{"turn":{"id":"edited-turn","status":"inProgress"}}}))
         .unwrap();
     assert_eq!(fixture.actor.state.saved.draft, "Typing during send");
-    assert!(fixture.actor.state.saved.draft_images.is_empty());
+    assert_eq!(fixture.actor.state.saved.draft_images, [] as [String; 0]);
     assert_eq!(fixture.actor.state.accepted_prompts, 1);
     assert_eq!(fixture.actor.state.saved.items.len(), 2);
 }

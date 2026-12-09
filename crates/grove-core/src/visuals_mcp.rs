@@ -582,7 +582,10 @@ mod tests {
             let cancel = server.context.lock().unwrap().turn_cancel.clone();
             state.status = Status::Done;
             server.sync(&mut state, false);
-            assert!(server.context.lock().unwrap().calls.is_empty());
+            assert_eq!(
+                server.context.lock().unwrap().calls,
+                [] as [(String, String, serde_json::Value); 0]
+            );
             assert!(cancel.load(Ordering::Relaxed));
             state.status = Status::Working;
             server.sync(&mut state, true);

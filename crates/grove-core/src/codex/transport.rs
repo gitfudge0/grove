@@ -107,8 +107,7 @@ pub(super) fn spawn_profile(
         }
         let tail = diagnostics
             .lock()
-            .map(|tail| tail.trim().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|tail| tail.trim().to_owned());
         let detail = if tail.is_empty() {
             String::new()
         } else {

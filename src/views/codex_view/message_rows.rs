@@ -794,7 +794,7 @@ impl CodexView {
                                     .code_block_footer(move |block, window, cx| {
                                         let code = block.code();
                                         let language =
-                                            block.lang().map(|s| s.to_string()).unwrap_or_default();
+                                            block.lang().map_or_default(|s| s.to_string());
                                         let closed = block.is_closed_fence();
                                         if finalized
                                             && closed

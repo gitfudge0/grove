@@ -184,9 +184,9 @@ impl Sidebar {
                         let search_text = SearchText::new(&artifact.content);
                         CatalogRow {
                             artifact,
+                            search_text,
                             project_path,
                             checkout_name,
-                            search_text,
                         }
                     })
                     .collect()

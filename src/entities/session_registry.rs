@@ -1112,8 +1112,11 @@ mod tests {
             vec!["disk full"]
         );
         assert_eq!(registry.unpersisted_cli_history(), &[record]);
-        assert!(registry.retry_cli_history_with(|_| Ok(())).is_empty());
-        assert!(registry.unpersisted_cli_history().is_empty());
+        assert_eq!(
+            registry.retry_cli_history_with(|_| Ok(())),
+            [] as [String; 0]
+        );
+        assert_eq!(registry.unpersisted_cli_history(), []);
     }
 
     #[test]
@@ -1198,7 +1201,10 @@ mod tests {
         let b = r.insert_meta("p".into(), "/a".into(), Agent::Codex);
         assert_eq!(r.sessions_in_worktree("/a"), vec![a, b]);
         assert_eq!(r.sessions_in_worktree("/b"), vec![other]);
-        assert!(r.sessions_in_worktree("/nope").is_empty());
+        assert_eq!(
+            r.sessions_in_worktree("/nope"),
+            [] as [crate::entities::session_registry::SessionId; 0]
+        );
     }
 
     #[test]

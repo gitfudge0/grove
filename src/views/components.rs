@@ -1251,23 +1251,29 @@ mod tests {
                         None,
                     )
                     .width();
-                let mut wrapper = text_system.line_wrapper(run.font, size);
-                if label == "Waiting…"
-                    && wrapper
-                        .should_truncate_line(label, original_width, "…", gpui::TruncateFrom::End)
-                        .is_some()
-                {
+                let mut wrapper = text_system.line_wrapper(run.font.clone(), size);
+                let mut truncate = |available_width| {
+                    wrapper
+                        .truncate_line(
+                            label.into(),
+                            available_width,
+                            "…",
+                            std::slice::from_ref(&run),
+                            gpui::TruncateFrom::End,
+                        )
+                        .0
+                };
+                if label == "Waiting…" && truncate(original_width).as_str() != label {
                     original_waiting_failures += 1;
                 }
                 assert_eq!(
-                    wrapper.should_truncate_line(label, width, "…", gpui::TruncateFrom::End),
-                    None,
+                    truncate(width).as_str(),
+                    label,
                     "{label} truncates despite available space at {zoom}x ({width:?})"
                 );
-                assert!(
-                    wrapper
-                        .should_truncate_line(label, width / 2., "…", gpui::TruncateFrom::End)
-                        .is_some(),
+                assert_ne!(
+                    truncate(width / 2.).as_str(),
+                    label,
                     "labels still truncate when their available width is constrained"
                 );
             }

@@ -624,9 +624,11 @@ mod tests {
             let mut original_exterior_alpha = 0u64;
             let mut cleared_exterior_alpha = 0u64;
             for (index, ((before, after), control)) in original
-                .chunks_exact(4)
-                .zip(cleared.chunks_exact(4))
-                .zip(control.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(cleared.as_chunks::<4>().0)
+                .zip(control.as_chunks::<4>().0)
                 .enumerate()
             {
                 let x = (index % width) as f32 / pixels_per_unit;
@@ -805,7 +807,7 @@ mod project_identity_tests {
     fn every_project_symbol_has_catalog_artwork() {
         let mut names = std::collections::HashSet::new();
         for &(glyph, label) in grove_core::storage::identity::SYMBOLS {
-            assert!(!label.is_empty());
+            assert_ne!(label, "");
             assert!(names.insert(glyph));
             let artwork = super::svg_for(glyph);
             assert!(artwork.contains("<g transform="), "{glyph}");

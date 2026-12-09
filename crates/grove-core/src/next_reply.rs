@@ -275,7 +275,10 @@ mod tests {
     }
     #[test]
     fn structured_output_is_short_bounded_and_variable() {
-        assert!(validate(json!({"suggestions":[]})).unwrap().is_empty());
+        assert_eq!(
+            validate(json!({"suggestions":[]})).unwrap(),
+            [] as [String; 0]
+        );
         assert_eq!(validate(json!({"suggestions":[" Check layouts. ","Check layouts.","", "Check keyboard navigation."]})).unwrap(), vec!["Check layouts.", "Check keyboard navigation."]);
         assert!(validate(json!({"suggestions":["é".repeat(120)]})).is_ok());
         assert!(validate(json!({"suggestions":["x".repeat(121)]})).is_err());

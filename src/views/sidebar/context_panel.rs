@@ -404,7 +404,7 @@ impl Sidebar {
         if let Some(error) = &state.context_query_error {
             panel = panel.child(text(format!("Could not measure details: {error}")));
         }
-        let categories = details.map(summary_categories).unwrap_or_default();
+        let categories = details.map_or_default(summary_categories);
         if state.saved.provider == Provider::Claude && !categories.is_empty() {
             panel = panel
                 .child(div().text_size(rpx(TEXT_SMALL)).child("What uses context"))
@@ -642,7 +642,7 @@ mod tests {
             ]
         );
         details.categories.clear();
-        assert!(summary_categories(&details).is_empty());
+        assert_eq!(summary_categories(&details), [] as [(&str, u64); 0]);
         details.categories.push(ContextCategory {
             id: "messages".into(),
             label: "Messages".into(),

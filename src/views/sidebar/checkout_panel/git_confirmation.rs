@@ -363,11 +363,7 @@ impl Sidebar {
         let popup = PopupMenu::build(window, cx, move |mut popup, window, _| {
             popup = crate::views::components::dropdown_menu(popup, window);
             if publish {
-                for remote in state
-                    .as_ref()
-                    .map(|state| state.remotes.clone())
-                    .unwrap_or_default()
-                {
+                for remote in state.as_ref().map_or_default(|state| state.remotes.clone()) {
                     let owner = owner.clone();
                     popup = popup.item(
                         PopupMenuItem::new(format!("Publish to {remote}…")).on_click(

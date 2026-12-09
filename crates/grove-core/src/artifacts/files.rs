@@ -143,14 +143,13 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
             crate::visuals::read_local(&path, &roots, crate::visuals::DOCUMENT_LIMIT)
                 .ok()
                 .and_then(|bytes| String::from_utf8(bytes).ok())
-                .map(|text| {
+                .map_or_default(|text| {
                     if kind == "HTML" {
                         readable_html(&text)
                     } else {
                         text
                     }
                 })
-                .unwrap_or_default()
         } else {
             String::new()
         };

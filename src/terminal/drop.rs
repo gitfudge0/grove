@@ -137,7 +137,10 @@ mod tests {
 
     #[test]
     fn uri_list_empty_when_no_file_uris() {
-        assert!(parse_uri_list("https://x.com\n# only comments\n").is_empty());
+        assert_eq!(
+            parse_uri_list("https://x.com\n# only comments\n"),
+            [] as [std::path::PathBuf; 0]
+        );
     }
 
     #[test]

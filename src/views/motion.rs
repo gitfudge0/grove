@@ -116,14 +116,14 @@ fn cubic_bezier(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     let mut low = 0.0;
     let mut high = 1.0;
     for _ in 0..16 {
-        let t = (low + high) * 0.5;
+        let t = f32::midpoint(low, high);
         if bezier_axis(t, x1, x2) < x {
             low = t;
         } else {
             high = t;
         }
     }
-    bezier_axis((low + high) * 0.5, y1, y2)
+    bezier_axis(f32::midpoint(low, high), y1, y2)
 }
 
 fn bezier_axis(t: f32, first: f32, second: f32) -> f32 {

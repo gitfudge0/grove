@@ -194,20 +194,14 @@ fn migrate_in(saved: &mut SavedSession, root: &Path) {
                 Ok(Some(reference)) => saved.visuals.push(reference),
                 Ok(None) => {}
                 Err(error) => {
-                    errors.push(format!("Couldn’t convert the historical report: {error}"))
+                    errors.push(format!("Couldn’t convert the historical report: {error}"));
                 }
             }
         }
         if !errors.is_empty() {
             saved.items[index]["groveReportConversionErrors"] = serde_json::json!(errors);
-        } else if saved.items[index]
-            .get("groveReportConversionErrors")
-            .is_some()
-        {
-            saved.items[index]
-                .as_object_mut()
-                .unwrap()
-                .remove("groveReportConversionErrors");
+        } else if let Some(item) = saved.items[index].as_object_mut() {
+            item.remove("groveReportConversionErrors");
         }
     }
 }
@@ -267,7 +261,7 @@ mod tests {
             .items
             .push(json!({"id":"message","type":"agentMessage","text":text}));
         migrate_in(&mut saved, &root);
-        assert!(saved.visuals.is_empty());
+        assert_eq!(saved.visuals, [] as [crate::visuals::Reference; 0]);
         assert_eq!(saved.items[0]["text"], text);
         assert_eq!(
             saved.items[0]["groveReportConversionErrors"]

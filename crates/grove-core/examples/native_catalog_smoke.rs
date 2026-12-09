@@ -78,7 +78,7 @@ fn main() -> Result<(), String> {
     assert_eq!(cold.models, cached.models);
     assert_eq!(cold.models, warm.models);
     assert!(warm.saved.composer.model.is_none());
-    assert!(warm.saved.draft.is_empty());
+    assert_eq!(warm.saved.draft, "");
     assert_eq!(saved.draft, "Unsent smoke draft");
     let efforts: usize = warm
         .models

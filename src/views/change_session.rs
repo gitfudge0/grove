@@ -367,7 +367,7 @@ impl<T: Workflow> ChangeSession<T> {
                             item["type"] == "agentMessage" && item["id"] == published.item_id
                         }) {
                             this.session.update(cx, |s, cx| {
-                                s.send(Action::AttachChangeArtifact(published), cx)
+                                s.send(Action::AttachChangeArtifact(published), cx);
                             });
                         }
                         this.result = Some(Arc::new(result));

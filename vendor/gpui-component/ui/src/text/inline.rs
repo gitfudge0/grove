@@ -8,9 +8,9 @@ use std::{
 
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, Edges, Element, ElementId, GlobalElementId, Half,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, LineLayout,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
-    StyledText, TextLayout, Window, WrappedLineLayout, point, px, quad,
+    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, LineLayout, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText,
+    TextLayout, Window, WrappedLineLayout, point, px, quad,
 };
 
 use crate::{
@@ -435,14 +435,6 @@ impl Inline {
                 BorderStyle::default(),
             ));
         }
-    }
-}
-
-impl IntoElement for Inline {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

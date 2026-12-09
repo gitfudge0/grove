@@ -91,7 +91,7 @@ fn queued_resume_is_keyboard_accessible_when_idle_and_absent_while_busy(
     cx: &mut gpui::TestAppContext,
 ) {
     fn tab_reaches_resume(view: &Entity<CodexView>, cx: &mut gpui::VisualTestContext) -> bool {
-        cx.update(|window, _| window.blur());
+        cx.update(gpui::Window::blur);
         for _ in 0..32 {
             // Shell routes unconsumed Tab to this production GPUI traversal
             // boundary; the standalone conversation fixture has no Shell.

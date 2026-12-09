@@ -507,7 +507,7 @@ impl Actor {
                 .map(str::to_owned);
 
             if let Some(models) = data["models"].as_array() {
-                self.state.models=(models.iter().map(|m| json!({"model":m["value"],"resolvedModel":m["resolvedModel"],"displayName":m["displayName"],"description":m["description"],"supportsFastMode":m["supportsFastMode"],"supportedReasoningEfforts":m["supportedEffortLevels"].as_array().map(|values| values.iter().map(|v| json!({"reasoningEffort":v})).collect::<Vec<_>>()).unwrap_or_default()})).collect::<Vec<_>>()).into();
+                self.state.models=(models.iter().map(|m| json!({"model":m["value"],"resolvedModel":m["resolvedModel"],"displayName":m["displayName"],"description":m["description"],"supportsFastMode":m["supportsFastMode"],"supportedReasoningEfforts":m["supportedEffortLevels"].as_array().map_or_default(|values| values.iter().map(|v| json!({"reasoningEffort":v})).collect::<Vec<_>>())})).collect::<Vec<_>>()).into();
             }
             if let Some(key) = &self.model_catalog_key {
                 crate::model_catalog::remember(key, &self.state.models);

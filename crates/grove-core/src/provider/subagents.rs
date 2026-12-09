@@ -318,8 +318,7 @@ impl Snapshot {
         saved.items = self
             .subagent_activity
             .get(id)
-            .map(|a| a.items.clone())
-            .unwrap_or_default();
+            .map_or_default(|a| a.items.clone());
         saved.thread_id = Some(id.into());
         saved.work_periods.clear();
         saved.session_review.pending = None;

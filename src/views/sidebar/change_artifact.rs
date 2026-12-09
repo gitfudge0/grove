@@ -84,7 +84,7 @@ impl Sidebar {
                     None=>"Checking the current snapshot…".to_owned(),
                 };
                 html.update(cx, |html, cx| {
-                    html.set_workflow_status(reference, status, cx)
+                    html.set_workflow_status(reference, status, cx);
                 });
             }
             if open {
@@ -108,7 +108,7 @@ impl Sidebar {
             &html,
             window,
             move |this, _, event: &WorkflowAction, window, cx| {
-                this.handle_change_document_action(id, event, window, cx)
+                this.handle_change_document_action(id, event, window, cx);
             },
         );
         cache.insert(
@@ -153,13 +153,14 @@ impl Sidebar {
                                         reference.clone(),
                                     ),
                                     cx,
-                                )
+                                );
                             });
                         }
                         state.reference = Some(reference);
                     }
                     Err(error) => {
-                        state.error = Some(format!("Could not publish the saved artifact: {error}"))
+                        state.error =
+                            Some(format!("Could not publish the saved artifact: {error}"));
                     }
                 }
                 cx.notify();
@@ -255,7 +256,7 @@ impl Sidebar {
                     response
                 );
                 session.update(cx, |session, cx| {
-                    session.send(grove_core::codex::Action::Prompt(text), cx)
+                    session.send(grove_core::codex::Action::Prompt(text), cx);
                 });
             }
             "copy-markdown" => {
@@ -390,7 +391,7 @@ impl Sidebar {
                                     cx,
                                 );
                             }
-                            html.open_published(&reference, window, cx)
+                            html.open_published(&reference, window, cx);
                         });
                     }
                     Err(error) => this

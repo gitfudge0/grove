@@ -463,8 +463,7 @@ impl CodexSession {
         let actions: Vec<_> = self
             .deferred
             .as_ref()
-            .map(|receiver| receiver.try_iter().collect())
-            .unwrap_or_default();
+            .map_or_default(|receiver| receiver.try_iter().collect());
         for action in actions {
             self.send(action, cx);
         }

@@ -96,11 +96,12 @@ fn optimistic_acknowledgment_preserves_browsing_for_both_providers(cx: &mut gpui
             });
         draw(cx);
         let pane = cx.debug_bounds("codex-messages").unwrap();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: pane.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(500.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         draw(cx);
         let browsing = view.read_with(cx, |view, _| {
@@ -1086,8 +1087,8 @@ fn next_reply_native_capture() {
                         .unwrap()
                         .success());
                 }
-                cx.update_window(window.into(), |_, window, _| {
-                    window.blur();
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.blur(cx);
                     window.refresh();
                 })
                 .unwrap();
@@ -1231,7 +1232,7 @@ fn provider_failures_group_and_expand_for_both_providers(cx: &mut gpui::TestAppC
         cx.simulate_keystrokes("enter");
         draw(cx);
         assert!(cx.debug_bounds("provider-notice-text-1-line-0").is_some());
-        cx.update(|window, cx| window.focus_next(cx));
+        cx.update(gpui::Window::focus_next);
         draw(cx);
         cx.update(|window, cx| {
             let view = view.read(cx);

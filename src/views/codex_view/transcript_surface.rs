@@ -105,7 +105,7 @@ impl CodexView {
             .min_w_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                 let delta_y = match event.delta {
                     gpui::ScrollDelta::Lines(delta) => delta.y,
                     gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
@@ -703,7 +703,7 @@ impl CodexView {
                     }
                 }
             }))
-            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .flex_1()
             .min_h_0()
             .min_w_0()

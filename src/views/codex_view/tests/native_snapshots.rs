@@ -556,7 +556,7 @@ fn composer_access_native_snapshots() {
                 if rem == 16.0 {
                     baseline_heights.insert((kind, width as u32), model.size.height);
                 } else {
-                    let baseline = baseline_heights[&(kind, width as u32)].into();
+                    let baseline = baseline_heights[&(kind, width as u32)];
                     assert!(
                         model.size.height > baseline,
                         "zoom must change actual control geometry: {model:?} vs {baseline:?}"

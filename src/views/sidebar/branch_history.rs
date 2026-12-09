@@ -889,7 +889,7 @@ impl Sidebar {
             .min_h_0()
             .overflow_y_scroll()
             .overflow_x_scroll()
-            .on_scroll_wheel(cx.listener(|this, _, _, cx| this.cancel_history_hover_intent(cx)));
+            .on_scroll(cx.listener(|this, _, _, cx| this.cancel_history_hover_intent(cx)));
         if state.loading {
             list = list.child(div().p(rpx(SPACE_2XL)).child("Loading commit history…"));
         } else if let Some(error) = &state.error {
@@ -1312,7 +1312,7 @@ impl Sidebar {
             .items_center()
             .min_w_0()
             .gap(rpx(SPACE_MD))
-            .when(!narrow, |row| row.flex_1())
+            .when(!narrow, gpui::Styled::flex_1)
             .child(avatar(&commit.author_name, ROW_AVATAR_SIZE))
             .child(
                 div()
@@ -1536,8 +1536,8 @@ impl Sidebar {
         let mut file_rows = div()
             .id("history-file-rows")
             .flex()
-            .when(narrow, |rows| rows.overflow_x_scroll())
-            .when(!narrow, |rows| rows.flex_col());
+            .when(narrow, gpui::StatefulInteractiveElement::overflow_x_scroll)
+            .when(!narrow, gpui::Styled::flex_col);
         for file in &details.files {
             let (status, identity) = file_identity(
                 &file.status,
@@ -1554,7 +1554,7 @@ impl Sidebar {
                 )
                 .debug_selector(|| "history-file-row".into())
                 .when(narrow, |row| row.w(rpx(DETAIL_FILES_MIN_W)))
-                .when(!narrow, |row| row.w_full())
+                .when(!narrow, gpui::Styled::w_full)
                 .aria_selected(state.selected_file.as_ref() == Some(&file.path))
                 .h_auto()
                 .min_h(rpx(FILE_ROW_H))
@@ -1650,8 +1650,8 @@ impl Sidebar {
                 .child(
                     div()
                         .min_w_0()
-                        .when(!narrow, |path| path.flex_1())
-                        .when(narrow, |path| path.w_full())
+                        .when(!narrow, gpui::Styled::flex_1)
+                        .when(narrow, gpui::Styled::w_full)
                         .child(
                             crate::views::components::readonly_value(
                                 "history-selected-file",
@@ -1854,8 +1854,8 @@ impl Sidebar {
                             ));
                         }
                         let offset = state.pan_x.clone();
-                        patch = patch.on_scroll_wheel(cx.listener(
-                            move |_, event: &gpui::ScrollWheelEvent, _, cx| {
+                        patch = patch.on_scroll(cx.listener(
+                            move |_, event: &gpui::ScrollEvent, _, cx| {
                                 let delta = match event.delta {
                                     gpui::ScrollDelta::Pixels(p) => f32::from(p.x) / scale,
                                     gpui::ScrollDelta::Lines(p) => p.x * DIFF_BODY_LINE_H,
@@ -2012,7 +2012,7 @@ impl Sidebar {
                         }
                     }),
                 )
-                .when(narrow, |layout| layout.flex_col())
+                .when(narrow, gpui::Styled::flex_col)
                 .child(files)
                 .when(!narrow, |layout| layout.child(divider))
                 .child(diff),
@@ -2160,7 +2160,7 @@ mod virtual_commit_tests {
         MATERIALIZED_COMMITS.with(|rows| rows.borrow_mut().clear());
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         assert!(
             !MATERIALIZED_COMMITS.with(|rows| rows.borrow().contains(&199)),
@@ -2171,12 +2171,12 @@ mod virtual_commit_tests {
         cx.update(|window, cx| focuses[198].focus(window, cx));
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         cx.simulate_keystrokes("tab");
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         assert!(
             cx.update(|window, _| focuses[199].is_focused(window)),
@@ -2232,7 +2232,7 @@ mod virtual_commit_tests {
         });
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         let viewport = cx.debug_bounds("history-patch").unwrap();
         let row_before = cx.debug_bounds("history-unified-row").unwrap();
@@ -2240,15 +2240,16 @@ mod virtual_commit_tests {
             row_before.size.width > viewport.size.width * 2.,
             "offscreen longest text contributes to horizontal extent"
         );
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: viewport.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-300.), gpui::px(0.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         assert!(
             cx.debug_bounds("history-unified-row").unwrap().left() < row_before.left(),
@@ -2269,7 +2270,7 @@ mod virtual_commit_tests {
         cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(680.)));
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         let files = cx.debug_bounds("history-files").unwrap();
         let diff = cx.debug_bounds("history-diff-area").unwrap();
@@ -2293,12 +2294,12 @@ mod virtual_commit_tests {
         assert!(history.read_with(cx, |history, _| history.pan_x.get() > 0.));
         cx.update(|window, cx| {
             sidebar.update(cx, |sidebar, cx| {
-                sidebar.act(Action::HistoryGraph, window, cx)
+                sidebar.act(Action::HistoryGraph, window, cx);
             });
         });
         for _ in 0..3 {
             cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         assert!(
             cx.update(|window, _| focuses[199].is_focused(window)),

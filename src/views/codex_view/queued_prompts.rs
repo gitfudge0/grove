@@ -459,8 +459,7 @@ impl CodexView {
                     .queued_prompts
                     .iter()
                     .position(|prompt| prompt.id == id)
-                    .map(|index| (index + 1).to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|index| (index + 1).to_string());
                 let mut row = div()
                     .flex_1()
                     .min_w_0()

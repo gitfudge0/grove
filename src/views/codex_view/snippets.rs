@@ -309,7 +309,7 @@ impl CodexView {
             can_run,
             cx,
             move |this, window, cx| {
-                this.choose_snippet_directory(directory_key.clone(), window, cx)
+                this.choose_snippet_directory(directory_key.clone(), window, cx);
             },
         );
         let run = bound_action(
@@ -1334,7 +1334,7 @@ mod capture {
                     assert!(image::open(&path).unwrap().to_rgb8().pixels().any(|pixel| pixel.0.iter().any(|channel| *channel > 32)), "Native capture was blank");
                     eprintln!("Native snippet capture: {path}");
                 }
-                cx.update_window(window.into(), |_, window, cx| { window.blur(); window.replace_root(cx, |_, _| Empty); window.refresh(); }).unwrap();
+                cx.update_window(window.into(), |_, window, cx| { window.blur(cx); window.replace_root(cx, |_, _| Empty); window.refresh(); }).unwrap();
                 drop(view);
                 cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
                 cx.update_window(window.into(), |_, window, cx| { let _ = window.draw(cx); }).unwrap();

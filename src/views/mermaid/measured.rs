@@ -36,12 +36,6 @@ fn forced() -> bool {
         false
     }
 }
-impl IntoElement for DiagramElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for DiagramElement {
     type RequestLayoutState = Layout;
     type PrepaintState = ();
@@ -250,12 +244,6 @@ impl KeyboardProxy {
         }
     }
 }
-impl IntoElement for KeyboardProxy {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for KeyboardProxy {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -348,7 +336,7 @@ mod tests {
         cx.update(gpui::Window::simulate_next_frame);
         cx.update(|_, cx| history.update(cx, |_, cx| cx.notify()));
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
     #[gpui::test]
     fn offscreen_ready_diagram_preserves_keyboard_camera_and_responsive_geometry(

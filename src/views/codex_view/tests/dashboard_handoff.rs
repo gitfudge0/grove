@@ -186,7 +186,7 @@ fn dashboard_pending_submit_dispatches_once_when_unmounted_for_both_providers(
         assert!(submits[0].0.contains("Keep the quoted context"));
         assert_eq!(submits[0].1, &vec![image]);
         hidden.read_with(cx, |view, cx| {
-            assert!(view.reference.as_ref() == Some(&reference));
+            assert_eq!(view.reference.as_ref(), Some(&reference));
             assert_eq!(view.images.len(), 1);
             assert!(view
                 .input
@@ -508,7 +508,7 @@ fn dashboard_enter_routes_launch_intent_for_both_providers(cx: &mut gpui::TestAp
     let requests = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let observed = requests.clone();
     let _subscription = cx.update(|_, cx| {
-        cx.bind_keys(crate::keymap::shell_bindings());
+        cx.bind_keys(crate::keymap::shell_bindings(cx));
         cx.subscribe(&view, move |_, event, _| {
             if let CodexViewEvent::DashboardSubmit { open_transcript } = event {
                 observed.borrow_mut().push(*open_transcript);

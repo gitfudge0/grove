@@ -696,7 +696,7 @@ mod tests {
         let root = commit(p, "Root\n\nBody");
         let page = load(p, 20).unwrap();
         assert_eq!(page.commits[0].message, "Root\n\nBody");
-        assert!(page.commits[0].parents.is_empty());
+        assert_eq!(page.commits[0].parents, [] as [String; 0]);
         let d = details(p, &root).unwrap();
         assert_eq!(d.files[0].path, "line\nbreak.txt");
         assert_eq!(d.files[0].status, Status::Added);

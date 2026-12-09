@@ -93,7 +93,7 @@ impl Artifact {
                 anchor,
                 document,
             } => document.publish(session, anchor).map(Some),
-            _ => Ok(None),
+            Target::File { .. } => Ok(None),
         }
     }
     pub fn open_document(&self) -> Result<OpenDocument, String> {
@@ -154,7 +154,7 @@ pub fn conversation_artifact_key(saved: &SavedSession) -> u64 {
 }
 
 fn modified(path: &Path) -> u64 {
-    std::fs::metadata(path)
+    fs_err::metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())

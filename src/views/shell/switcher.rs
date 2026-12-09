@@ -171,14 +171,14 @@ impl Shell {
         } else if workspaces.active == id {
             return true;
         } else {
-            let (_, saved) =
+            let ((), saved) =
                 crate::settings::SettingsState::update_and_flush_checked(cx, |store| {
                     store.workspaces.select(id);
                 });
             match saved {
                 Ok(()) => return true,
                 Err(error) => {
-                    self.switcher_error = Some(format!("Could not save workspace: {error}"))
+                    self.switcher_error = Some(format!("Could not save workspace: {error}"));
                 }
             }
         }
@@ -219,9 +219,9 @@ impl Shell {
         self.sidebar.update(cx, |sidebar, cx| match target {
             SwitchTarget::Session(id) => sidebar.select_session_id(id, window, cx),
             SwitchTarget::Workspace(id) if id != active => {
-                sidebar.focus_grid_workspace_after_switch(window, cx)
+                sidebar.focus_grid_workspace_after_switch(window, cx);
             }
-            _ => {}
+            SwitchTarget::Workspace(_) => {}
         });
     }
 
@@ -327,7 +327,7 @@ impl Shell {
             .when(selected, |item| item.bg(c::BG_HL()))
             .hover(|item| item.bg(c::BG_HOVER()).text_color(c::FG()))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_switcher_target(target, workspace, window, cx)
+                this.open_switcher_target(target, workspace, window, cx);
             }));
         let glyph = icon(
             row.icon,

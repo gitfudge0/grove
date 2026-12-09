@@ -727,7 +727,7 @@ impl Shell {
                     },
                     cx,
                 )
-                .when(mac, |control| control.block_mouse_except_scroll())
+                .when(mac, gpui::InteractiveElement::block_mouse_except_scroll)
                 .child(icon(
                     if collapsed {
                         "sidebar-expand"

@@ -30,4 +30,6 @@ extend-exclude = [
     "crates/grove-terminal/tests/expected/*",
     # Unmodified upstream minified bundle; generated identifiers are not prose.
     "vendor/pele/pele.global.js",
+    # Vendored workflow runtime contains upstream lexer identifiers and flags.
+    "vendor/workflow-document/htmlplan.js",
 ]

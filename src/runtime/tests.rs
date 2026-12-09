@@ -788,10 +788,12 @@ fn script_edits_preserve_run_snapshots_and_stop_retyped_or_deleted_runs(
     cx.update(|cx| {
         assert!(runtime.read(cx).script_runs.is_empty());
         assert!(deleted.terminal.read(cx).has_exited());
-        assert!(service
-            .update(cx, |service, cx| service.archive_blockers(&path, cx))
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            service
+                .update(cx, |service, cx| service.archive_blockers(&path, cx))
+                .unwrap(),
+            [] as [crate::entities::session_registry::SessionId; 0]
+        );
     });
 }
 
@@ -813,11 +815,10 @@ fn multi_root_launch_returns_false_for_empty_or_stale_selection(cx: &mut gpui::T
             runtime.launch_multi_root_session(&[stale], Agent::Terminal, cx)
         }));
         assert!(runtime.read(cx).registry.read(cx).is_empty());
-        assert!(cx
-            .global::<SettingsState>()
-            .store
-            .recent_launches
-            .is_empty());
+        assert_eq!(
+            cx.global::<SettingsState>().store.recent_launches,
+            [] as [grove_core::storage::RecentLaunch; 0]
+        );
     });
 }
 

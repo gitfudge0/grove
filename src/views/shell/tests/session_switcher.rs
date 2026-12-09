@@ -398,12 +398,10 @@ fn empty_switcher_keeps_workspace_and_new_session_action_visible(cx: &mut gpui::
     draw(cx);
     assert!(cx.debug_bounds("session-switcher-row-0").is_some());
     cx.update(|_, cx| {
-        assert!(shell
-            .read(cx)
-            .sidebar
-            .read(cx)
-            .visible_session_targets(cx)
-            .is_empty());
+        assert_eq!(
+            shell.read(cx).sidebar.read(cx).visible_session_targets(cx),
+            [] as [(crate::entities::session_registry::SessionId, String); 0]
+        );
     });
     assert!(cx.debug_bounds("session-switcher-new-session").is_some());
     cx.update(|_, cx| {
@@ -616,11 +614,11 @@ fn capture_workspace_switcher_states() {
     });
     let output =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".grove-artifacts/switcher-native");
-    std::fs::create_dir_all(&output).unwrap();
+    fs_err::create_dir_all(&output).unwrap();
     let initial_store = cx.update(|cx| cx.global::<crate::settings::SettingsState>().store.clone());
     for (width, height) in [(1040., 740.), (400., 520.)] {
         cx.update(|cx| {
-            cx.global_mut::<crate::settings::SettingsState>().store = initial_store.clone()
+            cx.global_mut::<crate::settings::SettingsState>().store = initial_store.clone();
         });
         let mut shell = None;
         let window = cx
@@ -656,9 +654,9 @@ fn capture_workspace_switcher_states() {
                         );
                     }
                     _ => shell.switcher_input.update(cx, |input, cx| {
-                        input.replace_all("Release checklist", window, cx)
+                        input.replace_all("Release checklist", window, cx);
                     }),
-                })
+                });
             })
             .unwrap();
             for _ in 0..3 {

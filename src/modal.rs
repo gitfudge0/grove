@@ -1556,7 +1556,7 @@ mod base_branch_tests {
         assert_eq!(names("MAIN"), vec!["main", "origin/main"]);
         assert_eq!(names("release"), vec!["origin/Release"]);
         assert_eq!(names("login"), vec!["feature/login"]);
-        assert!(names("nope").is_empty());
+        assert_eq!(names("nope"), [] as [String; 0]);
     }
 
     #[test]
@@ -1688,7 +1688,7 @@ mod base_branch_tests {
         assert_eq!(st.filter, "o");
         st.close_dropdown();
         assert_eq!(st.chosen.as_deref(), Some("main"));
-        assert!(st.filter.is_empty());
+        assert_eq!(st.filter, "");
     }
 
     #[test]
@@ -1817,7 +1817,7 @@ mod placeholder_tests {
         let Modal::Input { buffer, .. } = modal else {
             unreachable!()
         };
-        assert!(buffer.is_empty());
+        assert_eq!(buffer, "");
         assert_ne!(buffer, WORKTREE_NAME_PLACEHOLDER);
     }
 }

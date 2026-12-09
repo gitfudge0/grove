@@ -37,7 +37,7 @@ fn conversation_and_workspace_artifact_capture() {
         settings.projects.push(grove_core::storage::Project {
             name: snapshot.project.clone(),
             path: snapshot.cwd.clone(),
-            scripts: Default::default(),
+            scripts: grove_core::storage::ProjectScripts::default(),
             archived: false,
             worktree_dir: None,
             dashboard_model: None,
@@ -61,7 +61,7 @@ fn conversation_and_workspace_artifact_capture() {
                         mtime: None,
                         is_main: true,
                     }],
-                )
+                );
             });
             let empty = SavedSession::empty(
                 snapshot.key.clone(),
@@ -100,7 +100,7 @@ fn conversation_and_workspace_artifact_capture() {
                 cx.notify();
             }),
             "workspace" => sidebar.update(cx, |view, cx| {
-                view.open_destination(Destination::Artifacts, window, cx)
+                view.open_destination(Destination::Artifacts, window, cx);
             }),
             _ => {}
         })

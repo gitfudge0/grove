@@ -766,9 +766,12 @@ fn source_guards_detect_regressions_without_borrowing_neighbor_contracts() {
         ".p(rpx(SPACE_LG)).rounded(rpx(RADIUS_PANEL))"
     ));
     let valid = "Input::new(&input).aria_label(\"Name\").appearance(false).bordered(false).focus_bordered(false).p_0()";
-    assert!(missing_input_contract(valid).is_empty());
+    assert_eq!(missing_input_contract(valid), [] as [&str; 0]);
     let adjacent = "Input::new(&first)), child(Input::new(&second).aria_label(\"Name\").appearance(false).bordered(false).focus_bordered(false).p_0())";
-    assert!(!missing_input_contract(constructor_chain(adjacent)).is_empty());
+    assert_ne!(
+        missing_input_contract(constructor_chain(adjacent)),
+        [] as [&str; 0]
+    );
 }
 
 #[test]

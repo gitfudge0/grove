@@ -600,6 +600,7 @@ impl HtmlSession {
         readonly: bool,
         cx: &mut Context<Self>,
     ) {
+        use grove_core::rich_plan::ResponseDelivery as Delivery;
         self.report_readonly = readonly;
         let Some(active) = cx
             .try_global::<HtmlUi>()
@@ -644,7 +645,6 @@ impl HtmlSession {
             artifact.plan_review = Some((plan.review.clone(), value));
             cx.notify();
         });
-        use grove_core::rich_plan::ResponseDelivery as Delivery;
         let latest = plans
             .revisions
             .iter()

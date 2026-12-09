@@ -139,11 +139,12 @@ fn projects_settings_filters_workspace_and_returns_from_editor(cx: &mut gpui::Te
         footer.bottom() <= viewport.bottom() && viewport.bottom() <= gpui::px(305.),
         "footer {footer:?}, editor {editor:?}, scroll {scroll:?}, viewport {viewport:?}",
     );
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: scroll.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
         modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     draw(cx);
     assert_eq!(cx.debug_bounds("settings-heading"), Some(heading));
@@ -1287,7 +1288,7 @@ fn appearance_prefers_saved_mode_over_legacy_theme() {
 
 #[test]
 fn shortcut_reference_includes_zen_but_excludes_unhandled_grid_actions() {
-    let visible = handled_shortcuts();
+    let visible = gpui::TestAppContext::single().update(|cx| handled_shortcuts(cx));
     assert!(visible
         .iter()
         .any(|(_, def)| def.description == "New session"));
@@ -1651,11 +1652,12 @@ fn settings_body_scrolls_while_heading_and_category_picker_stay_reachable(
     assert!(cx.debug_bounds("settings-footer").is_none());
     assert!(panel.read_with(cx, |panel, _| panel.scroll.max_offset().y) > gpui::px(0.));
 
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: scroll.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
         modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     draw(cx);
     assert!(panel.read_with(cx, |panel, _| panel.scroll.offset().y) < gpui::px(0.));

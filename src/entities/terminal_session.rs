@@ -1136,14 +1136,12 @@ fn spawn_tmux_locked(
     let agent = target.agent;
     let n = tmux::next_free_n(cwd, agent);
     let name = tmux::make_name(cwd, agent, n);
-    let env: Vec<(String, String)> = state_file
-        .map(|p| {
-            vec![(
-                grove_core::attention::STATE_FILE_ENV.to_string(),
-                p.display().to_string(),
-            )]
-        })
-        .unwrap_or_default();
+    let env: Vec<(String, String)> = state_file.map_or_default(|p| {
+        vec![(
+            grove_core::attention::STATE_FILE_ENV.to_string(),
+            p.display().to_string(),
+        )]
+    });
     let mut env = env;
     env.push((
         "GROVE_CONFIG_DIR".into(),
@@ -1672,13 +1670,13 @@ mod tests {
     fn a_terminal_target_still_invokes_the_login_shell_with_no_flags() {
         let (program, prefix) = Agent::Terminal.invocation();
         assert_eq!(program, grove_core::env_path::login_shell());
-        assert!(prefix.is_empty());
-        assert!(Agent::Terminal.launch_args(true, true).is_empty());
+        assert_eq!(prefix, [] as [String; 0]);
+        assert_eq!(Agent::Terminal.launch_args(true, true), [] as [String; 0]);
     }
 
     #[test]
     fn the_permission_and_chrome_settings_produce_claudes_flags() {
-        assert!(Agent::Claude.launch_args(false, false).is_empty());
+        assert_eq!(Agent::Claude.launch_args(false, false), [] as [String; 0]);
         assert_eq!(
             Agent::Claude.launch_args(true, true),
             vec![

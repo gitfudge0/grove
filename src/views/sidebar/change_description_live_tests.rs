@@ -22,7 +22,7 @@ fn ensure(condition: bool, message: &str) -> Result<(), String> {
     condition.then_some(()).ok_or_else(|| message.into())
 }
 fn press_key(window: &mut Window, cx: &mut App, name: &str) {
-    let keystroke = gpui::Keystroke::parse(name).unwrap();
+    let keystroke = gpui::Keystroke::parse_with_os(name, cx.platform_info().os).unwrap();
     window.dispatch_event(
         gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
             keystroke: keystroke.clone(),

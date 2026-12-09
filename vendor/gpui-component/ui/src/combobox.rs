@@ -32,11 +32,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("up", SelectUp, Some(CONTEXT)),
         KeyBinding::new("down", SelectDown, Some(CONTEXT)),
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
-        KeyBinding::new(
-            "secondary-enter",
-            Confirm { secondary: true },
-            Some(CONTEXT),
-        ),
+        crate::actions::secondary_enter_binding(Confirm { secondary: true }, Some(CONTEXT), cx),
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
     ])
 }

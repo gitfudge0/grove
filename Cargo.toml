@@ -12,9 +12,8 @@ exclude = [
     "vendor/gpui_linux",
 ]
 
-# Zed's Apache-licensed sum_tree uses GPL-only ztracing for optional
-# instrumentation. This local copy removes that dependency while preserving
-# the exact Zed revision used by gpui. See vendor/sum_tree/README.md.
+# Keep Grove's focus-tree optimization and Linux backend fixes when using the
+# pinned GPUI revision. See the provenance files beside these patches.
 [patch."https://github.com/zed-industries/zed"]
 sum_tree = { path = "vendor/sum_tree" }
 gpui_linux = { path = "vendor/gpui_linux" }
@@ -28,7 +27,7 @@ ignored = ["log"]
 [workspace.package]
 version = "1.2.3"
 edition = "2021"
-rust-version = "1.95"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 
 # Reduce shipped binaries on every platform without changing panic behavior
@@ -101,9 +100,9 @@ case_sensitive_file_extension_comparisons = "allow"
 # Pinned by exact rev (gpui rewrite plan 02): never a branch or version range.
 alacritty_terminal = { git = "https://github.com/zed-industries/alacritty", rev = "4c129667ce56611becdc82de6e28218c80e2e88f" }
 # Pinned by exact rev (gpui rewrite plan 03): never a branch or version range.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "1a246efd7e1b83ab568ec5e3e6c1a43a42e1abba" }
-# gpui_platform's own default features are EMPTY — without wayland/x11 the Linux
-# platform has no backend. Bootstrap lives here, not in gpui.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "7961eb5d2d5b0ad69295872b97cd293e66fd59b3" }
+# Disable the platform crate's default WebAssembly threading feature. Grove
+# is a desktop application and enables the Linux backends explicitly.
 #
 # runtime_shaders (macOS only; a no-op elsewhere): without it, gpui_macos's
 # build.rs compiles shaders.metal offline via `xcrun metal`, a tool that ships
@@ -112,7 +111,7 @@ gpui = { git = "https://github.com/zed-industries/zed", rev = "1a246efd7e1b83ab5
 # binary and compiled by Metal's in-OS runtime compiler at window creation.
 # That keeps `cargo build` working identically on every machine and in CI, at
 # the cost of one shader compile per launch.
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "1a246efd7e1b83ab568ec5e3e6c1a43a42e1abba", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "7961eb5d2d5b0ad69295872b97cd293e66fd59b3", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 # Vendored at GPUI_COMPONENT_REV 88f102d13654fe25aa2fede076274b6b751a3704 and
 # consumed by path so the pin is durable and offline. Provenance, the crate
 # subset and every manifest edit: vendor/gpui-component/README.md.
@@ -201,8 +200,6 @@ ureq.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 rustc-hash = "=2.1.2"
-# Content-address design-system/reference artifacts; already present transitively.
-sha2 = "0.10.9"
 # Vendored, not a git dep: see vendor/gpui-component/README.md for the source,
 # rev, license and the full list of manifest edits.
 # Clipboard screenshots (including macOS TIFF) are validated off-thread and
@@ -218,7 +215,7 @@ rustybuzz = "0.20.1"
 roxmltree = "0.21.1"
 xmlwriter = "0.1"
 svgtypes = "0.16"
-resvg = { version = "0.46", default-features = false, features = ["text"] }
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts"] }
 
 [lints]
 workspace = true
@@ -247,6 +244,8 @@ windows = { version = "0.62", features = [
 raw-window-handle = "0.6"
 
 [dev-dependencies]
+# Content-address design-system/reference artifacts; already present transitively.
+sha2 = "0.10.9"
 tempfile.workspace = true
 # Tests construct a `grove_core::upgrade::Release`, whose `version` field is a
 # `semver::Version`.
@@ -273,7 +272,7 @@ cc = "1"
 pkg-config = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "1a246efd7e1b83ab568ec5e3e6c1a43a42e1abba", default-features = false, features = ["x11"] }
+gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "7961eb5d2d5b0ad69295872b97cd293e66fd59b3", default-features = false, features = ["x11"] }
 raw-window-handle = "0.6"
 zbus = { version = "5.15.0", default-features = false, features = ["async-io"] }
 

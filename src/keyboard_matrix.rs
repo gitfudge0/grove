@@ -548,7 +548,7 @@ fn keymap_as_registered() -> gpui::Keymap {
         ),
         gpui::KeyBinding::new("escape", Escape, Some("Input")),
     ];
-    bindings.extend(keymap::bindings());
+    bindings.extend(gpui::TestAppContext::single().update(|cx| keymap::bindings(cx)));
     gpui::Keymap::new(bindings)
 }
 
@@ -559,7 +559,7 @@ fn modal_field_stack(kind: ModalKind) -> Vec<gpui::KeyContext> {
     ]
 }
 
-fn winning_action(kind: ModalKind, key: &str) -> String {
+fn winning_action(kind: ModalKind, key: &'static str) -> String {
     let keymap = keymap_as_registered();
     let keystroke = gpui::Keystroke::parse(key).unwrap();
     let (matched, _) = keymap.bindings_for_input(&[keystroke], &modal_field_stack(kind));
@@ -588,10 +588,11 @@ fn every_single_line_modal_binds_the_keys_its_field_would_swallow() {
             keys.push("right");
         }
         for key in keys {
+            let expected = gpui::Keystroke::parse(key).unwrap();
             let found = keymap::modal_input_bindings().into_iter().any(|b| {
                 b.predicate().is_some_and(|p| p.to_string() == ctx)
                     && b.keystrokes().len() == 1
-                    && b.keystrokes()[0].inner().unparse() == key
+                    && b.keystrokes()[0].inner() == &expected
             });
             assert!(found, "{kind:?} has no `{ctx}` binding for {key}");
         }

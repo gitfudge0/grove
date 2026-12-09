@@ -341,8 +341,14 @@ mod tests {
                 removed: 9,
             },
         ] {
-            assert!(unified_render_rows(&patch, &[], &[]).is_empty());
-            assert!(split_render_rows(&patch, &[], &[]).is_empty());
+            assert_eq!(
+                unified_render_rows(&patch, &[], &[]),
+                [] as [crate::render_rows::UnifiedRenderRow; 0]
+            );
+            assert_eq!(
+                split_render_rows(&patch, &[], &[]),
+                [] as [crate::render_rows::SplitRenderRow; 0]
+            );
         }
     }
 

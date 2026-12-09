@@ -1,7 +1,7 @@
 use super::{modified, Inventory, Target};
 use crate::change_artifacts::ResultDocument;
 use crate::{change_description_store, change_result_store, change_review::Review, visuals};
-use html5ever::{parse_document, tendril::TendrilSink};
+use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
 use markup5ever_rcdom::{NodeData, RcDom};
 use std::path::Path;
 
@@ -11,7 +11,7 @@ pub(super) fn readable_html(html: &str) -> String {
 
 /// Walk an inert HTML tree once. Script, CSS and data payloads never enter search excerpts.
 pub(super) fn html_identity(html: &str) -> (Option<String>, String) {
-    let dom = parse_document(RcDom::default(), Default::default()).one(html);
+    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);
     let mut stack = vec![dom.document.clone()];
     let mut text = String::new();
     let mut title = None;
@@ -82,9 +82,7 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         }
     }
     for (_, reference, time) in latest.into_values() {
-        let content = visuals::read(reference)
-            .map(|html| readable_html(&html))
-            .unwrap_or_default();
+        let content = visuals::read(reference).map_or_default(|html| readable_html(&html));
         out.insert(
             format!("visual:{}", reference.visual_id),
             reference.title.clone(),

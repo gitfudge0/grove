@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Size, TextStyle, WeakEntity, Window, size,
+    InspectorElementId, LayoutId, Pixels, Size, TextStyle, WeakEntity, Window, size,
 };
 
 use super::{
@@ -87,13 +87,6 @@ impl MeasuredBlock {
             && measured.viewport_width == window.viewport_size().width
             && (Arc::ptr_eq(&measured.blocks, &self.blocks)
                 || measured.blocks.get(measured.index) == self.blocks.get(self.options.ix))
-    }
-}
-
-impl IntoElement for MeasuredBlock {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 
@@ -260,8 +253,8 @@ mod tests {
     use super::*;
     use crate::text::TextView;
     use gpui::{
-        AppContext as _, Context, Entity, InteractiveElement as _, ParentElement as _, Render,
-        ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestAppContext,
+        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestAppContext,
         VisualTestContext, div, px,
     };
 

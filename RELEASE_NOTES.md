@@ -15,6 +15,10 @@
 - Add projects from HTTPS or SSH Git repository URLs and browse sessions across workspaces from the switcher.
 - Remember model defaults per Dashboard project and see restored session status in the sidebar before opening a chat.
 
+## Security and maintenance
+
+- Update dependencies to address reported security issues, refresh the native UI framework, and replace the unmaintained date library used for contribution dates and provider reset times.
+
 # Grove 1.2.2
 
 ## Dashboard and sessions

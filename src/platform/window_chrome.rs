@@ -273,7 +273,10 @@ mod tests {
             controls(ControlPlatform::Linux, client, supported),
             [Minimize, Maximize, Close]
         );
-        assert!(controls(ControlPlatform::Linux, gpui::Decorations::Server, supported).is_empty());
+        assert_eq!(
+            controls(ControlPlatform::Linux, gpui::Decorations::Server, supported),
+            [] as [crate::platform::window_chrome::WindowAction; 0]
+        );
         for minimize in [false, true] {
             for maximize in [false, true] {
                 let actions = controls(

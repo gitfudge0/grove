@@ -34,7 +34,7 @@ fn reference_draft_roundtrip_legacy_and_acceptance_identity() {
         .unwrap()
         .serialize(&saved.draft);
     saved.clear_submitted_draft(&canonical, &[]);
-    assert!(saved.draft.is_empty());
+    assert_eq!(saved.draft, "");
     assert!(saved.draft_reference.is_none());
     saved.draft_reference = Some(reference("fresh"));
     assert!(saved.fresh_conversation().draft_reference.is_none());
@@ -150,7 +150,7 @@ fn reference_attached_after_plain_submit_survives_rejection_without_restoring_ol
         .message(json!({"id":1,"error":{"message":"rejected"}}))
         .unwrap();
     assert_eq!(actor.state.rejected_submission, Some(91));
-    assert!(actor.state.saved.draft.is_empty());
+    assert_eq!(actor.state.saved.draft, "");
     assert_eq!(actor.state.saved.draft_reference, Some(reference("new")));
 }
 
@@ -334,7 +334,10 @@ fn activity_reply_rejects_a_changed_turn_without_queuing() {
         })
         .is_err());
     assert_eq!(actor.state.rejected_submission, Some(53));
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
     assert!(actor
         .action(Action::ActivityPrompt {
             id: 54,
@@ -343,7 +346,10 @@ fn activity_reply_rejects_a_changed_turn_without_queuing() {
             expected_turn: None
         })
         .is_err());
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
 }
 
 #[test]
@@ -369,7 +375,7 @@ fn project_prompt_preserves_composer_and_uses_native_queue() {
         Some(reference("preserved"))
     );
     assert_eq!(actor.state.saved.draft_images.len(), 1);
-    assert!(actor.state.queue_sending.is_empty());
+    assert_eq!(actor.state.queue_sending, [] as [u64; 0]);
     actor.state.turn_id = None;
     actor.state.status = Status::Idle;
     actor.queue_ready = true;
@@ -408,7 +414,7 @@ fn held_queue_head_blocks_fifo_until_released() {
         .unwrap();
     assert_eq!(actor.state.queued_prompts[0].id, 42);
     assert_eq!(actor.state.queue_edit, Some(42));
-    assert!(actor.state.queue_sending.is_empty());
+    assert_eq!(actor.state.queue_sending, [] as [u64; 0]);
 }
 
 #[test]
@@ -433,8 +439,11 @@ fn queued_steering_is_atomic_and_preserves_row_on_rejection_or_uncertainty() {
         actor.message(response.clone()).unwrap();
         assert_eq!(actor.state.saved.draft, "unrelated draft");
         if response["result"]["turnId"] == "turn-1" {
-            assert!(actor.state.queued_prompts.is_empty());
-            assert!(actor.state.queue_sending.is_empty());
+            assert_eq!(
+                actor.state.queued_prompts,
+                [] as [crate::provider::QueuedPrompt; 0]
+            );
+            assert_eq!(actor.state.queue_sending, [] as [u64; 0]);
         } else {
             assert_eq!(actor.state.queued_prompts[0].id, 41);
             assert_eq!(
@@ -466,7 +475,7 @@ fn pending_steer_blocks_fifo_after_turn_completes_before_ack() {
         .unwrap();
     assert_eq!(actor.pending.len(), 1);
     assert_eq!(actor.state.queue_sending, vec![41]);
-    assert!(actor.state.queue_steering.is_empty());
+    assert_eq!(actor.state.queue_steering, [] as [u64; 0]);
     assert_eq!(actor.state.queued_prompts.len(), 1);
     assert_eq!(actor.state.queued_prompts[0].id, 41);
 }
@@ -485,9 +494,12 @@ fn composer_steer_has_visible_locked_row_until_acknowledged() {
     actor
         .message(json!({"id":1,"result":{"turnId":"turn-1"}}))
         .unwrap();
-    assert!(actor.state.queued_prompts.is_empty());
-    assert!(actor.state.queue_sending.is_empty());
-    assert!(actor.state.saved.draft.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
+    assert_eq!(actor.state.queue_sending, [] as [u64; 0]);
+    assert_eq!(actor.state.saved.draft, "");
 }
 
 #[test]
@@ -536,7 +548,10 @@ fn interrupted_queue_requires_explicit_resume_and_survives_rejection() {
     assert_eq!(actor.state.queued_prompts[0].text, "keep me");
     assert!(actor.pending.is_empty());
     actor.action(Action::RemoveQueued(41)).unwrap();
-    assert!(actor.state.queued_prompts.is_empty());
+    assert_eq!(
+        actor.state.queued_prompts,
+        [] as [crate::provider::QueuedPrompt; 0]
+    );
 }
 
 #[test]
@@ -593,8 +608,8 @@ fn rejected_submission_is_exact_and_survives_retry_until_new_outcome() {
         .unwrap();
     assert_eq!(actor.state.accepted_submission, Some(43));
     assert_eq!(actor.state.rejected_submission, Some(42));
-    assert!(actor.state.saved.draft.is_empty());
-    assert!(actor.state.saved.draft_images.is_empty());
+    assert_eq!(actor.state.saved.draft, "");
+    assert_eq!(actor.state.saved.draft_images, [] as [String; 0]);
 }
 
 #[test]
@@ -710,7 +725,7 @@ fn prompt_acknowledgement_changes_only_after_successful_turn_response() {
         .message(json!({"id":9,"result":{"turn":{"id":"turn-accepted"}}}))
         .unwrap();
     assert_eq!(actor.state.accepted_prompts, 1);
-    assert!(actor.state.saved.draft_images.is_empty());
+    assert_eq!(actor.state.saved.draft_images, [] as [String; 0]);
     // Duplicate/unmatched responses cannot acknowledge another submission.
     actor
         .message(json!({"id":9,"result":{"turn":{"id":"turn-accepted"}}}))
@@ -867,7 +882,7 @@ fn manual_compaction_resumes_fresh_queue_after_old_pause() {
                 );
                 actor.message(json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"compact-turn","status":"completed"}}})).unwrap();
                 if late_ack {
-                    assert!(actor.state.queue_sending.is_empty());
+                    assert_eq!(actor.state.queue_sending, [] as [u64; 0]);
                     actor.message(json!({"id":1,"result":{}})).unwrap();
                 }
                 assert_eq!(

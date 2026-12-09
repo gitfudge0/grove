@@ -1324,7 +1324,7 @@ mod tests {
         assert_eq!(switch_terminal_rows(&labels, ""), vec![0, 1]);
         assert_eq!(switch_terminal_rows(&labels, "2"), vec![1]);
         assert_eq!(switch_terminal_rows(&labels, "home"), vec![0, 1]);
-        assert!(switch_terminal_rows(&labels, "zzzz").is_empty());
+        assert_eq!(switch_terminal_rows(&labels, "zzzz"), [] as [usize; 0]);
     }
 
     #[test]
@@ -1359,9 +1359,9 @@ mod tests {
     #[test]
     fn setting_row_label_section_and_icon_are_total_and_nonempty() {
         for s in SettingRow::ALL {
-            assert!(!s.label().is_empty());
-            assert!(!s.section().is_empty());
-            assert!(!s.icon_name().is_empty());
+            assert_ne!(s.label(), "");
+            assert_ne!(s.section(), "");
+            assert_ne!(s.icon_name(), "");
         }
         assert_eq!(SettingRow::Telemetry.label(), "Telemetry");
         assert_eq!(SettingRow::Telemetry.section(), "AGENTS / TERMINAL");

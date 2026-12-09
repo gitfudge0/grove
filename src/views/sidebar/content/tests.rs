@@ -687,7 +687,7 @@ fn title_first_header_fixture(
     let project_id = crate::entities::session_registry::SessionId::from_raw(2);
     cx.update(|_, cx| {
         sidebar.update(cx, |sidebar, cx| {
-            sidebar.select(Selection::Session(project_id), cx)
+            sidebar.select(Selection::Session(project_id), cx);
         });
     });
     cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(500.)));
@@ -1100,22 +1100,24 @@ fn start_panel_scrolls_overflow_and_centers_on_desktop(cx: &mut gpui::TestAppCon
         before.bottom() > scroll.bottom(),
         "fixture must overflow viewport"
     );
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: scroll.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
         modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     draw(cx);
     let after = cx.debug_bounds("project-new-worktree").unwrap();
     eprintln!("after scroll CTA={after:?}");
     assert!(after.top() < before.top(), "scroll must move CTA upward");
     // More than one wheel step can be needed for long paths and short windows.
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: scroll.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
         modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     draw(cx);
     let revealed = cx.debug_bounds("project-new-worktree").unwrap();
@@ -1127,11 +1129,12 @@ fn start_panel_scrolls_overflow_and_centers_on_desktop(cx: &mut gpui::TestAppCon
     cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(200.)));
     draw(cx);
     let short_scroll = cx.debug_bounds("worktree-start-scroll").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: short_scroll.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
         modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     draw(cx);
     let short_cta = cx.debug_bounds("project-new-worktree").unwrap();

@@ -557,7 +557,7 @@ mod tests {
     #[test]
     fn chrome_flag_is_claude_only() {
         for agent in [Agent::OpenCode, Agent::Terminal] {
-            assert!(agent.launch_args(false, true).is_empty());
+            assert_eq!(agent.launch_args(false, true), [] as [String; 0]);
         }
         assert_eq!(
             Agent::Codex.launch_args(false, true),

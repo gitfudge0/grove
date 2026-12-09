@@ -1,7 +1,7 @@
 use gpui::{
     App, Bounds, Context, Element, ElementId, Entity, EntityId, GlobalElementId, Hitbox,
     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollWheelEvent, Style, WeakEntity, Window,
+    MouseUpEvent, Pixels, Point, ScrollEvent, Style, WeakEntity, Window,
 };
 
 use crate::{Root, global_state::GlobalState, scroll::AutoScroll, text::TextViewState};
@@ -37,14 +37,6 @@ impl<E: IntoElement> SelectionScopeElement for E {}
 pub(crate) struct SelectionScopeMarker<E> {
     scope: SelectionScope,
     element: E,
-}
-
-impl<E: Element> IntoElement for SelectionScopeMarker<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl<E: Element> Element for SelectionScopeMarker<E> {
@@ -615,14 +607,6 @@ impl Root {
 /// Drives window-level text selection. Must be the FIRST child of Root's div — bubble listeners fire in reverse order, so registering earliest runs this last.
 pub(crate) struct TextSelectionController;
 
-impl IntoElement for TextSelectionController {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextSelectionController {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -715,7 +699,7 @@ impl Element for TextSelectionController {
             Root::update(window, cx, |root, _, cx| root.end_text_selection(cx));
         });
 
-        window.on_mouse_event(move |_: &ScrollWheelEvent, phase, window, cx| {
+        window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
             if !phase.bubble() {
                 return;
             }

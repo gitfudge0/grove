@@ -457,7 +457,10 @@ fn recent_activity_groups_tools_under_short_provider_updates() {
     assert_eq!(activity[0].text, "Inspecting hover styling.");
     assert_eq!(activity[1].text, "Removing the highlight");
     assert_eq!(shimmering_activity(&activity, Status::Working), Some(4));
-    assert!(recent_activity(&[json!({"type":"commandExecution","command":"pwd"})]).is_empty());
+    assert_eq!(
+        recent_activity(&[json!({"type":"commandExecution","command":"pwd"})]),
+        [] as [crate::views::sidebar::dashboard_timeline::activity::Activity; 0]
+    );
     assert!(activity_excerpt("```sh\npwd").is_none());
     assert!(
         activity_excerpt(&"界".repeat(1000))

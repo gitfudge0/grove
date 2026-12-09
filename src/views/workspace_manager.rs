@@ -203,8 +203,7 @@ impl WorkspaceManager {
         Self {
             state: cx
                 .try_global::<SettingsState>()
-                .map(|settings| settings.store.workspaces.clone())
-                .unwrap_or_default(),
+                .map_or_default(|settings| settings.store.workspaces.clone()),
             panel: Panel::Closed,
             focus: cx.focus_handle().tab_stop(true),
             input,

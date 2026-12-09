@@ -949,7 +949,7 @@ mod tests {
         let store = ActivityStore::new();
         assert_eq!(store.state_of(SessionId::from_raw(1)), ActivityState::Idle);
         approx(store.pulse(), 0.0);
-        assert!(store.waiting_sessions().is_empty());
+        assert_eq!(store.waiting_sessions(), []);
     }
 
     /// Nothing waiting, window unfocused, no dirty PTYs => the frame clock stays in its 1s lane.

@@ -23,7 +23,10 @@ fn composer_code_matches_transcript_surfaces() {
         assert_eq!(code.font_family.as_deref(), Some(crate::fonts::MONO_FAMILY));
         assert!(source.get(code.range.clone()).is_some());
     }
-    assert!(super::super::composer_markdown_decorations("ordinary text").is_empty());
+    assert_eq!(
+        super::super::composer_markdown_decorations("ordinary text"),
+        [] as [gpui_component::input::TextDecoration; 0]
+    );
 }
 
 #[gpui::test]
@@ -687,11 +690,12 @@ fn matching_prefix_requires_disclosure_before_sending(cx: &mut gpui::TestAppCont
     assert!(cx.debug_bounds("approval-0-2").is_none());
     let scroll_controls_to_bottom = |cx: &mut gpui::VisualTestContext| {
         let controls = cx.debug_bounds("agent-controls").unwrap();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: controls.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-100000.0))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         draw(cx);
     };
@@ -849,7 +853,7 @@ fn file_drop_composer_preserves_text_attaches_images_and_never_sends(
             draw(cx);
             view.read_with(cx, |view, cx| {
                 assert_eq!(view.input.read(cx).value().as_ref(), "Keep this draft");
-                assert!(view.images.is_empty());
+                assert_eq!(view.images, [] as [String; 0]);
             });
             cx.simulate_event(gpui::FileDropEvent::Entered {
                 position,

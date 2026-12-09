@@ -491,7 +491,7 @@ mod tests {
         }
         let loaded = load_cli_session_history_in_dir(dir.path()).unwrap();
         assert_eq!(loaded.sessions.len(), 2);
-        assert!(loaded.warnings.is_empty());
+        assert_eq!(loaded.warnings, [] as [String; 0]);
         assert_eq!(loaded.sessions[0].agent, Agent::Claude);
         assert_eq!(loaded.sessions[1].agent, Agent::Codex);
     }
@@ -619,7 +619,10 @@ mod tests {
     fn legacy_sidecar_defaults_context_roots() {
         let json = r#"{"wt_path":"/tmp/test-wt","project":"testproject","label":"test-label","agent":"Claude"}"#;
         let meta: SessionMeta = serde_json::from_str(json).expect("legacy sidecar deserialize");
-        assert!(meta.context_roots.is_empty());
+        assert_eq!(
+            meta.context_roots,
+            [] as [crate::session_meta::ContextRoot; 0]
+        );
     }
 
     #[test]
@@ -678,8 +681,7 @@ mod tests {
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or_default()
+                .map_or_default(|d| d.as_nanos())
         ));
         fs::create_dir_all(&dir).expect("create temp config dir");
         let prev = std::env::var("GROVE_CONFIG_DIR").ok();

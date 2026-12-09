@@ -417,8 +417,14 @@ mod tests {
     #[test]
     fn an_empty_grid_paints_no_overlay() {
         let cell = AbsCell { a_row: 0, col: 0 };
-        assert!(selection_rects(cell, cell, 0, 80, CELL_W, CELL_H).is_empty());
-        assert!(selection_rects(cell, cell, 24, 0, CELL_W, CELL_H).is_empty());
+        assert_eq!(
+            selection_rects(cell, cell, 0, 80, CELL_W, CELL_H),
+            [] as [(f32, f32, f32, f32); 0]
+        );
+        assert_eq!(
+            selection_rects(cell, cell, 24, 0, CELL_W, CELL_H),
+            [] as [(f32, f32, f32, f32); 0]
+        );
     }
 
     #[test]
@@ -461,11 +467,23 @@ mod tests {
     #[test]
     fn x10_emits_nothing_past_coordinate_223() {
         // Parity behavior, not a bug.
-        assert!(encode_mouse(MouseEncoding::Default, 0, 223, 0, true).is_empty());
-        assert!(encode_mouse(MouseEncoding::Default, 0, 0, 223, true).is_empty());
-        assert!(!encode_mouse(MouseEncoding::Default, 0, 222, 222, true).is_empty());
+        assert_eq!(
+            encode_mouse(MouseEncoding::Default, 0, 223, 0, true),
+            [] as [u8; 0]
+        );
+        assert_eq!(
+            encode_mouse(MouseEncoding::Default, 0, 0, 223, true),
+            [] as [u8; 0]
+        );
+        assert_ne!(
+            encode_mouse(MouseEncoding::Default, 0, 222, 222, true),
+            [] as [u8; 0]
+        );
         // SGR has no such limit.
-        assert!(!encode_mouse(MouseEncoding::Sgr, 0, 500, 500, true).is_empty());
+        assert_ne!(
+            encode_mouse(MouseEncoding::Sgr, 0, 500, 500, true),
+            [] as [u8; 0]
+        );
     }
 
     #[test]

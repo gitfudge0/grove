@@ -33,7 +33,7 @@ fn settings_native_snapshots() {
         std::env::var_os("GROVE_SETTINGS_QA_OUTPUT").expect("GROVE_SETTINGS_QA_OUTPUT"),
     );
     assert!(output.is_absolute());
-    std::fs::create_dir_all(&output).unwrap();
+    fs_err::create_dir_all(&output).unwrap();
 
     // Match the approved prototype's Settings panes, excluding document chrome and the mock note.
     for (width, height, suffix) in [(974., 748., "wide-dark"), (390., 767., "compact-dark")] {

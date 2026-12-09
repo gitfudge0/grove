@@ -786,7 +786,10 @@ mod tests {
         ];
         let mut cache = TaskGlanceCache::default();
         cache.refresh_dashboard_reporting(&items[..1], Status::Working, Some("new"), true);
-        assert!(cache.timeline().activity.is_empty());
+        assert_eq!(
+            cache.timeline().activity,
+            [] as [crate::views::sidebar::dashboard_timeline::Activity; 0]
+        );
         cache.refresh_dashboard_reporting(&items, Status::Working, Some("new"), true);
         assert_eq!(cache.timeline().activity.len(), 1);
         assert_eq!(cache.timeline().activity[0].observed_active, Some(false));
@@ -919,7 +922,10 @@ mod tests {
         no_plan.refresh(&items[1..]);
         assert!(no_plan.refresh_dashboard(&items[1..], Status::Working));
         assert!(no_plan.timeline().list.is_none());
-        assert!(!no_plan.timeline().activity.is_empty());
+        assert_ne!(
+            no_plan.timeline().activity,
+            [] as [crate::views::sidebar::dashboard_timeline::Activity; 0]
+        );
     }
     #[test]
     fn dashboard_tool_completion_keeps_current_summary_and_identity() {

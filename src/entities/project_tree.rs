@@ -641,7 +641,10 @@ mod tests {
         // Main worktree = the project name; the rest = their basename.
         assert_eq!(names, vec!["alpha", "feature"]);
         assert_eq!(snap.projects[0].worktrees[0].sessions, vec![id]);
-        assert!(snap.projects[0].worktrees[1].sessions.is_empty());
+        assert_eq!(
+            snap.projects[0].worktrees[1].sessions,
+            [] as [crate::entities::session_registry::SessionId; 0]
+        );
     }
 
     /// `git::list_worktrees` on a non-repo path falls back to a synthetic root worktree, never an empty list.

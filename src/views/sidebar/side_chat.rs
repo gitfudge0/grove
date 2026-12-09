@@ -374,7 +374,7 @@ impl Sidebar {
                 .registry
                 .read(cx)
                 .codex(id)
-                .map(|session| {
+                .map_or_default(|session| {
                     session
                         .read(cx)
                         .state
@@ -383,8 +383,7 @@ impl Sidebar {
                         .keys()
                         .cloned()
                         .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+                });
             paths.extend(
                 self.checkout_panel
                     .side_chats
@@ -540,7 +539,7 @@ impl Sidebar {
                         ),
                     )),
                     provider_session: saved.as_ref().and_then(|saved| saved.session.clone()),
-                    messages: saved.map(|saved| saved.messages).unwrap_or_default(),
+                    messages: saved.map_or_default(|saved| saved.messages),
                     message_views: Vec::new(),
                     hovered_messages: HashSet::new(),
                     entrances: HashMap::new(),
@@ -612,21 +611,19 @@ impl Sidebar {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            .on_scroll_wheel(
-                cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {
-                    let delta = match event.delta {
-                        gpui::ScrollDelta::Lines(delta) => delta.y,
-                        gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
-                    };
-                    if delta != 0.0 {
-                        if let Some(chat) = this.checkout_panel.side_chats.get_mut(&scroll_key) {
-                            chat.follow_latest = false;
-                            chat.pending_scroll = Some(delta < 0.0);
-                        }
-                        cx.notify();
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
+                let delta = match event.delta {
+                    gpui::ScrollDelta::Lines(delta) => delta.y,
+                    gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                };
+                if delta != 0.0 {
+                    if let Some(chat) = this.checkout_panel.side_chats.get_mut(&scroll_key) {
+                        chat.follow_latest = false;
+                        chat.pending_scroll = Some(delta < 0.0);
                     }
-                }),
-            )
+                    cx.notify();
+                }
+            }))
             .flex()
             .flex_col()
             .gap(rpx(SPACE_2XL));

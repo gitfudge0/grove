@@ -58,12 +58,6 @@ impl ExplorerSlot {
             .unwrap_or_else(|_| div().into_any_element())
     }
 }
-impl IntoElement for ExplorerSlot {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for ExplorerSlot {
     type RequestLayoutState = ();
     type PrepaintState = Option<AnyElement>;

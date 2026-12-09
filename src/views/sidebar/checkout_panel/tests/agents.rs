@@ -922,11 +922,12 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
         );
         // Taller two-line tasks may put Show more below the checkout viewport.
         let panel = cx.debug_bounds("checkout-panel").unwrap();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: panel.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -946,11 +947,12 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
         );
         // Expanded activity rows use the existing checkout scroll region.
         let panel = cx.debug_bounds("checkout-panel").unwrap();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: panel.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         cx.run_until_parked();
         cx.update(|window, cx| {

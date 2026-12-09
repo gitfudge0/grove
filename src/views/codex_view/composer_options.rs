@@ -786,8 +786,7 @@ impl CodexView {
                         state
                             .speed_disabled_reason
                             .as_ref()
-                            .map(|r| format!(": {}", speed_disabled_explanation(r)))
-                            .unwrap_or_default()
+                            .map_or_default(|r| format!(": {}", speed_disabled_explanation(r)))
                     ));
                 }
             }

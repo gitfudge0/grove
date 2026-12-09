@@ -173,8 +173,7 @@ impl Sidebar {
                 &source.checkout,
             )
             .ok()
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
+            .map_or_default(|p| p.name.clone());
             let saved =
                 retained_review_session(template, new_key.clone(), provider, &source, project);
             store.bind(&saved.key, &source)?;

@@ -804,7 +804,10 @@ pub(crate) mod tests {
     fn model_favorites_survive_reload_and_keep_provider_identity() {
         use crate::codex::Provider;
         let mut store: Store = serde_json::from_str("{}").unwrap();
-        assert!(store.model_favorites.is_empty());
+        assert_eq!(
+            store.model_favorites,
+            [] as [crate::storage::ModelFavorite; 0]
+        );
         store.toggle_model_favorite(Provider::Codex, "shared-model-name");
         store.toggle_model_favorite(Provider::Claude, "shared-model-name");
         let bytes = serde_json::to_vec(&store).unwrap();
@@ -1051,7 +1054,10 @@ pub(crate) mod tests {
             "a fresh config must report onboarded=false so the wizard runs"
         );
         assert!(store.dangerously_skip_permissions_enabled.is_none());
-        assert!(store.recent_launches.is_empty());
+        assert_eq!(
+            store.recent_launches,
+            [] as [crate::storage::RecentLaunch; 0]
+        );
     }
 
     #[test]
@@ -1123,7 +1129,7 @@ pub(crate) mod tests {
         let store: Store = serde_json::from_str("{}").unwrap();
         assert!(store.last_update_check.is_none());
         assert!(store.skipped_version.is_none());
-        assert!(store.seen_highlights_versions.is_empty());
+        assert_eq!(store.seen_highlights_versions, [] as [String; 0]);
     }
 
     #[test]
@@ -1158,7 +1164,7 @@ pub(crate) mod tests {
     #[test]
     fn grid_order_defaults_empty_for_old_config() {
         let store: Store = serde_json::from_str("{}").expect("deserialize");
-        assert!(store.grid_order.is_empty());
+        assert_eq!(store.grid_order, [] as [String; 0]);
     }
 
     #[test]

@@ -47,7 +47,7 @@ fn wrapping_markdown_tables_keep_last_column_reachable_at_narrow_width_and_zoom(
                     "wide columns retain their minimum widths before scrolling"
                 );
             }
-            visual.simulate_event(gpui::ScrollWheelEvent {
+            visual.simulate_event(gpui::ScrollEvent {
                 position: viewport.origin + gpui::point(px(20.), px(20.)),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(-10_000.), px(0.))),
                 ..Default::default()

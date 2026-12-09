@@ -309,8 +309,7 @@ pub fn changes_at<T: Borrow<Value>>(items: &[T], index: usize) -> Vec<Change> {
         .iter()
         .map(Borrow::<Value>::borrow)
         .rposition(is_checklist)
-        .map(|at| entries(items[at].borrow()))
-        .unwrap_or_default();
+        .map_or_default(|at| entries(items[at].borrow()));
     let (mut completed, mut started, mut added, mut removed) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for task in &now {
@@ -424,7 +423,7 @@ mod tests {
         ]});
         let projection = scope(&[first.clone(), added]);
         assert_eq!((projection.added, projection.removed), (2, 0));
-        assert!(projection.history.is_empty());
+        assert_eq!(projection.history, [] as [crate::tasks::TaskRevision; 0]);
         let replacement =
             json!({"type":"plan","plan":[{"id":"b","step":"Replacement","status":"inProgress"}]});
         let projection = scope(&[first, replacement]);
@@ -691,7 +690,7 @@ mod tests {
         let checklist = codex("t1", json!([{"id":"step-0","step":"A","status":"pending"}]));
         let items = vec![checklist, proposed.clone()];
         assert_eq!(current(&items).unwrap().item, 0);
-        assert!(changes_at(&items, 1).is_empty());
+        assert_eq!(changes_at(&items, 1), [] as [crate::tasks::Change; 0]);
         assert!(current(&[proposed]).is_none());
     }
 
@@ -764,8 +763,8 @@ mod tests {
                 Change::Removed("Drop".into()),
             ]
         );
-        assert!(changes_at(&items, 1).is_empty());
-        assert!(changes_at(&items, 99).is_empty());
+        assert_eq!(changes_at(&items, 1), [] as [crate::tasks::Change; 0]);
+        assert_eq!(changes_at(&items, 99), [] as [crate::tasks::Change; 0]);
     }
 
     #[test]
@@ -795,12 +794,12 @@ mod tests {
         let waiting = scope(&items);
         assert!(waiting.awaiting_update);
         assert_eq!(waiting.current, before.current);
-        assert!(waiting.history.is_empty());
+        assert_eq!(waiting.history, [] as [crate::tasks::TaskRevision; 0]);
         items.push(checklist);
         let confirmed = scope(&items);
         assert!(!confirmed.awaiting_update);
-        assert!(confirmed.changes.is_empty());
-        assert!(confirmed.history.is_empty());
+        assert_eq!(confirmed.changes, [] as [crate::tasks::Change; 0]);
+        assert_eq!(confirmed.history, [] as [crate::tasks::TaskRevision; 0]);
         assert!(
             confirmed.current.unwrap().tasks[0].owns_activity(&before.current.unwrap().tasks[0])
         );
@@ -822,7 +821,7 @@ mod tests {
                 ]}),
             ];
             let reordered = scope(&items);
-            assert!(reordered.history.is_empty());
+            assert_eq!(reordered.history, [] as [crate::tasks::TaskRevision; 0]);
             assert_eq!(reordered.current.as_ref().unwrap().tasks[0].identity_at, 0);
             items.push(json!({"type":"plan","plan":[
                 {"id":format!("{prefix}0"),"step":"Build implementation","status":"inProgress"},
@@ -854,7 +853,7 @@ mod tests {
             ]}),
         ];
         let renamed = scope(&items);
-        assert!(renamed.history.is_empty());
+        assert_eq!(renamed.history, [] as [crate::tasks::TaskRevision; 0]);
         let task = &renamed.current.as_ref().unwrap().tasks[0];
         assert_eq!((task.identity_at, task.started_at), (0, 1));
         items.push(json!({"type":"plan","plan":[

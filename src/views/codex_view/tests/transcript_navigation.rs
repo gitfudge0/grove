@@ -111,7 +111,7 @@ fn minimap_click_uses_rendered_anchor_and_streaming_does_not_snap_back(
     assert_eq!(view.read_with(cx, |view, _| view.scroll.offset().y), offset);
     // Returning to the first turn must resolve against the same rendered list.
     cx.update(|window, cx| {
-        window.blur();
+        window.blur(cx);
         window.focus_next(cx);
     });
     cx.simulate_keystrokes("enter");
@@ -181,11 +181,12 @@ fn minimap_overflow_keeps_first_and_last_turns_reachable(cx: &mut gpui::TestAppC
     assert!(first.top() >= rail.top());
     assert!(first.bottom() <= rail.bottom());
     let scroll_rail = |delta, cx: &mut gpui::VisualTestContext| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: rail.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(delta))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         draw(cx);
     };
@@ -534,7 +535,7 @@ fn measured_message_slots_preserve_geometry_owners_and_focus_for_both_providers(
                 cx.debug_bounds("codex-edit-message-0").is_some(),
                 "focusing an offscreen source must reify its keyboard actions"
             );
-            cx.update(|window, _| window.blur());
+            cx.update(gpui::Window::blur);
         }
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
@@ -773,7 +774,7 @@ fn completed_tool_details_preserve_keyboard_pointer_and_zoom_for_both_providers(
                 view.read_with(cx, |view, _| view.scroll.max_offset()),
                 before_click
             );
-            cx.update(|window, _| window.blur());
+            cx.update(gpui::Window::blur);
         }
     }
 }
@@ -822,7 +823,7 @@ fn static_replacements_retain_measurements_without_retaining_selection_for_both_
         let second = format!("{prefix}Bravo");
         cx.update(|window, cx| {
                 window.clear_text_selection(cx);
-                window.blur();
+                window.blur(cx);
                 cx.set_reduce_motion(true);
                 view.update(cx, |view, cx| {
                     view.session.update(cx, |session, cx| {
@@ -925,7 +926,7 @@ fn static_replacements_retain_measurements_without_retaining_selection_for_both_
         );
         cx.update(|window, cx| {
             window.clear_text_selection(cx);
-            window.blur();
+            window.blur(cx);
             view.update(cx, |view, cx| {
                 view.session.update(cx, |session, cx| {
                     session.state.saved.items.pop();
@@ -960,7 +961,7 @@ fn static_replacements_retain_measurements_without_retaining_selection_for_both_
         );
         cx.update(|window, cx| {
             window.clear_text_selection(cx);
-            window.blur();
+            window.blur(cx);
         });
 
         replace(&view, cx, "```rust\nlet value = 1;\n```");
@@ -978,7 +979,7 @@ fn static_replacements_retain_measurements_without_retaining_selection_for_both_
         assert!(owner(&view, cx).read_with(cx, |owner, _| owner.source().contains("value = 2")));
         cx.update(|window, cx| {
             window.clear_text_selection(cx);
-            window.blur();
+            window.blur(cx);
         });
 
         replace(&view, cx, "AAAAAAAAAAAAAAAAAAAA");
@@ -1009,7 +1010,7 @@ fn static_replacements_retain_measurements_without_retaining_selection_for_both_
         );
         cx.update(|window, cx| {
             window.clear_text_selection(cx);
-            window.blur();
+            window.blur(cx);
         });
     }
 }
@@ -1300,7 +1301,7 @@ fn double_escape_clears_on_typing_timeout_focus_and_turn_change(cx: &mut gpui::T
         draw(cx);
         assert!(view.read_with(cx, |view, _| view.stop_confirmation.is_none()));
         cx.simulate_keystrokes("escape");
-        cx.update(|window, _| window.blur());
+        cx.update(gpui::Window::blur);
         draw(cx);
         assert!(view.read_with(cx, |view, _| view.stop_confirmation.is_none()));
         cx.update(|window, cx| view.read(cx).input.focus_handle(cx).focus(window, cx));
@@ -1341,11 +1342,12 @@ fn tiny_upward_scroll_stays_collapsed_after_viewport_reaches_bottom(cx: &mut gpu
     draw(cx);
     let scroll = |delta, cx: &mut gpui::VisualTestContext| {
         let bounds = cx.debug_bounds("codex-messages").unwrap();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: bounds.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(delta))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         draw(cx);
         draw(cx);
@@ -1696,9 +1698,7 @@ fn native_code_copy_preserves_indentation_and_escape_clears_selection(
     );
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert!(cx
-        .update(gpui_component::WindowExt::selected_text)
-        .is_empty());
+    assert_eq!(cx.update(gpui_component::WindowExt::selected_text), "");
 }
 
 #[gpui::test]
@@ -1721,17 +1721,13 @@ fn selection_reply_source_disappearance_clears_native_selected_text(cx: &mut gpu
     );
     cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::default());
     draw(cx);
-    assert!(!cx
-        .update(gpui_component::WindowExt::selected_text)
-        .is_empty());
+    assert_ne!(cx.update(gpui_component::WindowExt::selected_text), "");
     updates.send(snapshot()).unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(40));
     draw(cx);
     assert!(cx.debug_bounds("codex-selection-reply").is_none());
-    assert!(cx
-        .update(gpui_component::WindowExt::selected_text)
-        .is_empty());
+    assert_eq!(cx.update(gpui_component::WindowExt::selected_text), "");
 }
 
 #[test]

@@ -318,8 +318,8 @@ fn new_session_preserves_preferences_and_clears_conversation_ownership() {
         assert_eq!(fresh.config_args, source.config_args);
         assert!(fresh.thread_id.is_none());
         assert!(fresh.items.is_empty());
-        assert!(fresh.draft.is_empty());
-        assert!(fresh.session_review.summary.is_empty());
+        assert_eq!(fresh.draft, "");
+        assert_eq!(fresh.session_review.summary, "");
         assert_eq!(source.draft, "untouched original draft");
         assert_eq!(source.items.len(), 1);
     }

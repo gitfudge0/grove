@@ -40,7 +40,7 @@ fn workspace_artifacts_combines_input_filters_and_recovers_from_empty(
 ) {
     cx.update(|cx| {
         gpui_component::init(cx);
-        cx.set_global(SettingsState::new(Default::default()));
+        cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
         cx.set_global(crate::zoom::CurrentPtyDims::default());
     });
     let (sidebar, cx) = cx.add_window_view(|window, cx| {
@@ -56,7 +56,7 @@ fn workspace_artifacts_combines_input_filters_and_recovers_from_empty(
     cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(800.)));
     draw(cx);
     let bounds = cx.debug_bounds("global-nav-artifacts").unwrap();
-    cx.simulate_click(bounds.center(), Default::default());
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
     draw(cx);
     cx.update(|window, cx| {
         sidebar.update(cx, |owner, cx| {
@@ -77,7 +77,7 @@ fn workspace_artifacts_combines_input_filters_and_recovers_from_empty(
             );
             state.input.read(cx).focus_handle(cx).focus(window, cx);
             cx.notify();
-        })
+        });
     });
     draw(cx);
     cx.simulate_input("cold start");
@@ -96,17 +96,17 @@ fn workspace_artifacts_combines_input_filters_and_recovers_from_empty(
             assert!(state.checkout.is_none());
             assert!(state.results.is_empty());
             cx.notify();
-        })
+        });
     });
     draw(cx);
     assert!(cx.debug_bounds("workspace-artifacts-empty").is_some());
     let bounds = cx.debug_bounds("workspace-artifacts-reset").unwrap();
-    cx.simulate_click(bounds.center(), Default::default());
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
     draw(cx);
     cx.update(|_, cx| {
         let state = &sidebar.read(cx).workspace_artifacts;
         assert_eq!(state.results.len(), 3);
-        assert!(state.query(cx).is_empty());
+        assert_eq!(state.query(cx), "");
         assert!(state.project.is_none() && state.checkout.is_none());
     });
 }

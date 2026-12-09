@@ -158,8 +158,8 @@ impl Sidebar {
                             .text_color(c::FG_DIM())
                             .child(format!(
                                 "{} – {}",
-                                first.date.format("%b %-d"),
-                                last.date.format("%b %-d")
+                                first.date.strftime("%b %-d"),
+                                last.date.strftime("%b %-d")
                             )),
                     );
                     let offset = contributions::weekday(first.date);
@@ -177,7 +177,7 @@ impl Sidebar {
                             if let Some(day) = day {
                                 let label: SharedString = format!(
                                     "{} · {} commits",
-                                    day.date.format("%b %-d, %Y"),
+                                    day.date.strftime("%b %-d, %Y"),
                                     day.commits
                                 )
                                 .into();
@@ -220,7 +220,7 @@ impl Sidebar {
                             |day| {
                                 format!(
                                     "Busiest day · {} · {} commits",
-                                    day.date.format("%b %-d"),
+                                    day.date.strftime("%b %-d"),
                                     day.commits
                                 )
                             },

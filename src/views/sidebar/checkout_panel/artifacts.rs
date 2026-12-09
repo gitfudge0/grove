@@ -222,7 +222,7 @@ mod tests {
         let url = gpui::http_client::Url::from_file_path(report.canonicalize().unwrap()).unwrap();
         assert_eq!(cx.opened_url().as_deref(), Some(url.as_str()));
         sidebar.update(cx, |view, cx| {
-            view.select(Selection::Session(quiet.unwrap()), cx)
+            view.select(Selection::Session(quiet.unwrap()), cx);
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("checkout-artifact-row").is_none());

@@ -238,7 +238,7 @@ impl CodexView {
 
     fn stop_escape_available(&self, cx: &Context<Self>) -> bool {
         let state = &self.session.read(cx).state;
-        if self.transcript_only()
+        !(self.transcript_only()
             || self.dashboard_tray.is_some()
             || !state.status.busy()
             || state.turn_id.is_none()
@@ -248,11 +248,7 @@ impl CodexView {
             || state.saved.pending_edit.is_some()
             || !state.approvals.is_empty()
             || !state.elicitations.is_empty()
-            || !state.questions.is_empty()
-        {
-            return false;
-        }
-        true
+            || !state.questions.is_empty())
     }
 
     pub(super) fn stop_with_escape(

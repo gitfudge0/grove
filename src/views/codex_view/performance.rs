@@ -9,7 +9,7 @@ mod performance {
     // Test-support automatic draws already do this in App::flush_effects.
     fn draw(cx: &mut gpui::VisualTestContext) {
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     fn samples() -> usize {
@@ -303,7 +303,7 @@ mod performance {
                 let update_elapsed = start.elapsed();
                 let first_start = Instant::now();
                 cx.update(|window, cx| {
-                    window.draw(cx).clear();
+                    window.draw(cx).clear(cx);
                 });
                 let first_elapsed = first_start.elapsed();
                 draw(cx);
@@ -313,7 +313,7 @@ mod performance {
                 cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
                 let frame_start = Instant::now();
                 cx.update(|window, cx| {
-                    window.draw(cx).clear();
+                    window.draw(cx).clear(cx);
                 });
                 let elapsed = frame_start.elapsed();
                 if operation == "append" {

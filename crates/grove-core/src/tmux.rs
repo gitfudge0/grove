@@ -643,8 +643,7 @@ pub fn next_free_n(wt_path: &str, agent: Agent) -> u32 {
         .output()
         .ok()
         .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default();
+        .map_or_default(|output| String::from_utf8_lossy(&output.stdout).into_owned());
     let occupied: std::collections::HashSet<_> = names.lines().collect();
     (0u32..1024)
         .find(|n| !occupied.contains(make_name(wt_path, agent, *n).as_str()))

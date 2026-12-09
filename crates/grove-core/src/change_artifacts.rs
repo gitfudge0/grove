@@ -54,7 +54,7 @@ impl ResultDocument {
         let mut candidate = None;
         let mut captured = false;
         let mut final_response = None;
-        for item in saved.items.iter() {
+        for item in &saved.items {
             match item["type"].as_str() {
                 Some("userMessage") => {
                     if captured {
@@ -87,9 +87,7 @@ impl ResultDocument {
                 candidate = Some(id);
             }
         }
-        candidate
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("{}-historical", self.marker()))
+        candidate.map_or_else(|| format!("{}-historical", self.marker()), str::to_owned)
     }
     pub fn html(&self) -> String {
         let mut body = String::new();
@@ -405,10 +403,12 @@ fn recover_with(
         }
     }
     if !duplicates.is_empty() {
-        let mut indices = 0..;
-        saved
-            .visuals
-            .retain(|_| !duplicates.contains(&indices.next().unwrap()));
+        let mut index = 0;
+        saved.visuals.retain(|_| {
+            let keep = !duplicates.contains(&index);
+            index += 1;
+            keep
+        });
     }
 }
 
@@ -458,7 +458,7 @@ mod change_artifact_recovery_tests {
             title: "Description".into(),
             item_id: item.into(),
             turn_id: format!("grove-description-{revision}"),
-            presentation: Default::default(),
+            presentation: crate::visuals::PresentationOptions::default(),
         };
         let first = receipt("response-1", "old");
         let next = receipt("response-2", "next");

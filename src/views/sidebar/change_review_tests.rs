@@ -243,7 +243,7 @@ fn unqualified_review_uses_linked_external_pr_before_checkout_fallback(
                 },
             );
             s.reviews.linked.insert(id, target);
-            assert!(s.checkout_targets(cx).is_empty());
+            assert_eq!(s.checkout_targets(cx), [] as [(usize, String); 0]);
             assert_eq!(
                 s.review_command_source(&ScopePreference::Current, cx)
                     .unwrap(),
