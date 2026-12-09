@@ -1,3 +1,20 @@
+# Grove 1.2.3
+
+## Artifacts and plans
+
+- Browse artifacts from conversations and workspaces, preview supported files in Grove, and open local transcript links in the file viewer.
+- Publish conversation workflows as offline HTML artifacts and import native plans from the Claude session that created them.
+
+## Questions and transcripts
+
+- Step through pending questions one at a time, enter custom answers alongside preset choices, and edit individual answers before sending. The transcript summarizes what you submitted.
+- Use more compact command output and approval controls, reference command output without replacing your draft, and preserve formatting when copying transcript selections.
+
+## Projects and sessions
+
+- Add projects from HTTPS or SSH Git repository URLs and browse sessions across workspaces from the switcher.
+- Remember model defaults per Dashboard project and see restored session status in the sidebar before opening a chat.
+
 # Grove 1.2.2
 
 ## Dashboard and sessions
