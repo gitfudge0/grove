@@ -50,12 +50,6 @@ fn dashboard_native_snapshots() {
         c::sync_component_theme(cx);
     });
     for (state, width) in [
-        ("activity-projectless-codex", 1100.),
-        ("activity-projectless-claude-narrow", 760.),
-        ("activity-codex", 1100.),
-        ("activity-claude-narrow", 760.),
-        ("activity-codex-history", 1100.),
-        ("activity-claude-narrow-history", 760.),
         ("normal", 1100.),
         ("narrow", 560.),
         ("worktree-menu", 1100.),
@@ -95,30 +89,6 @@ fn dashboard_native_snapshots() {
                 sidebar.open_dashboard(window, cx);
                 assert!(sidebar.dashboard_open);
                 assert!(sidebar.dashboard.is_some());
-                if state.starts_with("activity-") {
-                    let provider = if state.contains("claude") {
-                        grove_core::codex::Provider::Claude
-                    } else {
-                        grove_core::codex::Provider::Codex
-                    };
-                    if state.contains("projectless") {
-                        sidebar
-                            .dashboard
-                            .as_ref()
-                            .unwrap()
-                            .session
-                            .update(cx, |s, _| {
-                                s.state.saved.project.clear();
-                                s.state.saved.cwd = dashboard_home_dir();
-                            });
-                    }
-                    let id = seed_activity_fixture(sidebar, provider, window, cx);
-                    if state.ends_with("history") {
-                        sidebar
-                            .dashboard_timelines
-                            .toggle((sidebar.active_workspace, id));
-                    }
-                }
             });
             let _ = window.draw(cx);
         })

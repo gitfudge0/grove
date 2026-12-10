@@ -1,229 +1,6 @@
 use super::*;
 use crate::views::settings_panel::{SettingsPanel, SettingsPanelEvent};
 
-#[gpui::test]
-fn activity_triage_shows_mixed_session_facts_and_routes_the_pending_request(
-    cx: &mut gpui::TestAppContext,
-) {
-    use grove_core::codex::{Provider, ReviewCompletion, Status, WorkPeriod};
-    use serde_json::json;
-
-    cx.update(|cx| {
-        gpui_component::init(cx);
-        cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
-        cx.set_global(crate::zoom::CurrentPtyDims::default());
-        cx.set_reduce_motion(true);
-    });
-    let mut ids = Vec::new();
-    let mut actions = Vec::new();
-    let mut provider_updates = Vec::new();
-    let (sidebar, cx) = cx.add_window_view(|window, cx| {
-        let runtime = cx.new(Runtime::new);
-        let mut sidebar = Sidebar::new(runtime, window, cx);
-        sidebar.open_dashboard(window, cx);
-        let registry = sidebar.runtime.read(cx).registry.clone();
-        let base = sidebar.dashboard.as_ref().unwrap().session.read(cx).state.saved.clone();
-        for (kind, provider, title) in [
-            (0, Provider::Codex, "QA snapshot cleanup"),
-            (1, Provider::Claude, "QHIN health data integration research"),
-            (2, Provider::Codex, "Verify installer builds"),
-            (3, Provider::Claude, "Update integration fixtures"),
-            (4, Provider::Codex, "Explore Activity layouts"),
-        ] {
-            let mut saved = base.clone();
-            saved.key = format!("activity-triage-{kind}");
-            saved.provider = provider;
-            saved.title = Some(title.into());
-            let mut state = grove_core::codex::Snapshot::new(saved);
-            match kind {
-                0 => {
-                    state.status = Status::Working;
-                    state.approvals.push(json!({"id":"qa","method":"item/commandExecution/requestApproval","params":{"command":"pwd","reason":"Confirm the QA directory."}}));
-                }
-                1 | 2 => {
-                    state.status = Status::Done;
-                    state.saved.items = vec![
-                        json!({"type":"plan","plan":[{"id":"older","step":"Complete earlier work","status":"completed"}]}),
-                        json!({"type":"userMessage","text":"Open the explainer folder"}),
-                        json!({"type":"agentMessage","text":"Done."}),
-                    ].into();
-                    state.saved.work_periods = vec![WorkPeriod {
-                        start_item: 1, end_item: Some(3), duration_ms: None, subagents: vec![],
-                    }];
-                    state.saved.session_review.pending = Some(ReviewCompletion { id: 1, period: 0 });
-                    state.saved.session_review.summary = if kind == 1 {
-                        "Opened the motion explainer folder.\nDeliverable: [Open explainer](https://example.com/explainer)".into()
-                    } else {
-                        "Linux installer passed.\nVerification: Windows still needs a live run.".into()
-                    };
-                }
-                3 => {
-                    state.status = Status::Working;
-                    state.turn_id = Some("turn".into());
-                    state.saved.activity_reporting = true;
-                    let report = json!({"id":"fixtures","task_id":"","status":"in_progress","label":"Running integration fixtures"});
-                    state.saved.items = vec![
-                        json!({"type":"userMessage","text":"Update fixtures"}),
-                        json!({"type":"mcpToolCall","server":"grove_activity","tool":"report_activity","status":"completed","arguments":report,"result":{"structuredContent":{"accepted":true,"report":report,"turn_id":"turn"}}}),
-                    ].into();
-                }
-                _ => state.status = Status::Idle,
-            }
-            let (handle, receive_actions) = grove_core::codex::Handle::channel();
-            actions.push(receive_actions);
-            let (updates, receive) = std::sync::mpsc::channel();
-            provider_updates.push(updates);
-            let session = cx.new(|cx| CodexSession::from_connection(state, grove_core::codex::Connection { handle: handle.clone(), updates: receive.into() }, cx));
-            let cwd = session.read(cx).state.saved.cwd.clone();
-            ids.push(registry.update(cx, |registry, _| {
-                let id = registry.insert_meta(String::new(), cwd, provider.agent());
-                registry.attach_codex(id, session, handle);
-                id
-            }));
-        }
-        sidebar.sync(window, cx);
-        sidebar
-    });
-    let [request, deliverable, review, working, ready] = ids.as_slice() else {
-        panic!()
-    };
-    for (width, rem) in [(1100., crate::zoom::REM_BASE), (560., 20.)] {
-        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
-        cx.update(|window, _| window.set_rem_size(gpui::px(rem)));
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        let activity = cx.debug_bounds("dashboard-recent").unwrap();
-        let headings = [
-            "dashboard-section-Needs you",
-            "dashboard-section-Review",
-            "dashboard-section-Working",
-            "dashboard-section-Ready",
-        ]
-        .map(|selector| {
-            cx.debug_bounds(selector)
-                .expect("Activity heading is visible")
-        });
-        for bounds in headings {
-            assert!(bounds.left() >= activity.left() && bounds.right() <= activity.right());
-        }
-        for pair in headings.windows(2) {
-            assert_eq!(pair[0].right(), pair[1].right());
-            assert!(pair[0].bottom() < pair[1].top());
-        }
-        assert!(
-            cx.debug_bounds("summary-disclosure").is_none(),
-            "short reviews are static"
-        );
-        for selector in [
-            format!("dashboard-review-request-{}", request.raw()),
-            format!("dashboard-review-summary-{}-link-0", deliverable.raw()),
-            format!("dashboard-review-summary-{}-verification", review.raw()),
-            format!("dashboard-mark-reviewed-{}", review.raw()),
-            format!("dashboard-current-action-{}", working.raw()),
-            format!("dashboard-open-session-{}", ready.raw()),
-        ] {
-            let bounds = cx
-                .debug_bounds(Box::leak(selector.into_boxed_str()))
-                .expect("Activity fixture control is visible");
-            assert!(
-                bounds.left() >= activity.left() && bounds.right() <= activity.right(),
-                "{bounds:?} escapes {activity:?}"
-            );
-        }
-    }
-    let request_selector: &'static str =
-        Box::leak(format!("dashboard-review-request-{}", request.raw()).into_boxed_str());
-    let viewport = cx.debug_bounds("dashboard-page").unwrap();
-    let request_point = cx.debug_bounds(request_selector).unwrap().center();
-    // The request can be below the fold on a narrow pane with larger type.
-    // Use the same row anchor as returning to this request from its transcript.
-    if !viewport.contains(&request_point) {
-        cx.update(|window, cx| {
-            let sidebar = sidebar.read(cx);
-            let anchor =
-                &sidebar.dashboard_timelines.row_anchors[&(sidebar.active_workspace, *request)];
-            anchor.clone().scroll_to(window, cx);
-            window.simulate_next_frame(cx);
-            let _ = window.draw(cx);
-        });
-    }
-    let request_point = cx.debug_bounds(request_selector).unwrap().center();
-    assert!(
-        viewport.contains(&request_point),
-        "request button must be in view before activation"
-    );
-    cx.simulate_click(request_point, gpui::Modifiers::default());
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        let _ = window.draw(cx);
-        assert!(
-            !sidebar.read(cx).dashboard_open,
-            "request activation must leave Dashboard"
-        );
-        assert_eq!(sidebar.read(cx).selected_session(), Some(*request));
-        assert!(sidebar.read(cx).codex_views.contains_key(request));
-    });
-    cx.update(|window, cx| {
-        sidebar.update(cx, |sidebar, cx| sidebar.open_dashboard(window, cx));
-        let _ = window.draw(cx);
-    });
-    cx.update(|window, cx| {
-        sidebar.update(cx, |sidebar, cx| {
-            let focus =
-                sidebar
-                    .dashboard_timelines
-                    .session_focus(sidebar.active_workspace, *request, cx);
-            assert!(focus.is_focused(window));
-        });
-    });
-    // Activate the first review action by keyboard, then deliver the
-    // actor's acknowledgment through the observed snapshot.
-    cx.update(|window, cx| {
-        sidebar.update(cx, |sidebar, cx| {
-            assert_eq!(
-                sidebar.dashboard_timelines.review_order,
-                [*deliverable, *review]
-            );
-            sidebar
-                .dashboard_timelines
-                .review_action_focus((sidebar.active_workspace, *deliverable))
-                .unwrap()
-                .focus(window, cx);
-        });
-    });
-    cx.simulate_keystrokes("enter");
-    assert!(actions[1].try_iter().any(|action| matches!(
-        action,
-        grove_core::codex::Action::MarkReviewed { work_period: 1 }
-    )));
-    cx.update(|_, cx| {
-        let session = sidebar
-            .read(cx)
-            .runtime
-            .read(cx)
-            .registry
-            .read(cx)
-            .codex(*deliverable)
-            .unwrap()
-            .clone();
-        session.update(cx, |session, cx| {
-            session.state.mark_reviewed(1).unwrap();
-            cx.notify();
-        });
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        sidebar.update(cx, |sidebar, cx| {
-            assert!(sidebar
-                .dashboard_timelines
-                .session_focus(sidebar.active_workspace, *review, cx)
-                .is_focused(window));
-        });
-    });
-}
-
 #[test]
 fn worktree_cache_reuses_only_fresh_matching_results_or_current_inflight() {
     let scope = (1, "/project".to_owned(), 7);
@@ -453,9 +230,7 @@ fn dashboard_adopted_claude_routes_fork_event(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn activity_includes_projectless_codex_and_claude_without_other_workspace_sessions(
-    cx: &mut gpui::TestAppContext,
-) {
+fn projectless_sessions_remain_accessible_without_home_activity(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_global(crate::zoom::CurrentPtyDims::default());
@@ -493,7 +268,7 @@ fn activity_includes_projectless_codex_and_claude_without_other_workspace_sessio
             .debug_bounds(Box::leak(
                 format!("dashboard-terminal-session-{}", id.raw()).into_boxed_str()
             ))
-            .is_some());
+            .is_none());
     }
     assert!(cx
         .debug_bounds(Box::leak(
@@ -720,12 +495,13 @@ fn dashboard_position_uses_its_own_inset_viewport(cx: &mut gpui::TestAppContext)
         let _ = window.draw(cx);
     });
     let page = cx.debug_bounds("dashboard-page").unwrap();
-    let composer = cx.debug_bounds("codex-composer").unwrap();
     assert_eq!(page.top(), gpui::px(100.));
     assert!(
-        (composer.top() - page.top() - page.size.height * DASHBOARD_COMPOSER_TOP_FRACTION).abs()
+        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top())
+            - (page.bottom() - cx.debug_bounds("dashboard-composer-unit").unwrap().bottom()))
+        .abs()
             < gpui::px(2.),
-        "page: {page:?}, composer: {composer:?}"
+        "page: {page:?}"
     );
 }
 
@@ -784,15 +560,7 @@ fn dashboard_adoption_keeps_composer_anchored_on_first_frame(cx: &mut gpui::Test
                 )
             });
             let view = cx.new(|cx| CodexView::new(session.clone(), window, cx));
-            let measured = sidebar.dashboard.as_ref().unwrap().viewport_height.get();
-            assert_eq!(measured, gpui::px(800.));
-            assert_eq!(window.viewport_size().height, gpui::px(900.));
             sidebar.adopt_dashboard_launch(0, session, view, false, window, cx);
-            assert_eq!(
-                sidebar.dashboard.as_ref().unwrap().viewport_height.get(),
-                measured,
-                "the replacement must have the measured height before its first layout"
-            );
         });
         let _ = window.draw(cx);
     });
@@ -813,9 +581,10 @@ fn dashboard_adoption_keeps_composer_anchored_on_first_frame(cx: &mut gpui::Test
         let _ = window.draw(cx);
     });
     let page = cx.debug_bounds("dashboard-page").unwrap();
-    let composer = cx.debug_bounds("codex-composer").unwrap();
     assert!(
-        (composer.top() - page.top() - page.size.height * DASHBOARD_COMPOSER_TOP_FRACTION).abs()
+        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top())
+            - (page.bottom() - cx.debug_bounds("dashboard-composer-unit").unwrap().bottom()))
+        .abs()
             < gpui::px(2.)
     );
 }
@@ -990,13 +759,6 @@ fn sequential_dashboard_adoption(
                 let registry = sidebar.runtime.read(cx).registry.read(cx);
                 assert_eq!(registry.all().len(), turn);
                 adopted_ids.push(registry.all().last().unwrap().id);
-                assert_eq!(
-                    sidebar
-                        .dashboard_timelines
-                        .is_entering(sidebar.active_workspace, *adopted_ids.last().unwrap()),
-                    !reduced_motion,
-                    "only adopted sessions receive entrance state; reduced motion skips it"
-                );
                 assert_eq!(
                     session.read(cx).state.saved.draft,
                     format!("Independent prompt {turn}")
@@ -1425,29 +1187,22 @@ fn dashboard_opens_at_startup_and_groups_content(cx: &mut gpui::TestAppContext) 
     });
     let summary = cx.debug_bounds("dashboard-summary").unwrap();
     let composer = cx.debug_bounds("codex-composer").unwrap();
-    let recent = cx.debug_bounds("dashboard-recent").unwrap();
     let tray = cx.debug_bounds("dashboard-destination").unwrap();
     let hints = cx.debug_bounds("codex-composer-hints").unwrap();
     let page = cx.debug_bounds("dashboard-page").unwrap();
     assert!(
-        (composer.top() - page.top() - page.size.height * DASHBOARD_COMPOSER_TOP_FRACTION).abs()
+        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top())
+            - (page.bottom() - cx.debug_bounds("dashboard-composer-unit").unwrap().bottom()))
+        .abs()
             < gpui::px(2.),
-        "page: {page:?}, composer: {composer:?}"
+        "page: {page:?}"
     );
     assert!(composer.top() >= summary.bottom());
     assert!(composer.top() - summary.bottom() < gpui::px(100.));
     assert_eq!(tray.top(), composer.bottom());
     assert!(hints.top() >= tray.bottom());
-    let heading = cx.debug_bounds("dashboard-activity-heading").unwrap();
-    assert_eq!(heading.left(), recent.left());
-    assert!(heading.bottom() < recent.top());
-    assert_eq!(recent.left(), composer.left());
-    assert_eq!(recent.size.width, composer.size.width);
-    assert!(recent.top() >= hints.bottom());
-    assert!(
-        heading.top() - hints.bottom() < gpui::px(50.),
-        "heading={heading:?}; hints={hints:?}"
-    );
+    assert!(cx.debug_bounds("dashboard-activity-heading").is_none());
+    assert!(cx.debug_bounds("dashboard-recent").is_none());
     assert!(composer.size.height > gpui::px(50.));
     assert!(
         composer.bottom() <= page.bottom(),
@@ -1466,12 +1221,6 @@ fn dashboard_opens_at_startup_and_groups_content(cx: &mut gpui::TestAppContext) 
     let composer = cx.debug_bounds("codex-composer").unwrap();
     assert!(composer.top() >= summary.bottom());
     assert!(composer.size.width > gpui::px(100.));
-    let recent = cx.debug_bounds("dashboard-recent").unwrap();
-    let heading = cx.debug_bounds("dashboard-activity-heading").unwrap();
-    assert_eq!(heading.left(), recent.left());
-    assert!(heading.bottom() < recent.top());
-    assert_eq!(recent.left(), composer.left());
-    assert_eq!(recent.size.width, composer.size.width);
     assert!(composer.top() - summary.bottom() < gpui::px(100.));
     // The compact layout fits at 500px; use a short viewport to exercise scrolling.
     cx.simulate_resize(gpui::size(gpui::px(560.), gpui::px(200.)));
@@ -1480,7 +1229,7 @@ fn dashboard_opens_at_startup_and_groups_content(cx: &mut gpui::TestAppContext) 
         let _ = window.draw(cx);
     });
     let page = cx.debug_bounds("dashboard-page").unwrap();
-    let recent_top = cx.debug_bounds("dashboard-recent").unwrap().top();
+    let summary_top = cx.debug_bounds("dashboard-summary").unwrap().top();
     cx.simulate_event(gpui::ScrollEvent {
         position: page.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-300.))),
@@ -1492,7 +1241,7 @@ fn dashboard_opens_at_startup_and_groups_content(cx: &mut gpui::TestAppContext) 
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    assert!(cx.debug_bounds("dashboard-recent").unwrap().top() < recent_top);
+    assert!(cx.debug_bounds("dashboard-summary").unwrap().top() < summary_top);
 
     // A workspace switch lands on the actual Dashboard even from grid mode.
     cx.update(|window, cx| {

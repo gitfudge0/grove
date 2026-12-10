@@ -61,8 +61,6 @@ fn dashboard_home_dir() -> String {
         .into_owned()
 }
 
-const DASHBOARD_COMPOSER_TOP_FRACTION: f32 = 0.31;
-
 /// Preferences for a fresh dashboard draft after adopting the previous one.
 struct DashboardDefaults {
     project: usize,
@@ -75,7 +73,6 @@ struct DashboardDefaults {
     worktrees: Option<Vec<(String, String)>>,
     handoffs: Vec<Entity<CodexSession>>,
     scope: Vec<ScopeTarget>,
-    viewport_height: gpui::Pixels,
 }
 pub(super) struct Dashboard {
     pub session: Entity<CodexSession>,
@@ -83,7 +80,6 @@ pub(super) struct Dashboard {
     pub tray: Entity<DestinationTray>,
     provider_pending: bool,
     preference_project: Option<String>,
-    viewport_height: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     _events: Vec<gpui::Subscription>,
 }
 pub(crate) enum DestinationEvent {
@@ -136,7 +132,6 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dashboard_timelines.clear_entrances();
         self.open_dashboard_with_defaults(None, checkout, window, cx);
     }
     #[cfg(test)]
@@ -537,11 +532,6 @@ impl Sidebar {
                 tray,
                 provider_pending,
                 preference_project,
-                viewport_height: std::rc::Rc::new(std::cell::Cell::new(
-                    defaults
-                        .as_ref()
-                        .map_or(gpui::px(0.), |d| d.viewport_height),
-                )),
                 _events: events,
             });
             if provider_pending {
@@ -553,34 +543,7 @@ impl Sidebar {
         self.dashboard_open = true;
         self.enter_dashboard_timeline_scope(cx);
         if let Some(d) = &self.dashboard {
-            let scope = self
-                .dashboard_timelines
-                .return_focus
-                .take()
-                .filter(|(workspace, _)| *workspace == self.active_workspace);
-            if let Some((workspace, id)) = scope {
-                self.dashboard_timelines
-                    .session_focus(workspace, id, cx)
-                    .focus(window, cx);
-                if let Some(anchor) = self
-                    .dashboard_timelines
-                    .row_anchors
-                    .get(&(workspace, id))
-                    .cloned()
-                {
-                    let owner = cx.entity().downgrade();
-                    window.on_next_frame(move |window, cx| {
-                        if owner.upgrade().is_some_and(|sidebar| {
-                            let sidebar = sidebar.read(cx);
-                            sidebar.dashboard_open && sidebar.active_workspace == workspace
-                        }) {
-                            anchor.scroll_to(window, cx);
-                        }
-                    });
-                }
-            } else {
-                d.view.focus_handle(cx).focus(window, cx);
-            }
+            d.view.focus_handle(cx).focus(window, cx);
         }
         cx.notify();
     }
@@ -805,10 +768,6 @@ impl Sidebar {
                     handoffs.push(session.clone());
                     handoffs
                 },
-                viewport_height: self
-                    .dashboard
-                    .as_ref()
-                    .map_or(gpui::px(0.), |d| d.viewport_height.get()),
             }
         };
         let id = self.runtime.update(cx, |runtime, cx| {
@@ -819,8 +778,6 @@ impl Sidebar {
         self.codex_views.insert(id, view);
         self.dashboard = None;
         self.open_dashboard_with_defaults(Some(defaults), None, window, cx);
-        self.dashboard_timelines
-            .adopt_session(self.active_workspace, id, cx.reduce_motion());
         if open_transcript
             || cx.global::<SettingsState>().store.after_session_start
                 == grove_core::storage::AfterSessionStart::OpenSession
@@ -1019,61 +976,6 @@ impl Sidebar {
                 .into_any_element();
         };
         let dashboard_composer = d.view.clone();
-        let viewport_height = d.viewport_height.clone();
-        let measured_height = viewport_height.get();
-        let composer_top = if measured_height > gpui::px(0.) {
-            measured_height
-        } else {
-            window.viewport_size().height
-        } * DASHBOARD_COMPOSER_TOP_FRACTION
-            - rpx(CONTROL_H + SPACE_MD).to_pixels(window.rem_size());
-        let owner = cx.entity().entity_id();
-        let registry = self.runtime.read(cx).registry.read(cx);
-        let activity = self.runtime.read(cx).activity.read(cx);
-        let sessions: Vec<_> = registry
-            .all()
-            .iter()
-            .filter(|meta| {
-                meta.project.is_empty()
-                    || self
-                        .snapshot
-                        .projects
-                        .iter()
-                        .any(|project| project.sessions.contains(&meta.id))
-            })
-            .map(|meta| {
-                let (status, _) = self.status(meta, cx);
-                let title = session_display_title(
-                    meta,
-                    registry
-                        .session(meta.id)
-                        .and_then(|session| session.read(cx).title()),
-                );
-                let since = activity.since_of(meta.id).unwrap_or(meta.spawned_at);
-                (meta.clone(), status, title, since)
-            })
-            .collect();
-        let grouping_entries = sessions
-            .iter()
-            .map(|(meta, status, _, since)| super::SessionListEntry {
-                id: meta.id,
-                state: activity.state_of(meta.id),
-                status,
-                since: Some(*since),
-                active: activity.active_of(meta.id),
-            })
-            .collect::<Vec<_>>();
-        let grouping_entries = self
-            .dashboard_timelines
-            .review_holds
-            .entries(self.active_workspace, grouping_entries);
-        let groups = super::group_sessions_for_list(&grouping_entries, Instant::now());
-        self.dashboard_timelines.review_order = groups
-            .iter()
-            .find(|(section, _)| *section == "Review")
-            .map_or_default(|(_, indices)| {
-                indices.iter().map(|index| sessions[*index].0.id).collect()
-            });
         let summary = div()
             .id("dashboard-summary")
             .debug_selector(|| "dashboard-summary".into())
@@ -1083,268 +985,15 @@ impl Sidebar {
             .text_size(rpx(TEXT_DISPLAY_LG))
             .font_weight(gpui::FontWeight::MEDIUM)
             .child("Ship fast. Break faster.");
-        let mut recent = div()
-            .id("dashboard-recent")
-            .debug_selector(|| "dashboard-recent".into())
-            .w_full()
-            .max_w(rpx(CHAT_MAX_W))
-            .border_1()
-            .border_color(c::BORDER_SOFT())
-            .rounded(rpx(RADIUS_PANEL))
-            .p(rpx(SPACE_2XL))
-            .flex()
-            .flex_col();
-        if sessions.is_empty() {
-            recent = recent.child(
-                div()
-                    .text_size(rpx(TEXT_SMALL))
-                    .text_color(c::FG_DIM())
-                    .child("Your sessions will appear here."),
-            );
-        } else {
-            for (group_index, (section, indices)) in groups.into_iter().enumerate() {
-                let workspace = self.active_workspace;
-                let mut category = div()
-                    .id(gpui::SharedString::from(format!(
-                        "dashboard-category-{section}"
-                    )))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .when(section == "Review", |category| {
-                        category.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            this.hover_review_category(workspace, *hovered, cx);
-                        }))
-                    });
-                category = category.child(
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "dashboard-section-{section}"
-                        )))
-                        .debug_selector(move || format!("dashboard-section-{section}"))
-                        .when(group_index > 0, |heading| heading.pt(rpx(SPACE_3XL)))
-                        .pb(rpx(SPACE_SM))
-                        .flex()
-                        .items_center()
-                        .gap(rpx(SPACE_LG))
-                        .text_size(rpx(TEXT_SMALL))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(super::super::status::session_kind(section).color())
-                                .child(section),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(c::FG_DIM())
-                                .child(indices.len().to_string()),
-                        ),
-                );
-                for index in indices {
-                    let (meta, status, title, since) = sessions[index].clone();
-                    let id = meta.id;
-                    let age = session_age_label(since, Instant::now());
-                    let label = format!(
-                        "{title} · {} · {} · {status} · {age} · {}",
-                        meta.project,
-                        meta.agent.label(),
-                        meta.wt_path
-                    );
-                    let structured =
-                        self.runtime
-                            .read(cx)
-                            .registry
-                            .read(cx)
-                            .codex(id)
-                            .map(|session| {
-                                let state = &session.read(cx).state;
-                                (
-                                    state.status,
-                                    state.review_completion(),
-                                    state.saved.provider,
-                                    super::super::codex_view::composer_model_name(state),
-                                    state
-                                        .effort
-                                        .as_deref()
-                                        .filter(|effort| !effort.trim().is_empty())
-                                        .or(state
-                                            .resolved_effort
-                                            .as_deref()
-                                            .filter(|effort| !effort.trim().is_empty()))
-                                        .or(state
-                                            .saved
-                                            .composer
-                                            .effort
-                                            .as_deref()
-                                            .filter(|effort| !effort.trim().is_empty()))
-                                        .map(str::to_owned),
-                                )
-                            });
-                    if let Some((structured_status, review_completion, provider, model, effort)) =
-                        structured
-                    {
-                        let worktree = self
-                            .snapshot
-                            .projects
-                            .iter()
-                            .flat_map(|project| &project.worktrees)
-                            .find(|worktree| worktree.path == meta.wt_path);
-                        let worktree = worktree.map_or_else(
-                            || {
-                                let main = cx.global::<SettingsState>().store.projects.iter().any(
-                                    |project| {
-                                        project.name == meta.project
-                                            && crate::paths::normalize_wt_path(&project.path)
-                                                == crate::paths::normalize_wt_path(&meta.wt_path)
-                                    },
-                                );
-                                if main {
-                                    sidebar_worktree_name("", true).to_owned()
-                                } else {
-                                    std::path::Path::new(&meta.wt_path).file_name().map_or_else(
-                                        || meta.wt_path.clone(),
-                                        |name| name.to_string_lossy().into_owned(),
-                                    )
-                                }
-                            },
-                            |worktree| {
-                                sidebar_worktree_name(&worktree.name, worktree.is_main).to_owned()
-                            },
-                        );
-                        let worktree = if meta.context_roots.len() > 1 {
-                            super::multi_project::worktree_names(&meta, &self.snapshot)
-                        } else {
-                            worktree
-                        };
-                        let metadata = super::dashboard_timeline::RowMetadata {
-                            project: if let Some(names) = super::multi_project::project_names(&meta)
-                            {
-                                names
-                            } else if meta.project.is_empty() {
-                                "No project".into()
-                            } else {
-                                meta.project.clone()
-                            },
-                            worktree,
-                            provider,
-                            model,
-                            effort,
-                            context: label,
-                            status: structured_status,
-                            display_status: status,
-                            review_completion,
-                            age,
-                        };
-                        category = category.child(
-                            self.render_dashboard_progress(id, &title, &metadata, window, cx),
-                        );
-                        continue;
-                    }
-                    let row_focus =
-                        self.dashboard_timelines
-                            .session_focus(self.active_workspace, id, cx);
-                    let mut terminal_row = div().w_full().child(
-                        self.row(
-                            format!("dashboard-session-{}", id.raw()),
-                            label,
-                            false,
-                            Action::Select(Selection::Session(id)),
-                            cx,
-                        )
-                        .track_focus(&row_focus)
-                        .focus_visible(|row| row.bg(c::BG_HOVER()))
-                        .debug_selector(move || format!("dashboard-terminal-session-{}", id.raw()))
-                        .h_auto()
-                        .min_h(rpx(ROW_H))
-                        .py(rpx(SPACE_SM))
-                        .border_t_1()
-                        .border_color(c::BORDER_SOFT())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(rpx(TEXT_BODY))
-                                .child(single_line_session_title(&title)),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(rpx(TEXT_SMALL))
-                                .text_color(super::super::status::session_kind(status).color())
-                                .flex()
-                                .items_center()
-                                .gap(rpx(SPACE_SM))
-                                .child(session_status_icon_sized(id, status, ICON_SM, cx))
-                                .child(status),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(rpx(TEXT_SMALL))
-                                .text_color(c::FG_DIM())
-                                .child(age),
-                        ),
-                    );
-                    if matches!(status, "Review" | "Review · unread") {
-                        if let Some(completion) =
-                            self.runtime.read(cx).activity.read(cx).terminal_review(id)
-                        {
-                            terminal_row = terminal_row.child(
-                                div().pb(rpx(SPACE_LG)).child(
-                                    self.control(
-                                        ("dashboard-terminal-mark-reviewed", id.raw()),
-                                        "Mark reviewed",
-                                        Action::MarkTerminalReviewed(id, completion),
-                                        cx,
-                                    )
-                                    .w_auto()
-                                    .px(rpx(SPACE_LG))
-                                    .gap(rpx(SPACE_SM))
-                                    .text_size(rpx(TEXT_SMALL))
-                                    .child(icon("check", ICON_SM, c::FG_DIM()))
-                                    .child("Mark reviewed"),
-                                ),
-                            );
-                        }
-                    }
-                    let terminal_row = self.track_review_hold(
-                        (self.active_workspace, id),
-                        terminal_row.into_any_element(),
-                        window,
-                        cx,
-                    );
-                    category = category.child(terminal_row);
-                }
-                recent = recent.child(category);
-            }
-        }
         div()
             .id("dashboard-page")
             .debug_selector(|| "dashboard-page".into())
             .size_full()
-            .relative()
-            .child(
-                gpui::canvas(
-                    move |bounds, _, cx| {
-                        if viewport_height.replace(bounds.size.height) != bounds.size.height {
-                            cx.notify(owner);
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
             .child(
                 div()
                     .id("dashboard-scroll")
                     .size_full()
                     .overflow_y_scroll()
-                    .track_scroll(&self.dashboard_timelines.scroll)
                     .child(
                         div()
                             .w_full()
@@ -1358,15 +1007,12 @@ impl Sidebar {
                             .child(
                                 div()
                                     .w_full()
-                                    .min_h(composer_top)
+                                    .flex_grow(1.)
                                     .flex_shrink_0()
                                     .flex()
                                     .flex_col()
                                     .items_center()
-                                    .justify_end()
-                                    .px(rpx(SPACE_20))
-                                    .pt(rpx(SPACE_3XL))
-                                    .pb(rpx(SPACE_3XL))
+                                    .justify_center()
                                     .children(self.content_error.as_ref().map(|error| {
                                         div()
                                             .text_size(rpx(TEXT_SMALL))
@@ -1374,36 +1020,21 @@ impl Sidebar {
                                             .p(rpx(SPACE_2XL))
                                             .child(error.clone())
                                     }))
-                                    .child(summary),
-                            )
-                            .child(div().w_full().flex_shrink_0().child(dashboard_composer))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_center()
-                                    .px(rpx(SPACE_20))
-                                    .pt(rpx(SPACE_3XL))
-                                    .pb(rpx(SPACE_3XL))
                                     .child(
                                         div()
                                             .w_full()
-                                            .max_w(rpx(CHAT_MAX_W))
                                             .flex()
-                                            .flex_col()
-                                            .gap(rpx(SPACE_LG))
-                                            .child(
-                                                div()
-                                                    .id("dashboard-activity-heading")
-                                                    .debug_selector(|| {
-                                                        "dashboard-activity-heading".into()
-                                                    })
-                                                    .text_size(rpx(TEXT_TITLE))
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .child("Activity"),
-                                            )
-                                            .child(recent),
+                                            .justify_center()
+                                            .px(rpx(SPACE_20))
+                                            .pb(rpx(SPACE_3XL))
+                                            .child(summary),
+                                    )
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "dashboard-composer-unit".into())
+                                            .w_full()
+                                            .flex_shrink_0()
+                                            .child(dashboard_composer),
                                     ),
                             ),
                     ),
