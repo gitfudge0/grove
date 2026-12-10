@@ -78,6 +78,7 @@ fn convert(
         html: Some(source),
         path: None,
         title,
+        handoff: None,
         request_id: None,
         visual_id: None,
         width: None,

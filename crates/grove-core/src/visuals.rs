@@ -134,10 +134,20 @@ struct Bundle {
     html: String,
 }
 
+/// The parent vouches for the child's handoff after matching its provider-visible ID.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChildHandoff {
+    pub child_id: String,
+    pub task: String,
+    pub sha256: String,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
     pub request_id: Option<String>,
+    pub handoff: Option<ChildHandoff>,
     pub html: Option<String>,
     pub path: Option<String>,
     pub title: String,
@@ -315,7 +325,18 @@ fn publish_bundle(
         return Err("Visual bundle exceeds 10 MiB".into());
     }
     let scope = digest(session.as_bytes());
-    let publication_id = digest(format!("{session}\0{turn}\0{item}").as_bytes());
+    let publication_id = if let Some(handoff) = &input.handoff {
+        let identity = (
+            "child-handoff",
+            session,
+            &handoff.child_id,
+            &handoff.task,
+            &handoff.sha256,
+        );
+        digest(&serde_json::to_vec(&identity).map_err(|e| e.to_string())?)
+    } else {
+        digest(format!("{session}\0{turn}\0{item}").as_bytes())
+    };
     let path = bundle_path(root, &scope, &publication_id)?;
     let source_digest = digest(html.as_bytes());
     if path.exists() {
@@ -563,6 +584,15 @@ pub fn prepare(
         }
         _ => return Err("Pass exactly one of html or path".into()),
     };
+    if let Some(handoff) = &input.handoff {
+        if handoff.child_id.trim().is_empty()
+            || handoff.task.trim().is_empty()
+            || handoff.task.len() > 1024
+            || handoff.sha256 != digest(source.as_bytes())
+        {
+            return Err("Invalid child handoff identity, task, or HTML digest".into());
+        }
+    }
     let lower = source.trim_start().to_ascii_lowercase();
     if source.len() > DOCUMENT_LIMIT
         || !(lower.starts_with("<!doctype html") || lower.starts_with("<html"))
@@ -647,6 +677,7 @@ mod tests {
     use super::*;
     fn input(html: &str) -> Input {
         Input {
+            handoff: None,
             request_id: None,
             html: Some(html.into()),
             path: None,
@@ -658,6 +689,28 @@ mod tests {
             preview_region: None,
         }
     }
+    #[test]
+    fn delegated_html_checks_source_and_reuses_the_original_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let raw = "<html><body>Result</body></html>";
+        let mut i = input(raw);
+        i.handoff = Some(ChildHandoff {
+            child_id: "worker-a".into(),
+            task: "results".into(),
+            sha256: digest(raw.as_bytes()),
+        });
+        let html = prepare(&i, root.path(), &[], false).unwrap();
+        let persist = |item, input: &Input| {
+            publish(root.path(), "s", item, "turn", input, html.clone()).unwrap()
+        };
+        let first = persist("event-1", &i);
+        assert_eq!(persist("event-2", &i), first);
+        i.handoff.as_mut().unwrap().child_id = "worker-b".into();
+        assert_ne!(persist("event-3", &i), first);
+        i.html = Some("<html>Changed</html>".into());
+        assert!(prepare(&i, root.path(), &[], false).is_err());
+    }
+
     #[test]
     fn presentation_is_durable_and_retry_identity_includes_layout() {
         let root = tempfile::tempdir().unwrap();
@@ -942,6 +995,7 @@ mod lifecycle_tests {
     use super::*;
     fn input(html: &str) -> Input {
         Input {
+            handoff: None,
             request_id: Some("test".into()),
             html: Some(html.into()),
             path: None,

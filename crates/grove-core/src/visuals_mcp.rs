@@ -26,6 +26,7 @@ struct Context {
     calls: Vec<(String, String, Value)>,
     committed: Vec<Reference>,
     references: Vec<Reference>,
+    child_ids: std::collections::HashSet<String>,
     history_len: usize,
     transcript_revision: Option<u64>,
     recovery_items: Vec<String>,
@@ -130,6 +131,13 @@ impl Server {
         if ctx.references != state.saved.visuals {
             ctx.references.clone_from(&state.saved.visuals);
         }
+        ctx.child_ids = state
+            .saved
+            .work_periods
+            .iter()
+            .flat_map(|period| &period.subagents)
+            .map(|child| child.id.clone())
+            .collect();
         ctx.session.clone_from(&state.saved.key);
         ctx.cwd = PathBuf::from(&state.saved.cwd);
         ctx.roots = state
@@ -227,6 +235,7 @@ fn tools() -> Value {
         "request_id":{"type":"string","minLength":1,"maxLength":128,"description":"Unique stable ID for this invocation; reuse only when retrying it."},
         "html":{"type":"string","maxLength":crate::visuals::DOCUMENT_LIMIT},"path":{"type":"string","maxLength":4096},
         "title":{"type":"string","minLength":1,"maxLength":200},"visual_id":{"type":"string"},
+        "handoff":{"type":"object","additionalProperties":false,"required":["child_id","task","sha256"],"properties":{"child_id":{"type":"string"},"task":{"type":"string","minLength":1,"maxLength":1024},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}},
         "presentation":{"type":"string","enum":["inline","dashboard","canvas","document"],"default":"document","description":"Omit for Grove’s shared document UI. Select another presentation only when the user or an applicable skill specifies one. Every publication is an artifact shown as a compact transcript row; open its dedicated viewer to interact."},
         "preview_region":{"type":"object","additionalProperties":false,"required":["x","y","width","height"],"properties":{"x":{"type":"integer","minimum":0,"maximum":1000000},"y":{"type":"integer","minimum":0,"maximum":1000000},"width":{"type":"integer","minimum":1,"maximum":100000},"height":{"type":"integer","minimum":1,"maximum":100000}}},
         "width":{"type":"integer","minimum":240,"maximum":1600},"height":{"type":"integer","minimum":80,"maximum":2000}
@@ -300,6 +309,11 @@ fn call(
             .any(|(id, tool, observed)| id == &item && tool == name && observed == args)
     {
         return Err("Visual call expired before commit".into());
+    }
+    if let Some(handoff) = &input.handoff {
+        if !ctx.child_ids.contains(&handoff.child_id) {
+            return Err("Handoff child ID was not observed in this session".into());
+        }
     }
     if name == "preview_html" {
         let turn_cancel = ctx.turn_cancel.clone();

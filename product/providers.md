@@ -254,7 +254,7 @@ MCP sign-out requires authoritative signed-out/needs-auth status. Claude CLI con
 Codex and Claude register a separate authenticated process-local `grove_visuals`
 MCP endpoint alongside metadata-only `grove_activity`. Visual calls bind to a
 uniquely matching observed root tool event, stable request ID and active turn;
-unattributed child calls are unsupported. Existing user MCP registrations survive.
+the parent can publish a delegated document with a `handoff` containing the observed child ID, task, and SHA-256 of the original HTML bytes. The parent supplies the document inline or through its own authorized path and vouches for the child's attribution. The service checks the ID and digest; identical handoffs in the session resolve to the original publication. Direct unattributed child calls are unsupported. Existing user MCP registrations survive.
 The endpoint checks effective host-read permission itself; tool approval does not
 grant path access. Turn changes cancel pending captures, shutdown cancels endpoint
 work, and atomic commit precedes tool success. Saved publication references live

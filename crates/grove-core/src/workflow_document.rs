@@ -74,6 +74,7 @@ pub fn publish_in_series(
         return Ok(reference);
     }
     let input = Input {
+        handoff: None,
         request_id: None,
         html: None,
         path: None,
