@@ -325,7 +325,7 @@ fn pending_tools_wait_for_idle_and_keep_late_results() {
         actor.state.saved.items[0]["aggregatedOutput"],
         "late failure output"
     );
-    assert_eq!(actor.state.saved.items[1]["status"], "completed");
+    assert_eq!(actor.state.saved.items[1]["status"], "outcomeUnknown");
 }
 
 #[test]

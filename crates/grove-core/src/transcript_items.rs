@@ -11,6 +11,23 @@ use std::{
     },
 };
 
+/// Provider actions whose result can arrive independently of the reply.
+pub(crate) fn is_tool_action(item: &Value) -> bool {
+    matches!(
+        item["type"].as_str(),
+        Some(
+            "commandExecution"
+                | "fileChange"
+                | "mcpToolCall"
+                | "dynamicToolCall"
+                | "collabAgentToolCall"
+                | "webSearch"
+                | "imageGeneration"
+                | "imageView"
+        )
+    )
+}
+
 fn next_revision() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)

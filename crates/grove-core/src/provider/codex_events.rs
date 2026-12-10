@@ -83,13 +83,14 @@ impl Snapshot {
         }
         if let Some(turn) = p["turnId"].as_str() {
             if self.turn_id.as_deref().is_some_and(|active| active != turn) {
-                let late_command = self.settled_turns.iter().any(|old| old == turn)
+                let late_tool = self.settled_turns.iter().any(|old| old == turn)
                     && matches!(
                         message["method"].as_str(),
                         Some("item/commandExecution/outputDelta" | "item/completed")
                     )
                     && self.saved.items.iter().any(|item| {
-                        item["type"] == "commandExecution"
+                        crate::transcript_items::is_tool_action(item)
+                            && item["groveTurnId"] == turn
                             && item["id"]
                                 == if message["method"] == "item/completed" {
                                     p["item"]["id"].clone()
@@ -97,7 +98,7 @@ impl Snapshot {
                                     p["itemId"].clone()
                                 }
                     });
-                if !late_command {
+                if !late_tool {
                     return false;
                 }
             }
@@ -153,6 +154,14 @@ impl Snapshot {
                 // newer period, or recreate Review after rewind/reconnect.
                 if self.turn_id.is_none() || p["turn"]["id"].as_str() != self.turn_id.as_deref() {
                     return false;
+                }
+                // A reply boundary cannot establish success for an open invocation.
+                for item in self.saved.items.iter_mut().filter(|item| {
+                    item["groveTurnId"] == p["turn"]["id"]
+                        && item["status"] == "inProgress"
+                        && crate::transcript_items::is_tool_action(item)
+                }) {
+                    item["status"] = json!("outcomeUnknown");
                 }
                 self.finish_work();
                 if let Some(turn) = p["turn"]["id"].as_str() {
@@ -278,6 +287,18 @@ impl Snapshot {
                     self.clear_retry_notice();
                 }
                 let mut item = p["item"].clone();
+                if crate::transcript_items::is_tool_action(&item) {
+                    if let Some(turn) = p["turnId"].as_str().or(self.turn_id.as_deref()) {
+                        item["groveTurnId"] = json!(turn);
+                    }
+                    if item["status"].is_null() {
+                        item["status"] = if message["method"] == "item/started" {
+                            json!("inProgress")
+                        } else {
+                            json!("completed")
+                        };
+                    }
+                }
                 if item["type"] == "userMessage" {
                     if let Some(turn) = p["turnId"].as_str() {
                         item["groveTurnId"] = json!(turn);

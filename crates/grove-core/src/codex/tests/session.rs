@@ -592,3 +592,34 @@ fn context_token_accounting_preserves_subcounts_and_unknown_fields() {
     );
     assert_eq!(state.saved.context.unwrap().used, 0);
 }
+
+#[test]
+fn reply_completion_preserves_unknown_tool_outcome_until_matching_late_result() {
+    let mut state = Snapshot::new(saved());
+    state.saved.thread_id = Some("root".into());
+    let event = |method: &str, params: Value| {
+        let mut params = params;
+        params["threadId"] = json!("root");
+        json!({"method":method,"params":params})
+    };
+    state.apply(&event("turn/started", json!({"turn":{"id":"first"}})));
+    state.apply(&event(
+        "item/started",
+        json!({"turnId":"first","item":{"id":"tool","type":"mcpToolCall","status":"inProgress"}}),
+    ));
+    state.apply(&event(
+        "turn/completed",
+        json!({"turn":{"id":"first","status":"completed"}}),
+    ));
+    assert_eq!(
+        state.saved.items.last().unwrap()["status"],
+        "outcomeUnknown"
+    );
+    state.apply(&event("turn/started", json!({"turn":{"id":"second"}})));
+    state.apply(&event(
+        "item/completed",
+        json!({"turnId":"first","item":{"id":"tool","type":"mcpToolCall","status":"failed"}}),
+    ));
+    assert_eq!(state.saved.items.last().unwrap()["status"], "failed");
+    assert_eq!(state.turn_id.as_deref(), Some("second"));
+}

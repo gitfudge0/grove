@@ -417,6 +417,9 @@ pub(super) fn tool_failed(item: &serde_json::Value) -> bool {
 
 /// Quiet activity rows describe the invocation; output stays behind disclosure.
 pub(super) fn tool_activity_summary(item: &serde_json::Value, running: bool) -> String {
+    if item["status"] == "outcomeUnknown" {
+        return format!("Outcome unknown · {}", tool_summary(item));
+    }
     if item["type"] == "reasoning" {
         return "Thinking…".into();
     }

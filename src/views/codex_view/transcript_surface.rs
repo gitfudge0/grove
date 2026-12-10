@@ -375,6 +375,11 @@ impl CodexView {
                     .any(|(index, _)| tool_is_running(state, *index));
                 let label = if tools
                     .iter()
+                    .any(|(_, item)| item["status"] == "outcomeUnknown")
+                {
+                    "Tool outcome unknown"
+                } else if tools
+                    .iter()
                     .all(|(_, item)| item["type"] == "commandExecution")
                 {
                     if running {

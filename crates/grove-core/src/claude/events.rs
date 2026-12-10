@@ -851,7 +851,11 @@ impl Actor {
         };
         for item in &mut self.state.saved.items {
             if item["status"] == "inProgress" {
-                item["status"] = json!(terminal);
+                item["status"] = if crate::transcript_items::is_tool_action(item) {
+                    json!("outcomeUnknown")
+                } else {
+                    json!(terminal)
+                };
             }
         }
     }
