@@ -98,6 +98,7 @@ impl Actor {
                 match value["state"].as_str() {
                     Some("idle") if !self.configuring => {
                         if let Some(status) = self.pending_completion.take() {
+                            self.state.saved.pending_dispatch = None;
                             self.settle_root_items(status);
                             self.state.finish_work();
                             self.state.status = status;
@@ -699,11 +700,11 @@ impl Actor {
         let queued = value["queued_turn_count"].as_u64().unwrap_or(0) > 0
             && (self.redirect_pending || value["terminal_reason"] == "aborted_tools");
         if self.state.turn_id.is_some() && (steer_unacknowledged || queued) {
-            for item in &mut self.state.saved.items {
-                if item["status"] == "inProgress" {
-                    item["status"] = json!(if aborted { "interrupted" } else { "completed" });
-                }
-            }
+            self.settle_root_items(if aborted {
+                Status::Interrupted
+            } else {
+                Status::Done
+            });
             self.state.approvals.clear();
             self.state.questions.clear();
             self.state.elicitations.clear();
@@ -826,6 +827,7 @@ impl Actor {
             // session_state_changed idle is the authoritative boundary.
             self.state.turn_id = Some("awaiting-session-idle".into());
         } else {
+            self.state.saved.pending_dispatch = None;
             self.settle_root_items(self.state.status);
             self.state.finish_work();
             if self.state.status == Status::Done {
@@ -851,7 +853,9 @@ impl Actor {
         };
         for item in &mut self.state.saved.items {
             if item["status"] == "inProgress" {
-                item["status"] = if crate::transcript_items::is_tool_action(item) {
+                item["status"] = if status != Status::Interrupted
+                    && crate::transcript_items::is_tool_action(item)
+                {
                     json!("outcomeUnknown")
                 } else {
                     json!(terminal)

@@ -760,6 +760,7 @@ impl Actor {
         }
         self.redirect_pending = false;
         self.deferred_inline = false;
+        self.state.saved.recover_unconfirmed_dispatch();
         self.state.finish_work();
         self.state.mark_queue_uncertain();
         self.process.take();
@@ -792,6 +793,12 @@ impl Actor {
                 provider::Provider::Claude,
             )?);
         }
+        if model_input && !self.side_chat {
+            if let Err(error) = self.state.saved.record_dispatch(&mut self.persistence) {
+                self.provider_use.take();
+                return Err(error);
+            }
+        }
         let result = (|| {
             let process = self
                 .process
@@ -807,6 +814,7 @@ impl Actor {
             Ok(())
         })();
         if model_input && result.is_err() {
+            self.state.saved.recover_unconfirmed_dispatch();
             self.process.take();
             self.pid.store(0, Ordering::SeqCst);
             self.provider_use.take();

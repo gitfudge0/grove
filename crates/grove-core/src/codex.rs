@@ -461,9 +461,16 @@ impl Actor {
         if model_request && self.provider_use.is_none() {
             self.provider_use = Some(crate::connections::ProviderUse::acquire(Provider::Codex)?);
         }
+        if method == "turn/start" && !self.side_chat {
+            if let Err(error) = self.state.saved.record_dispatch(&mut self.persistence) {
+                self.provider_use.take();
+                return Err(error);
+            }
+        }
         self.seq += 1;
         if let Err(error) = self.write(&json!({"id":self.seq,"method":method,"params":params})) {
             if model_request {
+                self.state.saved.recover_unconfirmed_dispatch();
                 self.process.take();
                 self.pid.store(0, Ordering::SeqCst);
                 self.provider_use.take();

@@ -275,6 +275,7 @@ fn strip_head(saved: &SavedSession) -> SavedSession {
     SavedSession {
         html_policy: saved.html_policy,
         visuals: saved.visuals.clone(),
+        pending_dispatch: saved.pending_dispatch.clone(),
         session_review: super::SessionReview {
             head_plan_ready: Some(saved.has_pending_plan()),
             ..saved.session_review.clone()
@@ -686,6 +687,39 @@ mod tests {
     use serde_json::json;
     fn saved() -> SavedSession {
         serde_json::from_value(json!({"key":"journal-test","project":"test","cwd":"/unused","label":"test","roots":[],"thread_id":null,"items":[{"id":"a","type":"agentMessage","text":"hello","nested":["reason"]}]})).unwrap()
+    }
+    #[test]
+    fn crash_between_external_effect_and_result_retains_dispatch_uncertainty() {
+        const CHILD: &str = "GROVE_TEST_DISPATCH_CRASH_DIRECTORY";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let dir = PathBuf::from(dir);
+            let mut session = saved();
+            let mut disk = Background::default();
+            disk.directory = Some(dir.clone());
+            session.record_dispatch(&mut disk).unwrap();
+            // Substitute an observable local side effect for a provider-owned operation.
+            fs_err::write(dir.join("effect"), "executed once").unwrap();
+            std::process::exit(37);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "provider::persistence::tests::crash_between_external_effect_and_result_retains_dispatch_uncertainty"])
+            .env(CHILD, dir.path())
+            .status().unwrap();
+        assert_eq!(status.code(), Some(37));
+        let recovered = super::super::Snapshot::new(
+            super::super::load_saved_session(&head_path(dir.path())).unwrap(),
+        );
+        assert!(recovered.queued_prompts.is_empty());
+        assert!(recovered.saved.pending_dispatch.is_none());
+        assert_eq!(
+            recovered.saved.items.last().unwrap()["title"],
+            "Action outcome unknown"
+        );
+        assert_eq!(
+            fs_err::read_to_string(dir.path().join("effect")).unwrap(),
+            "executed once"
+        );
     }
     fn head_path(dir: &Path) -> PathBuf {
         dir.join("journal-test.json")

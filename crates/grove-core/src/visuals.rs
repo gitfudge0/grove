@@ -454,16 +454,27 @@ fn recover_in(saved: &mut crate::provider::SavedSession, root: &Path) {
         let Ok(bundle) = read_bundle(&entry.path()) else {
             continue;
         };
-        if bundle.version == 1
-            && bundle.reference.scope == digest(saved.key.as_bytes())
-            && saved.items.iter().any(|i| {
-                i["id"] == bundle.reference.item_id
-                    && crate::visuals_mcp::visual_tool(i, saved.provider) == Some("render_html")
-            })
-            && !saved
-                .visuals
-                .iter()
-                .any(|r| r.publication_id == bundle.reference.publication_id)
+        if bundle.version != 1 || bundle.reference.scope != digest(saved.key.as_bytes()) {
+            continue;
+        }
+        let Some(index) = saved.items.iter().position(|item| {
+            item["id"] == bundle.reference.item_id
+                && crate::visuals_mcp::visual_tool(item, saved.provider) == Some("render_html")
+        }) else {
+            continue;
+        };
+        // The immutable bundle proves that this specific publication committed,
+        // even when the provider disappeared before acknowledging the tool call.
+        if matches!(
+            saved.items[index]["status"].as_str(),
+            Some("inProgress" | "outcomeUnknown")
+        ) {
+            saved.items[index]["status"] = serde_json::json!("completed");
+        }
+        if !saved
+            .visuals
+            .iter()
+            .any(|r| r.publication_id == bundle.reference.publication_id)
         {
             saved.visuals.push(bundle.reference);
         }
@@ -1178,10 +1189,11 @@ mod recovery_tests {
             "test".into(),
             "/tmp".into(),
         );
-        saved.items.push(serde_json::json!({"id":"tool","type":"mcpToolCall","server":"grove_visuals","tool":"render_html"}));
+        saved.items.push(serde_json::json!({"id":"tool","type":"mcpToolCall","server":"grove_visuals","tool":"render_html","status":"inProgress"}));
         recover_in(&mut saved, root.path());
         recover_in(&mut saved, root.path());
         assert_eq!(saved.visuals, vec![reference.clone()]);
+        assert_eq!(saved.items[0]["status"], "completed");
         let fork = saved.fork_at(1, false).unwrap();
         assert_eq!(fork.visuals, vec![reference.clone()]);
         assert_eq!(

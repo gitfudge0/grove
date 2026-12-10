@@ -933,6 +933,7 @@ fn native_title_updates_existing_metadata_only_when_title_changes(cx: &mut gpui:
         let saved = grove_core::codex::SavedSession {
             html_policy: grove_core::visuals::HtmlPolicy::Explicit,
             visuals: Vec::new(),
+            pending_dispatch: None,
             session_review: grove_core::codex::SessionReview::default(),
             rich_plans: grove_core::rich_plan::PlanStore::default(),
             side_chats: HashMap::default(),

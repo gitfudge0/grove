@@ -75,6 +75,7 @@ fn checkout_agents_native_snapshots() {
             let saved = grove_core::codex::SavedSession {
                 html_policy: grove_core::visuals::HtmlPolicy::Legacy,
                 visuals: Vec::new(),
+                pending_dispatch: None,
                 session_review: grove_core::codex::SessionReview::default(),
                 rich_plans: grove_core::rich_plan::PlanStore::default(),
                 side_chats: std::collections::HashMap::default(),
@@ -248,6 +249,7 @@ fn codex_and_claude_first_child_appears_without_registered_checkout(cx: &mut gpu
         let saved = grove_core::codex::SavedSession {
             html_policy: grove_core::visuals::HtmlPolicy::Legacy,
             visuals: Vec::new(),
+            pending_dispatch: None,
             session_review: grove_core::codex::SessionReview::default(),
             rich_plans: grove_core::rich_plan::PlanStore::default(),
             side_chats: std::collections::HashMap::default(),
@@ -575,6 +577,7 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
         let saved = grove_core::codex::SavedSession {
             html_policy: grove_core::visuals::HtmlPolicy::Legacy,
             visuals: Vec::new(),
+            pending_dispatch: None,
             session_review: grove_core::codex::SessionReview::default(),
             rich_plans: grove_core::rich_plan::PlanStore::default(),
             side_chats: std::collections::HashMap::default(),

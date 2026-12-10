@@ -62,6 +62,7 @@ fn main() -> Result<(), String> {
         html_policy: grove_core::visuals::HtmlPolicy::Explicit,
         visuals: Vec::new(),
         claude_subagents: std::collections::HashMap::default(),
+        pending_dispatch: None,
         session_review: grove_core::provider::SessionReview::default(),
         rich_plans: grove_core::rich_plan::PlanStore::default(),
         side_chats: std::collections::HashMap::default(),

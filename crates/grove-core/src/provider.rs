@@ -1445,6 +1445,7 @@ impl Snapshot {
             .or_else(|| first_prompt_title(&self.saved.items));
     }
     pub(crate) fn fail(&mut self, error: String) {
+        self.saved.recover_unconfirmed_dispatch();
         self.finish_work();
         self.error = Some(error);
         self.status = Status::Disconnected;
@@ -1512,12 +1513,10 @@ pub(crate) fn restore_task_snapshots<T: std::borrow::Borrow<Value>>(
     let mut last_slot = 0;
     for (index, item) in saved.iter().enumerate() {
         let item = item.borrow();
-        if !crate::tasks::is_checklist(item)
-            || !item["id"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("grove-plan-"))
-            || positions.contains_key(item["id"].as_str().unwrap_or_default())
-        {
+        let id = item["id"].as_str().unwrap_or_default();
+        let local_checklist = crate::tasks::is_checklist(item) && id.starts_with("grove-plan-");
+        let recovery_notice = item["type"] == "providerNotice" && id.starts_with("grove-recovery-");
+        if (!local_checklist && !recovery_notice) || positions.contains_key(id) {
             continue;
         }
         let next = saved[index + 1..]
@@ -1531,7 +1530,7 @@ pub(crate) fn restore_task_snapshots<T: std::borrow::Borrow<Value>>(
         let mut snapshot = item.clone();
         let slot = next.or(previous).unwrap_or(items.len());
         // A rewritten or unanchored history cannot establish old ownership.
-        if slot < last_slot || (next.is_none() && previous.is_none()) {
+        if local_checklist && (slot < last_slot || (next.is_none() && previous.is_none())) {
             snapshot["taskSnapshot"] = json!(false);
         }
         let slot = slot.max(last_slot);

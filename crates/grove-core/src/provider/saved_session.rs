@@ -62,6 +62,9 @@ pub struct SavedSession {
     pub html_policy: crate::visuals::HtmlPolicy,
     #[serde(default)]
     pub visuals: Vec<crate::visuals::Reference>,
+    /// Durable admission identity for provider work whose outcome is still unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_dispatch: Option<String>,
     /// App-owned review receipt; independent of focus/unread acknowledgment.
     #[serde(default)]
     pub session_review: SessionReview,
@@ -242,6 +245,7 @@ impl SavedSession {
             self.title.as_deref().unwrap_or(&self.label)
         ));
         fork.title_generation = None;
+        fork.pending_dispatch = None;
         fork.thread_id = None;
         fork.claude_resume = None;
         fork.items.truncate(boundary);
@@ -426,6 +430,7 @@ impl SavedSession {
 
     pub fn empty(key: String, provider: Provider, project: String, cwd: String) -> Self {
         Self {
+            pending_dispatch: None,
             session_review: crate::provider::SessionReview::default(),
             html_policy: crate::visuals::HtmlPolicy::Explicit,
             visuals: Vec::new(),
@@ -477,6 +482,7 @@ impl SavedSession {
 
     pub(crate) fn fresh_conversation(&self) -> Self {
         let mut saved = self.clone();
+        saved.pending_dispatch = None;
         saved.thread_id = None;
         saved.claude_resume = None;
         saved.fork_origin = None;

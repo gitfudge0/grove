@@ -15,6 +15,7 @@ fn saved() -> SavedSession {
     SavedSession {
         html_policy: crate::visuals::HtmlPolicy::Legacy,
         visuals: Vec::new(),
+        pending_dispatch: None,
         session_review: SessionReview::default(),
         claude_subagents: HashMap::default(),
         rich_plans: crate::rich_plan::PlanStore::default(),

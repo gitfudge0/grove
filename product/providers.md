@@ -100,7 +100,9 @@ session idle when the installed CLI reports session-state notifications; a root
 result alone does not settle unfinished tool rows. Late tool results retain their
 own status and output. Older CLIs without session-state notifications settle at
 the result boundary. An `api_error` terminal reason is a failure even when the
-result's `is_error` flag is false.
+result's `is_error` flag is false. Reply completion leaves an unconfirmed
+tool outcome unknown. A matching late result supplies its actual status, even
+if the next Codex turn has started.
 
 Native thread ownership is held by an OS file lock for the owning provider
 process's lifetime. Grove configurations sharing a user data directory and native
@@ -135,6 +137,14 @@ files load and migrate on their next successful save. Older Grove versions do
 not understand journal heads; downgrade requires exporting an inline session
 through a journal-aware reader first. Copying or backing up a recovery directory
 must include its referenced journals.
+
+Before dispatching a root model turn, Grove durably records a private operation
+ID. Startup or transport loss with an outstanding ID produces an “Action outcome
+unknown” transcript notice, including when the provider acted before sending a
+tool-start event. Inspect external state before an explicit retry. An immutable
+Grove publication bundle with the same session and tool item proves publication
+completed and restores the tool outcome. An ordinary provider-owned action with
+no authoritative result remains uncertain.
 
 Routine provider saves coalesce on a disk worker at a two-second interval, and
 metadata-only updates do not rewrite the transcript. Title/status notifications

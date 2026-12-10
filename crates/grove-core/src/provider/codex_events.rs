@@ -155,6 +155,7 @@ impl Snapshot {
                 if self.turn_id.is_none() || p["turn"]["id"].as_str() != self.turn_id.as_deref() {
                     return false;
                 }
+                self.saved.pending_dispatch = None;
                 // A reply boundary cannot establish success for an open invocation.
                 for item in self.saved.items.iter_mut().filter(|item| {
                     item["groveTurnId"] == p["turn"]["id"]

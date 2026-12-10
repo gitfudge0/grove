@@ -303,6 +303,15 @@ impl Actor {
             );
             return Ok(());
         }
+        if matches!(
+            kind,
+            Pending::Turn { .. }
+                | Pending::InlineTurn
+                | Pending::QueuedTurn { .. }
+                | Pending::AsyncAnswer { .. }
+        ) {
+            self.state.saved.pending_dispatch = None;
+        }
         if let Pending::Turn { text, images, .. } = &kind {
             // A queued UI clear may arrive before the provider rejects the
             // start. Recover the submitted draft, preserving newer edits
@@ -630,19 +639,28 @@ impl Actor {
                     let items = turns
                         .iter()
                         .flat_map(|turn| {
-                            turn["items"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .cloned()
-                                .map(move |item| (turn["id"].as_str(), item))
+                            turn["items"].as_array().into_iter().flatten().cloned().map(
+                                move |item| {
+                                    (turn["id"].as_str(), turn["status"] == "inProgress", item)
+                                },
+                            )
                         })
                         .collect::<Vec<_>>();
                     if !items.is_empty() {
                         // History carries no Grove metadata; keep known compaction figures.
                         let items = items
                             .into_iter()
-                            .map(|(turn, mut item)| {
+                            .map(|(turn, open, mut item)| {
+                                if crate::transcript_items::is_tool_action(&item) {
+                                    if let Some(turn) = turn {
+                                        item["groveTurnId"] = json!(turn);
+                                    }
+                                    let active =
+                                        open && result["thread"]["status"]["type"] == "active";
+                                    if !active && item["status"] == "inProgress" {
+                                        item["status"] = json!("outcomeUnknown");
+                                    }
+                                }
                                 if let Some(turn) = turn {
                                     self.state.apply_async_answer_layout(&mut item, turn);
                                 }

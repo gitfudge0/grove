@@ -1,8 +1,51 @@
 //! Session recovery and history inventory backed by the persistence journal.
 
-use super::{persistence, SavedSession, TranscriptItems};
+use super::{persistence, BackgroundPersistence, SavedSession, TranscriptItems};
 use serde::Deserialize;
 use std::{collections::HashMap, path::PathBuf};
+
+impl SavedSession {
+    pub(crate) fn record_dispatch(
+        &mut self,
+        persistence: &mut BackgroundPersistence,
+    ) -> Result<(), String> {
+        if self.pending_dispatch.is_some() {
+            return Ok(());
+        }
+        self.pending_dispatch = Some(crate::identity::random_id()?);
+        if let Err(error) = persistence.flush(self) {
+            self.pending_dispatch = None;
+            return Err(format!(
+                "Could not record the pending provider action: {error}"
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn recover_unconfirmed_dispatch(&mut self) {
+        let id = self.pending_dispatch.take();
+        let mut unfinished = false;
+        for index in 0..self.items.len() {
+            let item = &self.items[index];
+            if crate::transcript_items::is_tool_action(item) && item["status"] == "inProgress" {
+                self.items[index]["status"] = serde_json::json!("outcomeUnknown");
+                unfinished = true;
+            }
+        }
+        if id.is_none() && !unfinished {
+            return;
+        }
+        let notice_id = format!(
+            "grove-recovery-{}",
+            id.unwrap_or_else(|| self.items.len().to_string())
+        );
+        self.items.push(serde_json::json!({
+            "id":notice_id, "type":"providerNotice", "severity":"warning",
+            "title":"Action outcome unknown",
+            "text":"The provider disconnected before Grove recorded a result. Check the workspace or external service before retrying."
+        }));
+    }
+}
 
 pub fn recovery_dir() -> Result<PathBuf, String> {
     crate::storage::config_dir()
@@ -292,6 +335,7 @@ pub fn load_saved_session(path: &std::path::Path) -> Result<SavedSession, String
         return Err("Mismatched native session recovery key".into());
     }
     crate::visuals::recover(&mut saved);
+    saved.recover_unconfirmed_dispatch();
     crate::change_artifacts::recover(&mut saved);
     crate::artifacts::legacy_reports::migrate(&mut saved);
     crate::rich_plan::publish_missing(&mut saved);
@@ -307,19 +351,8 @@ pub(crate) fn load_from_dir(dir: &std::path::Path) -> Result<Recovery, String> {
         if path.extension().is_none_or(|x| x != "json") {
             continue;
         }
-        let parsed = persistence::load(&path);
-        match parsed {
-            Ok(session)
-                if valid_key(&session.key)
-                    && path.file_stem().and_then(|x| x.to_str()) == Some(&session.key) =>
-            {
-                let mut session = session;
-                crate::visuals::recover(&mut session);
-                crate::change_artifacts::recover(&mut session);
-                crate::artifacts::legacy_reports::migrate(&mut session);
-                crate::rich_plan::publish_missing(&mut session);
-                recovery.sessions.push(session);
-            }
+        match load_saved_session(&path) {
+            Ok(session) => recovery.sessions.push(session),
             _ => recovery.warnings.push(format!(
                 "Could not restore native session {}. The recovery file was preserved.",
                 path.display()
