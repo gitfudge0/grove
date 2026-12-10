@@ -1,6 +1,15 @@
 //! Exercises a real provider session against a disposable MCP service that loses authorization.
 use grove_core::codex::{self, Provider, SavedSession, Snapshot, Status};
+use std::io::BufRead;
 use std::time::{Duration, Instant};
+struct Server(std::process::Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn wait(connection: &codex::Connection, submission: Option<u64>) -> Result<Snapshot, String> {
     let deadline = Instant::now() + Duration::from_secs(150);
     loop {
@@ -63,17 +72,9 @@ fn main() -> Result<(), String> {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    struct Server(std::process::Child);
-    impl Drop for Server {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     let stdout = server.stdout.take().ok_or("Missing fixture output")?;
     let _server = Server(server);
     let mut port = String::new();
-    use std::io::BufRead;
     std::io::BufReader::new(stdout)
         .read_line(&mut port)
         .map_err(|e| e.to_string())?;

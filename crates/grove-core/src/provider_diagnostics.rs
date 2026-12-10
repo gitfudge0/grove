@@ -164,10 +164,10 @@ impl Writer {
         context.update(namespace.as_bytes());
         context.update(&[0]);
         context.update(id.as_bytes());
-        context.sign().as_ref()[..8]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        let tag = context.sign();
+        let mut prefix = [0u8; 8];
+        prefix.copy_from_slice(&tag.as_ref()[..8]);
+        format!("{:016x}", u64::from_be_bytes(prefix))
     }
 }
 

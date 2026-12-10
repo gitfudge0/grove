@@ -710,7 +710,7 @@ mod tests {
         let recovered = super::super::Snapshot::new(
             super::super::load_saved_session(&head_path(dir.path())).unwrap(),
         );
-        assert!(recovered.queued_prompts.is_empty());
+        assert_eq!(recovered.queued_prompts.len(), 0);
         assert!(recovered.saved.pending_dispatch.is_none());
         assert_eq!(
             recovered.saved.items.last().unwrap()["title"],

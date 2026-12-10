@@ -158,6 +158,8 @@ mod tests {
     }
     #[test]
     fn ownership_is_exclusive_across_processes() {
+        use std::io::BufRead;
+
         let dir = tempfile::tempdir().unwrap();
         for name in ["codex", "claude"] {
             let thread = crate::identity::random_id().unwrap();
@@ -184,7 +186,6 @@ mod tests {
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
-            use std::io::BufRead;
             let ready = std::io::BufReader::new(owner.stdout.take().unwrap())
                 .lines()
                 .map_while(Result::ok)
