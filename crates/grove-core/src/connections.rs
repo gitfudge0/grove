@@ -983,7 +983,7 @@ impl Drop for Reservation {
     }
 }
 
-fn credential_key(provider: Provider, environment: &[(String, String)]) -> String {
+pub(crate) fn credential_key(provider: Provider, environment: &[(String, String)]) -> String {
     let explicit = environment
         .iter()
         .find(|(key, _)| {

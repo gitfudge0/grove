@@ -103,12 +103,14 @@ the result boundary. An `api_error` terminal reason is a failure even when the
 result's `is_error` flag is false.
 
 Native thread ownership is held by an OS file lock for the owning provider
-process's lifetime. Within one Grove configuration, a second connection to the
+process's lifetime. Grove configurations sharing a user data directory and native
+provider store coordinate ownership. A second connection to the
 same provider/thread refuses before resuming it; new thread IDs are claimed when
 reported. Fork targets have independent ownership. Lock files remain on disk so
 unlinking cannot split ownership; closing or crashing the process releases the
-OS lock. This guard does not detect other native CLI clients or Grove instances
-using different configuration directories. Native resume errors preserve identity
+OS lock. A configuration-local lock also coordinates with older Grove versions
+using the same configuration. Other native CLI clients rely on the provider's own refusal.
+Native resume errors preserve identity
 and never silently start a replacement conversation.
 
 ## Recovery storage and durability
