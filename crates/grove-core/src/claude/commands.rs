@@ -230,6 +230,18 @@ impl Actor {
                     self.fail(error);
                 }
             }
+            Action::SnapshotPrompt(text) => {
+                if self.deferred.is_some() || self.pending_snapshot.is_some() {
+                    return Err(
+                        "Wait for the pending prompt before generating a snapshot result.".into(),
+                    );
+                }
+                self.pending_snapshot = Some(text.clone());
+                if let Err(error) = self.submit(0, text, Vec::new()) {
+                    self.pending_snapshot = None;
+                    return Err(error);
+                }
+            }
             Action::Prompt(text) => self.submit(0, text, Vec::new())?,
             Action::RefreshContext => self.refresh_context(),
             Action::Compact => {

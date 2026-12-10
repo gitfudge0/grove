@@ -100,7 +100,9 @@ fn generate_in_conversation(
             && state.status == Status::Idle
             && (provider == Provider::Claude || state.saved.thread_id.is_some())
         {
-            connection.handle.send(Action::Prompt(prompt.clone()))?;
+            connection
+                .handle
+                .send(Action::SnapshotPrompt(prompt.clone()))?;
             sent = true;
             eprintln!("Sent captured snapshot through normal {provider:?} conversation");
             continue;

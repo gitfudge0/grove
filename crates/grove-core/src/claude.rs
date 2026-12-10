@@ -267,6 +267,8 @@ fn user_content(text: &str, images: &[String]) -> Vec<Value> {
 }
 struct Actor {
     side_chat: bool,
+    snapshot_only: bool,
+    pending_snapshot: Option<String>,
     startup_validation: Option<provider::StartupValidation>,
     startup_error: Option<String>,
     model_catalog_key: Option<crate::model_catalog::Key>,
@@ -371,6 +373,8 @@ impl Actor {
             .collect();
         Self {
             side_chat: false,
+            snapshot_only: false,
+            pending_snapshot: None,
             startup_validation: None,
             startup_error: None,
             model_catalog_key: None,
@@ -749,6 +753,7 @@ impl Actor {
         self.publication_pending = false;
     }
     fn fail(&mut self, error: String) {
+        self.pending_snapshot = None;
         if !self.initialized {
             // Deliberately omit provider payloads, prompts, paths and raw errors.
             tracing::warn!(
@@ -940,7 +945,7 @@ impl Actor {
             .then(|| crate::model_catalog::Key::new(&self.state.saved, &self.args))
             .flatten();
         self.state.permission_modes = available_permission_modes(&self.stopping);
-        let process = spawn_profile(&args, &self.state.saved, self.side_chat)?;
+        let process = spawn_profile(&args, &self.state.saved, self.side_chat, self.snapshot_only)?;
         tracing::info!(
             stage = "process_spawned",
             elapsed_ms = self.started.elapsed().as_millis() as u64,
@@ -1348,6 +1353,18 @@ impl Actor {
                 "Claude Code is busy; queue this message to send it after the current turn".into(),
             );
         }
+        // The CLI selects its tool inventory at launch. Resume the same native
+        // thread whenever crossing into or out of a captured generation turn.
+        let snapshot_only = self.pending_snapshot.as_deref() == Some(&text);
+        if self.snapshot_only != snapshot_only {
+            self.deferred = Some(QueuedPrompt { id, text, images });
+            self.snapshot_only = snapshot_only;
+            if let Err(error) = self.start() {
+                self.fail(error.clone());
+                return Err(error);
+            }
+            return Ok(());
+        }
         if self.state.queued_prompts.iter().any(|p| p.id == id)
             && !self.state.queue_sending.contains(&id)
         {
@@ -1394,6 +1411,7 @@ impl Actor {
         {
             checkpoint.turn_id = Some(uuid.clone());
         }
+        self.pending_snapshot = None;
         self.input_uuid = Some(uuid.clone());
         if std::mem::take(&mut self.deferred_inline) {
             self.inline_uuid = Some(uuid.clone());

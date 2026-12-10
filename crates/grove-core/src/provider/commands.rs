@@ -15,9 +15,10 @@ pub(crate) fn startup_submission(action: &Action) -> Option<Option<u64>> {
         | Action::SubmitWithMode { id, .. }
         | Action::ProjectPrompt { id, .. }
         | Action::ActivityPrompt { id, .. } => Some(Some(*id)),
-        Action::Prompt(_) | Action::PromptWithImages { .. } | Action::PromptInline { .. } => {
-            Some(None)
-        }
+        Action::SnapshotPrompt(_)
+        | Action::Prompt(_)
+        | Action::PromptWithImages { .. }
+        | Action::PromptInline { .. } => Some(None),
         _ => None,
     }
 }
@@ -143,6 +144,8 @@ pub enum Action {
         text: String,
         images: Vec<String>,
     },
+    /// Initial review or change-description generation, requiring an empty tool inventory.
+    SnapshotPrompt(String),
     Prompt(String),
     PromptWithImages {
         text: String,

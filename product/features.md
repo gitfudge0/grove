@@ -189,11 +189,13 @@ intact; attachments and quoted
 references are rejected with an explanation and preserved. Invalid arguments show
 usage. This is a user-invoked Grove skill, not an autonomous model tool; provider
 global skill directories remain unchanged, and read-only side conversations do
-not receive it. Codex and Claude use their normal authenticated conversation
-transports and selected model/preferences. The generation prompt instructs the
-provider to use only the captured diff, without tools or repository writes; this
-skill does not expand the session's permissions. Later conversation turns remain
-ordinary user-directed conversation.
+not receive it. Codex and Claude use authenticated retained conversations.
+Claude launches snapshot generation
+with an empty built-in tool list and no MCP servers, then resumes the same thread
+with the normal configuration for follow-up. Codex samples a fresh private
+thread using its non-executing text sampling API, then records
+the exchange in the retained conversation. A tool attempt or an unsupported CLI
+ends generation without submitting an ordinary tool-enabled turn.
 
 
 ## Built-in prompts
@@ -226,11 +228,9 @@ source draft preserved.
 Each request creates a dedicated retained conversation using the selected
 provider, model and normal session preferences, or reopens its already-active
 request for the same source. The originating conversation is never submitted.
-Grove captures a bounded immutable diff before the initial provider turn. The
-initial prompt asks for read-only analysis without tools, tests, publication or
-repository writes; this is an instruction within an ordinary session, not a
-separate tool-disabled sandbox or expanded permission grant. Later conversation
-turns are ordinary user-directed turns.
+Grove captures a bounded immutable diff before initial generation. Claude runs the
+initial generation with built-in tools and MCP servers disabled and restores
+the normal configuration for follow-up. Codex uses the isolated text sampling path described above.
 
 The HTML artifact presents introduced, actionable P0–P3 findings with concrete triggers,
 consequences, rationale, next steps and exact captured old/new-side line ranges.

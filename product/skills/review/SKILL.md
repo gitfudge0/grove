@@ -14,7 +14,7 @@ an HTML artifact with findings, captured diffs and explicit coverage. See
 
 The originating draft and conversation stay intact. **Open review** in the
 corresponding section menu reopens the saved result after restart; Conversation returns to that same retained session.
-The initial prompt requests read-only analysis within normal session permissions.
+Initial generation uses tool-free Codex sampling or a Claude process with tools disabled.
 No GitHub review is published and no fixes are applied automatically. Read-only
 side conversations do not receive this skill. Mentioning it in an assistant
 response does not invoke it.

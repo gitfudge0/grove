@@ -3,6 +3,7 @@
 pub use crate::provider::*;
 mod commands;
 mod events;
+mod snapshot;
 mod stop;
 
 #[cfg(test)]
@@ -223,6 +224,7 @@ fn side_chat_args() -> Vec<String> {
 
 #[derive(Clone)]
 enum Pending {
+    SnapshotHistory(String),
     Initialize,
     Models,
     ChildRead {
@@ -310,6 +312,8 @@ struct CompactionQueue {
     submissions: Vec<u64>,
 }
 struct Actor {
+    snapshot_job: Option<snapshot::Job>,
+    snapshot_routing: Value,
     side_chat: bool,
     side_mcp_servers: Vec<String>,
     discovery_only: bool,
@@ -358,6 +362,8 @@ impl Actor {
     ) -> Self {
         let reset_configuration = saved.composer.reset_to_configured;
         Self {
+            snapshot_job: None,
+            snapshot_routing: json!({}),
             side_chat: false,
             side_mcp_servers: Vec::new(),
             discovery_only: false,
@@ -1317,6 +1323,7 @@ impl Actor {
         Ok(())
     }
     fn reject_pending_submission(&mut self) {
+        self.snapshot_job.take();
         self.state.mark_queue_uncertain();
         self.compaction_queue = None;
         self.queue_paused = true;
@@ -1401,6 +1408,7 @@ impl Actor {
                     self.dirty = true;
                 }
             }
+            self.poll_snapshot();
             self.advance_stop(Instant::now());
             self.expire_subagent_reads();
             self.poll_subagents();

@@ -32,12 +32,13 @@ impl Drop for Process {
 pub(super) const CLAUDE_AI_ARTIFACT_GUIDANCE: &str = "The Artifact, ArtifactComments, ArtifactData and ArtifactCheck tools publish and read pages on claude.ai, outside Grove. Use them when the user asks for a claude.ai artifact or shares a claude.ai artifact link; visuals shown in Grove still use grove_visuals.render_html. Grove cannot display claude.ai pages, so give the user the returned link to open in a browser.";
 #[cfg(test)]
 pub(super) fn launch_command(args: &[String], saved: &SavedSession) -> Result<Command, String> {
-    launch_command_profile(args, saved, false)
+    launch_command_profile(args, saved, false, false)
 }
 pub(super) fn launch_command_profile(
     args: &[String],
     saved: &SavedSession,
     side_chat: bool,
+    snapshot_only: bool,
 ) -> Result<Command, String> {
     // Combine rather than repeat this flag: the CLI keeps only its last value.
     let mut args = args.to_vec();
@@ -97,7 +98,9 @@ pub(super) fn launch_command_profile(
             index += 1;
         }
     }
-    if !side_chat {
+    if snapshot_only {
+        guidance.push_str("Generate the requested result from the supplied snapshot.");
+    } else if !side_chat {
         guidance.push_str(crate::agent_guidance::WORKFLOW_GUIDANCE);
         guidance.push_str("\n\n");
         guidance.push_str(crate::tasks::CLAUDE_GUIDANCE);
@@ -146,7 +149,7 @@ pub(super) fn launch_command_profile(
         command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
     }
     command.env("CLAUDE_CODE_SDK_READS_SESSION_STATE", "1");
-    if !side_chat {
+    if !side_chat && !snapshot_only {
         command.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
         // The native question panel renders the extended text and number schema.
         command.env("CLAUDE_CODE_QUESTION_EXTENDED", "1");
@@ -216,18 +219,50 @@ pub(super) fn launch_command_profile(
     }
     Ok(command)
 }
+// Construct a fresh argv so inherited MCP, plugins, tool settings, and
+// developer-supplied flags cannot re-enable tools in the restricted process.
+fn snapshot_launch_args(args: &[String]) -> Vec<String> {
+    let mut restricted: Vec<String> = [
+        "--safe-mode",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--no-chrome",
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    for pair in args.windows(2) {
+        if matches!(pair[0].as_str(), "--model" | "--effort") {
+            restricted.extend_from_slice(pair);
+        }
+    }
+    restricted
+}
+
 pub(super) fn spawn(args: &[String], saved: &SavedSession) -> Result<Process, String> {
-    spawn_profile(args, saved, false)
+    spawn_profile(args, saved, false, false)
 }
 pub(super) fn spawn_profile(
     args: &[String],
     saved: &SavedSession,
     side_chat: bool,
+    snapshot_only: bool,
 ) -> Result<Process, String> {
     let activity = crate::activity_mcp::Server::start()?;
     let visuals = crate::visuals_mcp::Server::start()?;
     // CLI variadic options keep their last occurrence. Preserve every caller MCP
     // source while adding the private, process-lifetime reporting endpoint.
+    let snapshot_args;
+    let args = if snapshot_only {
+        snapshot_args = snapshot_launch_args(args);
+        snapshot_args.as_slice()
+    } else {
+        args
+    };
     let mut merged = Vec::new();
     let mut configs = Vec::new();
     let mut index = 0;
@@ -246,7 +281,7 @@ pub(super) fn spawn_profile(
             index += 1;
         }
     }
-    if !side_chat {
+    if !side_chat && !snapshot_only {
         configs.push(
             json!({"mcpServers":{"grove_activity":{
                 "type":"http", "url":activity.url(),
@@ -258,9 +293,12 @@ pub(super) fn spawn_profile(
             .to_string(),
         );
     }
+    if snapshot_only {
+        configs.push(r#"{"mcpServers":{}}"#.into());
+    }
     merged.push("--mcp-config".into());
     merged.extend(configs);
-    let mut command = launch_command_profile(&merged, saved, side_chat)?;
+    let mut command = launch_command_profile(&merged, saved, side_chat, snapshot_only)?;
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

@@ -310,7 +310,7 @@ impl<T: Workflow> ChangeSession<T> {
             self.sent = true;
             self.phase = Phase::Generating;
             self.session.update(cx, |session, cx| {
-                session.send(Action::Prompt(request.prompt.clone()), cx);
+                session.send(Action::SnapshotPrompt(request.prompt.clone()), cx);
             });
             cx.notify();
             return;
@@ -574,7 +574,9 @@ mod tests {
                 controller.read_with(cx, |c, _| c.result.as_ref().unwrap().text.clone()),
                 "Exact recovered answer"
             );
-            assert!(!actions.try_iter().any(|a| matches!(a, Action::Prompt(_))));
+            assert!(!actions
+                .try_iter()
+                .any(|a| matches!(a, Action::SnapshotPrompt(_))));
             assert!(store.pending_for_session("session").unwrap().is_none());
         }
     }
@@ -727,7 +729,7 @@ mod tests {
             for _ in 0..200 {
                 cx.run_until_parked();
                 for action in actions.try_iter() {
-                    if let Action::Prompt(text) = action {
+                    if let Action::SnapshotPrompt(text) = action {
                         prompt = Some(text);
                     }
                 }

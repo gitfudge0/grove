@@ -829,7 +829,8 @@ impl CodexSession {
         if grove_core::connections::credentials_busy(self.state.saved.provider.agent())
             && matches!(
                 &action,
-                Action::Prompt(_)
+                Action::SnapshotPrompt(_)
+                    | Action::Prompt(_)
                     | Action::PromptWithImages { .. }
                     | Action::PromptInline { .. }
                     | Action::Submit { .. }

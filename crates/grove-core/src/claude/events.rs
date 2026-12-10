@@ -179,6 +179,16 @@ impl Actor {
                 self.state.set_provider_title(value["title"].as_str());
             }
             "system" if value["subtype"] == "init" => {
+                if self.snapshot_only
+                    && ["tools", "mcp_servers"]
+                        .iter()
+                        .any(|key| !value[*key].as_array().is_some_and(Vec::is_empty))
+                {
+                    return Err(
+                        "Claude did not confirm an empty tool inventory for snapshot generation."
+                            .into(),
+                    );
+                }
                 self.observe_mcp_servers(&value["mcp_servers"]);
                 let model = value["model"].as_str().map(str::to_owned);
                 if self.state.resolved_model != model {

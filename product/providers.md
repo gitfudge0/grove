@@ -93,6 +93,24 @@ reuse. Its optional `models` mode checks model-only reuse in another process;
 `refresh-models` forces a fresh lookup. Use disposable `GROVE_CONFIG_DIR` and
 `GROVE_PROVIDER_DIAGNOSTICS_DIR` directories to count actual subprocess handshakes.
 
+## Snapshot generation
+
+Review and description generation require a separate snapshot submission. Claude
+resumes the session in a process with an empty built-in tool list, strict empty
+MCP configuration and hooks disabled. Grove checks the reported inventory and
+restores the original launch options for the next ordinary turn.
+
+Codex creates a private temporary working directory and a dedicated native
+thread with the selected inference provider. Native sampling requires a finished
+turn, so Grove runs the fixed host command `exit 0` there before submitting the
+snapshot through `thread/sample`. Model tool attempts produce no text and cannot
+execute. Grove deletes the helper thread, injects the successful exchange into
+the retained thread for follow-up, and journals its display rows because Codex
+omits injected items from native turn history. An interrupted generation or an
+unsupported sampling RPC never falls back to an ordinary turn.
+`snapshot_permission_smoke codex|claude` checks restricted file access and
+restored access in a disposable checkout with an empty `GROVE_CONFIG_DIR`.
+
 ## Completion and recovery
 
 Codex accepts late tool events for settled turns. Claude waits for authoritative

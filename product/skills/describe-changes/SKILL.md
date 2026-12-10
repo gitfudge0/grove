@@ -19,8 +19,9 @@ PR. With no argument, use local changes. The section menu supplies its own
 source explicitly.
 Scopes are never combined. An explicit PR URL does not switch or attach the checkout.
 
-Grove captures the immutable diff, saves the request for recovery, and sends it
-through the new session's normal provider turn. Generate from the supplied capture
+Grove captures the immutable diff and saves the request for recovery. Initial
+generation uses tool-free Codex sampling or a Claude process with tools disabled.
+Generate from the supplied capture
 only: do not inspect additional files, run tools, edit repository files, run tests,
 commit, push or publish. Return the requested `grove-description` JSON block so
 Grove can validate and save it. This skill adds no tools or permissions.

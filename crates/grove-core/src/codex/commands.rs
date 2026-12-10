@@ -24,6 +24,34 @@ impl Actor {
             ));
         }
 
+        if self.snapshot_job.is_some() {
+            match &action {
+                Action::Interrupt => {
+                    // Once injection is on the wire its acknowledgment is authoritative.
+                    if !self
+                        .pending
+                        .values()
+                        .any(|req| matches!(req.kind, Pending::SnapshotHistory(_)))
+                    {
+                        self.finish_snapshot(Err("Snapshot generation canceled.".into()));
+                    }
+                    return Ok(true);
+                }
+                Action::Reconnect
+                | Action::Compact
+                | Action::ClearConversation
+                | Action::PromptInline { .. }
+                | Action::SteerQueued(_)
+                | Action::SubmitWithMode { .. }
+                | Action::EditMessage { .. }
+                | Action::EditMessageInline { .. }
+                | Action::RewindMessage { .. }
+                | Action::RewindMessageReserved { .. } => {
+                    return Err("Wait for snapshot generation to finish or cancel it first.".into());
+                }
+                _ => {}
+            }
+        }
         if self.side_chat
             && !matches!(
                 &action,
@@ -54,6 +82,7 @@ impl Actor {
                     | Action::ProjectPrompt { .. }
                     | Action::ActivityPrompt { .. }
                     | Action::Prompt(_)
+                    | Action::SnapshotPrompt(_)
                     | Action::PromptWithImages { .. }
                     | Action::PromptInline { .. }
                     | Action::ResumeQueue
@@ -534,6 +563,11 @@ impl Actor {
                 done,
                 archive_outcome,
             } => {
+                if self.snapshot_job.is_some() {
+                    self.finish_snapshot(Err(
+                        "Snapshot generation stopped before its result was confirmed.".into(),
+                    ));
+                }
                 self.compaction_queue = None;
                 self.pid.store(0, Ordering::SeqCst);
                 self.process = None;
@@ -568,6 +602,7 @@ impl Actor {
                     self.process = None;
                 }
             }
+            Action::SnapshotPrompt(text) => self.start_snapshot(text)?,
             Action::Prompt(text) => self.prompt(text)?,
             Action::Compact => self.compact()?,
             Action::RefreshContext => {

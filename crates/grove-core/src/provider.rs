@@ -1516,7 +1516,9 @@ pub(crate) fn restore_task_snapshots<T: std::borrow::Borrow<Value>>(
         let id = item["id"].as_str().unwrap_or_default();
         let local_checklist = crate::tasks::is_checklist(item) && id.starts_with("grove-plan-");
         let recovery_notice = item["type"] == "providerNotice" && id.starts_with("grove-recovery-");
-        if (!local_checklist && !recovery_notice) || positions.contains_key(id) {
+        let snapshot_message = item["groveSnapshot"] == true && id.starts_with("grove-snapshot-");
+        if (!local_checklist && !recovery_notice && !snapshot_message) || positions.contains_key(id)
+        {
             continue;
         }
         let next = saved[index + 1..]
@@ -1528,7 +1530,9 @@ pub(crate) fn restore_task_snapshots<T: std::borrow::Borrow<Value>>(
                 .map(|index| index + 1)
         });
         let mut snapshot = item.clone();
-        let slot = next.or(previous).unwrap_or(items.len());
+        let slot = next
+            .or(previous)
+            .unwrap_or(if snapshot_message { 0 } else { items.len() });
         // A rewritten or unanchored history cannot establish old ownership.
         if local_checklist && (slot < last_slot || (next.is_none() && previous.is_none())) {
             snapshot["taskSnapshot"] = json!(false);

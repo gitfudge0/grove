@@ -249,6 +249,18 @@ fn pasted_images_validate_and_survive_rejected_turn_until_ack() {
 }
 
 #[test]
+fn resumed_history_keeps_sampled_messages_before_the_first_native_turn() {
+    let saved = vec![
+        json!({"id":"grove-snapshot-id-user","type":"userMessage","groveSnapshot":true}),
+        json!({"id":"grove-snapshot-id-assistant","type":"agentMessage","groveSnapshot":true}),
+    ];
+    let native = vec![json!({"id":"follow-up","type":"userMessage"})];
+    let first = restore_task_snapshots(&saved, native.clone());
+    assert_eq!(&first[..2], saved.as_slice());
+    assert_eq!(restore_task_snapshots(&first, native), first);
+}
+
+#[test]
 fn resumed_provider_history_preserves_checklist_chronology() {
     let a = json!({"id":"progress-a","type":"agentMessage","text":"Inspecting"});
     let b = json!({"id":"progress-b","type":"agentMessage","text":"Verifying"});

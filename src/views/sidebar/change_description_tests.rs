@@ -530,7 +530,7 @@ fn linked_session_panel_reopens_description_without_local_changes_or_attached_pr
         assert!(
             fixture.actions.try_iter().all(|action| !matches!(
                 action,
-                grove_core::codex::Action::Prompt(_)
+                grove_core::codex::Action::SnapshotPrompt(_)
                     | grove_core::codex::Action::Submit { .. }
                     | grove_core::codex::Action::SubmitWithMode { .. }
             )),

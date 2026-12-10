@@ -243,6 +243,13 @@ impl Actor {
     }
 
     fn response_error(&mut self, kind: Pending, error: &Value) -> Result<(), String> {
+        if matches!(kind, Pending::SnapshotHistory(_)) {
+            self.finish_snapshot(Err(error["message"]
+                .as_str()
+                .unwrap_or("Codex could not retain the snapshot exchange.")
+                .to_owned()));
+            return Ok(());
+        }
         if let Pending::StopList { root, thread, .. } = &kind {
             if self.stop_tracking.root == *root && self.stop_tracking.stopping {
                 self.stop_error(format!("Stop could not inspect Codex background work for {thread}: {}. Check running work manually.", error["message"].as_str().unwrap_or("unsupported by provider")));
@@ -424,6 +431,7 @@ impl Actor {
 
     fn response(&mut self, kind: Pending, result: &Value) -> Result<(), String> {
         match kind {
+            Pending::SnapshotHistory(text) => self.finish_snapshot(Ok(text)),
             Pending::Initialize => {
                 self.write(&json!({"method":"initialized","params":{}}))?;
                 if !self.side_chat && self.state.models.is_empty() {
@@ -491,6 +499,19 @@ impl Actor {
                 .into();
             }
             Pending::Config => {
+                // A scratch cwd must use the same inference endpoint as the retained thread.
+                // Copy only routing fields, never checkout tools, permissions, or instructions.
+                self.snapshot_routing = json!({});
+                for key in [
+                    "model_provider",
+                    "model_providers",
+                    "openai_base_url",
+                    "model_catalog_json",
+                ] {
+                    if let Some(value) = result["config"].get(key).filter(|v| !v.is_null()) {
+                        self.snapshot_routing[key] = value.clone();
+                    }
+                }
                 if self.side_chat {
                     // Read the effective config only to disable inherited MCP registrations.
                     if let Some(servers) = result["config"]["mcp_servers"].as_object() {
@@ -566,6 +587,9 @@ impl Actor {
                 }
             }
             Pending::Thread => {
+                if let Some(provider) = result["modelProvider"].as_str() {
+                    self.snapshot_routing["model_provider"] = json!(provider);
+                }
                 if let Some(model) = result["model"].as_str() {
                     self.state.resolved_model = Some(model.into());
                     if self.configured_turn.get("model").is_none() {

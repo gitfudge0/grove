@@ -90,6 +90,11 @@ fn completed_description(
         .find(|item| item["type"] == "agentMessage" && item["phase"].as_str() != Some("commentary"))
         .and_then(|item| item["text"].as_str())
         .unwrap_or("");
+    if text.is_empty() {
+        if let Some(error) = &state.error {
+            return Some(Err(error.clone()));
+        }
+    }
     Some(domain::from_conversation(pending.snapshot.clone(), text))
 }
 
@@ -447,7 +452,9 @@ impl Sidebar {
                 pending.start_item = state.saved.items.len();
                 pending.sent = true;
                 let prompt = pending.prompt.clone();
-                session.update(cx, |session, cx| session.send(Action::Prompt(prompt), cx));
+                session.update(cx, |session, cx| {
+                    session.send(Action::SnapshotPrompt(prompt), cx);
+                });
                 return;
             }
             let generation = pending.generation.clone();

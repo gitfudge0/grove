@@ -81,6 +81,11 @@ pub fn completed_text(
         .find(|item| item["type"] == "agentMessage" && item["phase"].as_str() != Some("commentary"))
         .and_then(|item| item["text"].as_str())
         .unwrap_or("");
+    if text.is_empty() {
+        if let Some(error) = &state.error {
+            return Some(Err(error.clone()));
+        }
+    }
     Some(Ok(text.to_owned()))
 }
 /// Accept raw JSON or exactly one unambiguous named fenced JSON result.

@@ -1,10 +1,29 @@
 use super::*;
 
 #[test]
+fn snapshot_generation_requires_empty_reported_inventory() {
+    let mut actor = actor();
+    actor.snapshot_only = true;
+    for init in [
+        json!({"tools":["Read"], "mcp_servers":[]}),
+        json!({"tools":[], "mcp_servers":[{"name":"fixture"}]}),
+        json!({}),
+    ] {
+        let mut event = init;
+        event["type"] = json!("system");
+        event["subtype"] = json!("init");
+        assert!(actor.message(event).is_err());
+    }
+    actor
+        .message(json!({"type":"system","subtype":"init","tools":[],"mcp_servers":[]}))
+        .unwrap();
+}
+
+#[test]
 fn side_chat_profile_uses_normal_auth_without_workflow_guidance() {
     let mut actor = actor();
     actor.side_chat = true;
-    let command = launch_command_profile(&[], &actor.state.saved, true).unwrap();
+    let command = launch_command_profile(&[], &actor.state.saved, true, false).unwrap();
     let argv = command
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -101,7 +120,7 @@ fn work_period_waits_for_claude_idle_and_closes_on_disconnect() {
 fn launch_enables_claude_ai_artifact_tools_outside_side_chats() {
     let actor = actor();
     for side_chat in [false, true] {
-        let command = launch_command_profile(&[], &actor.state.saved, side_chat).unwrap();
+        let command = launch_command_profile(&[], &actor.state.saved, side_chat, false).unwrap();
         for name in ["CLAUDE_CODE_ARTIFACT", "CLAUDE_CODE_ARTIFACT_VERIFY"] {
             let value = command
                 .get_envs()
