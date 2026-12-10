@@ -2986,3 +2986,17 @@ A GPUI input regression clicked a delivered PDF row, captured the canonical
 file URL sent to the platform launcher, and verified that switching to an empty
 conversation removed the section and its divider. Direct observation of the
 external viewer window and native Linux and Windows UI checks remain open.
+
+## Recovering an MCP action after access is restored
+
+Run `cargo run -p grove-core --example mcp_recovery_smoke -- PROVIDER EMPTY_CWD`
+with a disposable `GROVE_CONFIG_DIR`, an authenticated provider CLI, and Python 3.
+A loopback HTTP MCP fixture rejects the first tool call with HTTP 401. After
+the failed turn, the harness restores access at the fixture, requests an
+explicit retry on the same provider thread, and counts successful actions
+in the fixture's independent log. It never changes account credentials.
+
+Linux Codex 0.174.0 completed both turns with exactly one recorded action.
+Claude 2.1.339 reported that it was signed out before calling the fixture.
+The loopback rejection, restoration, and action log were also checked
+directly. Interactive OAuth login and native Connections UI were untested.
