@@ -152,7 +152,9 @@ The feature is off by default. Each file stops at 1 MiB; existing files are neve
 overwritten. Unix captures are created with mode `0600`. Directory ownership and
 retention remain with the user; remove captures when no longer needed.
 
-Records contain sequence, timestamp, direction, a fixed protocol-event label,
+Records include capture-local aliases for RPC and control requests, Codex items,
+and Claude tool blocks. A final capture_truncated record marks the size limit.
+Other fields include sequence, timestamp, direction, a fixed protocol-event label,
 and an error flag. Unknown event names become `other`. No request IDs, native
 thread IDs, prompts, model text, tool arguments/results, stderr, configuration,
 or credentials are recorded. Capture failure never interrupts a conversation.

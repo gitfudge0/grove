@@ -8,11 +8,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+const TRUNCATED: &[u8] = b"{\"kind\":\"capture_truncated\"}\n";
 const MAX_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Default)]
 pub(crate) struct Capture(Option<Arc<Mutex<Writer>>>);
 struct Writer {
+    key: ring::hmac::Key,
     file: File,
     bytes: usize,
     sequence: u64,
@@ -35,8 +37,12 @@ impl Capture {
             use fs_err::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        let key =
+            ring::hmac::Key::generate(ring::hmac::HMAC_SHA256, &ring::rand::SystemRandom::new())
+                .map_err(|_| std::io::Error::other("could not initialize capture correlation"))?;
         let file = options.open(directory.join(format!("{provider}-{id}.ndjson")))?;
         Ok(Self(Some(Arc::new(Mutex::new(Writer {
+            key,
             file,
             bytes: 0,
             sequence: 0,
@@ -93,12 +99,54 @@ impl Capture {
             }
             _ => label,
         };
-        let row = json!({"sequence":writer.sequence,"time_ms":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),"direction":if outbound {"out"} else {"in"},"kind":label,"error":!value["error"].is_null() || value["is_error"] == true || value["terminal_reason"] == "api_error" || value["response"]["subtype"] == "error"});
+        let mut row = json!({"sequence":writer.sequence,"time_ms":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),"direction":if outbound {"out"} else {"in"},"kind":label,"error":!value["error"].is_null() || value["is_error"] == true || value["terminal_reason"] == "api_error" || value["response"]["subtype"] == "error"});
+        if let Some(id) = value["id"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| value["id"].as_i64().map(|id| id.to_string()))
+        {
+            let requester_outbound = if label == "response" {
+                !outbound
+            } else {
+                outbound
+            };
+            let namespace = format!("rpc-{requester_outbound}-{}", value["id"].is_string());
+            row["request"] = writer.alias(&namespace, &id).into();
+        } else if let Some(id) = value["request_id"]
+            .as_str()
+            .or_else(|| value["response"]["request_id"].as_str())
+        {
+            row["request"] = writer.alias("control", id).into();
+        }
+        if let Some(id) = value
+            .pointer("/params/item/id")
+            .or_else(|| value.pointer("/params/itemId"))
+            .and_then(Value::as_str)
+        {
+            row["item"] = writer.alias("item", id).into();
+        }
+        if let Some(blocks) = value.pointer("/message/content").and_then(Value::as_array) {
+            let tools: Vec<_> = blocks
+                .iter()
+                .filter_map(|block| {
+                    let id = match block["type"].as_str()? {
+                        "tool_use" => block["id"].as_str()?,
+                        "tool_result" => block["tool_use_id"].as_str()?,
+                        _ => return None,
+                    };
+                    Some(writer.alias("tool", id))
+                })
+                .collect();
+            if !tools.is_empty() {
+                row["tools"] = tools.into();
+            }
+        }
         let Ok(mut bytes) = serde_json::to_vec(&row) else {
             return;
         };
         bytes.push(b'\n');
-        if writer.bytes + bytes.len() > MAX_BYTES {
+        if writer.bytes + bytes.len() + TRUNCATED.len() > MAX_BYTES {
+            let _ = writer.file.write_all(TRUNCATED);
             writer.bytes = MAX_BYTES;
             return;
         }
@@ -107,6 +155,19 @@ impl Capture {
             return;
         }
         writer.bytes += bytes.len();
+    }
+}
+
+impl Writer {
+    fn alias(&self, namespace: &str, id: &str) -> String {
+        let mut context = ring::hmac::Context::with_key(&self.key);
+        context.update(namespace.as_bytes());
+        context.update(&[0]);
+        context.update(id.as_bytes());
+        context.sign().as_ref()[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 }
 
@@ -174,6 +235,65 @@ mod tests {
         assert_eq!(rows[1]["error"], true);
     }
     #[test]
+    fn overlapping_calls_keep_capture_local_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let trace = Capture::open(dir.path(), "codex").unwrap();
+        for id in ["private-first", "private-second"] {
+            trace.record(true, &json!({"method":"initialize","id":id}));
+        }
+        for id in ["private-second", "private-first"] {
+            trace.record(false, &json!({"result":{},"id":id}));
+        }
+        let path = fs_err::read_dir(dir.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let text = fs_err::read_to_string(path).unwrap();
+        assert!(!text.contains("private"));
+        let rows: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_ne!(rows[0]["request"], rows[1]["request"]);
+        assert_eq!(rows[0]["request"], rows[3]["request"]);
+        assert_eq!(rows[1]["request"], rows[2]["request"]);
+    }
+    #[test]
+    fn provider_tool_events_share_aliases_only_inside_one_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        for _ in 0..2 {
+            let trace = Capture::open(dir.path(), "synthetic").unwrap();
+            trace.record(
+                false,
+                &json!({"method":"item/started","params":{"item":{"id":"private-item"}}}),
+            );
+            trace.record(
+                false,
+                &json!({"method":"item/completed","params":{"item":{"id":"private-item"}}}),
+            );
+            trace.record(false, &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"private-a"},{"type":"tool_use","id":"private-b"}]}}));
+            trace.record(false, &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"private-b"},{"type":"tool_result","tool_use_id":"private-a"}]}}));
+        }
+        let mut aliases = Vec::new();
+        for file in fs_err::read_dir(dir.path()).unwrap() {
+            let text = fs_err::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("private"));
+            let rows: Vec<Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert!(rows[0]["item"].is_string());
+            assert_eq!(rows[0]["item"], rows[1]["item"]);
+            assert_ne!(rows[2]["tools"][0], rows[2]["tools"][1]);
+            assert_eq!(rows[2]["tools"][0], rows[3]["tools"][1]);
+            assert_eq!(rows[2]["tools"][1], rows[3]["tools"][0]);
+            aliases.push(rows[0]["item"].clone());
+        }
+        assert_ne!(aliases[0], aliases[1]);
+    }
+    #[test]
     fn capture_is_bounded_and_optional() {
         Capture::default().record(false, &json!({"type":"assistant"}));
         let dir = tempfile::tempdir().unwrap();
@@ -190,6 +310,6 @@ mod tests {
         let bytes = fs_err::read(path).unwrap();
         assert!(bytes.len() <= MAX_BYTES);
         assert!(bytes.len() > MAX_BYTES - 256);
-        assert_eq!(bytes.last(), Some(&b'\n'));
+        assert!(bytes.ends_with(TRUNCATED));
     }
 }
