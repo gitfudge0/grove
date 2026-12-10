@@ -2997,6 +2997,7 @@ explicit retry on the same provider thread, and counts successful actions
 in the fixture's independent log. It never changes account credentials.
 
 Linux Codex 0.174.0 completed both turns with exactly one recorded action.
-Claude 2.1.339 reported that it was signed out before calling the fixture.
-The loopback rejection, restoration, and action log were also checked
-directly. Interactive OAuth login and native Connections UI were untested.
+Claude 2.1.339 completed the same check with the real CLI and HTTP MCP transport
+using a scripted loopback model service. Its hosted run stopped at sign-in.
+Both successful runs retained their original thread and recorded one side effect.
+Interactive OAuth login and native Connections UI were untested.
