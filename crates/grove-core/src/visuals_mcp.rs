@@ -27,10 +27,46 @@ struct Context {
     committed: Vec<Reference>,
     references: Vec<Reference>,
     child_ids: std::collections::HashSet<String>,
+    child_paths: std::collections::HashMap<String, Option<String>>,
     history_len: usize,
     transcript_revision: Option<u64>,
     recovery_items: Vec<String>,
     recovery: Option<(String, Vec<String>)>,
+}
+impl Context {
+    fn observe_child_path(&mut self, item: &Value) {
+        if item["type"] != "subAgentActivity" {
+            return;
+        }
+        let (Some(path), Some(id)) = (item["agentPath"].as_str(), item["agentThreadId"].as_str())
+        else {
+            return;
+        };
+        // A reused path is insufficient evidence to select one child.
+        self.child_paths
+            .entry(path.to_owned())
+            .and_modify(|prior| {
+                if prior.as_deref() != Some(id) {
+                    *prior = None;
+                }
+            })
+            .or_insert_with(|| Some(id.to_owned()));
+    }
+
+    fn resolve_child(&self, supplied: &str) -> Result<String, String> {
+        if self.child_ids.contains(supplied) {
+            return Ok(supplied.to_owned());
+        }
+        self.child_paths
+            .get(supplied)
+            .and_then(Option::as_ref)
+            .filter(|id| self.child_ids.contains(*id))
+            .cloned()
+            .ok_or_else(|| {
+                "Handoff requires an observed child ID or unique provider task path in this session"
+                    .to_owned()
+            })
+    }
 }
 pub(crate) struct Server {
     address: SocketAddr,
@@ -112,6 +148,12 @@ impl Server {
             }
         }
         if ctx.history_len != state.saved.items.len() || ctx.session != state.saved.key {
+            ctx.child_paths.clear();
+            if state.saved.provider == crate::provider::Provider::Codex {
+                for item in &*state.saved.items {
+                    ctx.observe_child_path(item);
+                }
+            }
             let missing: Vec<String> = state
                 .saved
                 .items
@@ -235,7 +277,7 @@ fn tools() -> Value {
         "request_id":{"type":"string","minLength":1,"maxLength":128,"description":"Unique stable ID for this invocation; reuse only when retrying it."},
         "html":{"type":"string","maxLength":crate::visuals::DOCUMENT_LIMIT},"path":{"type":"string","maxLength":4096},
         "title":{"type":"string","minLength":1,"maxLength":200},"visual_id":{"type":"string"},
-        "handoff":{"type":"object","additionalProperties":false,"required":["child_id","task","sha256"],"properties":{"child_id":{"type":"string"},"task":{"type":"string","minLength":1,"maxLength":1024},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}},
+        "handoff":{"type":"object","additionalProperties":false,"required":["child_id","task","sha256"],"properties":{"child_id":{"type":"string","description":"Provider child thread ID or the unique Codex task path returned by spawn_agent"},"task":{"type":"string","minLength":1,"maxLength":1024},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}},
         "presentation":{"type":"string","enum":["inline","dashboard","canvas","document"],"default":"document","description":"Omit for Grove’s shared document UI. Select another presentation only when the user or an applicable skill specifies one. Every publication is an artifact shown as a compact transcript row; open its dedicated viewer to interact."},
         "preview_region":{"type":"object","additionalProperties":false,"required":["x","y","width","height"],"properties":{"x":{"type":"integer","minimum":0,"maximum":1000000},"y":{"type":"integer","minimum":0,"maximum":1000000},"width":{"type":"integer","minimum":1,"maximum":100000},"height":{"type":"integer","minimum":1,"maximum":100000}}},
         "width":{"type":"integer","minimum":240,"maximum":1600},"height":{"type":"integer","minimum":80,"maximum":2000}
@@ -254,7 +296,7 @@ fn call(
     if !matches!(name, "render_html" | "preview_html") {
         return Err("Unknown visual tool".into());
     }
-    let input: Input =
+    let mut input: Input =
         serde_json::from_value(args.clone()).map_err(|e| format!("Invalid visual input: {e}"))?;
     if !input
         .request_id
@@ -310,10 +352,8 @@ fn call(
     {
         return Err("Visual call expired before commit".into());
     }
-    if let Some(handoff) = &input.handoff {
-        if !ctx.child_ids.contains(&handoff.child_id) {
-            return Err("Handoff child ID was not observed in this session".into());
-        }
+    if let Some(handoff) = &mut input.handoff {
+        handoff.child_id = ctx.resolve_child(&handoff.child_id)?;
     }
     if name == "preview_html" {
         let turn_cancel = ctx.turn_cancel.clone();
@@ -632,6 +672,21 @@ mod tests {
 mod provenance_tests {
     use super::*;
     use crate::provider::Provider;
+    #[test]
+    fn handoff_resolves_only_unique_observed_provider_paths() {
+        let mut ctx = Context::default();
+        ctx.child_ids
+            .extend(["native-a".to_owned(), "native-b".to_owned()]);
+        let item =
+            |id| json!({"type":"subAgentActivity","agentPath":"/root/check","agentThreadId":id});
+        ctx.observe_child_path(&item("native-a"));
+        ctx.observe_child_path(&item("native-a"));
+        assert_eq!(ctx.resolve_child("/root/check").unwrap(), "native-a");
+        assert!(ctx.resolve_child("check").is_err());
+        ctx.observe_child_path(&item("native-b"));
+        assert!(ctx.resolve_child("/root/check").is_err());
+        assert_eq!(ctx.resolve_child("native-b").unwrap(), "native-b");
+    }
     #[test]
     fn only_exact_provider_tool_events_can_own_publications() {
         let codex = json!({"type":"mcpToolCall","server":"grove_visuals","tool":"render_html"});
