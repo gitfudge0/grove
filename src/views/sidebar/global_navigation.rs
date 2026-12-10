@@ -496,7 +496,7 @@ impl Sidebar {
                                     .flex_shrink_0()
                                     .text_size(rpx(TEXT_SMALL))
                                     .text_color(c::FG_DIM())
-                                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                                    .child(format!("v{}", crate::BUILD_VERSION)),
                             ),
                     )
                     .when_some(self.update_footer_action(cx), |footer, (label, glyph)| {

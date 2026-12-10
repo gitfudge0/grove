@@ -71,18 +71,20 @@ class CandidateTests(unittest.TestCase):
     def test_download_cli_checks_complete_candidate_before_returning_paths(self):
         # Exercise the real subprocess/download orchestration with a local gh stub.
         # This proves helper wiring, not the GitHub API or artifact service.
-        sha = candidate.command('git', 'rev-parse', 'HEAD')
-        current_version = candidate.version()
-        for platform, suffix in candidate.PLATFORMS.items():
-            folder = self.root / ('candidate-' + platform)
-            (folder / 'candidate.json').unlink()
-            old = folder / f'Grove-{VERSION}-{suffix}'
-            new = folder / f'Grove-{current_version}-{suffix}'
-            if old != new:
-                old.rename(new)
-            candidate.record(folder, platform, sha, current_version)
         with tempfile.TemporaryDirectory() as scratch:
             scratch = Path(scratch)
+            checkout = scratch / 'checkout'
+            checkout.mkdir()
+            (checkout / 'Cargo.toml').write_text(f'[workspace.package]\nversion = "{VERSION}"\n')
+            subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True)
+            subprocess.run(['git', 'add', 'Cargo.toml'], cwd=checkout, check=True)
+            subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=test@example.org',
+                            '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Stable candidate'], cwd=checkout, check=True)
+            sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=checkout, text=True).strip()
+            for platform in candidate.PLATFORMS:
+                folder = self.root / ('candidate-' + platform)
+                (folder / 'candidate.json').unlink()
+                candidate.record(folder, platform, sha, VERSION)
             stub = scratch / 'gh'
             stub.write_text('#!' + sys.executable + '\n' + '''
 import json, os, shutil, sys
@@ -106,14 +108,14 @@ else:
             script = Path(__file__).with_name('release-candidate.py').resolve()
             def download(destination):
                 return subprocess.run([sys.executable, str(script), 'download', '123',
-                    'v' + current_version, str(destination)], env=env, text=True,
+                    'v' + VERSION, str(destination)], cwd=checkout, env=env, text=True,
                     capture_output=True, check=False)
             result = download(scratch / 'downloaded')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(len(result.stdout.splitlines()), 4)
             for file in result.stdout.splitlines():
                 self.assertTrue(Path(file).is_file())
-            broken = self.root / 'candidate-linux-amd64' / f'Grove-{current_version}-linux-amd64.deb'
+            broken = self.root / 'candidate-linux-amd64' / f'Grove-{VERSION}-linux-amd64.deb'
             broken.write_bytes(b'tampered')
             rejected = download(scratch / 'rejected')
             self.assertNotEqual(rejected.returncode, 0)

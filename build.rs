@@ -1,4 +1,8 @@
+#[path = "build_support/version.rs"]
+mod version;
+
 fn main() {
+    version::emit();
     // Reference tooling compiles each validated generated document independently.
     // No generated document is interpreted or loaded by the production app.
     println!("cargo:rustc-check-cfg=cfg(grove_reference_capture)");

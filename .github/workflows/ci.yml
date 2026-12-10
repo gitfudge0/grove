@@ -41,6 +41,7 @@ jobs:
           python3 scripts/test-install.py
           python3 scripts/test-ci-changes.py
           python3 scripts/test-release-candidate.py
+          python3 scripts/test-build-version.py
 
   check:
     name: Check (${{ matrix.os }})

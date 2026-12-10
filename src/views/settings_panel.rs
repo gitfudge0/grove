@@ -1366,7 +1366,7 @@ impl SettingsPanel {
                     )
                     .child(Self::setting_row(
                         "Grove version",
-                        format!("v{}", env!("CARGO_PKG_VERSION")),
+                        format!("v{}", crate::BUILD_VERSION),
                         actions,
                     )),
             )

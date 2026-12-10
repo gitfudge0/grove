@@ -74,7 +74,13 @@ const WINDOW_H: f32 = 800.0;
 const WINDOW_MIN_W: f32 = 320.0;
 const WINDOW_MIN_H: f32 = 200.0;
 
+const BUILD_VERSION: &str = env!("GROVE_BUILD_VERSION");
+
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("Grove {BUILD_VERSION}");
+        return;
+    }
     // Choose one native window system before logging or GPUI can start
     // background threads. WebKitGTK child views require X11; Wayland desktops
     // provide the same host window through XWayland.

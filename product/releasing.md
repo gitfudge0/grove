@@ -4,6 +4,20 @@ Release preparation and publication are separate. Keep native builds parallel:
 Apple Silicon macOS, Intel macOS (cross-compiled on Apple Silicon), Linux amd64,
 and Windows x86_64. Compilation settings and installer formats are unchanged.
 
+## Identify a development install
+
+Use `X.Y.Z-dev` as the Cargo workspace version for the development cycle.
+Build with `./install.sh` from a local checkout. Grove displays the base version
+and the first 12 hexadecimal characters of the built commit, for example
+`1.2.4-dev.g3fa91c2b74de`. The dirty marker identifies staged or unstaged changes
+to tracked files. For a reproducible test, push the commit and install from the
+same clean revision on each machine. Share the full SHA from `git rev-parse HEAD`.
+Development installs need no tag or version-bump commit per build.
+
+When preparing the release, set the workspace version to `X.Y.Z`, update
+`Cargo.lock` and prepare the release notes in the candidate commit. The
+stable build displays `X.Y.Z`. Use the candidate and publication steps below.
+
 ## Prepare installers
 
 **Release bundles** (`release.yml`) prepares candidates on source changes pushed

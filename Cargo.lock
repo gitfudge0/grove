@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "grove"
-version = "1.2.3"
+version = "1.2.4-dev"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3125,7 +3125,7 @@ dependencies = [
 
 [[package]]
 name = "grove-core"
-version = "1.2.3"
+version = "1.2.4-dev"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -3155,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "grove-terminal"
-version = "1.2.3"
+version = "1.2.4-dev"
 dependencies = [
  "alacritty_terminal",
  "fs-err",

@@ -1374,7 +1374,7 @@ impl Render for Shell {
                 #[cfg(target_os = "macos")]
                 let root =
                     root.on_action(cx.listener(|_, _: &crate::app_menus::About, window, cx| {
-                        let detail = format!("Version {}", env!("CARGO_PKG_VERSION"));
+                        let detail = format!("Version {}", crate::BUILD_VERSION);
                         drop(window.prompt(
                             gpui::PromptLevel::Info,
                             "About Grove",
