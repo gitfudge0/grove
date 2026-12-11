@@ -37,10 +37,10 @@ context roots, local provider overrides and executable identity. Ordinary empty
 checkouts can share a catalog; custom configuration keeps conservative isolation.
 Disk loading and fingerprinting run on background/provider threads.
 
-Model lists require rediscovery after 24 hours (or a backward clock change), while
+Model lists require rediscovery after five minutes (or a backward clock change), while
 remembered rows remain available for display. Picker refreshes and their outcomes
-are shared within the matching scope across opens. Reopening joins pending work
-and preserves failures for explicit Retry. Source changes invalidate workspace
+are shared within the matching scope across opens. Reopening joins pending work.
+An open picker rechecks freshness and retries failed discovery with backoff. Source changes invalidate workspace
 metadata through shared, provider-specific background scans at five-second
 intervals; explicit retry bypasses the scan memo. Matching sessions share a scan
 and pass its input fingerprint through discovery rather than scanning twice.
@@ -69,7 +69,7 @@ for ten seconds and joins an existing refresh. Expired rows stay visible during
 background refresh; Retry and successful worktree creation force rediscovery.
 
 **Refresh models** reloads the visible provider scope. Existing rows remain usable
-while refreshing; failure retains them and exposes Retry. Refreshed capabilities
+while refreshing. Failure retains usable rows. Discovery failures with no rows expose Retry. Refreshed capabilities
 reach the owning session and transport without reconfiguring its model, access or
 conversation. Successful refresh replaces the shared model catalog. The last
 successful disk record survives a failed refresh; it does not turn that refresh
@@ -79,7 +79,8 @@ checkout readiness and validation of any explicit model against the advertised
 list. An unavailable choice is replaced only by an explicit action.
 
 For a Dashboard draft, Grove checks executable availability separately from model
-freshness. Pickers share a short-lived availability check on a background thread.
+freshness. Installed Codex and Claude executables qualify from first use. Pickers
+share a short-lived availability check on a background thread.
 Grove rechecks the executable before launching a draft. Confirmed missing
 executables remove provider groups and cached rows from the picker and gate
 launch while retaining the successful disk catalog. An inconclusive

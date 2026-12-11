@@ -1,7 +1,7 @@
 //! Last successful provider model lists. Workspace defaults and skills never enter this cache.
 use crate::{
     codex::{Provider, SavedSession},
-    composer_catalog::Scope,
+    composer_catalog::{Scope, MODEL_MAX_AGE},
 };
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
@@ -11,11 +11,10 @@ use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const VERSION: u8 = 2;
-const MODEL_MAX_AGE: Duration = Duration::from_hours(24);
 const MAX_MODELS: u64 = 4 * 1024 * 1024;
 const MAX_ENTRIES: usize = 64;
 
@@ -564,8 +563,8 @@ mod tests {
             fetched_at: 100,
         };
         assert!(entry.fresh_at(100));
-        assert!(entry.fresh_at(100 + MODEL_MAX_AGE.as_secs() - 1));
-        assert!(!entry.fresh_at(100 + MODEL_MAX_AGE.as_secs()));
+        assert!(entry.fresh_at(100 + 299));
+        assert!(!entry.fresh_at(100 + 300));
         assert!(!entry.fresh_at(99));
     }
 

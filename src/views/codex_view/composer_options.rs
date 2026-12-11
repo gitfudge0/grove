@@ -129,6 +129,16 @@ impl CodexView {
             let allow_switch = self.dashboard_tray.is_some() && self.session.read(cx).is_deferred();
             let picker =
                 cx.new(|cx| model_picker::ModelPicker::new(&state, allow_switch, window, cx));
+            if allow_switch && !state.models.is_empty() {
+                let args = dashboard_launch_args(&state.saved, state.saved.provider, cx);
+                if let Ok(Some((_, fingerprint))) =
+                    self.session.read(cx).dashboard_catalog_token(&args)
+                {
+                    picker.update(cx, |picker, _| {
+                        picker.use_dashboard_catalog(fingerprint, &state.models)
+                    });
+                }
+            }
             self.popup_subscription = Some(cx.subscribe_in(
                 &picker,
                 window,

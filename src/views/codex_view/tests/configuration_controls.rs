@@ -313,7 +313,7 @@ fn provider_picker_dashboard_entry_commit_and_escape_preserve_draft(cx: &mut gpu
             .clone()
             .unwrap()
             .update(cx, |picker, cx| {
-                picker.seed_test_catalogs();
+                picker.seed_test_catalogs(cx);
                 cx.notify();
             });
     });

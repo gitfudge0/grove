@@ -13,6 +13,7 @@ impl CodexView {
         tray: Entity<super::super::sidebar::dashboard::DestinationTray>,
         cx: &mut Context<Self>,
     ) {
+        super::model_picker::ModelPicker::prepare_availability(cx);
         self.dashboard_tray_observer = Some(cx.observe(&tray, |_, _, cx| cx.notify()));
         self.dashboard_tray = Some(tray);
         self.input

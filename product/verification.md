@@ -12,6 +12,16 @@ renders of all four document types were compared at wide and narrow widths
 against the shared skills references. Linux and Windows native rendering remain
 untested. Automated verification covered focused suites only.
 
+## Model picker discovery
+
+On Linux, live Codex and Claude model-only discovery each started one provider
+handshake with an empty catalog, zero on a warm reopen in a fresh process, and
+one after aging the persisted record to 301 seconds. Codex advertised
+`gpt-6.3-astra`. Native X11 picker fixtures exercised typing during a cold
+lookup and retaining the query and focus when a matching model arrived.
+GPUI tests exercised the open-picker refresh timer and shared requests.
+macOS and Windows native picker behavior was not exercised for this change.
+
 ## Dashboard project model defaults
 
 Verify project preference separately from checkout model availability. In an

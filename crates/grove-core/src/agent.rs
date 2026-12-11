@@ -33,11 +33,11 @@ impl Agent {
         if self == Self::Terminal {
             return Some(true);
         }
-        if !cfg!(windows) && crate::env_path::session_environment().is_none() {
-            // Launch may still resolve the executable in an interactive shell.
-            return None;
+        if self.detect() {
+            return Some(true);
         }
-        Some(self.detect())
+        // A failed environment capture leaves the interactive-shell fallback untested.
+        (cfg!(windows) || crate::env_path::session_environment().is_some()).then_some(false)
     }
 
     pub fn check_executable(self) -> Result<(), MissingExecutable> {

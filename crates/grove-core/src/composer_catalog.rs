@@ -7,6 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Time between revalidations of a visible provider model catalog.
+pub const MODEL_MAX_AGE: Duration = Duration::from_mins(5);
 const MAX_SCOPES: usize = 32;
 const AUTOMATIC_REFRESH_INTERVAL: Duration = Duration::from_mins(1);
 

@@ -52,9 +52,28 @@ struct PickerDiscovery {
 }
 impl gpui::Global for PickerDiscovery {}
 
+#[derive(Clone, Copy, Default)]
+struct RetrySchedule {
+    failures: u32,
+    next: Option<Instant>,
+}
+
+impl RetrySchedule {
+    fn record_failure(&mut self, now: Instant) {
+        let delay = Duration::from_secs((15_u64 << self.failures.min(5)).min(300));
+        self.next = Some(now + delay);
+        self.failures = self.failures.saturating_add(1);
+    }
+
+    fn due(self, now: Instant) -> bool {
+        self.next.is_some_and(|next| next <= now)
+    }
+}
+
 #[derive(Clone, Default)]
 struct ModelRequest {
     pending: bool,
+    retry_schedule: RetrySchedule,
     scope_changed: bool,
     remembered: Option<Vec<Value>>,
     result: Option<Result<Vec<Value>, String>>,
@@ -103,6 +122,9 @@ impl ModelRequest {
         self.pending = false;
         if result.is_ok() {
             self.remembered = None;
+            self.retry_schedule = RetrySchedule::default();
+        } else {
+            self.retry_schedule.record_failure(Instant::now());
         }
         self.result = Some(result);
         cx.notify();
@@ -130,7 +152,11 @@ impl Availability {
         cx.spawn(async move |this, cx| {
             let available = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.available = available;
+                for (known, observed) in this.available.iter_mut().zip(available) {
+                    if observed.is_some() {
+                        *known = observed;
+                    }
+                }
                 this.checked_at = Some(Instant::now());
                 this.pending = false;
                 cx.notify();
@@ -188,12 +214,15 @@ pub(super) struct ModelPicker {
     allow_switch: bool,
     selected: Option<String>,
     filter: Filter,
+    initial_filter: bool,
     catalogs: [Catalog; 2],
     generations: [u64; 2],
     choice_generation: u64,
     fingerprints: [Option<String>; 2],
     refreshing: [bool; 2],
     refresh_errors: [Option<String>; 2],
+    retry_schedules: [RetrySchedule; 2],
+    catalog_checked_at: [Instant; 2],
     request_subscriptions: [Option<Subscription>; 2],
     availability: Option<Entity<Availability>>,
     _availability_subscription: Option<Subscription>,
@@ -201,6 +230,7 @@ pub(super) struct ModelPicker {
     search: Entity<InputState>,
     cursor: usize,
     keyboard_cursor: bool,
+    highlighted: Option<(codex::Provider, String)>,
     legacy_open: bool,
     focus: FocusHandle,
     rail_focus: [FocusHandle; 3],
@@ -241,6 +271,23 @@ fn models(provider: codex::Provider, values: Vec<Value>) -> Vec<Model> {
         .collect()
 }
 impl ModelPicker {
+    fn shared_availability(cx: &mut App) -> Entity<Availability> {
+        if !cx.has_global::<PickerDiscovery>() {
+            cx.set_global(PickerDiscovery::default());
+        }
+        if let Some(existing) = &cx.global::<PickerDiscovery>().availability {
+            return existing.clone();
+        }
+        let availability = cx.new(|_| Availability::default());
+        cx.global_mut::<PickerDiscovery>().availability = Some(availability.clone());
+        availability
+    }
+
+    pub(super) fn prepare_availability(cx: &mut App) {
+        Self::shared_availability(cx)
+            .update(cx, |availability, cx| availability.refresh(false, cx));
+    }
+
     pub(super) fn new(
         state: &codex::Snapshot,
         allow_switch: bool,
@@ -264,21 +311,14 @@ impl ModelPicker {
             .model_favorites
             .iter()
             .any(|favorite| allow_switch || favorite.provider == state.saved.provider);
-        if !cx.has_global::<PickerDiscovery>() {
-            cx.set_global(PickerDiscovery::default());
-        }
-        let availability = allow_switch.then(|| {
-            if let Some(availability) = &cx.global::<PickerDiscovery>().availability {
-                return availability.clone();
-            }
-            let availability = cx.new(|_| Availability::default());
-            cx.global_mut::<PickerDiscovery>().availability = Some(availability.clone());
-            availability
-        });
+        // Running pickers also use the shared request registry.
+        let shared = Self::shared_availability(cx);
+        let availability = allow_switch.then_some(shared);
         let availability_subscription = availability.as_ref().map(|availability| {
             cx.observe(availability, |this, _, cx| {
                 if !this.passive {
                     this.discover(cx);
+                    cx.notify();
                 }
             })
         });
@@ -301,12 +341,15 @@ impl ModelPicker {
             } else {
                 Filter::Provider(state.saved.provider)
             },
+            initial_filter: true,
             catalogs,
             generations: [0; 2],
             choice_generation: 0,
             fingerprints: [None, None],
             refreshing: [false; 2],
             refresh_errors: [None, None],
+            retry_schedules: [RetrySchedule::default(); 2],
+            catalog_checked_at: [Instant::now(); 2],
             request_subscriptions: [None, None],
             availability,
             _availability_subscription: availability_subscription,
@@ -314,6 +357,7 @@ impl ModelPicker {
             search,
             cursor: 0,
             keyboard_cursor: false,
+            highlighted: None,
             legacy_open: false,
             focus: cx.focus_handle(),
             rail_focus: std::array::from_fn(|_| cx.focus_handle()),
@@ -326,20 +370,49 @@ impl ModelPicker {
             #[cfg(test)]
             missing_fixture: None,
         };
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(15))
+                .await;
+            if this
+                .update(cx, |picker, cx| {
+                    if !picker.passive {
+                        picker.discover(cx);
+                    }
+                    picker.passive
+                })
+                .unwrap_or(true)
+            {
+                break;
+            }
+        })
+        .detach();
         picker.search.focus_handle(cx).focus(window, cx);
         picker
     }
+    pub(super) fn use_dashboard_catalog(&mut self, fingerprint: String, values: &[Value]) {
+        let provider = self.saved.provider;
+        self.fingerprints[index(provider)] = Some(fingerprint);
+        self.catalogs[index(provider)] = Catalog::Ready(models(provider, values.to_vec()));
+    }
+
     #[cfg(test)]
-    pub(super) fn seed_test_catalogs(&mut self) {
+    pub(super) fn seed_test_catalogs(&mut self, cx: &mut Context<Self>) {
+        if let Some(availability) = &self.availability {
+            availability.update(cx, |state, _| state.available = [Some(true); 2]);
+        }
         tests::seed(self);
     }
-    fn shows_provider(&self, provider: codex::Provider) -> bool {
+    fn shows_provider(&self, provider: codex::Provider, cx: &App) -> bool {
         (self.allow_switch || provider == self.saved.provider)
+            && self.availability.as_ref().is_none_or(|availability| {
+                availability.read(cx).available[index(provider)] == Some(true)
+            })
             && !matches!(self.catalogs[index(provider)], Catalog::Missing)
     }
 
     fn needs_provider(&self, provider: codex::Provider, cx: &App) -> bool {
-        self.shows_provider(provider)
+        self.shows_provider(provider, cx)
             && match self.filter {
                 Filter::Provider(selected) => provider == selected,
                 Filter::Favorites => cx
@@ -358,19 +431,30 @@ impl ModelPicker {
                 continue;
             }
             let i = index(provider);
-            if self.refreshing[i] || self.refresh_errors[i].is_some() {
+            if self.refreshing[i] {
                 continue;
             }
             let (saved, args) = self.discovery_request(provider, cx);
-            let stale = composer_catalog::models_require_refresh(&saved, &args);
+            // A different session can refresh the shared catalog while this
+            // picker is open. Rehydrate its rows even if that cache is now fresh.
+            let stale = composer_catalog::models_require_refresh(&saved, &args)
+                || self.catalog_checked_at[i].elapsed() >= composer_catalog::MODEL_MAX_AGE;
             #[cfg(test)]
             let stale = self
                 .catalog_fixture
                 .as_ref()
                 .filter(|(selected, _, _)| *selected == provider)
                 .map_or(stale, |(_, _, stale)| *stale);
+            let failed =
+                self.refresh_errors[i].is_some() || matches!(self.catalogs[i], Catalog::Error(_));
+            // A deferred session can supply rows for the first frame. Recheck its
+            // catalog identity in the background before reusing that scope.
+            let verify_warm_scope =
+                self.allow_switch && self.generations[i] == 0 && self.fingerprints[i].is_some();
             if matches!(self.catalogs[i], Catalog::Unloaded)
-                || (matches!(self.catalogs[i], Catalog::Ready(_)) && stale)
+                || verify_warm_scope
+                || (failed && self.retry_schedules[i].due(Instant::now()))
+                || (!failed && matches!(self.catalogs[i], Catalog::Ready(_)) && stale)
             {
                 self.load(provider, false, cx);
             }
@@ -410,10 +494,30 @@ impl ModelPicker {
                 cx.notify();
             }
         }
-        if matches!(self.filter, Filter::Provider(provider) if !self.shows_provider(provider)) {
+        if self.initial_filter {
+            let eligible_favorite = cx
+                .global::<SettingsState>()
+                .store
+                .model_favorites
+                .iter()
+                .any(|favorite| self.shows_provider(favorite.provider, cx));
+            self.filter = if eligible_favorite {
+                Filter::Favorites
+            } else {
+                Filter::Provider(self.saved.provider)
+            };
+            self.initial_filter = self.availability.as_ref().is_some_and(|availability| {
+                availability.read(cx).available.iter().any(Option::is_none)
+            });
+        }
+        if matches!(self.filter, Filter::Provider(provider) if !self.shows_provider(provider, cx))
+            && PROVIDERS
+                .into_iter()
+                .any(|provider| self.shows_provider(provider, cx))
+        {
             self.filter = PROVIDERS
                 .into_iter()
-                .find(|provider| self.shows_provider(*provider))
+                .find(|provider| self.shows_provider(*provider, cx))
                 .map_or(Filter::Favorites, Filter::Provider);
             self.cursor = 0;
             self.keyboard_cursor = false;
@@ -460,6 +564,7 @@ impl ModelPicker {
         self.generations[i] = self.generations[i].wrapping_add(1);
         let generation = self.generations[i];
         self.refresh_errors[i] = None;
+        self.catalog_checked_at[i] = Instant::now();
         self.refreshing[i] = true;
         if !matches!(self.catalogs[i], Catalog::Ready(_)) {
             self.catalogs[i] = Catalog::Loading;
@@ -574,7 +679,7 @@ impl ModelPicker {
                 return;
             }
         }
-        if !retry && failed {
+        if !retry && failed && !request.read(cx).retry_schedule.due(Instant::now()) {
             self.sync_request(provider, generation, request.read(cx).clone(), cx);
             return;
         }
@@ -590,7 +695,7 @@ impl ModelPicker {
                 request.result = None;
                 request.remembered = remembered;
                 if !fixture {
-                    request.start(saved, args, fingerprint, retry, cx);
+                    request.start(saved, args, fingerprint, retry || failed, cx);
                 }
                 cx.notify();
             });
@@ -617,6 +722,7 @@ impl ModelPicker {
         }
         if let Some(result) = request.result {
             self.complete_models(provider, generation, result, cx);
+            self.retry_schedules[index(provider)] = request.retry_schedule;
         }
     }
 
@@ -648,6 +754,11 @@ impl ModelPicker {
         }
         self.request_subscriptions[i] = None;
         self.refreshing[i] = false;
+        if result.is_err() {
+            self.retry_schedules[i].record_failure(Instant::now());
+        } else {
+            self.retry_schedules[i] = RetrySchedule::default();
+        }
         match result {
             Ok(values) => {
                 self.catalogs[i] = Catalog::Ready(models(provider, values.clone()));
@@ -687,7 +798,7 @@ impl ModelPicker {
             })
             .flatten()
             .filter(|m| {
-                (self.allow_switch || m.provider == self.saved.provider)
+                self.shows_provider(m.provider, cx)
                     && match self.filter {
                         Filter::Favorites => favorites.is_model_favorite(m.provider, &m.id),
                         Filter::Provider(p) => p == m.provider,
@@ -706,6 +817,7 @@ impl ModelPicker {
         if self.passive {
             return;
         }
+        self.initial_filter = false;
         let changed = self.filter != filter;
         self.filter = filter;
         if changed {
@@ -744,7 +856,7 @@ impl ModelPicker {
         let provider = model.provider;
         let i = index(provider);
         let advertised = matches!(&self.catalogs[i], Catalog::Ready(models) if models.iter().any(|m|m.id==model.id));
-        if !advertised || (!self.allow_switch && provider != self.saved.provider) {
+        if !advertised || !self.shows_provider(provider, cx) {
             return;
         }
         let Some(expected) = self.fingerprints[i]
@@ -820,6 +932,8 @@ impl ModelPicker {
                         self.cursor.saturating_sub(1)
                     };
                     self.keyboard_cursor = true;
+                    let model = &visible[self.cursor];
+                    self.highlighted = Some((model.provider, model.id.clone()));
                     if list_focused && !list_root_focused {
                         if let Some(model) = visible.get(self.cursor) {
                             if let Some(focus) = self
@@ -847,13 +961,22 @@ impl ModelPicker {
 impl Render for ModelPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let values = self.visible(cx);
+        if self.keyboard_cursor {
+            if let Some((provider, id)) = &self.highlighted {
+                if let Some(index) = values
+                    .iter()
+                    .position(|row| row.provider == *provider && row.id == *id)
+                {
+                    self.cursor = index;
+                } else {
+                    self.keyboard_cursor = false;
+                    self.highlighted = None;
+                }
+            }
+        }
         self.cursor = self.cursor.min(values.len().saturating_sub(1));
         let scale = f32::from(window.rem_size()) / crate::zoom::REM_BASE;
         let width = PICKER_W.min(f32::from(window.viewport_size().width) / scale - SPACE_3XL);
-        let refreshing = PROVIDERS
-            .iter()
-            .copied()
-            .any(|provider| self.needs_provider(provider, cx) && self.refreshing[index(provider)]);
         let search_navigation = self.keyboard_cursor
             && (self.search.focus_handle(cx).is_focused(window) || self.focus.is_focused(window));
         let mut rail = div()
@@ -884,7 +1007,7 @@ impl Render for ModelPicker {
             ),
         ] {
             if let Filter::Provider(provider) = filter {
-                if !self.shows_provider(provider) {
+                if !self.shows_provider(provider, cx) {
                     continue;
                 }
             }
@@ -1101,91 +1224,63 @@ impl Render for ModelPicker {
             if !self.needs_provider(provider, cx) {
                 continue;
             }
-            let refresh_error = self.refresh_errors[index(provider)].as_ref();
-            if self.refreshing[index(provider)]
-                && matches!(self.catalogs[index(provider)], Catalog::Ready(_))
-            {
+            if let Catalog::Error(error) = &self.catalogs[index(provider)] {
                 rows = rows.child(
                     div()
                         .p(rpx(SPACE_LG))
-                        .text_color(c::FG_DIM())
-                        .child(format!("Refreshing {} models…", provider.label())),
-                );
-            }
-            match &self.catalogs[index(provider)] {
-                Catalog::Loading => {
-                    rows = rows.child(
-                        div()
-                            .p(rpx(SPACE_LG))
-                            .text_color(c::FG_DIM())
-                            .child(format!("Loading {} models…", provider.label())),
-                    );
-                }
-                Catalog::Error(_) | Catalog::Ready(_)
-                    if refresh_error.is_some()
-                        || matches!(&self.catalogs[index(provider)], Catalog::Error(_)) =>
-                {
-                    let error = refresh_error
-                        .cloned()
-                        .or_else(|| match &self.catalogs[index(provider)] {
-                            Catalog::Error(error) => Some(error.clone()),
-                            _ => None,
-                        })
-                        .unwrap_or_default();
-                    rows = rows.child(
-                        div()
-                            .p(rpx(SPACE_LG))
-                            .flex()
-                            .flex_col()
-                            .gap(rpx(SPACE_SM))
-                            .child(
-                                div()
-                                    .text_color(c::FORM_ERROR())
-                                    .whitespace_normal()
-                                    .child(format!("{}: {error}", provider.label())),
+                        .flex()
+                        .flex_col()
+                        .gap(rpx(SPACE_SM))
+                        .child(
+                            div()
+                                .text_color(c::FORM_ERROR())
+                                .whitespace_normal()
+                                .child(format!("{}: {error}", provider.label())),
+                        )
+                        .child(
+                            header_control_frame(
+                                format!("model-retry-{}", index(provider)),
+                                format!("Retry {} models", provider.label()),
+                                c::BG_HOVER(),
                             )
-                            .child(
-                                header_control_frame(
-                                    format!("model-retry-{}", index(provider)),
-                                    format!("Retry {} models", provider.label()),
-                                    c::BG_HOVER(),
-                                )
-                                .w_auto()
-                                .track_focus(&self.retry_focus[index(provider)])
-                                .tab_index(0)
-                                .tab_stop(!self.passive)
-                                .gap(rpx(SPACE_SM))
-                                .child(crate::icons::icon("refresh", ICON_SM, c::FG_DIM()))
-                                .child("Retry")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.load(provider, true, cx);
-                                }))
-                                .on_key_down(cx.listener(
-                                    move |this, event: &gpui::KeyDownEvent, _, cx| {
-                                        if action_key(event) {
-                                            this.load(provider, true, cx);
-                                            cx.stop_propagation();
-                                        }
-                                    },
-                                )),
-                            ),
-                    );
-                }
-                Catalog::Unloaded | Catalog::Ready(_) | Catalog::Error(_) | Catalog::Missing => {}
+                            .w_auto()
+                            .track_focus(&self.retry_focus[index(provider)])
+                            .tab_index(0)
+                            .tab_stop(!self.passive)
+                            .gap(rpx(SPACE_SM))
+                            .child(crate::icons::icon("refresh", ICON_SM, c::FG_DIM()))
+                            .child("Retry")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.load(provider, true, cx);
+                            }))
+                            .on_key_down(cx.listener(
+                                move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                    if action_key(event) {
+                                        this.load(provider, true, cx);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            )),
+                        ),
+                );
             }
         }
         let all_ready = PROVIDERS
             .into_iter()
             .filter(|provider| self.needs_provider(*provider, cx))
             .all(|provider| matches!(self.catalogs[index(provider)], Catalog::Ready(_)));
-        if values.is_empty() && all_ready {
+        let availability_known = self
+            .availability
+            .as_ref()
+            .is_none_or(|availability| availability.read(cx).available.iter().all(Option::is_some));
+        if values.is_empty() && all_ready && availability_known {
             rows = rows.child(
                 div()
                     .p(rpx(SPACE_LG))
                     .text_color(c::FG_DIM())
                     .whitespace_normal()
-                    .child(if !PROVIDERS.into_iter().any(|provider| self.shows_provider(provider)) {
-                        "No provider CLIs available."
+                    .child(if !PROVIDERS.into_iter().any(|provider| self.shows_provider(provider, cx)) {
+                        "Install Codex CLI or Claude Code to browse models."
                     } else if self.search.read(cx).value().is_empty() {
                         if self.filter == Filter::Favorites {
                             if cx.global::<SettingsState>().store.model_favorites.iter().any(|favorite| self.allow_switch || favorite.provider == self.saved.provider) {
@@ -1214,7 +1309,7 @@ impl Render for ModelPicker {
             .flatten()
             .filter(|m| {
                 m.legacy
-                    && (self.allow_switch || m.provider == self.saved.provider)
+                    && self.shows_provider(m.provider, cx)
                     && match self.filter {
                         Filter::Provider(p) => m.provider == p,
                         Filter::Favorites => cx
@@ -1317,7 +1412,7 @@ impl Render for ModelPicker {
                                     .min_w_0(),
                             )
                             .child(
-                                (if refreshing || self.passive {
+                                (if self.passive {
                                     disabled_header_control("model-refresh", "Refresh models")
                                 } else {
                                     header_control("model-refresh", "Refresh models")
@@ -1325,7 +1420,7 @@ impl Render for ModelPicker {
                                     .debug_selector(|| "model-refresh".into())
                                     .track_focus(&self.refresh_focus)
                                     .tab_index(0)
-                                    .tab_stop(!self.passive && !refreshing)
+                                    .tab_stop(!self.passive)
                                     .child(crate::icons::icon("refresh", ICON_SM, c::FG_DIM()))
                                     .on_click(cx.listener(|this, _, _, cx| this.refresh_visible(cx)))
                                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -1345,6 +1440,20 @@ impl Render for ModelPicker {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    fn test_picker(
+        state: &codex::Snapshot,
+        allow_switch: bool,
+        window: &mut Window,
+        cx: &mut Context<ModelPicker>,
+    ) -> ModelPicker {
+        let availability = ModelPicker::shared_availability(cx);
+        availability.update(cx, |state, _| {
+            state.available = [Some(true); 2];
+            state.checked_at = Some(Instant::now());
+        });
+        ModelPicker::new(state, allow_switch, window, cx)
+    }
 
     pub(super) fn seed(picker: &mut ModelPicker) {
         picker.catalogs = [
@@ -1380,13 +1489,61 @@ mod tests {
     }
 
     #[gpui::test]
+    fn cold_picker_discovers_only_confirmed_providers_and_keeps_typed_query(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
+        });
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            let picker = ModelPicker::new(&state(), true, window, cx);
+            picker
+                .availability
+                .as_ref()
+                .unwrap()
+                .update(cx, |availability, _| {
+                    availability.pending = true;
+                });
+            picker
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("model-provider-1").is_none());
+        assert!(cx.debug_bounds("model-provider-2").is_none());
+        cx.simulate_input("claude");
+        cx.update(|_, cx| {
+            picker.update(cx, |picker, cx| {
+                seed(picker);
+                picker
+                    .availability
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |availability, _| {
+                        availability.available = [Some(false), Some(true)];
+                    });
+                picker.update_provider_groups(cx);
+                assert_eq!(picker.filter, Filter::Provider(codex::Provider::Claude));
+                assert_eq!(picker.search.read(cx).value().as_ref(), "claude");
+                assert!(picker
+                    .visible(cx)
+                    .iter()
+                    .all(|model| model.provider == codex::Provider::Claude));
+                cx.notify();
+            });
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("model-provider-1").is_none());
+        assert!(cx.debug_bounds("model-provider-2").is_some());
+    }
+
+    #[gpui::test]
     fn missing_provider_hides_its_group_and_cached_favorites(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
         });
         let (picker, cx) = cx.add_window_view(|window, cx| {
-            let mut picker = ModelPicker::new(&state(), true, window, cx);
+            let mut picker = test_picker(&state(), true, window, cx);
             seed(&mut picker);
             picker.saved.cwd = std::env::temp_dir().to_string_lossy().into_owned();
             picker
@@ -1452,7 +1609,7 @@ mod tests {
                         .toggle_model_favorite(available, available_model);
                     picker.filter = Filter::Favorites;
                     picker.refresh_visible(cx);
-                    assert!(picker.shows_provider(missing));
+                    assert!(picker.shows_provider(missing, cx));
                     assert!(matches!(picker.catalogs[index(missing)], Catalog::Loading));
                     let (saved, args) = picker.discovery_request(missing, cx);
                     let request = shared_request(Scope::new(&saved, &args).into(), cx);
@@ -1482,7 +1639,7 @@ mod tests {
             state.saved.cwd = "/missing-catalog-fixture".into();
             state.models.clear();
             let picker = cx.new(|cx| {
-                let mut picker = ModelPicker::new(&state, true, window, cx);
+                let mut picker = test_picker(&state, true, window, cx);
                 picker.discover(cx);
                 assert!(matches!(picker.catalogs[0], Catalog::Error(_)));
                 assert!(matches!(picker.catalogs[1], Catalog::Unloaded));
@@ -1513,6 +1670,61 @@ mod tests {
         });
     }
 
+    #[test]
+    fn automatic_retries_back_off_to_five_minutes() {
+        let mut schedule = RetrySchedule::default();
+        let mut now = Instant::now();
+        assert!(!schedule.due(now));
+        for delay in [15, 30, 60, 120, 240, 300, 300] {
+            schedule.record_failure(now);
+            now += Duration::from_secs(delay);
+            assert!(!schedule.due(now - Duration::from_millis(1)));
+            assert!(schedule.due(now));
+        }
+    }
+
+    #[gpui::test]
+    fn open_picker_refreshes_expired_models_without_reopening(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
+        });
+        let cwd = tempfile::tempdir().unwrap();
+        let provider = codex::Provider::Codex;
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            let mut state = state();
+            state.saved.cwd = cwd.path().to_string_lossy().into_owned();
+            let mut picker = ModelPicker::new(&state, false, window, cx);
+            picker.catalogs[0] = Catalog::Unloaded;
+            picker.catalog_fixture =
+                Some((provider, vec![serde_json::json!({"model":"known"})], false));
+            picker.discover(cx);
+            picker
+        });
+        cx.run_until_parked();
+        picker.update(cx, |picker, cx| {
+            assert!(!picker.refreshing[0]);
+            assert_eq!(picker.visible(cx)[0].id, "known");
+            picker.catalog_fixture.as_mut().unwrap().2 = true;
+        });
+        cx.executor().advance_clock(Duration::from_secs(15));
+        cx.run_until_parked();
+        picker.update(cx, |picker, cx| {
+            assert!(picker.refreshing[0]);
+            assert_eq!(picker.visible(cx)[0].id, "known");
+            let (saved, args) = picker.discovery_request(provider, cx);
+            let request = shared_request(Scope::new(&saved, &args).into(), cx);
+            request.update(cx, |request, cx| {
+                request.finish(Ok(vec![serde_json::json!({"model":"new"})]), cx);
+            });
+        });
+        cx.run_until_parked();
+        picker.read_with(cx, |picker, cx| {
+            assert!(!picker.refreshing[0]);
+            assert_eq!(picker.visible(cx)[0].id, "new");
+        });
+    }
+
     #[gpui::test]
     fn reopening_reuses_fresh_rows_and_shared_refresh_state(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
@@ -1521,7 +1733,7 @@ mod tests {
         });
         let cwd = tempfile::tempdir().unwrap();
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let picker = cx.new(|cx| ModelPicker::new(&state(), false, window, cx));
+            let picker = cx.new(|cx| test_picker(&state(), false, window, cx));
             gpui_component::Root::new(picker, window, cx).bordered(false)
         });
         for provider in PROVIDERS {
@@ -1539,7 +1751,7 @@ mod tests {
                 let scope = Scope::new(&state.saved, &args);
                 let make_picker = |stale, window: &mut Window, cx: &mut App| {
                     cx.new(|cx| {
-                        let mut picker = ModelPicker::new(&state, false, window, cx);
+                        let mut picker = test_picker(&state, false, window, cx);
                         picker.catalog_fixture = Some((provider, rows.clone(), stale));
                         picker.discover(cx);
                         picker
@@ -1574,7 +1786,7 @@ mod tests {
                     Some("offline")
                 );
                 let failed = cx.new(|cx| {
-                    let mut picker = ModelPicker::new(&state, false, window, cx);
+                    let mut picker = test_picker(&state, false, window, cx);
                     picker.catalog_fixture =
                         Some((provider, vec![serde_json::json!({"model":"cached"})], false));
                     picker.discover(cx);
@@ -1602,7 +1814,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_, _) = cx.add_window_view(|window, cx| {
             let picker = cx.new(|cx| {
-                let mut picker = ModelPicker::new(&state(), true, window, cx);
+                let mut picker = test_picker(&state(), true, window, cx);
                 seed(&mut picker);
                 picker.saved.cwd = dir.path().to_string_lossy().into_owned();
                 picker.catalog_fixture = Some((
@@ -1663,7 +1875,7 @@ mod tests {
         });
         let (_, cx) = cx.add_window_view(|window, cx| {
             let picker = cx.new(|cx| {
-                let mut picker = ModelPicker::new(&state(), false, window, cx);
+                let mut picker = test_picker(&state(), false, window, cx);
                 picker.catalogs[0] = Catalog::Ready(
                     (0..8)
                         .map(|i| Model {
@@ -1761,7 +1973,7 @@ mod tests {
                 let mut state = state();
                 state.saved.provider = provider;
                 state.models.clear();
-                let picker = cx.new(|cx| ModelPicker::new(&state, allow_switch, window, cx));
+                let picker = cx.new(|cx| test_picker(&state, allow_switch, window, cx));
                 assert_eq!(
                     picker.read(cx).filter,
                     expected,
@@ -1787,7 +1999,7 @@ mod tests {
         let captured = events.clone();
         let (_, cx) = cx.add_window_view(|window, cx| {
             let picker = cx.new(|cx| {
-                let mut picker = ModelPicker::new(&state(), true, window, cx);
+                let mut picker = test_picker(&state(), true, window, cx);
                 seed(&mut picker);
                 picker
             });
@@ -1809,6 +2021,29 @@ mod tests {
         cx.simulate_keystrokes("down");
         draw(cx);
         picker.read_with(cx, |p, _| assert_eq!(p.cursor, 1));
+        cx.update(|_, cx| {
+            picker.update(cx, |picker, cx| {
+                let Catalog::Ready(models) = &mut picker.catalogs[0] else {
+                    unreachable!()
+                };
+                let mut new_model = models[0].clone();
+                new_model.id = "newly-advertised".into();
+                models.insert(0, new_model);
+                cx.notify();
+            });
+        });
+        draw(cx);
+        picker.read_with(cx, |picker, cx| {
+            assert_eq!(picker.cursor, 2);
+            assert_eq!(picker.visible(cx)[picker.cursor].id, "code-2");
+        });
+        cx.update(|_, cx| {
+            picker.update(cx, |picker, cx| {
+                seed(picker);
+                cx.notify();
+            })
+        });
+        draw(cx);
         // Pointer favorite activation must not bubble into the enclosing model row.
         let favorite = cx.debug_bounds("model-favorite-0").unwrap();
         let row = cx.debug_bounds("model-picker-row-0").unwrap();
@@ -1946,7 +2181,7 @@ mod tests {
         let mut retained = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
             let picker = cx.new(|cx| {
-                let mut p = ModelPicker::new(&state(), false, window, cx);
+                let mut p = test_picker(&state(), false, window, cx);
                 seed(&mut p);
                 p
             });
@@ -2014,7 +2249,7 @@ mod tests {
                         |window, cx| {
                             window.set_window_title("Grove model catalog QA");
                             let picker = cx.new(|cx| {
-                                let mut picker = ModelPicker::new(&state(), true, window, cx);
+                                let mut picker = test_picker(&state(), true, window, cx);
                                 picker.saved.cwd = "/missing-catalog-fixture".into();
                                 seed(&mut picker);
                                 picker
@@ -2032,21 +2267,32 @@ mod tests {
                 cx.activate(true);
                 cx.spawn(async move |cx| {
                     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
-                        for mode in ["ready", "refreshing", "missing", "failure"] {
+                        for mode in ["cold", "arrival", "ready", "refreshing", "missing", "failure"] {
                             cx.update_window(window.into(), |_, window, cx| {
                                 picker.update(cx, |picker, cx| {
                                     seed(picker);
                                     picker.filter = Filter::Provider(provider);
                                     picker.refreshing = [false; 2];
                                     picker.refresh_errors = [None, None];
+                                    if mode == "cold" {
+                                        picker.catalogs[index(provider)] = Catalog::Loading;
+                                        picker.search.focus_handle(cx).focus(window, cx);
+                                    } else if mode == "arrival" {
+                                        let generation = picker.generations[index(provider)];
+                                        picker.complete_models(provider, generation, Ok(vec![
+                                            serde_json::json!({"model":"new","displayName":"New model"})
+                                        ]), cx);
+                                        assert_eq!(picker.search.read(cx).value().as_str(), "new");
+                                        assert_eq!(picker.visible(cx)[0].id, "new");
+                                        assert!(picker.search.focus_handle(cx).is_focused(window));
+                                    } else {
+                                        picker.search.update(cx, |input, cx| input.set_value("", window, cx));
+                                    }
                                     if mode == "refreshing" {
                                         picker.refreshing[index(provider)] = true;
                                     }
                                     if mode == "failure" {
-                                        picker.refresh_errors[index(provider)] = Some(
-                                            "Catalog refresh unavailable; cached models retained."
-                                                .into(),
-                                        );
+                                        picker.catalogs[index(provider)] = Catalog::Error("Model discovery failed.".into());
                                     }
                                     if mode == "missing" {
                                         picker.missing_fixture = Some(provider);
@@ -2056,9 +2302,9 @@ mod tests {
                                             panic!("available provider should be selected");
                                         };
                                         assert_ne!(available, provider);
-                                        assert!(!picker.shows_provider(provider));
+                                        assert!(!picker.shows_provider(provider, cx));
                                         picker.rail_focus[index(available) + 1].focus(window, cx);
-                                    } else {
+                                    } else if mode != "cold" && mode != "arrival" {
                                         picker.refresh_focus.focus(window, cx);
                                     }
                                     cx.notify();
@@ -2069,13 +2315,27 @@ mod tests {
                             cx.background_executor()
                                 .timer(std::time::Duration::from_millis(250))
                                 .await;
+                            if mode == "cold" {
+                                cx.update_window(window.into(), |_, window, cx| {
+                                    for key in ["n", "e", "w"] {
+                                        window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+                                    }
+                                    picker.read_with(cx, |picker, cx| {
+                                        assert_eq!(picker.search.read(cx).value().as_str(), "new");
+                                    });
+                                    window.refresh();
+                                }).unwrap();
+                                cx.background_executor().timer(Duration::from_millis(100)).await;
+                            }
                             let file = output.join(format!("{provider:?}-{mode}.png"));
-                            assert!(std::process::Command::new("import")
-                                .args(["-window", "Grove model catalog QA"])
-                                .arg(file)
-                                .status()
-                                .unwrap()
-                                .success());
+                            assert!(
+                                std::process::Command::new("import")
+                                    .args(["-window", "Grove model catalog QA"])
+                                    .arg(file)
+                                    .status()
+                                    .unwrap()
+                                    .success()
+                            );
                         }
                     }
                     cx.update_window(window.into(), |_, window, cx| {
@@ -2154,7 +2414,7 @@ mod tests {
                         .open_window(gpui::size(gpui::px(width), gpui::px(480.)), |window, cx| {
                             window.set_rem_size(gpui::px(rem));
                             let picker = cx.new(|cx| {
-                                let mut p = ModelPicker::new(&state(), true, window, cx);
+                                let mut p = test_picker(&state(), true, window, cx);
                                 seed(&mut p);
                                 if ["codex", "hover", "keyboard", "favorite-focus", "overflow"].contains(&mode) {
                                     p.filter = Filter::Provider(codex::Provider::Codex);
