@@ -1,8 +1,8 @@
 //! Question cards, review and answer delivery.
 
 use super::{
-    action_key, activity_request, attached_validation, c, codex, project_field_well,
-    question_answer_values, question_choice, question_has_answer, question_key, rpx, status,
+    action_key, attached_validation, c, codex, project_field_well, question_answer_values,
+    question_choice, question_has_answer, question_key, request_anchor, rpx, status,
     transcript_action, Action, CodexView, Disableable, HashMap, HashSet, Input, InputEvent,
     InputState, QuestionDraft, QuestionGroupDraft, QuestionReceipt, QuestionReceiptAnswer,
     StatusKind, CHAT_MAX_W,
@@ -165,7 +165,7 @@ impl CodexView {
             self.question_drafts.insert(
                 key,
                 QuestionGroupDraft {
-                    activity_anchor: activity_request::RequestAnchor::new(&self.scroll, cx),
+                    activity_anchor: request_anchor::RequestAnchor::new(&self.scroll, cx),
                     request_instance: request.instance(),
                     reviewing: false,
                     page: 0,

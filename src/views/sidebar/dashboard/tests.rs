@@ -767,11 +767,6 @@ fn sequential_dashboard_adoption(
             }
             assert_ne!(adopted_ids[0], adopted_ids[1]);
             sidebar.open_dashboard(window, cx);
-            for id in adopted_ids {
-                assert!(!sidebar
-                    .dashboard_timelines
-                    .is_entering(sidebar.active_workspace, id));
-            }
         });
     });
     cx.update(|_, cx| {
@@ -824,7 +819,7 @@ fn dashboard_sequential_claude_submits_keep_fresh_composer_and_destination(
     );
 }
 #[gpui::test]
-fn dashboard_codex_reduced_motion_skips_entrance(cx: &mut gpui::TestAppContext) {
+fn dashboard_codex_sequential_adoption_with_reduced_motion(cx: &mut gpui::TestAppContext) {
     sequential_dashboard_adoption(
         cx,
         grove_core::codex::Provider::Codex,
@@ -834,7 +829,7 @@ fn dashboard_codex_reduced_motion_skips_entrance(cx: &mut gpui::TestAppContext) 
     );
 }
 #[gpui::test]
-fn dashboard_claude_reduced_motion_skips_entrance(cx: &mut gpui::TestAppContext) {
+fn dashboard_claude_sequential_adoption_with_reduced_motion(cx: &mut gpui::TestAppContext) {
     sequential_dashboard_adoption(
         cx,
         grove_core::codex::Provider::Claude,
@@ -1095,37 +1090,10 @@ fn activity_growth_keeps_heading_and_composer_anchored(cx: &mut gpui::TestAppCon
                 seed_activity_fixture(sidebar, grove_core::codex::Provider::Codex, window, cx)
             })
         });
-        for expanded in [false, true, false] {
-            cx.update(|_, cx| {
-                sidebar.update(cx, |sidebar, cx| {
-                    if sidebar
-                        .dashboard_timelines
-                        .is_open(sidebar.active_workspace, id)
-                        != expanded
-                    {
-                        sidebar
-                            .dashboard_timelines
-                            .toggle((sidebar.active_workspace, id));
-                    }
-                    cx.notify();
-                });
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-            assert_eq!(summary, cx.debug_bounds("dashboard-summary").unwrap().top());
-            assert_eq!(composer, cx.debug_bounds("codex-composer").unwrap().top());
-        }
         cx.update(|_,cx| {
             let session=sidebar.read(cx).runtime.read(cx).registry.read(cx).codex(id).unwrap().clone();
             session.update(cx,|session,cx| {
                 session.state.saved.items.push(serde_json::json!({"type":"agentMessage","text":"A new observed activity step with enough text to wrap at narrow window widths."}));
-                cx.notify();
-            });
-            sidebar.update(cx,|sidebar,cx| {
-                let items=&session.read(cx).state.saved.items;
-                sidebar.task_glances.get_mut(&id).unwrap().refresh_dashboard(items,grove_core::codex::Status::Working);
                 cx.notify();
             });
         });

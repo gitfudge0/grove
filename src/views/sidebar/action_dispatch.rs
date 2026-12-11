@@ -46,9 +46,7 @@ pub(super) enum Action {
     RunNamedScript(String, String, String),
     Close(SessionId),
     FinishSession(SessionId),
-    MarkActivityDone(SessionId),
     MarkTerminalReviewed(SessionId, Instant),
-    MarkReviewed(SessionId, usize),
     ConfirmClose(SessionId),
     Retry(SessionId),
     OpenDiff(SessionId),
@@ -680,76 +678,7 @@ impl Sidebar {
                 self.confirmation_return_focus = window.focused(cx);
                 self.cancel_focus.focus(window, cx);
             }
-            Action::MarkReviewed(id, work_period) => {
-                let keyboard = window.last_input_was_keyboard();
-                let workspace = self.active_workspace;
-                let session = self.runtime.read(cx).registry.read(cx).codex(id).cloned();
-                if let Some(session) = session {
-                    let state = &session.read(cx).state;
-                    if state.session_status() == "Review"
-                        && state.review_completion() == Some(work_period)
-                    {
-                        let review = &state.saved.session_review;
-                        let end = review
-                            .pending
-                            .as_ref()
-                            .and_then(|receipt| state.saved.work_periods.get(receipt.period))
-                            .and_then(|period| period.end_item);
-                        let epoch = state.interaction_epoch;
-                        let error = state.error.clone();
-                        self.dashboard_timelines
-                            .review_holds
-                            .begin(workspace, id, keyboard);
-                        self.dashboard_timelines.review_advance = (keyboard && self.dashboard_open)
-                            .then(|| {
-                                let row_focus =
-                                    self.dashboard_timelines.session_focus(workspace, id, cx);
-                                cx.observe_in(&session, window, move |this, session, window, cx| {
-                                    let state = &session.read(cx).state;
-                                    let review = &state.saved.session_review;
-                                    if !this.dashboard_open
-                                        || this.active_workspace != workspace
-                                        || state.interaction_epoch != epoch
-                                        || !row_focus.is_focused(window)
-                                    {
-                                        this.dashboard_timelines.review_advance = None;
-                                        return;
-                                    }
-                                    if state.review_completion() == Some(work_period) {
-                                        if state.error != error {
-                                            this.dashboard_timelines.review_advance = None;
-                                        }
-                                        return;
-                                    }
-                                    this.dashboard_timelines.review_advance = None;
-                                    if review.pending.is_none()
-                                        && end == Some(review.reviewed_through)
-                                        && state.session_status() == "Ready"
-                                    {
-                                        this.focus_next_dashboard_review(id, window, cx);
-                                    }
-                                })
-                            });
-                        session.update(cx, |session, cx| {
-                            session
-                                .send(grove_core::codex::Action::MarkReviewed { work_period }, cx);
-                        });
-                    }
-                }
-                self.dashboard_timelines.restore_review_focus(
-                    self.active_workspace,
-                    id,
-                    window,
-                    cx,
-                );
-                cx.notify();
-            }
             Action::MarkTerminalReviewed(id, completion) => {
-                self.dashboard_timelines.review_holds.begin(
-                    self.active_workspace,
-                    id,
-                    window.last_input_was_keyboard(),
-                );
                 self.runtime
                     .read(cx)
                     .activity
@@ -757,26 +686,7 @@ impl Sidebar {
                     .update(cx, |activity, cx| {
                         activity.mark_terminal_reviewed(id, completion, cx);
                     });
-                self.dashboard_timelines.restore_review_focus(
-                    self.active_workspace,
-                    id,
-                    window,
-                    cx,
-                );
                 cx.notify();
-            }
-            Action::MarkActivityDone(id) => {
-                // Recheck the live state: a row may have changed since it was painted.
-                let ready = self
-                    .runtime
-                    .read(cx)
-                    .registry
-                    .read(cx)
-                    .codex(id)
-                    .is_some_and(|session| session.read(cx).state.session_status() == "Ready");
-                if ready {
-                    self.act(Action::FinishSession(id), window, cx);
-                }
             }
             Action::FinishSession(id) => {
                 let selected = self.selection == Some(Selection::Session(id));

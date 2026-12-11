@@ -344,7 +344,6 @@ impl CodexView {
             question_generation: 0,
             approval_drafts: HashMap::new(),
             elicitation_drafts: HashMap::new(),
-            activity_request_focus: None,
             agent_controls_scroll: gpui::ScrollHandle::new(),
             agent_controls_anchor: gpui::ScrollAnchor::for_handle(composer_rail_scroll.clone()),
             interaction_scope: String::new(),

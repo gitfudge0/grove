@@ -263,7 +263,7 @@ fn session_status_spinner_advances_only_for_busy_states_and_respects_reduced_mot
 }
 
 #[gpui::test]
-fn activity_file_links_open_the_owning_codex_and_claude_transcript(cx: &mut gpui::TestAppContext) {
+fn transcript_file_links_open_checkout_for_codex_and_claude(cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().to_str().unwrap();
     let file = root.path().join("review.md");
@@ -300,52 +300,26 @@ fn activity_file_links_open_the_owning_codex_and_claude_transcript(cx: &mut gpui
         }
         sidebar
     });
-    cx.update(|window, cx| {
-        sidebar.update(cx, |sidebar, cx| {
-            let ids: Vec<_> = sidebar
-                .runtime
-                .read(cx)
-                .registry
-                .read(cx)
-                .all()
-                .iter()
-                .map(|meta| meta.id)
-                .collect();
-            for id in ids.iter().copied() {
-                sidebar.selection = None;
-                sidebar.codex_views.remove(&id);
-                sidebar.open_activity_link(id, &format!("{}:1", file.display()), window, cx);
-                assert_eq!(sidebar.selected_session(), Some(id));
-                // Browser events propagate after this update completes.
-                let view = sidebar.codex_views[&id].read(cx);
-                let browser = view.file_browser.read(cx);
-                assert!(browser.visible);
-                assert_eq!(
-                    browser.target.as_ref().unwrap().path,
-                    file.canonicalize().unwrap()
-                );
-                assert_eq!(browser.target.as_ref().unwrap().line, Some(1));
-            }
-            let selection = sidebar.selection.clone();
-            sidebar.open_activity_link(ids[0], "https://example.com/report", window, cx);
-            assert_eq!(sidebar.selection, selection);
-        });
+    let ids = sidebar.read_with(cx, |sidebar, cx| {
+        sidebar
+            .runtime
+            .read(cx)
+            .registry
+            .read(cx)
+            .all()
+            .iter()
+            .map(|meta| meta.id)
+            .collect::<Vec<_>>()
     });
-    cx.run_until_parked();
-    // Exercise the actual browser -> transcript -> sidebar event chain for
-    // both providers, with the explorer initially hidden and visible.
+    // Exercise the browser -> transcript -> sidebar event chain for both
+    // providers, with the explorer initially hidden and visible.
     for active in [false, true] {
-        let ids = sidebar.read_with(cx, |sidebar, _| {
-            sidebar.codex_views.keys().copied().collect::<Vec<_>>()
-        });
-        for id in ids {
+        for id in ids.iter().copied() {
             cx.update(|window, cx| {
                 sidebar.update(cx, |sidebar, cx| {
-                    let browser = sidebar.codex_views[&id].read(cx).file_browser.clone();
-                    // Reset activity-link viewers before exercising a fresh
-                    // open from this session's actual focused transcript.
-                    browser.update(cx, |browser, cx| browser.close(window, cx));
                     sidebar.navigate_to_session(id, window, cx);
+                    let _ = sidebar.terminal_content(id, false, window, cx);
+                    let browser = sidebar.codex_views[&id].read(cx).file_browser.clone();
                     sidebar.files_active = active;
                     sidebar.files_owner = sidebar.selection.clone();
                     sidebar.checkout_panel.hidden = true;
@@ -363,11 +337,16 @@ fn activity_file_links_open_the_owning_codex_and_claude_transcript(cx: &mut gpui
                 });
             });
             cx.run_until_parked();
-            sidebar.read_with(cx, |sidebar, _| {
+            sidebar.read_with(cx, |sidebar, cx| {
                 assert_eq!(sidebar.selected_session(), Some(id));
                 assert!(sidebar.files_active);
                 assert!(!sidebar.checkout_panel.hidden);
                 assert_eq!(sidebar.files_owner, Some(Selection::Session(id)));
+                let browser = sidebar.codex_views[&id].read(cx).file_browser.read(cx);
+                assert!(browser.visible);
+                let target = browser.target.as_ref().unwrap();
+                assert_eq!(target.path, file.canonicalize().unwrap());
+                assert_eq!(target.line, Some(1));
             });
             cx.update(|window, cx| {
                 let browser = sidebar.read(cx).codex_views[&id]
@@ -405,8 +384,4 @@ fn activity_file_links_open_the_owning_codex_and_claude_transcript(cx: &mut gpui
         assert!(sidebar.files_active);
         assert!(sidebar.checkout_panel.hidden);
     });
-    assert_eq!(
-        cx.opened_url().as_deref(),
-        Some("https://example.com/report")
-    );
 }

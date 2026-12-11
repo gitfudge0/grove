@@ -57,8 +57,6 @@ impl CodexView {
             self.turn_history
                 .sync(&state.saved.items, &transcript.minimap_entries, following)
         };
-        let history_start =
-            self.reveal_activity_request(history_start, state, transcript, window, cx);
         let response_groups = &transcript.response_groups;
         let response_ends = &transcript.response_ends;
         let minimap_entries = &transcript.minimap_entries;

@@ -234,11 +234,7 @@ impl Sidebar {
         let quiet_launch_control = quiet_launch_control || action.is_fixture_launch();
         let project_disclosure = matches!(
             &action,
-            Action::GroupSessions(_)
-                | Action::ToggleGrid
-                | Action::OpenWorkspaces
-                | Action::MarkReviewed(..)
-                | Action::MarkActivityDone(_)
+            Action::GroupSessions(_) | Action::ToggleGrid | Action::OpenWorkspaces
         );
         let grouping_control = matches!(&action, Action::GroupSessions(_) | Action::ToggleGrid);
         let enabled = !matches!(&action, Action::ToggleGrid) || self.grid_navigation_available();

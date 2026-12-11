@@ -81,15 +81,9 @@ pub(super) fn task_phase(status: Status) -> TaskPhase {
 #[derive(Default)]
 pub(super) struct TaskGlanceCache {
     revision: Option<u64>,
-    dashboard_signature: Option<(u64, Status, Option<String>, bool)>,
     index: Option<usize>,
-    latest_prompt: Option<usize>,
     item: Value,
     glance: Option<TaskGlance>,
-    list: Option<std::sync::Arc<TaskList>>,
-    timeline: std::sync::Arc<super::dashboard_timeline::TimelineData>,
-    dashboard_status: Option<Status>,
-    dashboard_request: Option<super::super::codex_view::ActivityRequest>,
     lifecycle_status: Option<Status>,
     presentation: Option<(&'static str, Option<usize>)>,
     title_generation_pending: bool,
@@ -104,32 +98,6 @@ impl TaskGlanceCache {
         self.revision = Some(revision);
         self.refresh(items)
     }
-    pub fn refresh_dashboard_snapshot(&mut self, state: &grove_core::codex::Snapshot) -> bool {
-        let request = super::super::codex_view::activity_request(state);
-        let request_changed = self.dashboard_request != request;
-        self.dashboard_request = request;
-        let signature = (
-            state.saved.items.revision(),
-            state.status,
-            state.turn_id.clone(),
-            state.saved.activity_reporting,
-        );
-        if self.dashboard_signature.as_ref() == Some(&signature) {
-            return request_changed;
-        }
-        self.dashboard_signature = Some(signature);
-        self.refresh_dashboard_reporting(
-            &state.saved.items,
-            state.status,
-            state.turn_id.as_deref(),
-            state.saved.activity_reporting,
-        ) || request_changed
-    }
-
-    pub fn dashboard_request(&self) -> Option<super::super::codex_view::ActivityRequest> {
-        self.dashboard_request.clone()
-    }
-
     /// Connection and lifecycle controls are visible even with Dashboard closed.
     fn refresh_presentation(&mut self, state: &grove_core::codex::Snapshot) -> bool {
         let next = Some((state.session_status(), state.review_completion()));
@@ -142,50 +110,6 @@ impl TaskGlanceCache {
         self.lifecycle_status = Some(status);
         changed
     }
-    pub fn timeline(&self) -> std::sync::Arc<super::dashboard_timeline::TimelineData> {
-        self.timeline.clone()
-    }
-    #[cfg(test)]
-    pub fn refresh_dashboard<T: std::borrow::Borrow<Value>>(
-        &mut self,
-        items: &[T],
-        status: Status,
-    ) -> bool {
-        self.refresh_dashboard_reporting(items, status, None, false)
-    }
-    pub fn refresh_dashboard_reporting<T: std::borrow::Borrow<Value>>(
-        &mut self,
-        items: &[T],
-        status: Status,
-        turn: Option<&str>,
-        reporting: bool,
-    ) -> bool {
-        let mut activity = super::dashboard_timeline::recent_activity(items);
-        if reporting {
-            activity.retain(|step| step.explicit_status.is_some());
-        }
-        for step in &mut activity {
-            if let Some(status) = step.explicit_status {
-                // Steering can add another user prompt within the same provider
-                // turn. Exact accepted turn identity owns the action lifecycle.
-                step.observed_active = (status != grove_core::activity::StepStatus::InProgress
-                    || step.turn_id.as_deref() != turn)
-                    .then_some(false);
-            }
-        }
-        let changed = activity != self.timeline.activity || self.dashboard_status != Some(status);
-        let turn_changed = self.timeline.current_turn.as_deref() != turn;
-        if activity != self.timeline.activity || turn_changed {
-            self.timeline = std::sync::Arc::new(super::dashboard_timeline::TimelineData {
-                list: self.list.clone(),
-                activity,
-                task_scope: self.timeline.task_scope.clone(),
-                current_turn: turn.map(str::to_owned),
-            });
-        }
-        self.dashboard_status = Some(status);
-        changed || turn_changed
-    }
     pub fn glance(&self) -> Option<&TaskGlance> {
         self.glance.as_ref()
     }
@@ -197,30 +121,12 @@ impl TaskGlanceCache {
             .rposition(|item| tasks::is_checklist(item.borrow()));
         let changed =
             self.index != index || index.is_some_and(|at| self.item != *items[at].borrow());
-        let latest_prompt = items
-            .iter()
-            .rposition(|item| item.borrow()["type"] == "userMessage");
-        let prompt_changed = self.latest_prompt != latest_prompt;
         if changed {
             self.item = index.map_or(Value::Null, |at| items[at].borrow().clone());
-            self.list = tasks::current(items).map(std::sync::Arc::new);
-            self.glance = self.list.as_deref().map(TaskGlance::from_list);
-            self.timeline = std::sync::Arc::new(super::dashboard_timeline::TimelineData {
-                list: self.list.clone(),
-                activity: self.timeline.activity.clone(),
-                task_scope: std::sync::Arc::new(tasks::scope(items)),
-                current_turn: self.timeline.current_turn.clone(),
-            });
+            self.glance = tasks::current(items).as_ref().map(TaskGlance::from_list);
         }
-        if prompt_changed && !changed {
-            let timeline = std::sync::Arc::make_mut(&mut self.timeline);
-            std::sync::Arc::make_mut(&mut timeline.task_scope).awaiting_update =
-                self.list.is_some()
-                    && latest_prompt.is_some_and(|prompt| index.is_some_and(|at| prompt > at));
-        }
-        self.latest_prompt = latest_prompt;
         self.index = index;
-        changed || prompt_changed
+        changed
     }
 }
 
@@ -239,15 +145,6 @@ impl Sidebar {
         self.header_tasks.bounds.retain(|id, _| live.contains(id));
         self.task_glance_observers.retain(|id, _| live.contains(id));
         self.task_glances.retain(|id, _| live.contains(id));
-        let workspaces = cx
-            .global::<crate::settings::SettingsState>()
-            .store
-            .workspaces
-            .rows
-            .iter()
-            .map(|workspace| workspace.id)
-            .collect();
-        self.dashboard_timelines.retain(&live, &workspaces);
         for (id, session) in sessions {
             if self
                 .task_glance_observers
@@ -262,13 +159,9 @@ impl Sidebar {
                 cache.refresh_snapshot(&state.saved.items);
                 cache.refresh_lifecycle(state.status);
                 cache.title_generation_pending = state.title_generation_pending;
-                if self.dashboard_open && self.dashboard_renders_session(id, cx) {
-                    cache.refresh_dashboard_snapshot(state);
-                }
             }
             self.task_glances.insert(id, cache);
             let observer = cx.observe(&session, move |this, session, cx| {
-                let visible = this.dashboard_open && this.dashboard_renders_session(id, cx);
                 let state = &session.read(cx).state;
                 let cache = this.task_glances.entry(id).or_default();
                 let changed = cache.refresh_snapshot(&state.saved.items);
@@ -280,19 +173,12 @@ impl Sidebar {
                 let title_pending_changed =
                     cache.title_generation_pending != state.title_generation_pending;
                 cache.title_generation_pending = state.title_generation_pending;
-                let activity_changed = visible && cache.refresh_dashboard_snapshot(state);
-                if changed
-                    || lifecycle_changed
-                    || activity_changed
-                    || title_pending_changed
-                    || presentation_changed
-                {
+                if changed || lifecycle_changed || title_pending_changed || presentation_changed {
                     cx.notify();
                 }
             });
             self.task_glance_observers.insert(id, (session, observer));
         }
-        self.sync_dashboard_timeline_scope(cx);
     }
 
     pub(super) fn task_glance(&self, id: SessionId) -> Option<&TaskGlance> {
@@ -778,33 +664,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_reporting_never_turns_commentary_into_steps_or_reanimates_old_turns() {
-        let args = serde_json::json!({"id":"s","task_id":"","status":"in_progress","label":"Checking navigation"});
-        let items = vec![
-            serde_json::json!({"type":"agentMessage","text":"The changes span several areas."}),
-            serde_json::json!({"type":"mcpToolCall","server":"grove_activity","tool":"report_activity","status":"completed","arguments":args,"result":{"structuredContent":{"accepted":true,"report":args,"turn_id":"old"}}}),
-        ];
-        let mut cache = TaskGlanceCache::default();
-        cache.refresh_dashboard_reporting(&items[..1], Status::Working, Some("new"), true);
-        assert_eq!(
-            cache.timeline().activity,
-            [] as [crate::views::sidebar::dashboard_timeline::Activity; 0]
-        );
-        cache.refresh_dashboard_reporting(&items, Status::Working, Some("new"), true);
-        assert_eq!(cache.timeline().activity.len(), 1);
-        assert_eq!(cache.timeline().activity[0].observed_active, Some(false));
-        let mut steered = items.clone();
-        steered.push(serde_json::json!({"type":"userMessage","content":[{"text":"Also check the narrow layout"}]}));
-        cache.refresh_dashboard_reporting(&steered, Status::Working, Some("old"), true);
-        assert_eq!(cache.timeline().activity[0].observed_active, None);
-        let mut finished = items.clone();
-        finished[1]["arguments"]["status"] = serde_json::json!("completed");
-        finished[1]["result"]["structuredContent"]["report"]["status"] =
-            serde_json::json!("completed");
-        cache.refresh_dashboard_reporting(&finished, Status::Working, Some("old"), true);
-        assert_eq!(cache.timeline().activity[0].observed_active, Some(false));
-    }
-    #[test]
     fn task_glance_labels_progress_and_current_step() {
         let items = vec![plan(&[
             ("Map statuses", "completed"),
@@ -879,8 +738,7 @@ mod tests {
         // A clarification answer retains the same session summary.
         items.push(json!({"type": "userMessage", "text": "next"}));
         let before = cache.glance().cloned();
-        assert!(cache.refresh(&items));
-        assert!(cache.timeline().task_scope.awaiting_update);
+        assert!(!cache.refresh(&items));
         assert_eq!(cache.glance(), before.as_ref());
         let restored: Vec<Value> =
             serde_json::from_str(&serde_json::to_string(&items).unwrap()).unwrap();
@@ -892,66 +750,5 @@ mod tests {
         items.push(plan(&[]));
         assert!(cache.refresh(&items));
         assert!(cache.glance().is_none());
-    }
-    #[test]
-    fn dashboard_activity_and_lifecycle_refresh_without_checklist_change() {
-        let mut cache = TaskGlanceCache::default();
-        let mut items = grove_core::codex::TranscriptItems::from(vec![
-            plan(&[("A", "completed")]),
-            json!({"type":"agentMessage","text":"First observed activity"}),
-        ]);
-        assert!(cache.refresh(&items));
-        assert!(cache.refresh_dashboard(&items, Status::Working));
-        let first = cache.timeline();
-        items.push(json!({"type":"agentMessage","text":"New activity after the plan completed"}));
-        assert!(!cache.refresh(&items));
-        assert!(cache.refresh_dashboard(&items, Status::Working));
-        assert_eq!(cache.timeline().list.as_ref().unwrap().done(), 1);
-        assert_eq!(
-            cache.timeline().activity.last().unwrap().text,
-            "New activity after the plan completed"
-        );
-        assert!(!std::sync::Arc::ptr_eq(&first, &cache.timeline()));
-        let current = cache.timeline();
-        items.push(json!({"type":"reasoning","text":"not displayed"}));
-        assert!(!cache.refresh_dashboard(&items, Status::Working));
-        assert!(std::sync::Arc::ptr_eq(&current, &cache.timeline()));
-        assert!(cache.refresh_dashboard(&items, Status::Waiting));
-        assert!(!cache.refresh_dashboard(&items, Status::Waiting));
-        let mut no_plan = TaskGlanceCache::default();
-        no_plan.refresh(&items[1..]);
-        assert!(no_plan.refresh_dashboard(&items[1..], Status::Working));
-        assert!(no_plan.timeline().list.is_none());
-        assert_ne!(
-            no_plan.timeline().activity,
-            [] as [crate::views::sidebar::dashboard_timeline::Activity; 0]
-        );
-    }
-    #[test]
-    fn dashboard_tool_completion_keeps_current_summary_and_identity() {
-        let mut cache = TaskGlanceCache::default();
-        let mut items = vec![
-            json!({"type":"agentMessage","text":"Checking native behavior. More details stay in the conversation."}),
-            json!({"type":"commandExecution","command":"observe progress","status":"inProgress"}),
-        ];
-        assert!(cache.refresh_dashboard(&items, Status::Working));
-        let current = cache.timeline();
-        assert_eq!(current.activity[0].observed_active, None);
-        assert_eq!(current.activity[0].text, "Checking native behavior.");
-        items[1]["status"] = json!("completed");
-        assert!(!cache.refresh(&items));
-        assert!(!cache.refresh_dashboard(&items, Status::Working));
-        assert!(std::sync::Arc::ptr_eq(&current, &cache.timeline()));
-        items.push(json!({"type":"agentMessage","text":"Installing the updated app."}));
-        assert!(cache.refresh_dashboard(&items, Status::Working));
-        assert_eq!(cache.timeline().activity.len(), 2);
-        assert_eq!(
-            cache.timeline().activity[0].index,
-            current.activity[0].index
-        );
-        assert_eq!(
-            cache.timeline().activity[1].text,
-            "Installing the updated app."
-        );
     }
 }

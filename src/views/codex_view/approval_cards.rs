@@ -1,9 +1,9 @@
 //! Approval drafts, policy controls and responses.
 
 use super::{
-    action_key, activity_request, c, codex, literal_notice_text, permission_code,
-    permission_heading, project_field_well, question_choice, rpx, status, transcript_action,
-    Action, ApprovalDraft, CodexView, Disableable, HashSet, Input, InputState, StatusKind,
+    action_key, c, codex, literal_notice_text, permission_code, permission_heading,
+    project_field_well, question_choice, request_anchor, rpx, status, transcript_action, Action,
+    ApprovalDraft, CodexView, Disableable, HashSet, Input, InputState, StatusKind,
 };
 use crate::views::tokens::{
     ICON_SM, OPACITY_DISABLED, RADIUS_CONTROL, RADIUS_PANEL, SPACE_2XL, SPACE_3XL, SPACE_LG,
@@ -104,7 +104,7 @@ impl CodexView {
             self.approval_drafts.insert(
                 key,
                 ApprovalDraft {
-                    activity_anchor: activity_request::RequestAnchor::new(
+                    activity_anchor: request_anchor::RequestAnchor::new(
                         &self.agent_controls_scroll,
                         cx,
                     ),

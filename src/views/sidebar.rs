@@ -1,7 +1,6 @@
 //! Workspace-scoped navigation. UI state is kept per workspace while processes keep running.
 mod action_dispatch;
 mod action_feedback;
-mod activity_reply;
 mod agent_preview;
 mod branch_history;
 mod branch_preview;
@@ -16,7 +15,6 @@ mod content;
 mod context_panel;
 mod contributions;
 pub(crate) mod dashboard;
-mod dashboard_timeline;
 mod files;
 mod global_navigation;
 mod grid;
@@ -524,7 +522,6 @@ pub struct Sidebar {
     >,
     task_glances: HashMap<SessionId, task_glance::TaskGlanceCache>,
     header_tasks: task_glance::HeaderTasks,
-    dashboard_timelines: dashboard_timeline::DashboardTimelines,
     session_motion: session_motion::SessionMotion,
     session_placement: session_placement::SessionPlacement,
     placement_timer: Option<gpui::Task<()>>,
@@ -797,7 +794,6 @@ impl Sidebar {
             task_glance_observers: HashMap::new(),
             task_glances: HashMap::new(),
             header_tasks: task_glance::HeaderTasks::default(),
-            dashboard_timelines: dashboard_timeline::DashboardTimelines::default(),
             session_motion: session_motion::SessionMotion::default(),
             session_placement: session_placement::SessionPlacement::default(),
             placement_timer: None,

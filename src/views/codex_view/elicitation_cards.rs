@@ -1,8 +1,8 @@
 //! MCP elicitation drafts and cards.
 
 use super::{
-    activity_request, attached_validation, c, codex, form_action, literal_notice_text,
-    permission_heading, project_field_well, question_choice, rpx, status, Action, CodexView,
+    attached_validation, c, codex, form_action, literal_notice_text, permission_heading,
+    project_field_well, question_choice, request_anchor, rpx, status, Action, CodexView,
     Disableable, ElicitationChoice, ElicitationDraft, ElicitationFieldDraft, ElicitationKind,
     ElicitationMode, ElicitationRequest, HashMap, HashSet, Input, InputState, StatusKind,
 };
@@ -102,7 +102,7 @@ impl CodexView {
             self.elicitation_drafts.insert(
                 key,
                 ElicitationDraft {
-                    activity_anchor: activity_request::RequestAnchor::new(
+                    activity_anchor: request_anchor::RequestAnchor::new(
                         &self.agent_controls_scroll,
                         cx,
                     ),

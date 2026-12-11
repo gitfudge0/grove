@@ -541,7 +541,6 @@ impl Sidebar {
         self.refresh_dashboard_projects(cx);
         self.refresh_dashboard_worktrees(cx);
         self.dashboard_open = true;
-        self.enter_dashboard_timeline_scope(cx);
         if let Some(d) = &self.dashboard {
             d.view.focus_handle(cx).focus(window, cx);
         }
@@ -1099,7 +1098,6 @@ fn seed_activity_fixture(
     let items = &session.read(cx).state.saved.items;
     let cache = sidebar.task_glances.entry(id).or_default();
     cache.refresh(items);
-    cache.refresh_dashboard(items, grove_core::codex::Status::Working);
     id
 }
 

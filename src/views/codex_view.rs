@@ -45,18 +45,17 @@ use std::{
     sync::Arc,
 };
 
-mod activity_request;
 mod approval_cards;
-mod elicitation_cards;
-mod question_cards;
-pub(crate) use activity_request::{activity_request, ActivityRequest, ActivityRequestTarget};
 mod composer_options;
 mod dashboard_status;
+mod elicitation_cards;
 mod history;
 mod measured_slot;
 mod measured_tool;
 mod message_rows;
+mod question_cards;
 mod queued_prompts;
+mod request_anchor;
 mod snippets;
 mod submission;
 mod transcript_cache;
@@ -440,13 +439,13 @@ struct ElicitationFieldDraft {
     _subscription: Subscription,
 }
 struct ElicitationDraft {
-    activity_anchor: activity_request::RequestAnchor,
+    activity_anchor: request_anchor::RequestAnchor,
     fields: Vec<ElicitationFieldDraft>,
     submitting: bool,
 }
 
 struct ApprovalDraft {
-    activity_anchor: activity_request::RequestAnchor,
+    activity_anchor: request_anchor::RequestAnchor,
     input: Entity<InputState>,
     feedback: Entity<InputState>,
     inspect_focus: FocusHandle,
@@ -487,7 +486,7 @@ struct QuestionReceiptAnswer {
 }
 
 struct QuestionGroupDraft {
-    activity_anchor: activity_request::RequestAnchor,
+    activity_anchor: request_anchor::RequestAnchor,
     request_instance: u64,
     reviewing: bool,
     page: usize,
@@ -807,7 +806,6 @@ pub struct CodexView {
     question_generation: u64,
     approval_drafts: HashMap<String, ApprovalDraft>,
     elicitation_drafts: HashMap<String, ElicitationDraft>,
-    activity_request_focus: Option<activity_request::PendingRequestFocus>,
     agent_controls_scroll: gpui::ScrollHandle,
     agent_controls_anchor: gpui::ScrollAnchor,
     interaction_scope: String,
