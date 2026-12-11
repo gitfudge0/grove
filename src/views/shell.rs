@@ -25,7 +25,8 @@ use grove_core::agent::Agent;
 
 const TRAFFIC_CONTROL_W: f32 = 22.0;
 const TRAFFIC_LIGHT_D: f32 = 12.0;
-const MAC_FIXED_HEADER_W: f32 = TRAFFIC_CONTROL_W * 3.0 + CHROME_CONTROL_H + SPACE_LG * 4.0;
+const MAC_FIXED_HEADER_W: f32 =
+    TRAFFIC_CONTROL_W * 3.0 + CHROME_CONTROL_H + SPACE_LG * 2.0 + SIDEBAR_CONTENT_INSET * 2.0;
 
 const SWITCHER_TOP: f32 = APPBAR_TOTAL_H + SPACE_3XL * 2.0;
 const SWITCHER_MIN_H: f32 = APPBAR_H * 3.0 + SPACE_2XL;
@@ -552,16 +553,6 @@ impl Shell {
 
     fn window_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let platform = ControlPlatform::current();
-        let decorations = window.window_decorations();
-        // GPUI TestWindow cannot negotiate client decorations. These layout fixtures
-        // exercise the client-owned header; policy tests cover server ownership.
-        #[cfg(test)]
-        let decorations = {
-            let _ = decorations;
-            gpui::Decorations::Client {
-                tiling: gpui::Tiling::default(),
-            }
-        };
         let mut group = div()
             .group("traffic-lights")
             .when(platform == ControlPlatform::Mac, |group| {
@@ -570,7 +561,7 @@ impl Shell {
             .flex()
             .flex_shrink_0()
             .items_center();
-        for action in window_chrome::controls(platform, decorations, window.window_controls()) {
+        for action in window_chrome::window_actions(window) {
             let label = action.label(window.is_fullscreen(), window.is_maximized());
             let handler: fn(&mut Self, &mut Window, &mut Context<Self>) = match action {
                 WindowAction::Close => Self::close_after_codex,
@@ -619,7 +610,7 @@ impl Shell {
         }
         group
     }
-    fn window_drag_area(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn window_drag_area(id: &'static str) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
             .debug_selector(move || id.into())
@@ -697,20 +688,10 @@ impl Shell {
             .flex()
             .items_center()
             .gap(rpx(SPACE_LG))
-            .pl(rpx(SPACE_LG))
-            .pr(rpx(SPACE_LG))
+            .px(rpx(SIDEBAR_CONTENT_INSET))
             .pt(rpx(APPBAR_TOP_INSET))
-            .bg(c::BG_RAIL())
+            .when(mac || !collapsed, |header| header.bg(c::BG_RAIL()))
             .when(mac, |header| header.child(self.window_controls(window, cx)))
-            .when(compact, |header| header.child(div().flex_1()))
-            .when(!compact, |header| {
-                header.child(
-                    div().flex_1().min_w_0().child(
-                        self.sidebar
-                            .update(cx, |sidebar, cx| sidebar.header_workspace_control(cx)),
-                    ),
-                )
-            })
             .child(
                 self.header_action(
                     "sidebar-toggle",
@@ -738,6 +719,15 @@ impl Shell {
                     c::FG_DIM(),
                 )),
             )
+            .when(compact, |header| header.child(div().flex_1()))
+            .when(!compact && !collapsed, |header| {
+                header.child(
+                    div().flex_1().min_w_0().child(
+                        self.sidebar
+                            .update(cx, |sidebar, cx| sidebar.header_workspace_control(cx)),
+                    ),
+                )
+            })
             .when(!mac, |header| {
                 header.child(
                     Self::window_drag_area("header-main-drag-region")
@@ -779,7 +769,7 @@ impl Shell {
         let leading_width = if mac {
             sidebar_width
         } else {
-            sidebar_width.max(CHROME_CONTROL_H + SPACE_LG * 2.0)
+            sidebar_width.max(CHROME_CONTROL_H + SIDEBAR_CONTENT_INSET * 2.0)
         };
         div()
             .id("window-header")
@@ -790,8 +780,7 @@ impl Shell {
             .h(rpx(APPBAR_TOTAL_H))
             .flex()
             .items_center()
-            .bg(c::BG_RAIL())
-            .when(mac, |row| row.w(rpx(leading_width)))
+            .when(mac, |row| row.bg(c::BG_RAIL()).w(rpx(leading_width)))
             .when(!mac, gpui::Styled::w_full)
             .when(mac_drag_visible, |row| {
                 row.child(
@@ -814,7 +803,8 @@ impl Shell {
                     Self::window_drag_area("window-header-drag-region")
                         .flex_1()
                         .min_w_0()
-                        .h_full(),
+                        .self_start()
+                        .h(rpx(APPBAR_TOP_INSET)),
                 )
                 .child(
                     div()

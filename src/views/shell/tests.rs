@@ -519,6 +519,9 @@ fn header_controls_follow_platform_order_without_overlap(cx: &mut gpui::TestAppC
             .focus(window, cx);
     });
     for id in &ids[1..] {
+        if !cfg!(target_os = "macos") && *id == "window-minimize" {
+            cx.simulate_keystrokes("tab");
+        } // Workspace picker follows the sidebar toggle.
         cx.simulate_keystrokes("tab");
         draw(cx);
         cx.update(|window, cx| {
@@ -526,6 +529,9 @@ fn header_controls_follow_platform_order_without_overlap(cx: &mut gpui::TestAppC
         });
     }
     for id in ids[..ids.len() - 1].iter().rev() {
+        if *id == "sidebar-toggle" {
+            cx.simulate_keystrokes("shift-tab");
+        }
         cx.simulate_keystrokes("shift-tab");
         draw(cx);
         cx.update(|window, cx| {
@@ -728,7 +734,7 @@ fn sidebar_collapse_restores_width_and_header_controls(cx: &mut gpui::TestAppCon
         ] {
             assert!(cx.debug_bounds(id).is_some(), "{id}");
         }
-        let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
+        assert_eq!(cx.debug_bounds("sidebar-toggle").unwrap(), toggle);
         cx.simulate_click(toggle.center(), gpui::Modifiers::default());
         draw(cx);
         assert_rail_alignment(cx, 300.);
@@ -804,14 +810,7 @@ fn home_content_respects_platform_window_header(cx: &mut gpui::TestAppContext) {
     let canvas = cx.debug_bounds("sidebar-canvas").unwrap();
     let header = cx.debug_bounds("app-header").unwrap();
     assert_eq!(rail.top(), header.top());
-    assert_eq!(
-        canvas.top(),
-        if cfg!(target_os = "macos") {
-            header.top()
-        } else {
-            header.bottom()
-        }
-    );
+    assert_eq!(canvas.top(), header.top());
     assert_eq!(canvas.bottom(), rail.bottom());
     assert!(header.right() <= canvas.left());
     assert_eq!(canvas.left(), rail.right());
@@ -890,9 +889,9 @@ fn mac_titlebar_drag_area_uses_only_free_header_space(cx: &mut gpui::TestAppCont
             let divider = cx.debug_bounds("sidebar-divider").expect("resize hit zone");
             assert!(!drag.intersects(&divider));
             let workspace = cx.debug_bounds("header-workspace").expect("workspace");
-            assert!(workspace.right() < toggle.left());
+            assert!(toggle.right() < workspace.left());
             let gap = gpui::point(
-                workspace.right() + (toggle.left() - workspace.right()) / 2.0,
+                toggle.right() + (workspace.left() - toggle.right()) / 2.0,
                 workspace.center().y,
             );
             cx.simulate_event(press(gap));
@@ -964,14 +963,7 @@ fn assert_rail_alignment(cx: &mut gpui::VisualTestContext, expected: f32) {
     assert!((f32::from(rail.size.width) - expected).abs() <= 1.0);
     assert_eq!(rail.left(), gpui::px(0.));
     assert_eq!(rail.top(), header.top());
-    assert_eq!(
-        canvas.top(),
-        if cfg!(target_os = "macos") {
-            header.top()
-        } else {
-            header.bottom()
-        }
-    );
+    assert_eq!(canvas.top(), header.top());
     assert_eq!(canvas.bottom(), rail.bottom());
     assert_eq!(canvas.left(), rail.right());
     assert!((f32::from(divider.right() - rail.right())).abs() <= 1.0);
@@ -1159,11 +1151,7 @@ fn settings_stays_in_sidebar_footer_across_destination_changes(cx: &mut gpui::Te
         assert!(settings.top() > header.bottom());
         assert_eq!(
             cx.debug_bounds("sidebar-canvas").unwrap().top(),
-            if cfg!(target_os = "macos") {
-                header.top()
-            } else {
-                header.bottom()
-            }
+            header.top()
         );
     }
 }
@@ -1215,14 +1203,7 @@ fn window_header_and_picker_remain_stable_in_fullscreen(cx: &mut gpui::TestAppCo
                 let settings = cx.debug_bounds("sidebar-settings").unwrap();
                 let grid = cx.debug_bounds("sidebar-grid").unwrap();
                 assert_eq!(rail.top(), header.top());
-                assert_eq!(
-                    canvas.top(),
-                    if cfg!(target_os = "macos") {
-                        header.top()
-                    } else {
-                        header.bottom()
-                    }
-                );
+                assert_eq!(canvas.top(), header.top());
                 assert_eq!(canvas.bottom(), rail.bottom());
                 assert!(header.right() <= canvas.left());
                 if width / zoom >= 400. {
@@ -1253,7 +1234,7 @@ fn window_header_and_picker_remain_stable_in_fullscreen(cx: &mut gpui::TestAppCo
                     assert_eq!(bar.right(), gpui::px(width));
                     assert!((f32::from(bar.right() - close.right()) - SPACE_LG * zoom).abs() <= 1.);
                     assert!(minimize.left() >= sidebar.right());
-                    assert!(canvas.top() >= bar.bottom());
+                    assert!(canvas.top() == bar.top());
                 }
                 let geometry = (header, rail, canvas, picker, settings, grid);
                 if let Some(prior) = previous {

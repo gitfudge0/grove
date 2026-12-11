@@ -79,6 +79,7 @@ impl Render for Sidebar {
             }
         }
         let global_rail = self.global_rail(window, cx);
+        self.shares_window_header = false;
         self.rendered_terminal_ids.clear();
         let content = self.render_content(window, cx);
         if self.rendered_terminal_ids != self.cached_terminal_ids {
@@ -311,10 +312,14 @@ impl Render for Sidebar {
                     .relative()
                     .flex_1()
                     .min_w_0()
-                    .when(cfg!(target_os = "macos"), gpui::Styled::h_full)
-                    .when(!cfg!(target_os = "macos"), |canvas| {
-                        canvas.mt(rpx(APPBAR_TOTAL_H))
-                    })
+                    .when(
+                        cfg!(target_os = "macos") || self.shares_window_header,
+                        gpui::Styled::h_full,
+                    )
+                    .when(
+                        !cfg!(target_os = "macos") && !self.shares_window_header,
+                        |canvas| canvas.mt(rpx(APPBAR_TOTAL_H)),
+                    )
                     .bg(c::BG())
                     .rounded_tl(rpx(RADIUS_PANEL))
                     .overflow_hidden()

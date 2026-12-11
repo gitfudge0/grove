@@ -195,8 +195,16 @@ impl Sidebar {
                     .id("side-container-controls")
                     .debug_selector(|| "side-container-controls".into())
                     .absolute()
-                    .top(rpx(SPACE_3XL))
-                    .right_0()
+                    .top(rpx(if self.shares_window_header {
+                        crate::views::tokens::APPBAR_TOP_INSET
+                    } else {
+                        SPACE_3XL
+                    }))
+                    .right(rpx(if self.shares_window_header {
+                        crate::platform::window_chrome::trailing_inset(window)
+                    } else {
+                        0.
+                    }))
                     .h(rpx(APPBAR_H))
                     .px(rpx(SPACE_20))
                     .flex()

@@ -306,6 +306,17 @@ impl Sidebar {
         );
         let compact_status =
             bounds.get().size.width <= rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size());
+        let toggle_width = CHROME_CONTROL_H + 2. * crate::views::tokens::SIDEBAR_CONTENT_INSET;
+        let caption_width = crate::platform::window_chrome::trailing_inset(window);
+        self.shares_window_header = !cfg!(target_os = "macos")
+            && !grid
+            && Self::logical_window_width(window)
+                - self.rail_width(window, cx).max(toggle_width)
+                - caption_width
+                >= crate::views::tokens::MODAL_W_MD
+            && !self.is_zen()
+            && !self.files_active
+            && self.history.is_none();
         let header_owner = cx.entity().entity_id();
         let mut header = div()
             .id(gpui::SharedString::from(format!(
@@ -342,6 +353,13 @@ impl Sidebar {
             .items_center()
             .gap(rpx(SPACE_MD))
             .px(rpx(SPACE_3XL))
+            .when(self.shares_window_header, |header| {
+                let leading = (toggle_width - self.animated_sidebar_width(window, cx)).max(0.);
+                header
+                    .mt(rpx(crate::views::tokens::APPBAR_TOP_INSET))
+                    .pl(rpx(SPACE_3XL + leading))
+                    .pr(rpx(SPACE_3XL + caption_width))
+            })
             .bg(if grid && active {
                 c::BG_HOVER()
             } else {
@@ -450,7 +468,17 @@ impl Sidebar {
                                 header_status,
                                 window,
                                 cx,
-                            )),
+                            ))
+                            .when(self.shares_window_header, |identity| {
+                                identity.child(
+                                    crate::views::shell::Shell::window_drag_area(
+                                        "session-window-drag",
+                                    )
+                                    .flex_1()
+                                    .min_w(rpx(CHROME_CONTROL_H))
+                                    .h(rpx(APPBAR_H)),
+                                )
+                            }),
                     ),
             )
             .child(

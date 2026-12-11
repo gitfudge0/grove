@@ -656,6 +656,8 @@ impl Sidebar {
             return self.render_session_history(window, cx);
         }
         if self.dashboard_open {
+            self.shares_window_header =
+                !cfg!(target_os = "macos") && !self.files_active && self.history.is_none();
             return self.render_dashboard(window, cx);
         }
         let canvas_destination =

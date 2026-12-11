@@ -69,6 +69,39 @@ pub fn controls(
     }
 }
 
+pub(crate) fn window_actions(window: &gpui::Window) -> Vec<WindowAction> {
+    let decorations = window.window_decorations();
+    // GPUI TestWindow cannot negotiate client decorations. These layout fixtures
+    // exercise the client-owned header; policy tests cover server ownership.
+    #[cfg(test)]
+    let decorations = {
+        let _ = decorations;
+        gpui::Decorations::Client {
+            tiling: gpui::Tiling::default(),
+        }
+    };
+    controls(
+        ControlPlatform::current(),
+        decorations,
+        window.window_controls(),
+    )
+}
+
+/// Horizontal space occupied by trailing caption controls and their outer inset.
+pub(crate) fn trailing_inset(window: &gpui::Window) -> f32 {
+    use crate::views::tokens::{CHROME_CONTROL_H, SPACE_LG};
+    let platform = ControlPlatform::current();
+    if platform == ControlPlatform::Mac {
+        return 0.;
+    }
+    let count = window_actions(window).len();
+    if count == 0 {
+        0.
+    } else {
+        count as f32 * CHROME_CONTROL_H + SPACE_LG
+    }
+}
+
 /// A press on app-owned window chrome, with the original event AppKit needs
 /// when the pointer begins to drag.
 pub(crate) struct MacTitlebarPress {
