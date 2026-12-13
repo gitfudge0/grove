@@ -74,9 +74,25 @@ pub(crate) struct Fleet {
 enum Navigate {
     Open(Entity<Machines>),
     Home,
+    Local,
     Manage,
 }
 impl EventEmitter<Navigate> for Fleet {}
+pub(super) fn use_computer(key: String, cx: &mut App) {
+    if let Some(hub) = fleet(cx) {
+        hub.update(cx, |this, cx| {
+            this.selected = Some(key);
+            this.note.clear();
+            cx.emit(Navigate::Home);
+            cx.notify()
+        });
+    }
+}
+pub(crate) fn return_local(cx: &mut App) {
+    if let Some(hub) = fleet(cx) {
+        hub.update(cx, |_, cx| cx.emit(Navigate::Local));
+    }
+}
 pub(crate) fn fleet(cx: &App) -> Option<Entity<Fleet>> {
     cx.try_global::<Computers>().map(|v| v.0.clone())
 }
@@ -106,12 +122,6 @@ impl Shell {
             }
         });
         cx.set_global(Computers(fleet.clone()));
-        cx.observe(&fleet, |shell, _, cx| {
-            if shell.connected.is_some() {
-                cx.notify()
-            }
-        })
-        .detach();
         let toast = runtime.read(cx).toast.clone();
         cx.subscribe(&fleet, move |_, _, event: &Attention, cx| {
             toast.update(cx, |t, cx| t.set_toast(event.0.clone(), cx))
@@ -122,14 +132,22 @@ impl Shell {
         });
         cx.subscribe_in(&fleet, window, |this, _, event: &Navigate, w, cx| {
             match event {
+                Navigate::Local => (),
                 Navigate::Manage => this.open_machines(w, cx),
                 Navigate::Open(panel) => {
-                    this.connected = Some(panel.clone());
+                    this.sidebar.update(cx, |s, cx| {
+                        s.connected = Some(panel.clone());
+                        cx.notify()
+                    });
                     this.machines_open = false;
                     panel.read(cx).focus.clone().focus(w, cx);
                 }
                 Navigate::Home => {
-                    this.connected = None;
+                    this.sidebar.update(cx, |s, cx| {
+                        s.connected = None;
+                        s.open_dashboard(w, cx);
+                        cx.notify()
+                    });
                     this.machines_open = false;
                     this.focus.focus(w, cx);
                 }
@@ -233,6 +251,10 @@ impl Fleet {
             "View only. Request agent access on the other computer."
         );
         ensure!(client.pending.is_none(), "Waiting for the computer");
+        ensure!(
+            client.draft.is_none(),
+            "Waiting for the first message on the other computer"
+        );
         let choice = self.choices.get(key).context("Waiting for projects")?;
         choice.validate(&client.state)?;
         Ok((panel, choice))
@@ -245,6 +267,7 @@ impl Fleet {
         input: gpui::WeakEntity<InputState>,
         prompt: String,
         extra: bool,
+        open: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -262,6 +285,8 @@ impl Fleet {
             let panel = panel.clone();
             let choice = choice.clone();
             panel.update(cx, |p, cx| {
+                p.checkout_open = false;
+                p.launched = None;
                 p.remember(cx);
                 p.target = choice.target;
                 p.restore(w, cx);
@@ -279,13 +304,19 @@ impl Fleet {
                     generation: p.target.generation.clone(),
                     session: None,
                 });
-                p.send(Op::Start {
+                let result = p.send(Op::Start {
                     agent: choice.agent,
                     model: choice.model,
                     prompt,
-                })
+                });
+                if result.is_err() {
+                    p.draft = None;
+                }
+                result
             })?;
-            cx.emit(Navigate::Open(panel));
+            if open {
+                cx.emit(Navigate::Open(panel));
+            }
             Ok(())
         })();
         self.note = result.err().map(|e| e.to_string()).unwrap_or_default();
@@ -418,7 +449,7 @@ fn picker(
         })
         .into_any_element()
 }
-pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
+pub(crate) fn controls(provider: bool, w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     let Some(hub) = fleet(cx) else { return vec![] };
     let f = hub.read(cx);
 
@@ -456,6 +487,9 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
         .map_or_else(|| "This computer".to_owned(), |k| f.name(k, cx));
     let mut controls = vec![picker("computer-choice", "laptop", name, pcs, w, cx)];
     let Some(k) = key else { return controls };
+    if provider {
+        controls.clear();
+    }
     let f = hub.read(cx);
     let err = f.ready(cx).err().map(|e| e.to_string());
     let note = if !f.note.is_empty() {
@@ -497,7 +531,7 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
             .map(|a| (a.clone(), Pick::Agent(a.clone()), a == &choice.agent))
             .collect();
         let mut models = vec![(
-            "Host default".to_owned(),
+            "Default".to_owned(),
             Pick::Model(None),
             choice.model.is_none(),
         )];
@@ -511,15 +545,19 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
         models.push(("Refresh models from computer".into(), Pick::Refresh, false));
         let (agent, model, project) = (
             choice.agent.clone(),
-            choice
-                .model
-                .clone()
-                .unwrap_or_else(|| "Host default".into()),
+            choice.model.clone().unwrap_or_else(|| "Default".into()),
             crate::paths::path_basename(&t.project),
         );
-        controls.push(picker("remote-project", "folder", project, projects, w, cx));
-        controls.push(picker("remote-tree", "git-branch", tree, trees, w, cx));
-        if !agent.is_empty() {
+        if !provider {
+            controls.push(picker("remote-project", "folder", project, projects, w, cx));
+            controls.push(
+                div()
+                    .ml_auto()
+                    .child(picker("remote-tree", "git-branch", tree, trees, w, cx))
+                    .into_any_element(),
+            );
+        }
+        if provider && !agent.is_empty() {
             controls.push(picker(
                 "remote-agent",
                 if agent == "Claude" { "claude" } else { "codex" },
@@ -531,7 +569,38 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
             controls.push(picker("remote-model", "cog", model, models, w, cx));
         }
     }
-    if let Some(note) = note {
+    if !provider {
+        if let Some(panel) = hub.read(cx).clients.get(&k) {
+            let client = panel.read(cx);
+            if let Some((generation, sid)) = &client.launched {
+                if let Some((_, _, wt, project)) = client.state.sessions.iter().find(|row| {
+                    row.0 == *sid
+                        && generation == &client.state.generation
+                        && client.online
+                        && hub.read(cx).choices.get(&k).is_some_and(|c| {
+                            c.target.project == row.3 && c.target.checkout == row.2
+                        })
+                }) {
+                    let target = Target {
+                        generation: generation.clone(),
+                        session: *sid,
+                        checkout: wt.clone(),
+                        project: project.clone(),
+                        ..Default::default()
+                    };
+                    let panel = panel.clone();
+                    let hub = hub.clone();
+                    controls.push(
+                        components::form_action("last-session", "Open session", false, w, cx)
+                            .icon(gpui_component::Icon::default().path("icons/arrow-right.svg"))
+                            .on_click(move |_, w, cx| open_target(&panel, &hub, &target, w, cx))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+    }
+    if let Some(note) = note.filter(|_| !provider) {
         controls.push(
             div()
                 .text_color(c::FG_DIM())
@@ -547,6 +616,35 @@ struct Attention(String);
 impl EventEmitter<Attention> for Fleet {}
 
 // Remote rows carry the host identity and snapshot generation through the click.
+fn open_target(
+    panel: &Entity<Machines>,
+    hub: &Entity<Fleet>,
+    target: &Target,
+    w: &mut Window,
+    cx: &mut App,
+) {
+    let opened = panel.update(cx, |p, cx| {
+        if !p.online
+            || p.state.generation != target.generation
+            || !p.state.sessions.iter().any(|t| t.0 == target.session)
+        {
+            return false;
+        }
+        let result = p.action(Ui::Select(target.clone()), w, cx);
+        cx.notify();
+        match result {
+            Ok(()) => true,
+            Err(e) => {
+                p.status = e.to_string();
+                false
+            }
+        }
+    });
+    if opened {
+        hub.update(cx, |_, cx| cx.emit(Navigate::Open(panel.clone())))
+    }
+}
+
 pub(crate) fn activity(home: bool, w: &Window, cx: &mut App) -> Option<gpui::AnyElement> {
     let hub = fleet(cx)?;
     let f = hub.read(cx);
@@ -632,8 +730,25 @@ pub(crate) fn activity(home: bool, w: &Window, cx: &mut App) -> Option<gpui::Any
                 }),
         );
         let mut rows = s.sessions.iter().collect::<Vec<_>>();
-        rows.sort_by_key(|(sid, ..)| !s.activity.get(sid).is_some_and(|v| v == "Needs you"));
+        rows.sort_by_key(|(sid, _, _, project)| {
+            (
+                project.as_str(),
+                !s.activity.get(sid).is_some_and(|v| v == "Needs you"),
+            )
+        });
+        let mut group = None;
         for (sid, title, wt, project) in rows {
+            if group != Some(project) {
+                group = Some(project);
+                list = list.child(
+                    div()
+                        .px(rpx(SPACE_SM))
+                        .pt(rpx(SPACE_MD))
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(crate::paths::path_basename(project)),
+                );
+            }
             let status = s
                 .activity
                 .get(sid)
@@ -669,7 +784,14 @@ pub(crate) fn activity(home: bool, w: &Window, cx: &mut App) -> Option<gpui::Any
                         ICON_SM,
                         c::FG_DIM(),
                     ))
-                    .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(title.splitn(3, " · ").nth(2).unwrap_or(title).to_owned()),
+                    )
+                    .child(icon("laptop", ICON_SM, c::FG_DIM()))
                     .child(
                         div()
                             .text_size(rpx(TEXT_MICRO))
@@ -688,16 +810,7 @@ pub(crate) fn activity(home: bool, w: &Window, cx: &mut App) -> Option<gpui::Any
                         row.cursor_pointer()
                             .hover(|r| r.bg(c::BG_HOVER()))
                             .on_click(move |_, w, cx| {
-                                p.update(cx, |p, cx| {
-                                    if p.state.generation != target.generation {
-                                        return;
-                                    }
-                                    if let Err(e) = p.action(Ui::Select(target.clone()), w, cx) {
-                                        p.status = e.to_string()
-                                    }
-                                    cx.notify()
-                                });
-                                h.update(cx, |_, cx| cx.emit(Navigate::Open(p.clone())));
+                                open_target(&p, &h, &target, w, cx);
                             })
                     }),
             );

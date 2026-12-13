@@ -6,6 +6,32 @@ use grove_core::{
     provider::{self, Action},
 };
 
+// Linked worktrees can live outside both the project and Grove's managed
+// directory. Resolve against *all* registered roots before applying a grant.
+fn checkout_owner(
+    projects: &[grove_core::storage::Project],
+    path: &str,
+    mut registered: impl FnMut(usize) -> bool,
+) -> Option<usize> {
+    if let Some(idx) = projects.iter().position(|p| p.path == path) {
+        return Some(idx);
+    }
+    let mut matches = (0..projects.len()).filter(|i| registered(*i));
+    if let Some(idx) = matches.next() {
+        return matches.next().is_none().then_some(idx);
+    }
+    grove_core::storage::project_for_worktree_path(projects, path).map(|(idx, _)| idx)
+}
+
+#[test]
+fn external_worktree_uses_unique_owner_and_respects_registered_roots() {
+    let projects: Vec<grove_core::storage::Project> =
+        serde_json::from_str(r#"[{"name":"a","path":"/a"},{"name":"b","path":"/b"}]"#).unwrap();
+    assert_eq!(checkout_owner(&projects, "/outside", |i| i == 1), Some(1));
+    assert_eq!(checkout_owner(&projects, "/outside", |_| true), None);
+    assert_eq!(checkout_owner(&projects, "/outside", |_| false), None);
+    assert_eq!(checkout_owner(&projects, "/b", |_| true), Some(1));
+}
 impl Host {
     fn finish(&mut self, peer: &str, id: &str, success: bool) {
         if let Some(r) = self
@@ -136,13 +162,22 @@ impl Host {
             t.checkout = checkout.clone();
             t.session = 0;
         }
+        let rt = runtime.read(cx);
+        let tree = rt.tree.read(cx);
+        let active = rt.state.read(cx).proj_idx();
+        let owner_of = |path: &str| {
+            checkout_owner(&store.projects, path, |idx| {
+                tree.worktrees_for_project(idx, active)
+                    .iter()
+                    .any(|wt| wt.path == path)
+            })
+            .map(|idx| &store.projects[idx])
+        };
         let visible = reg
             .all()
             .iter()
             .filter(|m| {
-                let Some((_, owner)) =
-                    grove_core::storage::project_for_worktree_path(&store.projects, &m.wt_path)
-                else {
+                let Some(owner) = owner_of(&m.wt_path) else {
                     return false;
                 };
                 projects.iter().any(|p| p.path == owner.path) && m.context_roots.is_empty()
@@ -255,8 +290,8 @@ impl Host {
                         title
                     ),
                     m.wt_path.clone(),
-                    grove_core::storage::project_for_worktree_path(&store.projects, &m.wt_path)
-                        .map(|(_, p)| p.path.clone())
+                    owner_of(&m.wt_path)
+                        .map(|p| p.path.clone())
                         .unwrap_or_default(),
                 ));
             }
@@ -440,6 +475,10 @@ impl Host {
                     .position(|x| x.path == p.path)
                     .context("Missing project")?;
                 ensure!(
+                    owner_of(&t.checkout).is_some_and(|owner| owner.path == p.path),
+                    "Checkout does not belong to the shared project"
+                );
+                ensure!(
                     t.checkout == p.path
                         || tree
                             .worktrees_for_project(idx, active)
@@ -615,6 +654,9 @@ impl Host {
                         req.id,
                     )));
                 }
+                let terminal = matches!(&req.op,Op::Launch(name) if name=="Terminal");
+                let before = reg.all().iter().map(|m| m.id).collect::<Vec<_>>();
+                let cwd = t.checkout.clone();
                 let started = runtime.update(cx, |rt, cx| match req.op {
                     Op::Launch(name) => {
                         let agent = match name.as_str() {
@@ -632,6 +674,22 @@ impl Host {
                     started,
                     "Could not launch. Check the host for setup requests."
                 );
+                if terminal {
+                    if let Some(m) = runtime
+                        .read(cx)
+                        .registry
+                        .read(cx)
+                        .all()
+                        .iter()
+                        .find(|m| !before.contains(&m.id) && m.wt_path == cwd)
+                    {
+                        return Ok(Some(Response::Started(
+                            self.generation.clone(),
+                            m.id.raw(),
+                            req.id,
+                        )));
+                    }
+                }
             }
             Op::Input(bytes) => {
                 ensure!(bytes.len() <= 16384);

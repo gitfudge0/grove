@@ -605,6 +605,11 @@ impl CodexView {
             || choices.is_some()
             || !self.queue_motion_rows.is_empty();
         let mut options = self.option_triggers(state, window, cx).into_iter();
+        let remote_controls = if remote {
+            crate::views::shell::machines::fleet::controls(true, window, cx)
+        } else {
+            Vec::new()
+        };
         let access_control = options.next().filter(|_| !remote);
         let model_control = options.next().filter(|_| !remote);
         let add_bounds = self.option_bounds[3].clone();
@@ -670,6 +675,7 @@ impl CodexView {
                                     .flex_wrap()
                                     .items_center()
                                     .gap(rpx(SPACE_LG))
+                                    .children(remote_controls)
                                     .when_some(model_control, gpui::ParentElement::child)
                                     .when_some(access_control, gpui::ParentElement::child)
                                     .child(div().flex_1())

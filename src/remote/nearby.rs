@@ -82,3 +82,51 @@ pub fn scan(local: &str) -> Result<Vec<(String, String, String)>> {
         .map(|(key, (name, route))| (key, name, route))
         .collect())
 }
+
+// A link pins the host key, never authorizes access. The host still compares
+// numbers and grants a role during the active visibility window.
+pub fn pairing_link(key: &str) -> Result<String> {
+    let socket = UdpSocket::bind(("0.0.0.0", 0))?;
+    // Route selection only. UDP connect sends no packet.
+    socket.connect(("192.0.2.1", DISCOVERY))?;
+    let address = socket.local_addr()?.ip();
+    let link = format!("grove://pair/{address}:{PORT}#{key}");
+    parse_link(&link)?;
+    Ok(link)
+}
+
+pub fn parse_link(link: &str) -> Result<(&str, &str)> {
+    let (address, key) = link
+        .strip_prefix("grove://pair/")
+        .and_then(|s| s.split_once('#'))
+        .context("Paste a Grove pairing link")?;
+    let socket: std::net::SocketAddrV4 = address.parse().context("Invalid computer address")?;
+    ensure!(
+        socket.ip().is_private() && socket.port() == PORT,
+        "Use a private Wi-Fi address or an advanced invitation"
+    );
+    ensure!(
+        key.len() == 43
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
+        "Invalid computer key"
+    );
+    Ok((address, key))
+}
+
+#[test]
+fn pairing_links_pin_only_private_grove_endpoints() {
+    let key = "k".repeat(43);
+    let good = format!("grove://pair/192.168.1.11:{PORT}#{key}");
+    assert_eq!(parse_link(&good).unwrap().1, key);
+    for bad in [
+        "ssh:alias",
+        "192.168.1.11:80",
+        "127.0.0.1:47219",
+        "192.0.2.2:47219",
+    ] {
+        assert!(parse_link(&format!("grove://pair/{bad}#{key}")).is_err());
+    }
+    assert!(parse_link(&good[..good.len() - 1]).is_err());
+}

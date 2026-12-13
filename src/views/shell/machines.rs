@@ -65,7 +65,10 @@ impl Service {
 }
 impl Shell {
     pub(super) fn open_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.connected = None;
+        self.sidebar.update(cx, |s, cx| {
+            s.connected = None;
+            cx.notify()
+        });
         if self.machines.is_none() {
             let service = if let Some(f) = fleet::fleet(cx) {
                 f.read(cx).service.clone()
@@ -108,6 +111,8 @@ enum Ui {
     Page(Page),
     Scan,
     Advertise,
+    CopyLink,
+    Checkout,
     Nearby(String, String),
     Allow(String, Option<Access>),
     Change(String, Access),
@@ -135,7 +140,9 @@ struct HomeDraft {
     generation: String,
     session: Option<u64>,
 }
-pub(super) struct Machines {
+pub(crate) struct Machines {
+    checkout_open: bool,
+    launched: Option<(String, u64)>,
     draft: Option<HomeDraft>,
     service: Entity<Service>,
     managed: bool,
@@ -177,13 +184,39 @@ impl Machines {
     ) -> Self {
         cx.observe(&service, |_, _, cx| cx.notify()).detach();
         let input = cx.new(|cx| InputState::new(w, cx));
-        cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe_in(&input, w, |this, _, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. })
+                && this.online
+                && this.access != Access::View
+                && this.confirm.is_none()
+                && this.pending.is_none()
+                && this.target.session != 0
+                && this.target.session == this.state.selected
+                && this.state.approval.is_none()
+                && this.state.question.is_none()
+            {
+                let text = this.input.read(cx).value().to_string();
+                if this.state.terminal || !text.trim().is_empty() {
+                    let op = if this.state.terminal {
+                        Op::Input(format!("{text}\r").into_bytes())
+                    } else {
+                        Op::Prompt(text)
+                    };
+                    if let Err(err) = this.action(Ui::Call(op), w, cx) {
+                        this.status = err.to_string()
+                    }
+                }
+            }
+            cx.notify()
+        })
+        .detach();
         let argument = cx.new(|cx| InputState::new(w, cx));
         cx.subscribe(&argument, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         Self {
             draft: None,
+            launched: None,
+            checkout_open: false,
             service,
             managed: false,
             page: Page::Hub,
@@ -334,6 +367,11 @@ impl Machines {
                     s.host.book.save()
                 }) {
                     self.status = e.to_string()
+                } else if !self.managed && !self.separate {
+                    let key = self.key.clone();
+                    self.disconnect(cx);
+                    self.page = Page::Hub;
+                    fleet::use_computer(key, cx);
                 }
             }
             Update::Offline(msg) => {
@@ -378,6 +416,13 @@ impl Machines {
                     return;
                 }
                 self.online = true;
+                if self.draft.as_ref().is_some_and(|d| {
+                    d.generation != s.generation
+                        || d.session
+                            .is_some_and(|id| !s.sessions.iter().any(|r| r.0 == id))
+                }) {
+                    self.draft = None;
+                }
                 if self.target.generation != s.generation {
                     self.remember(cx);
                     if !self.target.generation.is_empty() {
@@ -426,6 +471,14 @@ impl Machines {
                 }
                 if self.draft.as_ref().is_some_and(|d| {
                     d.session == Some(s.selected)
+                        && s.first_prompt.is_none()
+                        && s.activity.get(&s.selected).is_some_and(|v| v == "Failed")
+                }) {
+                    self.draft = None;
+                    self.status = "The session failed to start. Your draft is still here.".into();
+                }
+                if self.draft.as_ref().is_some_and(|d| {
+                    d.session == Some(s.selected)
                         && d.generation == s.generation
                         && s.first_prompt == Some(prompt_digest(&d.text))
                 }) {
@@ -438,6 +491,7 @@ impl Machines {
                             input.update(cx, |i, cx| i.set_value("", w, cx))
                         }
                     }
+                    self.launched = Some((s.generation.clone(), s.selected));
                     self.status.clear();
                 }
                 self.state = *s;
@@ -450,18 +504,31 @@ impl Machines {
                 match response {
                     Response::Started(generation, session, _) => {
                         if generation == self.target.generation {
+                            // Terminal creation also reports Started. Keep the source
+                            // conversation's text under its original session identity.
+                            self.remember(cx);
+                            self.checkout_open = false;
+                            self.result = None;
+                            self.trees.clear();
                             self.target.session = session;
+                            self.state.text.clear();
+                            self.state.approval = None;
+                            self.state.question = None;
+                            self.state.terminal = false;
                             self.restore(w, cx);
                             if let Some(d) = &mut self.draft {
                                 d.session = Some(session)
                             }
-                            self.status = "Session created".into();
+                            self.status.clear();
                             self.online = true;
                             let _ = self.send(Op::Inspect);
                         }
                     }
                     Response::Error(e) => {
-                        if matches!(sent, Some(Op::Catalog { .. })) {
+                        if matches!(sent, Some(Op::Start { .. })) {
+                            self.draft = None;
+                        }
+                        if matches!(sent, Some(Op::Catalog { .. } | Op::Start { .. })) {
                             if let Some(h) = fleet::fleet(cx) {
                                 h.update(cx, |f, cx| {
                                     f.note = e.clone();
@@ -480,6 +547,7 @@ impl Machines {
                     }
                     Response::Done(msg) => {
                         if msg.starts_with("Previous action") {
+                            self.draft = None;
                             self.status = msg;
                             return;
                         }
@@ -569,6 +637,23 @@ impl Machines {
                 }
             }
             Ui::Scan => self.scan(cx),
+            Ui::Checkout => {
+                self.checkout_open = !self.checkout_open;
+                if self.checkout_open && self.pending.is_none() {
+                    self.send(Op::Repository(Repo::Status))?;
+                }
+            }
+            Ui::CopyLink => {
+                let service = self.service.read(cx);
+                ensure!(
+                    service.discoverable(),
+                    "Make this computer visible again first."
+                );
+                let link = nearby::pairing_link(&service.host.identity.public)?;
+                cx.write_to_clipboard(ClipboardItem::new_string(link));
+                self.status =
+                    "Link copied. Paste it on the other computer, then compare numbers.".into();
+            }
             Ui::Advertise => self.service.update(cx, |s, cx| s.advertise(cx))?,
             Ui::Nearby(key, route) => self.nearby(key, route, w, cx),
             Ui::Allow(number, access) => self
@@ -686,6 +771,21 @@ impl Machines {
                 let route = self.address.read(cx).value().trim().to_owned();
                 ensure!(route.len() <= 255, "Address too long");
                 let invite = self.invitation.read(cx).value().trim().to_owned();
+                if invite.starts_with("grove://") {
+                    let (address, key) = nearby::parse_link(&invite)?;
+                    ensure!(
+                        key != self.service.read(cx).host.identity.public,
+                        "Use the link on the other computer"
+                    );
+                    self.invitation.update(cx, |i, cx| i.set_value("", w, cx));
+                    self.page = Page::Connect;
+                    self.nearby(key.to_owned(), address.to_owned(), w, cx);
+                    return Ok(());
+                }
+                ensure!(
+                    self.page == Page::Manual,
+                    "Paste a pairing link, or use an advanced invitation with an address"
+                );
                 let (key, token) = invite
                     .split_once('.')
                     .context("Paste the invitation from the host")?;
@@ -715,10 +815,18 @@ impl Machines {
             Ui::Disconnect => self.disconnect(cx),
             Ui::Select(target) => {
                 ensure!(self.pending.is_none(), "Wait for the current action");
+                if self.draft.is_some()
+                    && self.target.session == target.session
+                    && self.target.generation == target.generation
+                {
+                    return Ok(());
+                }
                 self.buffer.clear();
                 self.focus.focus(w, cx);
                 self.remember(cx);
                 self.draft = None;
+                self.status.clear();
+                self.checkout_open = false;
                 self.target = target;
                 self.restore(w, cx);
                 self.result = None;

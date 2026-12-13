@@ -331,6 +331,7 @@ fn effective_rail_width(preferred: f32, logical_width: f32) -> f32 {
 type SessionGroups = Vec<(&'static str, Vec<SessionId>)>;
 
 pub struct Sidebar {
+    pub(crate) connected: Option<Entity<crate::views::shell::machines::Machines>>,
     checkout_panel: checkout_panel::CheckoutPanel,
     contributions: contributions::Contributions,
     context_panel: context_panel::ContextPanel,
@@ -622,6 +623,7 @@ impl Sidebar {
             }),
         ];
         Self {
+            connected: None,
             checkout_panel: checkout_panel::CheckoutPanel::default(),
             contributions: contributions::Contributions::default(),
             context_panel: context_panel::ContextPanel::default(),

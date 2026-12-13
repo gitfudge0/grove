@@ -177,7 +177,13 @@ impl CodexView {
                     || self.pending_image_pastes > 0
                     || self.pending_attachment_picker;
                 f.update(cx, |f, cx| {
-                    f.submit(self.input.downgrade(), text, extra, window, cx)
+                    let open = open_transcript
+                        || cx
+                            .global::<crate::settings::SettingsState>()
+                            .store
+                            .after_session_start
+                            == grove_core::storage::AfterSessionStart::OpenSession;
+                    f.submit(self.input.downgrade(), text, extra, open, window, cx)
                 });
                 return;
             }

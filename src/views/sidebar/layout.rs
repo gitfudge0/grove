@@ -79,6 +79,15 @@ impl Render for Sidebar {
             }
         }
         let global_rail = self.global_rail(window, cx);
+        if let Some(panel) = self.connected.clone() {
+            return div()
+                .size_full()
+                .flex()
+                .bg(c::BG_RAIL())
+                .text_color(c::FG())
+                .child(global_rail)
+                .child(div().flex_1().min_w_0().h_full().child(panel));
+        }
         self.shares_window_header = false;
         self.rendered_terminal_ids.clear();
         let content = self.render_content(window, cx);

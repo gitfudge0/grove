@@ -61,6 +61,11 @@ impl Render for Machines {
             };
         }
         let local = self.key.is_empty();
+        let session = self.managed && self.target.session != 0;
+        let mut composer = crate::views::components::composer_surface()
+            .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
+            .mx_auto();
+        let mut checkout = div().flex().flex_col().gap(rpx(SPACE_LG));
         let mut page = div()
             .w_full()
             .max_w(rpx(MODAL_W_LG * 1.5))
@@ -168,6 +173,11 @@ impl Render for Machines {
                                 .child(note(address)),
                         );
                     }
+                    if self.found.is_empty() {
+                        nearby=nearby.child(note("Wi-Fi can block searches. On the other computer, choose Copy pairing link and paste it here."))
+                            .child(form_field("pair-link","Pairing link",&self.invitation,None,w,cx))
+                            .child(row().child(button("link","Request access".into(),Ui::Pair,true)));
+                    }
                     page = page
                         .child(nearby.child(row().child(b!("wifi", "Search again", Ui::Scan))))
                         .child(tile(
@@ -232,7 +242,7 @@ impl Render for Machines {
                                 .child(b!("message-circle","Allow agents",Ui::Allow(n.clone(),Some(Access::Agents))))
                                 .child(b!("terminal","Full access",Ui::Allow(n.clone(),Some(Access::Development)))));
                         } else {
-                            sharing=sharing.child(heading("Visible nearby for five minutes")).child(note("On your other computer, open Computers → Connect to a computer, then choose this one."));
+                            sharing=sharing.child(heading("Visible nearby for five minutes")).child(note("On your other computer, open Computers → Connect to a computer, then choose this one.")).child(row().child(b!("link","Copy pairing link",Ui::CopyLink))).child(note("The link works while this computer is visible. Always compare numbers before granting access."));
                         }
                     } else if service.direct {
                         sharing = sharing.child(row().child(b!(
@@ -316,6 +326,9 @@ impl Render for Machines {
             }
         } else {
             let s = &self.state;
+            if self.draft.is_some() && self.online {
+                page = page.child(note("Starting session on the other computer…"));
+            }
             if !self.online {
                 page=page.child(panel().child(heading("Waiting for the other computer")).child(note("Keep Grove open, sharing on and the computer awake. From another network, check your VPN or SSH connection. Your draft stays here.")).child(row().child(b!("link","Reconnect now",Ui::Open(self.key.clone())))));
             }
@@ -339,7 +352,7 @@ impl Render for Machines {
                     false,
                 ));
             }
-            if self.online {
+            if self.online && !session && self.draft.is_none() {
                 page = page
                     .child(heading(format!(
                         "{} · {} · {:?}",
@@ -396,17 +409,30 @@ impl Render for Machines {
                 && self.target.session == s.selected;
             let value = self.input.read(cx).value().to_string();
             if self.target.session != 0 {
-                let mut content = panel().child(
-                    div()
-                        .id("remote-output")
-                        .max_h(rpx(MODAL_SCROLL_MAX_H))
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .when(s.terminal, |d| d.font_family(crate::fonts::MONO_FAMILY))
-                                .child(s.text.clone()),
-                        ),
-                );
+                let mut content = div()
+                    .flex()
+                    .flex_col()
+                    .gap(rpx(SPACE_LG))
+                    .when(session, |d| {
+                        d.child(heading(
+                            s.sessions
+                                .iter()
+                                .find(|row| row.0 == self.target.session)
+                                .map(|row| row.1.clone())
+                                .unwrap_or_default(),
+                        ))
+                    })
+                    .child(
+                        div()
+                            .id("remote-output")
+                            .when(!session, |d| d.max_h(rpx(MODAL_SCROLL_MAX_H)))
+                            .overflow_y_scroll()
+                            .child(
+                                div()
+                                    .when(s.terminal, |d| d.font_family(crate::fonts::MONO_FAMILY))
+                                    .child(s.text.clone()),
+                            ),
+                    );
                 if s.terminal && self.online {
                     content = content.child(
                         row()
@@ -421,7 +447,11 @@ impl Render for Machines {
                             })),
                     );
                 }
-                if let Some((epoch, id, details)) = s.approval.as_ref().filter(|_| ready) {
+                if let Some((epoch, id, details)) = s
+                    .approval
+                    .as_ref()
+                    .filter(|_| ready && self.access != Access::View)
+                {
                     content = content
                         .child(heading("Approval needed"))
                         .child(note(details))
@@ -446,19 +476,24 @@ impl Render for Machines {
                 }
                 page = page.child(content);
             }
-            if self.access != Access::View {
-                page = page.child(form_field(
+            if self.access != Access::View && self.draft.is_none() {
+                let field = form_field(
                     "remote-composer",
                     if s.terminal {
                         "Terminal input"
                     } else {
-                        "Message or answer"
+                        "Send a follow-up"
                     },
                     &self.input,
                     None,
                     w,
                     cx,
-                ));
+                );
+                if session {
+                    composer = composer.child(field)
+                } else {
+                    page = page.child(field)
+                }
                 if ready && !self.target.project.is_empty() {
                     let mut actions = row();
                     if self.target.session != 0 {
@@ -492,30 +527,39 @@ impl Render for Machines {
                                 .child(b!("stop", "Interrupt", Ui::Call(Op::Stop)));
                         }
                     }
-                    actions = actions
-                        .child(b!(
-                            "codex",
-                            "New Codex",
-                            Ui::Call(Op::Launch("Codex".into()))
-                        ))
-                        .child(b!(
-                            "claude",
-                            "New Claude",
-                            Ui::Call(Op::Launch("Claude".into()))
-                        ));
-                    if self.access == Access::Development {
-                        actions = actions.child(b!(
-                            "terminal",
-                            "New terminal",
-                            Ui::Call(Op::Launch("Terminal".into()))
-                        ));
-                        for (id, name) in &s.scripts {
-                            actions =
-                                actions.child(b!("play", name, Ui::Call(Op::Script(id.clone()))));
+                    if !session {
+                        actions = actions
+                            .child(b!(
+                                "codex",
+                                "New Codex",
+                                Ui::Call(Op::Launch("Codex".into()))
+                            ))
+                            .child(b!(
+                                "claude",
+                                "New Claude",
+                                Ui::Call(Op::Launch("Claude".into()))
+                            ));
+                        if self.access == Access::Development {
+                            actions = actions.child(b!(
+                                "terminal",
+                                "New terminal",
+                                Ui::Call(Op::Launch("Terminal".into()))
+                            ));
+                            for (id, name) in &s.scripts {
+                                actions = actions.child(b!(
+                                    "play",
+                                    name,
+                                    Ui::Call(Op::Script(id.clone()))
+                                ));
+                            }
                         }
                     }
-                    page = page.child(actions);
-                    if self.access == Access::Development {
+                    if session {
+                        composer = composer.child(actions.justify_end())
+                    } else {
+                        page = page.child(actions)
+                    }
+                    if self.access == Access::Development && (!session || self.checkout_open) {
                         let value = self.argument.read(cx).value().to_string();
                         let mut git = row();
                         for (glyph, label, op) in [
@@ -560,7 +604,7 @@ impl Render for Machines {
                             };
                             trees = trees.child(b!("folder", wt, Ui::Select(t)));
                         }
-                        page = page.child(
+                        checkout = checkout.child(
                             panel()
                                 .child(heading("Checkout"))
                                 .child(note("Review Status before making changes."))
@@ -579,7 +623,7 @@ impl Render for Machines {
                 }
             }
             if let Some(result) = &self.result {
-                page = page.child(
+                checkout = checkout.child(
                     panel()
                         .child(row().child(b!("close", "Close result", Ui::CloseResult)))
                         .child(result.clone()),
@@ -600,6 +644,34 @@ impl Render for Machines {
                 ))
                 .child(heading("Computers"))
                 .child(b!("window-maximize", "New window", Ui::Window));
+        } else if session {
+            let branch = self
+                .state
+                .checkouts
+                .get(&self.target.project)
+                .and_then(|v| v.iter().find(|(p, _)| p == &self.target.checkout))
+                .map(|(_, b)| b.clone())
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| crate::paths::path_basename(&self.target.checkout));
+            header = header
+                .child(b!("arrow-left", "Home", Ui::Back))
+                .child(heading(crate::paths::path_basename(&self.target.project)))
+                .child(note(branch))
+                .child(div().flex_1())
+                .child(note(if self.online {
+                    self.state.computer.clone()
+                } else {
+                    format!("{} · Offline", self.state.computer)
+                }));
+            if self.access == Access::Development && self.online && self.draft.is_none() {
+                header = header
+                    .child(b!(
+                        "terminal",
+                        "Terminal",
+                        Ui::Call(Op::Launch("Terminal".into()))
+                    ))
+                    .child(b!("panel-right", "Checkout", Ui::Checkout));
+            }
         } else {
             header = header
                 .child(if self.managed {
@@ -647,11 +719,42 @@ impl Render for Machines {
             .child(header)
             .child(
                 div()
-                    .id("machines-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(page),
+                    .flex()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .id("machines-scroll")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .child(page),
+                            )
+                            .when(session && self.access != Access::View, |d| {
+                                d.child(div().p(rpx(SPACE_LG)).child(composer))
+                            }),
+                    )
+                    .when(
+                        !local
+                            && self.access == Access::Development
+                            && (!session || self.checkout_open),
+                        |d| {
+                            d.child(
+                                div()
+                                    .id("machine-checkout")
+                                    .w(gpui::relative(0.38))
+                                    .min_w_0()
+                                    .overflow_y_scroll()
+                                    .child(checkout),
+                            )
+                        },
+                    ),
             )
     }
 }

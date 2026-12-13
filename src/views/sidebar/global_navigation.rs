@@ -122,6 +122,9 @@ impl Sidebar {
         }
         self.dismiss_project_panel_for_navigation();
         self.dismiss_project_context(cx);
+        if self.connected.take().is_some() {
+            crate::views::shell::machines::fleet::return_local(cx);
+        }
         self.zen_return = None;
         self.pending_canvas_focus = None;
         self.pending_grid_workspace_focus = None;

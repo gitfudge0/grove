@@ -221,6 +221,9 @@ impl Sidebar {
     }
 
     pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        if self.connected.take().is_some() {
+            crate::views::shell::machines::fleet::return_local(cx);
+        }
         self.checkout_panel.change_tools.dismiss();
         self.dashboard_open = false;
         if matches!(
