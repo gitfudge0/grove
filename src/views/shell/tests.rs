@@ -475,6 +475,42 @@ fn window_toggle_id() -> &'static str {
         "window-maximize"
     }
 }
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn linux_caption_visibility_and_keyboard_access(cx: &mut gpui::TestAppContext) {
+    cx.update(init_projects);
+    window_chrome::TEST_CAPTION.set(Caption::Hidden);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    draw(cx);
+    assert!(cx.debug_bounds("caption-host").is_none());
+    assert!(cx.debug_bounds("window-close").is_none());
+    assert_eq!(
+        cx.update(|window, _| window_chrome::trailing_inset(window)),
+        0.
+    );
+    let header = cx.debug_bounds("app-header").unwrap();
+    window_chrome::TEST_CAPTION.set(Caption::Reveal);
+    cx.update(|window, cx| {
+        shell.read(cx).focus.clone().focus(window, cx);
+        window.refresh();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("caption-host").is_some());
+    assert!(cx.debug_bounds("window-close").is_none());
+    cx.simulate_keystrokes("alt-space");
+    draw(cx);
+    assert!(cx.debug_bounds("window-close").is_some());
+    assert_eq!(cx.debug_bounds("app-header").unwrap(), header);
+    assert_eq!(
+        cx.update(|window, _| window_chrome::trailing_inset(window)),
+        0.
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("window-close").is_none());
+    window_chrome::TEST_CAPTION.set(Caption::Persistent);
+}
+
 #[gpui::test]
 fn header_controls_follow_platform_order_without_overlap(cx: &mut gpui::TestAppContext) {
     cx.update(init_projects);

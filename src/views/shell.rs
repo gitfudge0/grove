@@ -8,7 +8,7 @@ use super::motion;
 use super::settings_panel::{SettingsPanel, SettingsPanelEvent};
 use super::worktree_launcher::WorktreeLauncherEvent;
 use super::{rpx, tokens::*};
-use crate::platform::window_chrome::{self, ControlPlatform, WindowAction};
+use crate::platform::window_chrome::{self, Caption, ControlPlatform, WindowAction};
 use crate::{
     activity::ActivityState,
     entities::session_registry::SessionId,
@@ -113,6 +113,10 @@ pub struct Shell {
     highlights_startup_scheduled: bool,
     focus: FocusHandle,
     header_focus: std::collections::HashMap<&'static str, FocusHandle>,
+    caption_visible: bool,
+    caption_timer: Option<gpui::Task<()>>,
+    caption_focus: FocusHandle,
+    caption_return: Option<FocusHandle>,
     mac_titlebar_press: Option<window_chrome::MacTitlebarPress>,
     runtime: Entity<Runtime>,
     workspaces: Entity<super::workspace_manager::WorkspaceManager>,
@@ -320,6 +324,10 @@ impl Shell {
             runtime,
             workspaces,
             window_observers: None,
+            caption_visible: false,
+            caption_timer: None,
+            caption_focus: cx.focus_handle(),
+            caption_return: None,
             mac_titlebar_press: None,
             header_focus: [
                 "window-close",
@@ -551,6 +559,71 @@ impl Shell {
             })
     }
 
+    fn dismiss_caption(&mut self, cx: &mut Context<Self>) {
+        self.caption_timer = None;
+        self.caption_return = None;
+        if std::mem::take(&mut self.caption_visible) {
+            cx.notify();
+        }
+    }
+
+    fn caption_host(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let temporary = window_chrome::caption(window) == Caption::Reveal;
+        let mac = ControlPlatform::current() == ControlPlatform::Mac;
+        div()
+            .id("caption-host")
+            .debug_selector(|| "caption-host".into())
+            .absolute()
+            .top_0()
+            .when(mac, |host| host.left(rpx(SIDEBAR_CONTENT_INSET)))
+            .when(!mac, |host| host.right(rpx(SPACE_LG)))
+            .when(temporary, |host| {
+                host.track_focus(&self.caption_focus)
+                    .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, _| {
+                        if event.pressed_button.is_some() {
+                            this.caption_timer = None;
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.caption_timer = None),
+                    )
+                    .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                        this.caption_timer = None;
+                        if !hovered {
+                            if !this.caption_focus.contains_focused(window, cx) {
+                                this.dismiss_caption(cx);
+                            }
+                        } else if !this.caption_visible {
+                            this.caption_timer =
+                                Some(cx.spawn_in(window, async move |this, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(250))
+                                        .await;
+                                    let _ = this.update_in(cx, |this, window, cx| {
+                                        if window.is_window_active()
+                                            && !this.shortcut_blocked_in(window, cx)
+                                        {
+                                            this.caption_visible = true;
+                                            cx.notify();
+                                        }
+                                    });
+                                }));
+                        }
+                    }))
+            })
+            .when(temporary && !self.caption_visible, |host| {
+                host.w(rpx(CHROME_CONTROL_H)).h(rpx(APPBAR_TOP_INSET))
+            })
+            .when(!temporary || self.caption_visible, |host| {
+                host.pt(rpx(APPBAR_TOP_INSET)).child(
+                    div()
+                        .when(temporary, |group| group.bg(c::BG_RAIL()).occlude())
+                        .child(self.window_controls(window, cx)),
+                )
+            })
+    }
+
     fn window_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let platform = ControlPlatform::current();
         let mut group = div()
@@ -690,8 +763,12 @@ impl Shell {
             .gap(rpx(SPACE_LG))
             .px(rpx(SIDEBAR_CONTENT_INSET))
             .pt(rpx(APPBAR_TOP_INSET))
-            .when(mac || !collapsed, |header| header.bg(c::BG_RAIL()))
-            .when(mac, |header| header.child(self.window_controls(window, cx)))
+            .when(!mac && !collapsed, |header| header.bg(c::BG_RAIL()))
+            .when(mac, |header| {
+                header.pl(rpx(SIDEBAR_CONTENT_INSET
+                    + TRAFFIC_CONTROL_W * 3.
+                    + SPACE_LG))
+            })
             .child(
                 self.header_action(
                     "sidebar-toggle",
@@ -792,6 +869,7 @@ impl Shell {
                         .h(rpx(drag_height)),
                 )
             })
+            .when(mac, |layer| layer.child(self.caption_host(window, cx)))
             .child(
                 div()
                     .w(rpx(leading_width))
@@ -805,13 +883,6 @@ impl Shell {
                         .min_w_0()
                         .self_start()
                         .h(rpx(APPBAR_TOP_INSET)),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .pt(rpx(APPBAR_TOP_INSET))
-                        .pr(rpx(SPACE_LG))
-                        .child(self.window_controls(window, cx)),
                 )
             })
     }
@@ -1301,7 +1372,13 @@ impl Render for Shell {
                     ThemeState::set_system_mode(cx, window.appearance());
                     cx.notify();
                 }),
-                cx.observe_window_activation(window, move |_, window, cx| {
+                cx.on_focus_out(&self.caption_focus.clone(), window, |this, _, _, cx| {
+                    this.dismiss_caption(cx)
+                }),
+                cx.observe_window_activation(window, move |this, window, cx| {
+                    if !window.is_window_active() {
+                        this.dismiss_caption(cx);
+                    }
                     let active = window.is_window_active();
                     runtime.update(cx, |runtime, cx| {
                         runtime
@@ -1317,7 +1394,7 @@ impl Render for Shell {
             ]);
         }
 
-        // Custom app-header controls replace the AppKit buttons without duplicating them.
+        // Custom window controls replace the AppKit buttons without duplicating them.
         if !cfg!(test) {
             crate::platform::window_chrome::sync_native_buttons(window);
         }
@@ -1333,6 +1410,31 @@ impl Render for Shell {
                 |shell| shell.key_context(k::Screen::Grid.key_context()),
             )
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.caption_visible && event.keystroke.key == "escape" {
+                    let focus = this.caption_return.take();
+                    this.dismiss_caption(cx);
+                    if let Some(focus) = focus {
+                        focus.focus(window, cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key == "space"
+                    && event.keystroke.modifiers.alt
+                    && window_chrome::caption(window) == Caption::Reveal
+                    && !this.shortcut_blocked_in(window, cx)
+                {
+                    if !this.caption_focus.contains_focused(window, cx) {
+                        this.caption_return = window.focused(cx);
+                        this.caption_visible = true;
+                        this.header_focus["window-close"].focus(window, cx);
+                        cx.notify();
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key == "escape"
                     && (this
                         .workspaces
@@ -1537,6 +1639,11 @@ impl Render for Shell {
             }))
             .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
             .child(self.window_header(window, cx))
+            .when(
+                ControlPlatform::current() != ControlPlatform::Mac
+                    && window_chrome::caption(window) != Caption::Hidden,
+                |root| root.child(self.caption_host(window, cx)),
+            )
             .when_some(
                 (!self.settings.read(cx).is_open())
                     .then(|| self.settings.read(cx).active_provider_account(cx))

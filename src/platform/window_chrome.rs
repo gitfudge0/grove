@@ -69,6 +69,57 @@ pub fn controls(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Caption {
+    Hidden,
+    Persistent,
+    Reveal,
+}
+
+fn linux_caption(desktop: &str, signature: bool, server: bool) -> Caption {
+    let mut names = desktop
+        .split(':')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .peekable();
+    if server
+        || (names.peek().is_none() && signature)
+        || names.any(|name| name.eq_ignore_ascii_case("hyprland"))
+    {
+        Caption::Hidden
+    } else {
+        Caption::Reveal
+    }
+}
+
+#[cfg(test)]
+thread_local! { pub(crate) static TEST_CAPTION: std::cell::Cell<Caption> = const { std::cell::Cell::new(Caption::Persistent) }; }
+
+pub(crate) fn caption(window: &gpui::Window) -> Caption {
+    if ControlPlatform::current() != ControlPlatform::Linux {
+        return Caption::Persistent;
+    }
+    #[cfg(test)]
+    {
+        let _ = window;
+        TEST_CAPTION.get()
+    }
+    #[cfg(not(test))]
+    {
+        static DESKTOP: std::sync::OnceLock<Caption> = std::sync::OnceLock::new();
+        if matches!(window.window_decorations(), gpui::Decorations::Server) {
+            return Caption::Hidden;
+        }
+        *DESKTOP.get_or_init(|| {
+            linux_caption(
+                &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+                std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|id| !id.is_empty()),
+                false,
+            )
+        })
+    }
+}
+
 pub(crate) fn window_actions(window: &gpui::Window) -> Vec<WindowAction> {
     let decorations = window.window_decorations();
     // GPUI TestWindow cannot negotiate client decorations. These layout fixtures
@@ -91,7 +142,7 @@ pub(crate) fn window_actions(window: &gpui::Window) -> Vec<WindowAction> {
 pub(crate) fn trailing_inset(window: &gpui::Window) -> f32 {
     use crate::views::tokens::{CHROME_CONTROL_H, SPACE_LG};
     let platform = ControlPlatform::current();
-    if platform == ControlPlatform::Mac {
+    if platform == ControlPlatform::Mac || caption(window) != Caption::Persistent {
         return 0.;
     }
     let count = window_actions(window).len();
@@ -283,6 +334,17 @@ pub fn sync_theme_appearance(_window: &gpui::Window, _dark: bool) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linux_desktop_ownership() {
+        for desktop in ["Hyprland", "foo:HYPRLAND", "hyprland:wlroots"] {
+            assert_eq!(linux_caption(desktop, false, false), Caption::Hidden);
+        }
+        assert_eq!(linux_caption("", true, false), Caption::Hidden);
+        assert_eq!(linux_caption("GNOME", true, false), Caption::Reveal);
+        assert_eq!(linux_caption("", false, false), Caption::Reveal);
+        assert_eq!(linux_caption("KDE", false, true), Caption::Hidden);
+    }
+
     #[test]
     fn platform_controls_have_native_order_and_semantics() {
         use WindowAction::{Close, Fullscreen, Maximize, Minimize};
