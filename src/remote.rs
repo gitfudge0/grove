@@ -3,6 +3,7 @@
 mod checkout;
 pub mod client;
 mod host;
+pub mod nearby;
 mod wire;
 use anyhow::{bail, ensure, Context as _, Result};
 use futures::channel::mpsc as channel;
@@ -19,6 +20,29 @@ use std::{
     time::{Duration, Instant},
 };
 pub use wire::{random, Identity, Link};
+pub fn computer_name() -> String {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .ok()
+            .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+            .map(|s| {
+                s.trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(48)
+                    .collect::<String>()
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Computer".into())
+    })
+    .clone()
+}
+pub fn prompt_digest(text: &str) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(text.trim().as_bytes()).into()
+}
 pub const PORT: u16 = 47219;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Access {
@@ -33,6 +57,8 @@ pub struct Grant {
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Book {
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
     pub hosts: BTreeMap<String, Vec<String>>,
     pub grants: BTreeMap<String, Grant>,
 }
@@ -71,6 +97,16 @@ pub enum Op {
     Receipt(String),
     Inspect,
     Launch(String),
+    Catalog {
+        agent: String,
+        project: String,
+        checkout: String,
+    },
+    Start {
+        agent: String,
+        model: Option<String>,
+        prompt: String,
+    },
     Prompt(String),
     Stop,
     Approve(u64, serde_json::Value, bool),
@@ -101,7 +137,12 @@ impl Op {
         match self {
             Self::Inspect | Self::Receipt(_) => Access::View,
             Self::Launch(name) if name == "Codex" || name == "Claude" => Access::Agents,
-            Self::Prompt(_) | Self::Stop | Self::Approve(..) | Self::Answer(..) => Access::Agents,
+            Self::Catalog { .. }
+            | Self::Start { .. }
+            | Self::Prompt(_)
+            | Self::Stop
+            | Self::Approve(..)
+            | Self::Answer(..) => Access::Agents,
             _ => Access::Development,
         }
     }
@@ -121,8 +162,15 @@ pub struct Request {
     pub op: Op,
     pub id: String,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
+    pub first_prompt: Option<[u8; 32]>,
+    pub computer: String,
+    pub agents: Vec<String>,
+    pub models: BTreeMap<String, Vec<String>>,
+    pub checkouts: BTreeMap<String, Vec<(String, String)>>,
+    pub activity: BTreeMap<u64, String>,
     pub selected: u64,
     pub app_cursor: bool,
     pub generation: String,
@@ -138,6 +186,7 @@ pub struct State {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Response {
+    Started(String, u64, String),
     State(Box<State>),
     Done(String),
     Repository(String, String, Vec<String>),
@@ -158,6 +207,7 @@ impl Connection {
     }
 }
 pub enum Event {
+    Nearby(nearby::Request),
     Finished(String, String, bool),
     Join(String, String, Connection, mpsc::Sender<Option<Grant>>),
     Call(String, Connection, Box<Request>, mpsc::Sender<Response>),
@@ -202,6 +252,18 @@ fn serve(
     let mut link = Link::handshake(socket, id, None)?;
     let code: String = link.get()?;
     ensure!(code.len() <= 64 && live.load(Ordering::Acquire));
+    if let Some(name) = code.strip_prefix("nearby/") {
+        let (reply, rx) = mpsc::channel();
+        tx.try_send(Event::Nearby(nearby::Request {
+            peer: link.peer.clone(),
+            name: nearby::label(name),
+            number: link.compare(false)?,
+            created: Instant::now(),
+            reply,
+        }))
+        .map_err(|_| anyhow::anyhow!("Busy"))?;
+        return link.put(&rx.recv_timeout(Duration::from_secs(90)).unwrap_or(false));
+    }
     let (reply, rx) = mpsc::channel();
     let connection = Connection {
         id: random(),
@@ -221,7 +283,8 @@ fn serve(
 
     loop {
         let call: Request = link.get()?;
-        let repo_id = matches!(call.op, Op::Repository(_)).then(|| call.id.clone());
+        let repo_id =
+            matches!(call.op, Op::Repository(_) | Op::Catalog { .. }).then(|| call.id.clone());
         ensure!(live.load(Ordering::Acquire));
         let (reply, rx) = mpsc::channel();
         tx.try_send(Event::Call(
@@ -281,8 +344,9 @@ impl Op {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Inspect => "Refresh",
+            Self::Catalog { .. } => "List models",
             Self::Receipt(_) => "Check receipt",
-            Self::Launch(_) => "Launch",
+            Self::Launch(_) | Self::Start { .. } => "Launch",
             Self::Prompt(_) => "Send message",
             Self::Answer(..) => "Send answer",
             Self::Approve(_, _, true) => "Allow once",
@@ -327,6 +391,8 @@ pub struct Host {
     connections: BTreeMap<String, Vec<std::sync::Weak<AtomicBool>>>,
     generation: String,
     pub receipts: std::collections::VecDeque<Receipt>,
+    catalogs: Arc<std::sync::Mutex<BTreeMap<String, Vec<String>>>>,
+    launches: BTreeMap<(String, String), u64>,
     controller: Option<(String, String, Instant)>,
 }
 impl Host {
@@ -346,6 +412,8 @@ impl Host {
             connections: Default::default(),
             generation: random(),
             receipts,
+            catalogs: Default::default(),
+            launches: Default::default(),
             controller: None,
         })
     }
@@ -391,11 +459,7 @@ impl Host {
         let grant = self.book.grants.get(peer).context("Revoked")?.clone();
         ensure!(grant.access >= req.op.access(), "Access denied");
         if matches!(req.op, Op::Inspect | Op::Receipt(_)) {
-            if let Some((_, ref owner, ref mut seen)) = self.controller {
-                if owner == connection {
-                    *seen = Instant::now()
-                }
-            }
+            // Passive Home monitors must never hold a control lease.
             return Ok(grant);
         }
         ensure!(
@@ -404,7 +468,7 @@ impl Host {
         );
         if let Some((_, owner, last)) = &self.controller {
             if owner != connection && last.elapsed() < Duration::from_secs(5) {
-                bail!("Another window has control. Disconnect it first.")
+                bail!("Another window has control. Try again in five seconds.")
             }
         }
         ensure!(req.id.len() == 43, "Invalid operation ID");
@@ -445,6 +509,8 @@ mod tests {
             connections: Default::default(),
             generation: random(),
             receipts: Default::default(),
+            catalogs: Default::default(),
+            launches: Default::default(),
             controller: None,
         }
     }
@@ -468,6 +534,14 @@ mod tests {
         assert!(h.authorize("client", "link", &req).is_err());
         h.book.grants.get_mut("client").unwrap().access = Access::Agents;
         assert!(h.authorize("client", "link", &req).is_err());
+        req.op = Op::Start {
+            agent: "Claude".into(),
+            model: None,
+            prompt: "hello".into(),
+        };
+        assert_eq!(req.op.access(), Access::Agents);
+        h.authorize("client", "link", &req).unwrap();
+        req.id = random();
         req.op = Op::Prompt("hello".into());
         h.authorize("client", "link", &req).unwrap();
         assert!(h.authorize("client", "link", &req).is_err());

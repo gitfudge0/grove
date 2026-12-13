@@ -25,6 +25,9 @@ impl Host {
     }
     pub fn handle(&mut self, runtime: &Entity<Runtime>, event: Event, cx: &mut App) {
         match event {
+            Event::Nearby(request) => {
+                let _ = request.reply.send(false);
+            }
             Event::Finished(peer, id, ok) => self.finish(&peer, &id, ok),
             Event::Join(peer, code, connection, reply) => {
                 let grant = if connection.active() {
@@ -56,6 +59,14 @@ impl Host {
                     }
                 };
                 if let Op::Receipt(id) = &req.op {
+                    if let Some(sid) = self.launches.get(&(peer.clone(), id.clone())) {
+                        let _ = reply.send(Response::Started(
+                            self.generation.clone(),
+                            *sid,
+                            id.clone(),
+                        ));
+                        return;
+                    }
                     let outcome = self
                         .receipts
                         .iter()
@@ -71,8 +82,16 @@ impl Host {
                 } else {
                     req.id.clone()
                 };
-                let response = self.dispatch(runtime, &grant, req, reply.clone(), cx);
+                let response = self.dispatch(runtime, &grant, connection, req, reply.clone(), cx);
                 if !id.is_empty() && !matches!(response, Ok(None)) {
+                    if let Ok(Some(Response::Started(_, sid, _))) = &response {
+                        self.launches.insert((peer.clone(), id.clone()), *sid);
+                        if self.launches.len() > 512 {
+                            self.launches.retain(|(p, i), _| {
+                                self.receipts.iter().any(|r| r.peer == *p && r.id == *i)
+                            });
+                        }
+                    }
                     self.finish(&peer, &id, response.is_ok());
                 }
                 match response {
@@ -91,6 +110,7 @@ impl Host {
         &self,
         runtime: &Entity<Runtime>,
         grant: &Grant,
+        connection: Connection,
         req: Request,
         reply: mpsc::Sender<Response>,
         cx: &mut App,
@@ -107,7 +127,15 @@ impl Host {
             .map(|(_, p)| p)
             .collect::<Vec<_>>();
         let reg = runtime.read(cx).registry.read(cx);
-        let t = req.target;
+        let mut t = req.target;
+        if let Op::Catalog {
+            project, checkout, ..
+        } = &req.op
+        {
+            t.project = project.clone();
+            t.checkout = checkout.clone();
+            t.session = 0;
+        }
         let visible = reg
             .all()
             .iter()
@@ -150,17 +178,82 @@ impl Host {
                 projects: projects.iter().map(|p| p.path.clone()).collect(),
                 ..Default::default()
             };
+            s.computer = computer_name();
+            let rt = runtime.read(cx);
+            let active = rt.state.read(cx).proj_idx();
+            for (idx, p) in store.workspace_projects(grant.workspace) {
+                let mut trees = vec![(p.path.clone(), "Main checkout".to_owned())];
+                for wt in rt.tree.read(cx).worktrees_for_project(idx, active) {
+                    if wt.path == p.path {
+                        if !wt.branch.is_empty() {
+                            trees[0].1 = wt.branch.clone()
+                        }
+                    } else {
+                        trees.push((wt.path.clone(), wt.branch.clone()))
+                    }
+                }
+                s.checkouts.insert(p.path.clone(), trees);
+            }
+            if grant.access >= Access::Agents && crate::runtime::native_codex_enabled(store, None) {
+                for (agent, name) in [(Agent::Codex, "Codex"), (Agent::Claude, "Claude")] {
+                    if agent.available() && !rt.provider_updates.read(cx).is_updating(agent) {
+                        s.agents.push(name.into())
+                    }
+                }
+            }
+            if let Ok(catalogs) = self.catalogs.lock() {
+                for (path, _) in s.checkouts.values().flatten() {
+                    for agent in &s.agents {
+                        let key = format!("{agent}:{path}");
+                        if let Some(names) = catalogs.get(&key) {
+                            s.models.insert(key, names.clone());
+                        }
+                    }
+                }
+            }
             for m in visible.iter().take(512) {
                 let session = reg.codex(m.id).map(|e| &e.read(cx).state);
                 if session.is_none() && grant.access < Access::Development {
                     continue;
+                }
+                if let Some(native) = session {
+                    s.activity.insert(m.id.raw(), native.status.label().into());
+                    if grant.access >= Access::Agents {
+                        let models = s
+                            .models
+                            .entry(format!(
+                                "{}:{}",
+                                if native.saved.provider.label() == "Claude Code" {
+                                    "Claude"
+                                } else {
+                                    "Codex"
+                                },
+                                m.wt_path
+                            ))
+                            .or_default();
+                        for name in native
+                            .models
+                            .iter()
+                            .filter_map(|v| v["model"].as_str())
+                            .take(100)
+                        {
+                            if !models.iter().any(|v| v == name) {
+                                models.push(name.to_owned())
+                            }
+                        }
+                    }
                 }
                 let title = session
                     .and_then(|s| s.saved.title.clone())
                     .unwrap_or_else(|| m.label.clone());
                 s.sessions.push((
                     m.id.raw(),
-                    format!("{} · {}", m.project, title),
+                    format!(
+                        "{} · {} · {}",
+                        m.project,
+                        session.map_or("Terminal", |s| s.saved.provider.label()),
+                        title
+                    ),
                     m.wt_path.clone(),
                     grove_core::storage::project_for_worktree_path(&store.projects, &m.wt_path)
                         .map(|(_, p)| p.path.clone())
@@ -193,6 +286,12 @@ impl Host {
             if let Some(native) = native {
                 let snap = &native.read(cx).state;
                 s.turn = snap.turn_id.clone();
+                s.first_prompt = snap
+                    .saved
+                    .items
+                    .iter()
+                    .find(|i| i["type"] == "userMessage")
+                    .map(|i| prompt_digest(&provider::item_text(i)));
                 let mut lines = Vec::new();
                 let mut bytes = 0;
                 for item in snap.saved.items.iter().rev().take(100) {
@@ -223,6 +322,9 @@ impl Host {
                 }
                 lines.reverse();
                 s.text = format!("{}\n\n{}", snap.session_status(), lines.join("\n\n"));
+                if let Some(error) = &snap.error {
+                    s.text.push_str(&format!("\n{error}"));
+                }
                 if let Some(tasks) = grove_core::tasks::current(&snap.saved.items) {
                     for task in tasks.tasks.iter().take(64) {
                         s.text.push_str(&format!(
@@ -286,14 +388,43 @@ impl Host {
                         "Close sessions before removing this checkout"
                     );
                 }
-                thread::spawn(move || {
+                let refresh = matches!(op, Repo::Create(_) | Repo::Remove | Repo::Worktrees);
+                let rt = runtime.downgrade();
+                let path = p.path.clone();
+                let job = cx.background_executor().spawn(async move {
                     let result = checkout::run(&p, &t, op)
                         .unwrap_or_else(|e| Response::Error(e.to_string()));
-                    let _ = reply.send(result);
+                    let inventory = refresh
+                        .then(|| grove_core::git::list_worktrees_checked(&p.path).ok())
+                        .flatten();
+                    (result, inventory)
                 });
+                cx.spawn(async move |cx| {
+                    let (result, inventory) = job.await;
+                    if let Some(inventory) = inventory {
+                        let _ = rt.update(cx, |rt, cx| {
+                            let Some(idx) = cx
+                                .global::<SettingsState>()
+                                .store
+                                .projects
+                                .iter()
+                                .position(|p| p.path == path)
+                            else {
+                                return;
+                            };
+                            let active = rt.state.read(cx).proj_idx();
+                            rt.tree.update(cx, |tree, cx| {
+                                tree.register_project_worktrees(idx, active, inventory);
+                                cx.notify()
+                            });
+                        });
+                    }
+                    let _ = reply.send(result);
+                })
+                .detach();
                 return Ok(None);
             }
-            Op::Launch(_) | Op::Script(_) => {
+            Op::Launch(_) | Op::Script(_) | Op::Start { .. } | Op::Catalog { .. } => {
                 let p = project.context("Select a host project")?.clone();
                 if matches!(&req.op, Op::Launch(agent) if agent != "Terminal") {
                     ensure!(
@@ -316,6 +447,174 @@ impl Host {
                             .any(|w| w.path == t.checkout),
                     "Checkout unavailable on host"
                 );
+                ensure!(
+                    std::path::Path::new(&t.checkout).is_dir(),
+                    "Worktree no longer exists"
+                );
+                if let Op::Catalog { agent, .. } = &req.op {
+                    use grove_core::codex::{Provider, SavedSession};
+                    let provider = match agent.as_str() {
+                        "Claude" => Provider::Claude,
+                        "Codex" => Provider::Codex,
+                        _ => anyhow::bail!("Unknown agent"),
+                    };
+                    ensure!(
+                        crate::runtime::native_codex_enabled(store, None)
+                            && provider.agent().available(),
+                        "Agent unavailable"
+                    );
+                    let saved = SavedSession::empty(random(), provider, p.name, t.checkout.clone());
+                    let args = crate::views::sidebar::dashboard::dashboard_launch_args(
+                        &saved, provider, cx,
+                    );
+                    let key = format!("{agent}:{}", t.checkout);
+                    let catalogs = self.catalogs.clone();
+                    thread::spawn(move || {
+                        let response =
+                            match grove_core::composer_catalog::discover_models(saved, args) {
+                                Ok(values) => {
+                                    let names = values
+                                        .iter()
+                                        .filter_map(|m| m["model"].as_str())
+                                        .filter(|m| m.len() <= 256)
+                                        .take(100)
+                                        .map(str::to_owned)
+                                        .collect();
+                                    if let Ok(mut catalogs) = catalogs.lock() {
+                                        if catalogs.len() >= 32 {
+                                            catalogs.clear()
+                                        }
+                                        catalogs.insert(key, names);
+                                    }
+                                    Response::Done("Models refreshed".into())
+                                }
+                                Err(_) => Response::Error(
+                                    "Check the agent sign-in on the other computer.".into(),
+                                ),
+                            };
+                        let _ = reply.send(response);
+                    });
+                    return Ok(None);
+                }
+                if let Op::Start {
+                    agent,
+                    model,
+                    prompt,
+                } = req.op
+                {
+                    ensure!(
+                        crate::runtime::native_codex_enabled(store, None),
+                        "Enable native agents on the host"
+                    );
+                    let agent = match agent.as_str() {
+                        "Codex" => Agent::Codex,
+                        "Claude" => Agent::Claude,
+                        _ => anyhow::bail!("Unknown provider"),
+                    };
+                    ensure!(
+                        agent.available()
+                            && !runtime
+                                .read(cx)
+                                .provider_updates
+                                .read(cx)
+                                .is_updating(agent),
+                        "Provider not installed on this computer"
+                    );
+                    grove_core::codex::validate_prompt(&prompt, &[]).map_err(anyhow::Error::msg)?;
+                    ensure!(
+                        model.as_ref().is_none_or(|m| m.len() <= 256),
+                        "Invalid model"
+                    );
+                    let prior = reg.all().iter().map(|m| m.id).collect::<Vec<_>>();
+                    ensure!(
+                        runtime.update(cx, |rt, cx| rt.spawn_session_in(
+                            p.name,
+                            t.checkout.clone(),
+                            agent,
+                            cx
+                        )),
+                        "Could not start the session. Check host settings."
+                    );
+                    let reg = runtime.read(cx).registry.read(cx);
+                    let id = reg
+                        .all()
+                        .iter()
+                        .find(|m| !prior.contains(&m.id) && m.wt_path == t.checkout)
+                        .context("Session was not created")?
+                        .id;
+                    let session = reg
+                        .codex(id)
+                        .context("Expected a native session")?
+                        .downgrade();
+                    let workspace = grant.workspace;
+                    cx.spawn(async move |cx| {
+                        for tick in 0..600 {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(100))
+                                .await;
+                            if session
+                                .update(cx, |session, cx| {
+                                    use grove_core::codex::Status;
+                                    let state = &session.state;
+                                    if !connection.active() || !cx.global::<SettingsState>().store.workspace_projects(workspace).any(|(_,p)|p.path==t.project) || state.saved.cwd!=t.checkout || tick==599 {
+                                        session.state.error=Some("Launch expired or access changed. Prompt was not sent.".into());
+                                        cx.notify();return true
+                                    }
+                                    if state.status == Status::Starting {
+                                        return false;
+                                    }
+                                    if state.status != Status::Idle
+                                        || state.turn_id.is_some()
+                                        || !state.saved.draft.is_empty()
+                                        || state
+                                            .saved
+                                            .items
+                                            .iter()
+                                            .any(|v| v["type"] == "userMessage")
+                                    {
+                                        return true;
+                                    }
+                                    if let Some(m) = &model {
+                                        if !state
+                                            .models
+                                            .iter()
+                                            .any(|v| v["model"].as_str() == Some(m))
+                                        {
+                                            session.state.error = Some(
+                                                "Selected model unavailable. Prompt was not sent."
+                                                    .into(),
+                                            );
+                                            cx.notify();
+                                            return true;
+                                        }
+                                        session.send(
+                                            Action::Configure {
+                                                model: Some(m.clone()),
+                                                effort: None,
+                                                access: None,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                    if let Err(error) = session.prompt(prompt.clone(), cx) {
+                                        session.state.error = Some(error);
+                                        cx.notify()
+                                    }
+                                    true
+                                })
+                                .unwrap_or(true)
+                            {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                    return Ok(Some(Response::Started(
+                        self.generation.clone(),
+                        id.raw(),
+                        req.id,
+                    )));
+                }
                 let started = runtime.update(cx, |rt, cx| match req.op {
                     Op::Launch(name) => {
                         let agent = match name.as_str() {

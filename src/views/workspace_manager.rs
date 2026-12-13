@@ -610,7 +610,7 @@ impl WorkspaceManager {
             }
             for index in 0..=self.machines.len() {
                 let label = self.machines.get(index).map_or_else(
-                    || "Machines…".to_owned(),
+                    || "Computers…".to_owned(),
                     |(_, name)| format!("Remote · {name}"),
                 );
                 let position = self.state.rows.len() + 2 + index;

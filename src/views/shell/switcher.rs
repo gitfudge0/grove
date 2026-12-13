@@ -549,7 +549,7 @@ impl Shell {
                                 .child(
                                     super::form_action(
                                         "switch-machines",
-                                        "Machines",
+                                        "Computers",
                                         false,
                                         window,
                                         cx,

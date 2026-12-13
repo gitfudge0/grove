@@ -1,5 +1,5 @@
 //! Grove's app-owned header and the empty canvas for the UI rebuild.
-mod machines;
+pub(crate) mod machines;
 mod switcher;
 
 use futures::StreamExt as _;
@@ -24,6 +24,7 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use grove_core::agent::Agent;
 
+const COMPUTER_RAIL_W: f32 = 260.;
 const TRAFFIC_CONTROL_W: f32 = 22.0;
 const TRAFFIC_LIGHT_D: f32 = 12.0;
 const MAC_FIXED_HEADER_W: f32 =
@@ -108,6 +109,7 @@ pub(crate) fn traverse_unhandled_tab(
 }
 
 pub struct Shell {
+    connected: Option<Entity<machines::Machines>>,
     machines: Option<Entity<machines::Machines>>,
     machines_open: bool,
     machine_return: Option<FocusHandle>,
@@ -214,6 +216,7 @@ impl Shell {
             });
         let sidebar = cx.new(|cx| super::sidebar::Sidebar::new(runtime.clone(), window, cx));
         let focus = cx.focus_handle();
+        Self::init_computers(&runtime, &sidebar, window, cx);
         sidebar.update(cx, |sidebar, _| {
             sidebar.set_workspace_selector(workspaces.clone());
             sidebar.set_shell_focus(focus.clone());
@@ -312,6 +315,7 @@ impl Shell {
             });
         let backend_choice_focus = cx.focus_handle();
         Self {
+            connected: None,
             machines: None,
             machines_open: false,
             machine_return: None,
@@ -1312,6 +1316,30 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(panel) = &self.connected {
+            if window.viewport_size().width >= gpui::px(960.) {
+                if let Some(rail) = machines::fleet::activity(false, window, cx) {
+                    return div()
+                        .size_full()
+                        .flex()
+                        .text_color(c::FG())
+                        .bg(c::BG_RAIL())
+                        .child(
+                            div()
+                                .id("computer-rail")
+                                .w(rpx(COMPUTER_RAIL_W))
+                                .flex_shrink_0()
+                                .h_full()
+                                .p(rpx(SPACE_LG))
+                                .overflow_y_scroll()
+                                .child(rail),
+                        )
+                        .child(div().flex_1().min_w_0().h_full().child(panel.clone()))
+                        .into_any_element();
+                }
+            }
+            return panel.clone().into_any_element();
+        }
         if let Some(panel) = self.machines.as_ref().filter(|_| self.machines_open) {
             return panel.clone().into_any_element();
         }

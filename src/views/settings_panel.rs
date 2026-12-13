@@ -89,7 +89,7 @@ impl Category {
             Self::Projects => "folder",
             Self::Terminal => "terminal",
             Self::Privacy => "lock",
-            Self::Machines => "window-maximize",
+            Self::Machines => "monitor",
             Self::About => "status-info",
         }
     }
@@ -101,7 +101,7 @@ impl Category {
             Self::Projects => "Projects",
             Self::Terminal => "Terminal",
             Self::Privacy => "Privacy",
-            Self::Machines => "Machines",
+            Self::Machines => "Computers",
             Self::About => "About",
         }
     }

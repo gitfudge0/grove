@@ -421,6 +421,13 @@ impl Sidebar {
                 }
             }
         }
+        if !showing_history {
+            if let Some(remote) = crate::views::shell::machines::fleet::activity(false, window, cx)
+            {
+                sessions = sessions.child(remote);
+                count += 1;
+            }
+        }
         if count == 0 && !showing_history {
             sessions = sessions.child(
                 div()

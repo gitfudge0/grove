@@ -1,5 +1,6 @@
 //! Machine picker, sharing, and isolated remote views. Never put the remote
 //! runtime in Shell's local shortcut path.
+pub(crate) mod fleet;
 use super::*;
 use crate::{
     remote::{client::Update, *},
@@ -14,6 +15,9 @@ pub(super) struct Back;
 impl EventEmitter<Back> for Machines {}
 struct Service {
     host: Host,
+    beacon: Option<nearby::Beacon>,
+    request: Option<nearby::Request>,
+    direct: bool,
     tx: channel::Sender<Event>,
 }
 impl Service {
@@ -22,6 +26,13 @@ impl Service {
         cx.spawn(async move |this, cx| {
             while let Some(event) = rx.next().await {
                 let result = this.update(cx, |this, cx| {
+                    if let Event::Nearby(request)=event{
+                        if this.discoverable() && this.request.as_ref().is_none_or(|r|r.created.elapsed().as_secs()>=90){
+                            this.request=Some(request);
+                            cx.notify();
+                        }
+                        return None
+                    }
                     let changed = !matches!(&event, Event::Call(_, _, req, _) if matches!(req.op, Op::Inspect));
                     this.host.handle(&runtime, event, cx);
                     if changed {
@@ -43,24 +54,35 @@ impl Service {
                 }
             }
         }).detach();
-        Self { host, tx }
+        Self {
+            host,
+            tx,
+            beacon: None,
+            request: None,
+            direct: false,
+        }
     }
 }
 impl Shell {
     pub(super) fn open_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.connected = None;
         if self.machines.is_none() {
-            let host = match Host::load() {
-                Ok(host) => host,
-                Err(error) => {
-                    self.runtime
-                        .read(cx)
-                        .toast
-                        .clone()
-                        .update(cx, |t, cx| t.set_error(error.to_string(), cx));
-                    return;
-                }
+            let service = if let Some(f) = fleet::fleet(cx) {
+                f.read(cx).service.clone()
+            } else {
+                let host = match Host::load() {
+                    Ok(host) => host,
+                    Err(error) => {
+                        self.runtime
+                            .read(cx)
+                            .toast
+                            .clone()
+                            .update(cx, |t, cx| t.set_error(error.to_string(), cx));
+                        return;
+                    }
+                };
+                cx.new(|cx| Service::new(host, self.runtime.clone(), cx))
             };
-            let service = cx.new(|cx| Service::new(host, self.runtime.clone(), cx));
             let panel = cx.new(|cx| Machines::new(service, false, window, cx));
             cx.subscribe_in(&panel, window, |this, _, _: &Back, window, cx| {
                 this.machines_open = false;
@@ -83,6 +105,12 @@ impl Shell {
 }
 #[derive(Clone)]
 enum Ui {
+    Page(Page),
+    Scan,
+    Advertise,
+    Nearby(String, String),
+    Allow(String, Option<Access>),
+    Change(String, Access),
     Keyboard,
     Back,
     Window,
@@ -101,8 +129,19 @@ enum Ui {
     Cancel,
     CloseResult,
 }
+struct HomeDraft {
+    input: gpui::WeakEntity<InputState>,
+    text: String,
+    generation: String,
+    session: Option<u64>,
+}
 pub(super) struct Machines {
+    draft: Option<HomeDraft>,
     service: Entity<Service>,
+    managed: bool,
+    page: Page,
+    found: Vec<(String, String, String)>,
+    number: Option<String>,
     separate: bool,
     focus: FocusHandle,
     keyboard: FocusHandle,
@@ -113,6 +152,7 @@ pub(super) struct Machines {
     argument: Entity<InputState>,
     key: String,
     route: String,
+    routes: Vec<String>,
     access: Access,
     online: bool,
     status: String,
@@ -143,7 +183,12 @@ impl Machines {
         cx.subscribe(&argument, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         Self {
+            draft: None,
             service,
+            managed: false,
+            page: Page::Hub,
+            found: vec![],
+            number: None,
             separate,
             argument,
             keyboard: cx.focus_handle(),
@@ -160,6 +205,7 @@ impl Machines {
             input,
             key: String::new(),
             route: String::new(),
+            routes: vec![],
             access: Access::View,
             online: false,
             status: String::new(),
@@ -211,6 +257,7 @@ impl Machines {
         self.remember(cx);
         self.buffer.clear();
         self.worker = None;
+        self.draft = None;
         self.epoch += 1;
         self.key.clear();
         self.route.clear();
@@ -235,6 +282,7 @@ impl Machines {
         cx: &mut Context<Self>,
     ) {
         self.disconnect(cx);
+        self.routes = routes.clone();
         self.key = key.clone();
         self.target = self.positions.get(&key).cloned().unwrap_or_default();
         self.restore(w, cx);
@@ -252,6 +300,7 @@ impl Machines {
                         if epoch != this.epoch {
                             return false;
                         }
+                        if matches!(&update,Update::Reply(Response::State(s)) if this.online && **s==this.state && this.target.session==s.selected){return true}
                         this.receive(update, w, cx);
                         cx.notify();
                         true
@@ -275,6 +324,9 @@ impl Machines {
                 if let Err(e) = self.service.update(cx, |s, cx| {
                     let routes = s.host.book.hosts.entry(key).or_default();
                     if routes.contains(&route) {
+                        if !self.managed {
+                            cx.notify()
+                        }
                         return Ok(());
                     }
                     routes.push(route);
@@ -296,7 +348,16 @@ impl Machines {
                 self.status =
                     "Access removed or invitation expired. Pair again on the host.".into();
             }
-            Update::Reply(Response::State(s)) => {
+            Update::Reply(Response::State(mut s)) => {
+                s.computer = s
+                    .computer
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(48)
+                    .collect();
+                if self.online && *s == self.state && self.target.session == s.selected {
+                    return;
+                }
                 let initial = !self.online;
                 if initial && !self.status.starts_with("Previous action") {
                     self.status.clear();
@@ -353,6 +414,32 @@ impl Machines {
                     self.status = "Session closed on the host.".into();
                 }
                 self.target.turn = s.turn.clone();
+                if !s.computer.is_empty()
+                    && self.service.read(cx).host.book.names.get(&self.key) != Some(&s.computer)
+                {
+                    let key = self.key.clone();
+                    self.service.update(cx, |service, cx| {
+                        service.host.book.names.insert(key, s.computer.clone());
+                        let _ = service.host.book.save();
+                        cx.notify()
+                    });
+                }
+                if self.draft.as_ref().is_some_and(|d| {
+                    d.session == Some(s.selected)
+                        && d.generation == s.generation
+                        && s.first_prompt == Some(prompt_digest(&d.text))
+                }) {
+                    if let Some(d) = self.draft.take() {
+                        if let Some(input) = d
+                            .input
+                            .upgrade()
+                            .filter(|i| i.read(cx).value().as_ref() == d.text)
+                        {
+                            input.update(cx, |i, cx| i.set_value("", w, cx))
+                        }
+                    }
+                    self.status.clear();
+                }
                 self.state = *s;
                 if initial {
                     let _ = self.send(Op::Inspect);
@@ -361,7 +448,27 @@ impl Machines {
             Update::Reply(response) => {
                 let sent = self.pending.take();
                 match response {
+                    Response::Started(generation, session, _) => {
+                        if generation == self.target.generation {
+                            self.target.session = session;
+                            self.restore(w, cx);
+                            if let Some(d) = &mut self.draft {
+                                d.session = Some(session)
+                            }
+                            self.status = "Session created".into();
+                            self.online = true;
+                            let _ = self.send(Op::Inspect);
+                        }
+                    }
                     Response::Error(e) => {
+                        if matches!(sent, Some(Op::Catalog { .. })) {
+                            if let Some(h) = fleet::fleet(cx) {
+                                h.update(cx, |f, cx| {
+                                    f.note = e.clone();
+                                    cx.notify()
+                                })
+                            }
+                        }
                         self.buffer.clear();
                         self.status = e;
                     }
@@ -452,11 +559,43 @@ impl Machines {
     }
     fn action(&mut self, action: Ui, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         match action {
+            Ui::Page(page) => {
+                self.epoch += 1;
+                self.page = page;
+                self.status.clear();
+                self.number = None;
+                if page == Page::Connect {
+                    self.scan(cx)
+                }
+            }
+            Ui::Scan => self.scan(cx),
+            Ui::Advertise => self.service.update(cx, |s, cx| s.advertise(cx))?,
+            Ui::Nearby(key, route) => self.nearby(key, route, w, cx),
+            Ui::Allow(number, access) => self
+                .service
+                .update(cx, |s, cx| s.allow(number, access, cx))?,
+            Ui::Change(key, access) => self.service.update(cx, |s, cx| -> Result<()> {
+                let mut book = s.host.book.clone();
+                book.grants
+                    .get_mut(&key)
+                    .context("Access already removed")?
+                    .access = access;
+                book.save()?;
+                s.host.invalidate(&key);
+                s.host.book = book;
+                cx.notify();
+                Ok(())
+            })?,
             Ui::Keyboard => {
                 self.keyboard.focus(w, cx);
             }
+            Ui::Back if self.key.is_empty() && self.page != Page::Hub => {
+                self.action(Ui::Page(Page::Hub), w, cx)?;
+            }
             Ui::Back => {
-                self.disconnect(cx);
+                if !self.managed {
+                    self.disconnect(cx);
+                }
                 if self.separate {
                     w.remove_window()
                 } else {
@@ -466,7 +605,7 @@ impl Machines {
             Ui::Window => {
                 let service = self.service.clone();
                 cx.open_window(gpui::WindowOptions::default(), move |w, cx| {
-                    w.set_window_title("Grove · Machines");
+                    w.set_window_title("Grove · Computers");
                     let panel = cx.new(|cx| Self::new(service, true, w, cx));
                     panel.read(cx).focus.clone().focus(w, cx);
                     cx.new(|cx| gpui_component::Root::new(panel, w, cx))
@@ -479,6 +618,14 @@ impl Machines {
                     direct,
                     s.tx.clone(),
                 )?);
+                s.direct = direct;
+                if direct && s.advertise(cx).is_err() {
+                    self.status =
+                        "Sharing on. Nearby discovery unavailable. Use a private invitation."
+                            .into();
+                    cx.notify();
+                    return Ok(());
+                }
                 self.status = if direct {
                     "Sharing on port 47219 · SSH and private networks"
                 } else {
@@ -489,6 +636,9 @@ impl Machines {
                 Ok(())
             })?,
             Ui::Disable => self.service.update(cx, |s, cx| {
+                s.beacon = None;
+                s.request = None;
+                s.direct = false;
                 s.host.listener = None;
                 s.host.invitation = None;
                 s.host.release();
@@ -518,6 +668,7 @@ impl Machines {
                         s.host.invalidate(key);
                     } else {
                         book.hosts.remove(key);
+                        book.names.remove(key);
                     }
                     book.save()?;
                     s.host.book = book;
@@ -567,6 +718,7 @@ impl Machines {
                 self.buffer.clear();
                 self.focus.focus(w, cx);
                 self.remember(cx);
+                self.draft = None;
                 self.target = target;
                 self.restore(w, cx);
                 self.result = None;
@@ -606,4 +758,6 @@ impl Machines {
         Ok(())
     }
 }
+mod pairing;
 mod render;
+use pairing::Page;

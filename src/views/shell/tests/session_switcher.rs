@@ -684,8 +684,18 @@ fn machines_switcher_roundtrip(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = cx.add_window_view(Shell::new);
     cx.update(|w, cx| shell.update(cx, |shell, cx| shell.open_machines(w, cx)));
     draw(cx);
+    assert!(cx.debug_bounds("computer-share").is_some());
+    assert!(cx.debug_bounds("machine-address").is_none());
+    for tile in ["computer-connect", "computer-link"] {
+        let bounds = cx.debug_bounds(tile).expect("guided computer choice");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        draw(cx);
+    }
     assert!(cx.debug_bounds("machine-address").is_some());
     assert!(cx.debug_bounds("machine-invite").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-share").is_some());
     cx.simulate_keystrokes("escape");
     draw(cx);
     cx.update(|_, cx| assert!(!shell.read(cx).machines_open));

@@ -15,6 +15,9 @@ impl CodexView {
     ) {
         super::model_picker::ModelPicker::prepare_availability(cx);
         self.dashboard_tray_observer = Some(cx.observe(&tray, |_, _, cx| cx.notify()));
+        if let Some(f) = crate::views::shell::machines::fleet::fleet(cx) {
+            tray.update(cx, |_, cx| cx.observe(&f, |_, _, cx| cx.notify()).detach());
+        }
         self.dashboard_tray = Some(tray);
         self.input
             .update(cx, |input, cx| input.set_auto_grow(2, 10, cx));
@@ -100,7 +103,10 @@ impl CodexView {
         self.dashboard_catalog_validation = Some(cx.spawn(async move |this, cx| {
             let fingerprint = check.await;
             let _ = this.update(cx, |this, cx| {
-                if this.dashboard_tray.is_none() || this.draft_action_pending(cx) {
+                if crate::views::shell::machines::fleet::remote(cx)
+                    || this.dashboard_tray.is_none()
+                    || this.draft_action_pending(cx)
+                {
                     return;
                 }
                 let session = this.session.read(cx);
@@ -161,6 +167,20 @@ impl CodexView {
             return;
         }
         if self.dashboard_tray.is_some() {
+            if let Some(f) = crate::views::shell::machines::fleet::fleet(cx)
+                .filter(|_| crate::views::shell::machines::fleet::remote(cx))
+            {
+                self.dashboard_catalog_validation = None;
+                let text = self.input.read(cx).value().to_string();
+                let extra = !self.images.is_empty()
+                    || self.reference.is_some()
+                    || self.pending_image_pastes > 0
+                    || self.pending_attachment_picker;
+                f.update(cx, |f, cx| {
+                    f.submit(self.input.downgrade(), text, extra, window, cx)
+                });
+                return;
+            }
             // Native commands neither need metadata discovery nor activate a conversation.
             if (grove_core::describe_skill::is_invocation(self.input.read(cx).value().as_ref())
                 || grove_core::review_skill::is_invocation(self.input.read(cx).value().as_ref()))

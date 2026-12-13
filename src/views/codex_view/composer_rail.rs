@@ -248,9 +248,15 @@ impl CodexView {
         let native_invocation =
             grove_core::describe_skill::is_invocation(self.input.read(cx).value().as_ref())
                 || grove_core::review_skill::is_invocation(self.input.read(cx).value().as_ref());
-        let dashboard_catalog_blocked = self.dashboard_tray.is_some() && !native_invocation && {
-            let session = self.session.read(cx);
-            session.catalog_loading || session.catalog_error.is_some()
+        let remote =
+            self.dashboard_tray.is_some() && crate::views::shell::machines::fleet::remote(cx);
+        let dashboard_catalog_blocked = if remote {
+            crate::views::shell::machines::fleet::fleet(cx).is_none_or(|f| f.read(cx).blocked(cx))
+        } else {
+            self.dashboard_tray.is_some() && !native_invocation && {
+                let session = self.session.read(cx);
+                session.catalog_loading || session.catalog_error.is_some()
+            }
         };
         let draft_disabled = dashboard_catalog_blocked
             || self.edit_confirmation.is_some()
@@ -599,15 +605,18 @@ impl CodexView {
             || choices.is_some()
             || !self.queue_motion_rows.is_empty();
         let mut options = self.option_triggers(state, window, cx).into_iter();
-        let access_control = options.next();
-        let model_control = options.next();
+        let access_control = options.next().filter(|_| !remote);
+        let model_control = options.next().filter(|_| !remote);
         let add_bounds = self.option_bounds[3].clone();
-        let add_disabled = self.dashboard_pending
+        let add_disabled = remote
+            || self.dashboard_pending
             || self.submitted.is_some()
             || self.pending_attachment_picker
             || self.edit_request_pending
             || state.saved.pending_edit.is_some();
-        let dashboard_status = self.render_dashboard_status(state, window, cx);
+        let dashboard_status = self
+            .render_dashboard_status(state, window, cx)
+            .filter(|_| !remote);
         div()
                     .id("codex-composer-rail")
                     .debug_selector(|| "codex-composer-rail".into())

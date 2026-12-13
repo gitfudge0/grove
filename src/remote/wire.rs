@@ -48,6 +48,7 @@ pub struct Link {
     socket: TcpStream,
     state: snow::TransportState,
     pub peer: String,
+    binding: Vec<u8>,
     _tunnel: Option<Tunnel>,
 }
 fn receive(s: &mut TcpStream) -> Result<Vec<u8>> {
@@ -155,10 +156,53 @@ impl Link {
         );
         Ok(Self {
             socket,
+            binding: h.get_handshake_hash().to_vec(),
             state: h.into_transport_mode()?,
             peer,
             _tunnel: None,
         })
+    }
+    // Commit before revealing either nonce so a relay cannot choose its
+    // handshake or last nonce to force a match on two different links.
+    pub fn compare(&mut self, client: bool) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        let nonce = random();
+        let binding = self.binding.clone();
+        let commitment = |n: &str| {
+            Sha256::new()
+                .chain_update(&binding)
+                .chain_update(n.as_bytes())
+                .finalize()
+                .to_vec()
+        };
+        let (a, b) = if client {
+            self.put(&commitment(&nonce))?;
+            let other: String = self.get()?;
+            ensure!(other.len() == 43);
+            self.put(&nonce)?;
+            (nonce, other)
+        } else {
+            let digest: Vec<u8> = self.get()?;
+            ensure!(digest.len() == 32);
+            self.put(&nonce)?;
+            let other: String = self.get()?;
+            ensure!(other.len() == 43 && commitment(&other) == digest);
+            (other, nonce)
+        };
+        let hash = Sha256::new()
+            .chain_update(&self.binding)
+            .chain_update(a)
+            .chain_update(b)
+            .finalize();
+        Ok(format!(
+            "{:06}",
+            u32::from_be_bytes(hash[..4].try_into()?) % 1_000_000
+        ))
+    }
+    pub fn wait_for_approval(&mut self) -> Result<bool> {
+        self.socket
+            .set_read_timeout(Some(Duration::from_secs(95)))?;
+        self.get()
     }
     pub fn put(&mut self, record: &impl Serialize) -> Result<()> {
         let body = serde_json::to_vec(record)?;
@@ -208,10 +252,15 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let mut link = Link::handshake(listener.accept().unwrap().0, &host, None).unwrap();
             assert_eq!(link.peer, peer);
+            let number = link.compare(false).unwrap();
+            link.put(&number).unwrap();
             let data: String = link.get().unwrap();
             link.put(&data).unwrap();
         });
         let mut link = Link::connect(&addr.to_string(), &client, &pin).unwrap();
+        let number = link.compare(true).unwrap();
+        assert_eq!(number.len(), 6);
+        assert_eq!(link.get::<String>().unwrap(), number);
         let data = "x".repeat(119998);
         link.put(&data).unwrap();
         assert_eq!(link.get::<String>().unwrap(), data);

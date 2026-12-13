@@ -238,6 +238,25 @@ fn svg_for(name: &str) -> String {
         "plus" => r#"<path d="M8 3v10M3 8h10"/>"#,
         "reply" => r#"<path d="m6 3-4 4 4 4M2 7h7a5 5 0 0 1 5 5v1"/>"#,
         "copy" => r#"<rect x="5" y="5" width="8" height="8" rx="1"/><path d="M10 5V3H3v7h2"/>"#,
+        "monitor" => {
+            r#"<rect x="1" y="2" width="14" height="9.5" rx="1.5"/><path d="M8 11.5V14M5 14h6"/>"#
+        }
+        "laptop" => {
+            r#"<rect x="2.5" y="2.5" width="11" height="8.5" rx="1"/><path d="M2.5 11 1 13q0 .5 1 .5h12q1 0 1-.5L13.5 11M7 12.25h2"/>"#
+        }
+        "share" => {
+            r#"<path d="M5 3H2.5A1.5 1.5 0 0 0 1 4.5v6A1.5 1.5 0 0 0 2.5 12h11a1.5 1.5 0 0 0 1.5-1.5v-6A1.5 1.5 0 0 0 13.5 3H11M8 1v8M5.5 3.5 8 1l2.5 2.5M8 12v2.5m-3 0h6"/>"#
+        }
+        "link" => {
+            r#"<path d="M6 5 8.5 2.5a3.54 3.54 0 1 1 5 5L11 10M5 6 2.5 8.5a3.54 3.54 0 1 0 5 5L10 11M5.5 10.5l5-5"/>"#
+        }
+        "connect" => {
+            r#"<path d="M6 2H2.5A1.5 1.5 0 0 0 1 3.5V10a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 15 10V7M8 11.5V14M5 14h6M8 8l6-6M9 2h5v5"/>"#
+        }
+        "shield" => r#"<path d="M8 1 2 3.5V7q0 5 6 8 6-3 6-8V3.5Z"/><path d="m5 7.5 2 2 4-4"/>"#,
+        "wifi" => {
+            r#"<path d="M1 5a11 11 0 0 1 14 0M3.5 7.75a7 7 0 0 1 9 0M6 10.5a3 3 0 0 1 4 0"/><circle cx="8" cy="13" r=".6" fill="currentColor"/>"#
+        }
         "window-maximize" => r#"<rect x="3" y="3" width="10" height="10" rx="1"/>"#,
         "window-restore" => {
             r#"<rect x="3" y="5" width="8" height="8" rx="1"/><path d="M5 5V3h8v8h-2"/>"#

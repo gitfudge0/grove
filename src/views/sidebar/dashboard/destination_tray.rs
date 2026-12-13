@@ -441,6 +441,11 @@ impl Render for DestinationTray {
             .flex()
             .flex_wrap()
             .gap(rpx(SPACE_SM));
+        use crate::views::shell::machines::fleet;
+        tray = tray.children(fleet::controls(window, cx));
+        if fleet::remote(cx) {
+            return tray;
+        }
         for (idx, (is_project, label, glyph)) in [
             (
                 true,

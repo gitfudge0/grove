@@ -31,6 +31,8 @@ impl Render for Machines {
 
         let button = |glyph: &'static str, label: String, action: Ui, primary: bool| {
             let identity = match &action {
+                Ui::Change(k, a) => format!("change-{k}-{a:?}"),
+                Ui::Nearby(k, _) => format!("nearby-{k}"),
                 Ui::Select(t) => format!("select:{}:{}", t.session, t.checkout),
                 Ui::Open(key) | Ui::Forget(key) | Ui::Route(key) | Ui::Revoke(key) => {
                     format!("{glyph}:{key}")
@@ -68,112 +70,255 @@ impl Render for Machines {
             .flex_col()
             .gap(rpx(SPACE_2XL));
         if local {
-            let mut saved = panel().child(heading("Saved machines"));
-            if host.book.hosts.is_empty() {
-                saved = saved.child(note("Pair a machine below to open its workspace here."));
+            let service = self.service.read(cx);
+            let tile = |glyph: &'static str,
+                        title: &'static str,
+                        detail: &'static str,
+                        destination: Page| {
+                const SIDE: f32 = 40.;
+                div()
+                    .id(glyph)
+                    .debug_selector(move || format!("computer-{glyph}"))
+                    .flex()
+                    .items_center()
+                    .gap(rpx(SPACE_2XL))
+                    .p(rpx(SPACE_3XL))
+                    .rounded(rpx(RADIUS_PANEL))
+                    .bg(c::BG_RAIL())
+                    .cursor_pointer()
+                    .hover(|r| r.bg(c::BG_HOVER()))
+                    .child(
+                        div()
+                            .size(rpx(SIDE))
+                            .flex_shrink_0()
+                            .rounded(rpx(RADIUS_GROUP))
+                            .bg(c::BG())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(glyph, ICON_20, c::FG())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .line_height(rpx(SIDE / 2.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(note(detail)),
+                    )
+                    .child(icon("chev-right", ICON_MD, c::FG_DIM()))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        let _ = this.action(Ui::Page(destination), w, cx);
+                        cx.notify()
+                    }))
+            };
+            if self.page == Page::Hub {
+                page = page
+                    .child(heading(format!("This computer · {}", computer_name())))
+                    .child(tile(
+                        "connect",
+                        "Connect to a computer",
+                        "Start sessions and follow work on another computer.",
+                        Page::Connect,
+                    ))
+                    .child(tile(
+                        "share",
+                        "Share this computer",
+                        if service.request.is_some() {
+                            "A computer is waiting for approval."
+                        } else if host.listener.is_some() {
+                            "Sharing is on. Manage who has access."
+                        } else {
+                            "Let another computer work here."
+                        },
+                        Page::Share,
+                    ));
+                if !host.book.hosts.is_empty() {
+                    page = page.child(heading("Your computers"))
+                }
+                for (key, routes) in &host.book.hosts {
+                    page = page.child(
+                        panel()
+                            .child(
+                                row()
+                                    .child(b!(
+                                        "laptop",
+                                        host.book.names.get(key).cloned().unwrap_or_else(|| routes
+                                            .first()
+                                            .cloned()
+                                            .unwrap_or_default()),
+                                        Ui::Open(key.clone())
+                                    ))
+                                    .child(b!("link", "Add a connection", Ui::Page(Page::Manual)))
+                                    .child(b!("trash", "Forget", Ui::Forget(key.clone()))),
+                            )
+                            .child(note(routes.join(" · "))),
+                    );
+                }
             }
-            for (key, routes) in &host.book.hosts {
-                saved = saved.child(
-                    row()
-                        .child(b!(
-                            "window-maximize",
-                            routes.join(" · "),
-                            Ui::Open(key.clone())
-                        ))
-                        .child(note(key.chars().take(8).collect::<String>()))
-                        .child(b!("plus", "Add route", Ui::Route(key.clone())))
-                        .child(b!("trash", "Forget", Ui::Forget(key.clone()))),
-                );
+            if self.page == Page::Connect {
+                if let Some(number) = &self.number {
+                    page=page.child(panel().child(heading("Do the numbers match?")).child(heading(number.clone())).child(note("Allow access on the other computer only if you see this same number. Requests expire after 90 seconds.")).child(row().child(b!("close","Cancel",Ui::Page(Page::Hub)))));
+                } else {
+                    let mut nearby=panel().child(heading("Nearby computers")).child(note("On the other computer, open Computers → Share this computer and turn on nearby sharing. Keep both computers on the same network."));
+                    for (key, name, address) in &self.found {
+                        nearby = nearby.child(
+                            row()
+                                .child(b!("laptop", name, Ui::Nearby(key.clone(), address.clone())))
+                                .child(note(address)),
+                        );
+                    }
+                    page = page
+                        .child(nearby.child(row().child(b!("wifi", "Search again", Ui::Scan))))
+                        .child(tile(
+                            "link",
+                            "Use an invitation or SSH",
+                            "Connect from another network with a private address or SSH.",
+                            Page::Manual,
+                        ));
+                }
             }
-            let instructions = "Enter the host address and port, or use ssh:alias with an existing SSH key. Copy an invitation on the host.";
-            let add = panel()
-                .child(heading("Add machine"))
-                .child(note(instructions))
-                .child(form_field(
-                    "machine-address",
-                    "Address",
-                    &self.address,
-                    None,
-                    w,
-                    cx,
-                ))
-                .child(form_field(
-                    "machine-invite",
-                    "Invitation",
-                    &self.invitation,
-                    None,
-                    w,
-                    cx,
-                ))
-                .child(row().child(button("plus", "Connect".into(), Ui::Pair, true)));
-            page = page.child(saved).child(add);
-            let ws = &cx
-                .global::<crate::settings::SettingsState>()
-                .store
-                .workspaces;
-            let mut sharing = panel().child(heading(format!(
-                "Share this machine · {}",
-                ws.name(ws.active)
-            )));
-            if host.listener.is_some() {
-                let warning = "Copy a private invitation. Anyone with it can pair once within five minutes. Agent control can modify files. Development also grants shell and Git access as your OS user.";
-                let grants = row()
-                    .child(b!("copy", "View only", Ui::Invite(Access::View)))
-                    .child(b!("copy", "Control agents", Ui::Invite(Access::Agents)))
-                    .child(b!("copy", "Development", Ui::Invite(Access::Development)));
-                sharing = sharing
-                    .child(row().child(note("Sharing enabled")).child(b!(
-                        "close",
-                        "Stop sharing",
-                        Ui::Disable
-                    )))
-                    .child(note(warning))
-                    .child(grants);
-            } else {
-                let instructions = "Sharing is off. Enable SSH forwarding only, or also accept encrypted direct connections on port 47219. Previously paired devices regain access when sharing resumes.";
-                sharing = sharing.child(note(instructions)).child(
-                    row()
-                        .child(b!("lock", "Enable SSH", Ui::Share(false)))
-                        .child(b!(
-                            "window-maximize",
-                            "Enable SSH and direct",
-                            Ui::Share(true)
-                        )),
-                );
-            }
-            for (peer, g) in &host.book.grants {
-                sharing = sharing.child(
-                    row()
-                        .child(note(format!(
-                            "{} · {} · {:?}",
-                            peer.chars().take(8).collect::<String>(),
-                            ws.name(g.workspace),
-                            g.access
-                        )))
-                        .child(b!("close", "Revoke", Ui::Revoke(peer.clone()))),
-                );
-            }
-            if let Some(controller) = host.controller() {
-                sharing = sharing.child(note(format!(
-                    "Controlling this machine · {}",
-                    controller.chars().take(8).collect::<String>()
-                )));
-            }
-            page = page.child(sharing);
-            if !host.receipts.is_empty() {
-                let mut recent = panel().child(heading("Recent remote activity"));
-                for receipt in host.receipts.iter().rev().take(8) {
-                    recent = recent.child(note(format!(
-                        "{} · {} · {}",
-                        receipt.peer.chars().take(8).collect::<String>(),
-                        receipt.kind,
-                        receipt.outcome
+            if self.page == Page::Manual {
+                let instructions="Keep Grove open and the other computer awake. Use a private network address, or ssh:alias with an existing SSH key. For first use, copy an invitation from Share this computer.";
+                let add = panel()
+                    .child(heading("Connect from anywhere"))
+                    .child(note(instructions))
+                    .child(form_field(
+                        "machine-address",
+                        "Address",
+                        &self.address,
+                        None,
+                        w,
+                        cx,
+                    ))
+                    .child(form_field(
+                        "machine-invite",
+                        "Invitation",
+                        &self.invitation,
+                        None,
+                        w,
+                        cx,
+                    ))
+                    .child(row().child(button("plus", "Connect".into(), Ui::Pair, true)));
+                page = page.child(add);
+                for key in host.book.hosts.keys() {
+                    page = page.child(row().child(b!(
+                        "link",
+                        format!(
+                            "Save address for {}",
+                            host.book.names.get(key).unwrap_or(key)
+                        ),
+                        Ui::Route(key.clone())
                     )));
                 }
-                page = page.child(recent);
+            }
+            if self.page == Page::Share {
+                let ws = &cx
+                    .global::<crate::settings::SettingsState>()
+                    .store
+                    .workspaces;
+                let mut sharing = panel().child(heading(format!(
+                    "Share this computer · {}",
+                    ws.name(ws.active)
+                )));
+                if host.listener.is_some() {
+                    if service.discoverable() {
+                        if let Some(r) = &service.request {
+                            let n = &r.number;
+                            sharing=sharing.child(heading(format!("{} wants to connect",r.name))).child(heading(n.clone()))
+                            .child(note("Only allow access if both numbers match. Agents can edit files and run commands. Full access adds terminals and Git."))
+                            .child(row().child(b!("close","Decline",Ui::Allow(n.clone(),None)))
+                                .child(b!("shield","View only",Ui::Allow(n.clone(),Some(Access::View))))
+                                .child(b!("message-circle","Allow agents",Ui::Allow(n.clone(),Some(Access::Agents))))
+                                .child(b!("terminal","Full access",Ui::Allow(n.clone(),Some(Access::Development)))));
+                        } else {
+                            sharing=sharing.child(heading("Visible nearby for five minutes")).child(note("On your other computer, open Computers → Connect to a computer, then choose this one."));
+                        }
+                    } else if service.direct {
+                        sharing = sharing.child(row().child(b!(
+                            "wifi",
+                            "Make visible for five minutes",
+                            Ui::Advertise
+                        )));
+                    }
+                    let warning = "Copy a private invitation. Anyone with it can pair once within five minutes. Agent control can modify files. Development also grants shell and Git access as your OS user.";
+                    let grants = row()
+                        .child(b!("copy", "View only", Ui::Invite(Access::View)))
+                        .child(b!("copy", "Control agents", Ui::Invite(Access::Agents)))
+                        .child(b!("copy", "Development", Ui::Invite(Access::Development)));
+                    sharing = sharing
+                        .child(row().child(note("Sharing enabled")).child(b!(
+                            "close",
+                            "Stop sharing",
+                            Ui::Disable
+                        )))
+                        .child(heading("Private invitation · Advanced"))
+                        .child(note(warning))
+                        .child(grants);
+                } else {
+                    let instructions = "Nearby sharing shows your computer name on this network for five minutes. You choose who can connect. Previously paired computers regain access when sharing resumes.";
+                    sharing = sharing.child(note(instructions)).child(
+                        row()
+                            .child(b!("wifi", "Turn on nearby sharing", Ui::Share(true)))
+                            .child(b!("lock", "SSH only", Ui::Share(false))),
+                    );
+                }
+                for (peer, g) in &host.book.grants {
+                    sharing = sharing.child(
+                        row()
+                            .child(note(format!(
+                                "{} · {} · {:?}",
+                                host.book
+                                    .names
+                                    .get(peer)
+                                    .cloned()
+                                    .unwrap_or_else(|| peer.chars().take(8).collect::<String>()),
+                                ws.name(g.workspace),
+                                g.access
+                            )))
+                            .child(b!(
+                                "shield",
+                                "View only",
+                                Ui::Change(peer.clone(), Access::View)
+                            ))
+                            .child(b!(
+                                "message-circle",
+                                "Agents",
+                                Ui::Change(peer.clone(), Access::Agents)
+                            ))
+                            .child(b!(
+                                "terminal",
+                                "Full access",
+                                Ui::Change(peer.clone(), Access::Development)
+                            ))
+                            .child(b!("close", "Revoke", Ui::Revoke(peer.clone()))),
+                    );
+                }
+                if let Some(controller) = host.controller() {
+                    sharing = sharing.child(note(format!(
+                        "Controlling this machine · {}",
+                        controller.chars().take(8).collect::<String>()
+                    )));
+                }
+                page = page.child(sharing);
+                if !host.receipts.is_empty() {
+                    let mut recent = panel().child(heading("Recent remote activity"));
+                    for receipt in host.receipts.iter().rev().take(8) {
+                        recent = recent.child(note(format!(
+                            "{} · {} · {}",
+                            receipt.peer.chars().take(8).collect::<String>(),
+                            receipt.kind,
+                            receipt.outcome
+                        )));
+                    }
+                    page = page.child(recent);
+                }
             }
         } else {
             let s = &self.state;
+            if !self.online {
+                page=page.child(panel().child(heading("Waiting for the other computer")).child(note("Keep Grove open, sharing on and the computer awake. From another network, check your VPN or SSH connection. Your draft stays here.")).child(row().child(b!("link","Reconnect now",Ui::Open(self.key.clone())))));
+            }
             let mut sessions = row();
             for (id, title, wt, project) in &s.sessions {
                 let target = Target {
@@ -196,8 +341,16 @@ impl Render for Machines {
             }
             if self.online {
                 page = page
-                    .child(heading(format!("{} · {:?}", s.workspace, self.access)))
-                    .child(sessions);
+                    .child(heading(format!(
+                        "{} · {} · {:?}",
+                        s.workspace,
+                        crate::paths::path_basename(&self.target.checkout),
+                        self.access
+                    )))
+                    .when(
+                        !self.managed || w.viewport_size().width < gpui::px(960.),
+                        |page| page.child(sessions),
+                    );
                 let mut projects = row();
                 for root in &s.projects {
                     let t = Target {
@@ -438,17 +591,27 @@ impl Render for Machines {
             header = header
                 .child(b!(
                     "arrow-left",
-                    if self.separate { "Close" } else { "Back" },
+                    if self.separate && self.page == Page::Hub {
+                        "Close"
+                    } else {
+                        "Back"
+                    },
                     Ui::Back
                 ))
-                .child(heading("Machines"))
+                .child(heading("Computers"))
                 .child(b!("window-maximize", "New window", Ui::Window));
         } else {
             header = header
-                .child(b!("arrow-left", "Disconnect", Ui::Disconnect))
+                .child(if self.managed {
+                    b!("arrow-left", "Home", Ui::Back)
+                } else {
+                    b!("arrow-left", "Disconnect", Ui::Disconnect)
+                })
                 .child(heading(format!(
                     "Remote · {} · {}",
-                    if self.route.is_empty() {
+                    if !self.state.computer.is_empty() {
+                        &self.state.computer
+                    } else if self.route.is_empty() {
                         "Connecting"
                     } else {
                         &self.route
@@ -471,7 +634,7 @@ impl Render for Machines {
                 if e.keystroke.key == "escape" && !this.keyboard.is_focused(w) {
                     let action = if this.confirm.is_some() {
                         Ui::Cancel
-                    } else if this.key.is_empty() {
+                    } else if this.managed || this.key.is_empty() {
                         Ui::Back
                     } else {
                         Ui::Disconnect

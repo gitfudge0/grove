@@ -650,6 +650,9 @@ impl Sidebar {
         let Some(d) = &self.dashboard else {
             return;
         };
+        if crate::views::shell::machines::fleet::remote(cx) {
+            return;
+        }
         let (idx, path, scope) = {
             let t = d.tray.read(cx);
             (t.project, t.path.clone(), t.scope.clone())
@@ -1034,6 +1037,23 @@ impl Sidebar {
                                             .w_full()
                                             .flex_shrink_0()
                                             .child(dashboard_composer),
+                                    )
+                                    .when_some(
+                                        crate::views::shell::machines::fleet::activity(
+                                            true, window, cx,
+                                        ),
+                                        |page, list| {
+                                            page.child(
+                                                div()
+                                                    .w_full()
+                                                    .max_w(rpx(CHAT_MAX_W))
+                                                    .px(rpx(SPACE_20))
+                                                    .max_h(rpx(MENU_ROW_H * 7.))
+                                                    .id("home-computer-activity")
+                                                    .overflow_y_scroll()
+                                                    .child(list),
+                                            )
+                                        },
                                     ),
                             ),
                     ),
