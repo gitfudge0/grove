@@ -677,3 +677,16 @@ fn capture_workspace_switcher_states() {
             .unwrap();
     }
 }
+
+#[gpui::test]
+fn machines_switcher_roundtrip(cx: &mut gpui::TestAppContext) {
+    cx.update(init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.update(|w, cx| shell.update(cx, |shell, cx| shell.open_machines(w, cx)));
+    draw(cx);
+    assert!(cx.debug_bounds("machine-address").is_some());
+    assert!(cx.debug_bounds("machine-invite").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.update(|_, cx| assert!(!shell.read(cx).machines_open));
+}

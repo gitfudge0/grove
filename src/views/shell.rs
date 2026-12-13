@@ -1,4 +1,5 @@
 //! Grove's app-owned header and the empty canvas for the UI rebuild.
+mod machines;
 mod switcher;
 
 use futures::StreamExt as _;
@@ -107,6 +108,9 @@ pub(crate) fn traverse_unhandled_tab(
 }
 
 pub struct Shell {
+    machines: Option<Entity<machines::Machines>>,
+    machines_open: bool,
+    machine_return: Option<FocusHandle>,
     highlights: Option<Entity<super::release_highlights::ReleaseCarousel>>,
     highlights_events: Option<gpui::Subscription>,
     highlights_startup_checked: bool,
@@ -177,6 +181,17 @@ impl Shell {
             .detach();
         }
         let workspaces = cx.new(|cx| super::workspace_manager::WorkspaceManager::new(window, cx));
+        cx.subscribe_in(
+            &workspaces,
+            window,
+            |this, _, event: &super::workspace_manager::OpenMachine, window, cx| {
+                this.open_machines(window, cx);
+                if let (Some(key), Some(panel)) = (&event.0, &this.machines) {
+                    panel.update(cx, |panel, cx| panel.open_saved(key, window, cx));
+                }
+            },
+        )
+        .detach();
         let switcher_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Find a workspace or session"));
         let switcher_input_events =
@@ -233,6 +248,11 @@ impl Shell {
                 &settings,
                 window,
                 |this, _, event, window, cx| match event {
+                    SettingsPanelEvent::Machines => {
+                        this.settings
+                            .update(cx, |panel, cx| panel.close(window, cx));
+                        this.open_machines(window, cx);
+                    }
                     SettingsPanelEvent::Closed => cx.notify(),
                     SettingsPanelEvent::UseCheckout { root, path } => {
                         this.sidebar.update(cx, |sidebar, cx| {
@@ -292,6 +312,9 @@ impl Shell {
             });
         let backend_choice_focus = cx.focus_handle();
         Self {
+            machines: None,
+            machines_open: false,
+            machine_return: None,
             highlights: None,
             highlights_events: None,
             highlights_startup_checked: cfg!(test),
@@ -1289,6 +1312,9 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(panel) = self.machines.as_ref().filter(|_| self.machines_open) {
+            return panel.clone().into_any_element();
+        }
         // Resolve legacy System before pinning the native material's tone.
         if cx.global::<ThemeState>().follow_system {
             ThemeState::set_system_mode(cx, window.appearance());
@@ -1681,6 +1707,7 @@ impl Render for Shell {
             .when_some(html_expanded, |root, overlay| {
                 root.child(gpui::deferred(overlay))
             })
+            .into_any_element()
     }
 }
 

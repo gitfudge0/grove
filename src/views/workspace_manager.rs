@@ -32,7 +32,10 @@ enum Panel {
     Delete(u64),
 }
 
+pub(crate) struct OpenMachine(pub Option<String>);
+impl gpui::EventEmitter<OpenMachine> for WorkspaceManager {}
 pub struct WorkspaceManager {
+    machines: Vec<(String, String)>,
     state: Workspaces,
     panel: Panel,
     focus: FocusHandle,
@@ -85,6 +88,7 @@ impl WorkspaceManager {
         if self.panel != Panel::Closed || self.hover_suppressed || self.hover_blocked {
             return;
         }
+        self.load_machines();
         self.panel = Panel::Menu;
         self.hover_open = true;
         self.error = None;
@@ -201,6 +205,7 @@ impl WorkspaceManager {
             cx.notify();
         });
         Self {
+            machines: Vec::new(),
             state: cx
                 .try_global::<SettingsState>()
                 .map_or_default(|settings| settings.store.workspaces.clone()),
@@ -256,6 +261,9 @@ impl WorkspaceManager {
     fn open(&mut self, panel: Panel, window: &mut Window, cx: &mut Context<Self>) {
         self.hover_hide_task = None;
         self.hover_open = false;
+        if panel == Panel::Menu {
+            self.load_machines();
+        }
         self.panel = panel;
         self.error = None;
         if panel == Panel::Menu {
@@ -309,7 +317,25 @@ impl WorkspaceManager {
         }
         cx.notify();
     }
+    fn load_machines(&mut self) {
+        self.machines = crate::remote::Book::saved()
+            .unwrap_or_default()
+            .hosts
+            .into_iter()
+            .filter_map(|(key, routes)| routes.first().map(|r| (key, r.to_owned())))
+            .collect();
+    }
+    fn machine(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.machines.get(index).map(|(key, _)| key.clone());
+        self.close(window, cx);
+        cx.emit(OpenMachine(key));
+    }
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start = self.state.rows.len() + 2;
+        if self.selected >= start {
+            self.machine(self.selected - start, window, cx);
+            return;
+        }
         match self.selected.cmp(&self.state.rows.len()) {
             std::cmp::Ordering::Less => {
                 self.state.select(self.state.rows[self.selected].id);
@@ -582,6 +608,42 @@ impl WorkspaceManager {
                         })),
                 );
             }
+            for index in 0..=self.machines.len() {
+                let label = self.machines.get(index).map_or_else(
+                    || "Machines…".to_owned(),
+                    |(_, name)| format!("Remote · {name}"),
+                );
+                let position = self.state.rows.len() + 2 + index;
+                actions = actions.child(
+                    super::components::dropdown_row(("machine-link", index))
+                        .aria_label(label.clone())
+                        .when(
+                            self.keyboard_navigation && self.selected == position,
+                            |el| el.bg(c::MENU_HOVER()),
+                        )
+                        .when(!self.keyboard_navigation, |el| {
+                            el.hover(|s| s.bg(c::BG_HOVER()).text_color(c::FG()))
+                        })
+                        .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                            if this.selected != position || this.keyboard_navigation {
+                                this.selected = position;
+                                this.keyboard_navigation = false;
+                                cx.notify();
+                            }
+                        }))
+                        .child(
+                            div()
+                                .w(rpx(MENU_LEADING_W))
+                                .flex()
+                                .justify_center()
+                                .child(icon("window-maximize", ICON_SM, c::FG_DIM())),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.machine(index, window, cx)),
+                        ),
+                );
+            }
             panel = panel.child(actions);
         } else {
             panel = panel
@@ -836,7 +898,7 @@ impl Render for WorkspaceManager {
                         cx.stop_propagation();
                     }
                     "down" | "up" if this.panel == Panel::Menu => {
-                        let count = this.state.rows.len() + 2;
+                        let count = this.state.rows.len() + 3 + this.machines.len();
                         this.keyboard_navigation = true;
                         this.selected = if event.keystroke.key == "down" {
                             (this.selected + 1) % count

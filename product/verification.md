@@ -3011,3 +3011,11 @@ Claude 2.1.339 completed the same check with the real CLI and HTTP MCP transport
 using a scripted loopback model service. Its hosted run stopped at sign-in.
 Both successful runs retained their original thread and recorded one side effect.
 Interactive OAuth login and native Connections UI were untested.
+
+## Remote machines
+
+The Linux desktop check used two isolated Grove processes on the same computer with a private XWayland display, distinct Grove configurations and a disposable Git repository. It exercised pairing, a separate window, controller revocation, opening a saved machine, a real terminal with a size change and direct keystrokes, script output, Git status and worktree creation. The transport tests used a local SSH server with a disposable key and a loopback direct route. The lost-reply test uses a protocol fixture to check that a second route receives a receipt lookup instead of the original terminal input.
+
+Both native Codex and Claude launched through the remote UI and received a prompt in disposable provider homes. Codex returned HTTP 401 and Claude reported that it was signed out. Authenticated replies, pending approval and question completion, live interruption, and provider recovery across machines remain unverified. Do not treat local protocol tests as evidence of authenticated provider turns.
+
+Remaining coverage includes physically distinct hosts, external network and firewall behavior, concurrent local and remote edits, long-lived sessions under latency, macOS and Windows. Verify full access with a disposable account before granting control over sensitive projects. Linux's Checkout toolbar spacing assertion also fails on the original checkout independently of remote machines.

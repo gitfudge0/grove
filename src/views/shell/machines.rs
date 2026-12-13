@@ -1,0 +1,609 @@
+//! Machine picker, sharing, and isolated remote views. Never put the remote
+//! runtime in Shell's local shortcut path.
+use super::*;
+use crate::{
+    remote::{client::Update, *},
+    views::components::{form_actions, form_field},
+};
+use anyhow::{ensure, Context as _, Result};
+use futures::channel::mpsc as channel;
+use gpui::{ClipboardItem, EventEmitter};
+use std::{collections::HashMap, sync::mpsc, time::Instant};
+
+pub(super) struct Back;
+impl EventEmitter<Back> for Machines {}
+struct Service {
+    host: Host,
+    tx: channel::Sender<Event>,
+}
+impl Service {
+    fn new(host: Host, runtime: Entity<Runtime>, cx: &mut Context<Self>) -> Self {
+        let (tx, mut rx) = channel::channel(12);
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = rx.next().await {
+                let result = this.update(cx, |this, cx| {
+                    let changed = !matches!(&event, Event::Call(_, _, req, _) if matches!(req.op, Op::Inspect));
+                    this.host.handle(&runtime, event, cx);
+                    if changed {
+                        cx.notify();
+                        Some(this.host.receipts.clone())
+                    } else {
+                        None
+                    }
+                });
+                let Ok(snapshot) = result else { break };
+                // Preserve write ordering without running file I/O on the UI thread.
+                if let Some(records) = snapshot {
+                    let saved = cx.background_executor().spawn(async move {
+                        Host::persist_activity(&records)
+                    }).await;
+                    if let Err(error) = saved {
+                        tracing::warn!("machine activity unavailable: {error}");
+                    }
+                }
+            }
+        }).detach();
+        Self { host, tx }
+    }
+}
+impl Shell {
+    pub(super) fn open_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.machines.is_none() {
+            let host = match Host::load() {
+                Ok(host) => host,
+                Err(error) => {
+                    self.runtime
+                        .read(cx)
+                        .toast
+                        .clone()
+                        .update(cx, |t, cx| t.set_error(error.to_string(), cx));
+                    return;
+                }
+            };
+            let service = cx.new(|cx| Service::new(host, self.runtime.clone(), cx));
+            let panel = cx.new(|cx| Machines::new(service, false, window, cx));
+            cx.subscribe_in(&panel, window, |this, _, _: &Back, window, cx| {
+                this.machines_open = false;
+                this.machine_return
+                    .take()
+                    .unwrap_or_else(|| this.focus.clone())
+                    .focus(window, cx);
+                cx.notify();
+            })
+            .detach();
+            self.machines = Some(panel);
+        }
+        self.machine_return = window.focused(cx);
+        self.machines_open = true;
+        if let Some(panel) = &self.machines {
+            panel.read(cx).focus.clone().focus(window, cx)
+        }
+        cx.notify();
+    }
+}
+#[derive(Clone)]
+enum Ui {
+    Keyboard,
+    Back,
+    Window,
+    Share(bool),
+    Disable,
+    Invite(Access),
+    Revoke(String),
+    Forget(String),
+    Pair,
+    Route(String),
+    Open(String),
+    Disconnect,
+    Select(Target),
+    Call(Op),
+    Confirm,
+    Cancel,
+    CloseResult,
+}
+pub(super) struct Machines {
+    service: Entity<Service>,
+    separate: bool,
+    focus: FocusHandle,
+    keyboard: FocusHandle,
+    buffer: Vec<u8>,
+    address: Entity<InputState>,
+    invitation: Entity<InputState>,
+    input: Entity<InputState>,
+    argument: Entity<InputState>,
+    key: String,
+    route: String,
+    access: Access,
+    online: bool,
+    status: String,
+    worker: Option<mpsc::SyncSender<(u64, Request)>>,
+    epoch: u64,
+    connection: u64,
+    target: Target,
+    state: State,
+    trees: Vec<String>,
+    result: Option<String>,
+    pending: Option<Op>,
+    confirm: Option<Op>,
+    drafts: HashMap<(String, String, u64, String), String>,
+    positions: HashMap<String, Target>,
+}
+impl Machines {
+    fn new(
+        service: Entity<Service>,
+        separate: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&service, |_, _, cx| cx.notify()).detach();
+        let input = cx.new(|cx| InputState::new(w, cx));
+        cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify())
+            .detach();
+        let argument = cx.new(|cx| InputState::new(w, cx));
+        cx.subscribe(&argument, |_, _, _: &InputEvent, cx| cx.notify())
+            .detach();
+        Self {
+            service,
+            separate,
+            argument,
+            keyboard: cx.focus_handle(),
+            buffer: Vec::new(),
+            focus: cx.focus_handle(),
+            address: cx.new(|cx| {
+                InputState::new(w, cx).placeholder("studio.local:47219 or ssh:dev@studio")
+            }),
+            invitation: cx.new(|cx| {
+                InputState::new(w, cx)
+                    .masked(true)
+                    .placeholder("Paste an invitation from the host")
+            }),
+            input,
+            key: String::new(),
+            route: String::new(),
+            access: Access::View,
+            online: false,
+            status: String::new(),
+            worker: None,
+            epoch: 0,
+            connection: 0,
+            target: Target::default(),
+            state: State::default(),
+            trees: vec![],
+            result: None,
+            pending: None,
+            confirm: None,
+            drafts: HashMap::new(),
+            positions: HashMap::new(),
+        }
+    }
+    fn draft_key(&self) -> (String, String, u64, String) {
+        (
+            self.key.clone(),
+            self.target.generation.clone(),
+            self.target.session,
+            self.target.checkout.clone(),
+        )
+    }
+    pub(super) fn open_saved(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.action(Ui::Open(key.into()), w, cx) {
+            self.status = error.to_string();
+        }
+        cx.notify();
+    }
+    fn remember(&mut self, cx: &App) {
+        if self.key.is_empty() {
+            return;
+        }
+        self.positions.insert(self.key.clone(), self.target.clone());
+        self.drafts
+            .insert(self.draft_key(), self.input.read(cx).value().to_string());
+    }
+    fn restore(&self, w: &mut Window, cx: &mut Context<Self>) {
+        self.argument.update(cx, |i, cx| i.set_value("", w, cx));
+        let draft = self
+            .drafts
+            .get(&self.draft_key())
+            .cloned()
+            .unwrap_or_default();
+        self.input.update(cx, |i, cx| i.set_value(draft, w, cx));
+    }
+    fn disconnect(&mut self, cx: &App) {
+        self.remember(cx);
+        self.buffer.clear();
+        self.worker = None;
+        self.epoch += 1;
+        self.key.clear();
+        self.route.clear();
+        self.online = false;
+        self.state = State::default();
+        self.target = Target::default();
+        self.result = None;
+        self.trees.clear();
+        self.confirm = None;
+        self.status = if self.pending.take().is_some() {
+            "Outcome unknown. Check host state before repeating the action.".into()
+        } else {
+            String::new()
+        };
+    }
+    fn connect(
+        &mut self,
+        key: String,
+        routes: Vec<String>,
+        code: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.disconnect(cx);
+        self.key = key.clone();
+        self.target = self.positions.get(&key).cloned().unwrap_or_default();
+        self.restore(w, cx);
+        let epoch = self.epoch;
+        let identity = self.service.read(cx).host.identity.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.worker = Some(tx);
+        let (send, mut events) = channel::channel(2);
+        self.status = "Connecting…".into();
+        std::thread::spawn(move || client::monitor(routes, identity, key, code, rx, send));
+        cx.spawn_in(w, async move |this, cx| {
+            while let Some(update) = events.next().await {
+                if !this
+                    .update_in(cx, |this, w, cx| {
+                        if epoch != this.epoch {
+                            return false;
+                        }
+                        this.receive(update, w, cx);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    fn receive(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Update::Connected(route, access, connection) => {
+                self.connection = connection;
+                self.route = route.clone();
+                self.access = access;
+                self.status = "Synchronizing…".into();
+                let key = self.key.clone();
+                if let Err(e) = self.service.update(cx, |s, cx| {
+                    let routes = s.host.book.hosts.entry(key).or_default();
+                    if routes.contains(&route) {
+                        return Ok(());
+                    }
+                    routes.push(route);
+                    cx.notify();
+                    s.host.book.save()
+                }) {
+                    self.status = e.to_string()
+                }
+            }
+            Update::Offline(msg) => {
+                self.buffer.clear();
+                self.pending = None;
+                self.online = false;
+                self.confirm = None;
+                self.status = msg;
+            }
+            Update::Reply(Response::Denied) => {
+                self.disconnect(cx);
+                self.status =
+                    "Access removed or invitation expired. Pair again on the host.".into();
+            }
+            Update::Reply(Response::State(s)) => {
+                let initial = !self.online;
+                if initial && !self.status.starts_with("Previous action") {
+                    self.status.clear();
+                }
+                if self.target.generation == s.generation && self.target.session != s.selected {
+                    if initial {
+                        if let Some(tx) = &self.worker {
+                            let _ = tx.try_send((
+                                self.connection,
+                                Request {
+                                    target: self.target.clone(),
+                                    op: Op::Inspect,
+                                    id: String::new(),
+                                },
+                            ));
+                        }
+                    }
+                    return;
+                }
+                self.online = true;
+                if self.target.generation != s.generation {
+                    self.remember(cx);
+                    if !self.target.generation.is_empty() {
+                        self.status = "Host restarted. Choose the session again.".into();
+                    }
+                    self.target = Target {
+                        generation: s.generation.clone(),
+                        ..Default::default()
+                    };
+                    self.restore(w, cx);
+                    self.result = None;
+                    self.trees.clear();
+                    self.confirm = None;
+                }
+                if let Some(path) = s
+                    .projects
+                    .first()
+                    .filter(|_| self.target.project.is_empty())
+                {
+                    self.target.project = path.clone();
+                    self.target.checkout = path.clone();
+                    self.restore(w, cx)
+                }
+                if self.target.turn != s.turn {
+                    self.confirm = None;
+                }
+                if self.target.session != 0
+                    && !s.sessions.iter().any(|row| row.0 == self.target.session)
+                {
+                    self.remember(cx);
+                    self.target.session = 0;
+                    self.restore(w, cx);
+                    self.confirm = None;
+                    self.status = "Session closed on the host.".into();
+                }
+                self.target.turn = s.turn.clone();
+                self.state = *s;
+                if initial {
+                    let _ = self.send(Op::Inspect);
+                }
+            }
+            Update::Reply(response) => {
+                let sent = self.pending.take();
+                match response {
+                    Response::Error(e) => {
+                        self.buffer.clear();
+                        self.status = e;
+                    }
+                    Response::Repository(text, revision, paths) => {
+                        self.result = Some(text);
+                        self.trees = paths;
+                        self.target.revision = revision;
+                        self.status.clear();
+                    }
+                    Response::Done(msg) => {
+                        if msg.starts_with("Previous action") {
+                            self.status = msg;
+                            return;
+                        }
+                        self.status = msg;
+                        if matches!(sent, Some(Op::Repository(_))) {
+                            self.target.revision.clear();
+                            self.result = None;
+                        }
+                        let submitted = match sent {
+                            Some(Op::Prompt(text) | Op::Answer(_, _, text)) => Some(text),
+                            Some(Op::Input(bytes)) if bytes.last() == Some(&13) => {
+                                String::from_utf8(bytes)
+                                    .ok()
+                                    .map(|s| s.trim_end_matches('\r').to_string())
+                            }
+                            _ => None,
+                        };
+                        if !self.buffer.is_empty() {
+                            let bytes = std::mem::take(&mut self.buffer);
+                            if let Err(error) = self.send(Op::Input(bytes)) {
+                                self.status = error.to_string()
+                            }
+                        }
+                        if submitted.as_deref() == Some(self.input.read(cx).value().as_ref()) {
+                            self.input.update(cx, |i, cx| i.set_value("", w, cx));
+                        }
+                    }
+                    _ => (),
+                }
+            }
+        }
+    }
+    fn type_key(&mut self, event: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.keyboard.is_focused(w) || !self.online || !self.state.terminal {
+            return;
+        }
+        if event.keystroke.key == "escape" && event.keystroke.modifiers.shift {
+            self.focus.focus(w, cx);
+        } else if let Some(bytes) =
+            crate::terminal::keys::key_to_bytes(&event.keystroke, self.state.app_cursor)
+        {
+            if matches!(self.pending, Some(Op::Input(_))) {
+                if self.buffer.len() + bytes.len() <= 16384 {
+                    self.buffer.extend(bytes)
+                } else {
+                    self.status = "Input buffer full".into();
+                }
+            } else if let Err(e) = self.send(Op::Input(bytes)) {
+                self.status = e.to_string()
+            }
+        }
+        cx.stop_propagation();
+        cx.notify()
+    }
+    fn send(&mut self, op: Op) -> Result<()> {
+        ensure!(
+            self.online && self.pending.is_none(),
+            "Wait for the current action"
+        );
+        self.worker
+            .as_ref()
+            .context("Offline")?
+            .try_send((
+                self.connection,
+                Request {
+                    target: self.target.clone(),
+                    id: random(),
+                    op: op.clone(),
+                },
+            ))
+            .map_err(|_| anyhow::anyhow!("Connection busy. Retry."))?;
+        if !matches!(op, Op::Inspect) {
+            self.pending = Some(op);
+            self.status = "Waiting for host…".into();
+        }
+        Ok(())
+    }
+    fn action(&mut self, action: Ui, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        match action {
+            Ui::Keyboard => {
+                self.keyboard.focus(w, cx);
+            }
+            Ui::Back => {
+                self.disconnect(cx);
+                if self.separate {
+                    w.remove_window()
+                } else {
+                    cx.emit(Back)
+                }
+            }
+            Ui::Window => {
+                let service = self.service.clone();
+                cx.open_window(gpui::WindowOptions::default(), move |w, cx| {
+                    w.set_window_title("Grove · Machines");
+                    let panel = cx.new(|cx| Self::new(service, true, w, cx));
+                    panel.read(cx).focus.clone().focus(w, cx);
+                    cx.new(|cx| gpui_component::Root::new(panel, w, cx))
+                })?;
+            }
+            Ui::Share(direct) => self.service.update(cx, |s, cx| -> Result<()> {
+                ensure!(s.host.listener.is_none(), "Sharing already enabled");
+                s.host.listener = Some(Listener::start(
+                    s.host.identity.clone(),
+                    direct,
+                    s.tx.clone(),
+                )?);
+                self.status = if direct {
+                    "Sharing on port 47219 · SSH and private networks"
+                } else {
+                    "Sharing via SSH only"
+                }
+                .into();
+                cx.notify();
+                Ok(())
+            })?,
+            Ui::Disable => self.service.update(cx, |s, cx| {
+                s.host.listener = None;
+                s.host.invitation = None;
+                s.host.release();
+                self.status = "Sharing stopped".into();
+                cx.notify();
+            }),
+            Ui::Invite(access) => self.service.update(cx, |s, cx| {
+                let workspace = cx
+                    .global::<crate::settings::SettingsState>()
+                    .store
+                    .workspaces
+                    .active;
+                let code = random();
+                cx.write_to_clipboard(ClipboardItem::new_string(format!(
+                    "{}.{}",
+                    s.host.identity.public, code
+                )));
+                s.host.invitation = Some((code, Grant { workspace, access }, Instant::now()));
+                self.status = format!("{access:?} invitation copied · One use within five minutes");
+                cx.notify();
+            }),
+            Ui::Revoke(ref key) | Ui::Forget(ref key) => {
+                self.service.update(cx, |s, cx| -> Result<()> {
+                    let mut book = s.host.book.clone();
+                    if matches!(action, Ui::Revoke(_)) {
+                        book.grants.remove(key);
+                        s.host.invalidate(key);
+                    } else {
+                        book.hosts.remove(key);
+                    }
+                    book.save()?;
+                    s.host.book = book;
+                    cx.notify();
+                    Ok(())
+                })?
+            }
+            Ui::Route(key) => {
+                let route = self.address.read(cx).value().trim().to_owned();
+                ensure!(route.len() <= 255, "Address too long");
+                ensure!(!route.is_empty(), "Enter a new address below first");
+                self.connect(key, vec![route], String::new(), w, cx);
+            }
+            Ui::Pair => {
+                let route = self.address.read(cx).value().trim().to_owned();
+                ensure!(route.len() <= 255, "Address too long");
+                let invite = self.invitation.read(cx).value().trim().to_owned();
+                let (key, token) = invite
+                    .split_once('.')
+                    .context("Paste the invitation from the host")?;
+                ensure!(
+                    key.len() == 43 && token.len() == 43 && !route.is_empty(),
+                    "Check the address and invitation"
+                );
+                ensure!(
+                    key != self.service.read(cx).host.identity.public,
+                    "Choose another Grove instance"
+                );
+                self.invitation.update(cx, |i, cx| i.set_value("", w, cx));
+                self.connect(key.into(), vec![route], token.into(), w, cx)
+            }
+            Ui::Open(key) => {
+                let routes = self
+                    .service
+                    .read(cx)
+                    .host
+                    .book
+                    .hosts
+                    .get(&key)
+                    .context("Machine no longer saved")?
+                    .clone();
+                self.connect(key, routes, String::new(), w, cx);
+            }
+            Ui::Disconnect => self.disconnect(cx),
+            Ui::Select(target) => {
+                ensure!(self.pending.is_none(), "Wait for the current action");
+                self.buffer.clear();
+                self.focus.focus(w, cx);
+                self.remember(cx);
+                self.target = target;
+                self.restore(w, cx);
+                self.result = None;
+                self.confirm = None;
+                self.state.text.clear();
+                self.state.approval = None;
+                self.state.question = None;
+                self.state.terminal = false;
+                self.send(Op::Inspect)?;
+            }
+            Ui::Call(op) => {
+                if matches!(
+                    op,
+                    Op::Repository(
+                        Repo::Status
+                            | Repo::Diff
+                            | Repo::Worktrees
+                            | Repo::Files(_)
+                            | Repo::Read(_)
+                    ) | Op::Input(_)
+                        | Op::Resize(..)
+                        | Op::Prompt(_)
+                ) {
+                    self.send(op)?
+                } else {
+                    self.focus.focus(w, cx);
+                    self.confirm = Some(op)
+                }
+            }
+            Ui::Confirm => {
+                let op = self.confirm.take().context("Action expired")?;
+                self.send(op)?;
+            }
+            Ui::Cancel => self.confirm = None,
+            Ui::CloseResult => self.result = None,
+        }
+        Ok(())
+    }
+}
+mod render;

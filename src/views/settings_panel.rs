@@ -67,16 +67,18 @@ enum Category {
     Projects,
     Terminal,
     Privacy,
+    Machines,
     About,
 }
 
 impl Category {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::General,
         Self::Agents,
         Self::Projects,
         Self::Terminal,
         Self::Privacy,
+        Self::Machines,
         Self::About,
     ];
 
@@ -87,6 +89,7 @@ impl Category {
             Self::Projects => "folder",
             Self::Terminal => "terminal",
             Self::Privacy => "lock",
+            Self::Machines => "window-maximize",
             Self::About => "status-info",
         }
     }
@@ -98,6 +101,7 @@ impl Category {
             Self::Projects => "Projects",
             Self::Terminal => "Terminal",
             Self::Privacy => "Privacy",
+            Self::Machines => "Machines",
             Self::About => "About",
         }
     }
@@ -108,6 +112,7 @@ impl Category {
             Self::Projects => None,
             Self::Terminal => Some("Terminal backend and shell environment"),
             Self::Privacy => Some("Usage data and diagnostics"),
+            Self::Machines => Some("Connect to another Grove desktop"),
             Self::About => Some("Grove version, updates, and release notes"),
         }
     }
@@ -129,6 +134,7 @@ fn runs_agents_in_terminal(store: &Store) -> bool {
 /// Settings navigation actions handled by the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsPanelEvent {
+    Machines,
     Closed,
     UseCheckout { root: String, path: String },
     OpenHighlights { debug: bool },
@@ -578,6 +584,10 @@ impl SettingsPanel {
         self.project_action_return = None;
         self.category_menu = None;
         self.category_menu_subscription = None;
+        if category == Category::Machines {
+            cx.emit(SettingsPanelEvent::Machines);
+            return;
+        }
         self.category = category;
         self.nested_return_focus = None;
         self.standalone_shortcuts = false;

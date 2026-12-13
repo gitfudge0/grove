@@ -171,6 +171,9 @@ copyright = "Copyright (c) 2026 Grove"
 deb_depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libx11-6", "libxext6", "xwayland"]
 
 [dependencies]
+sha2 = "0.10.9"
+snow = "0.10.3"
+ring.workspace = true
 url.workspace = true
 tempfile.workspace = true
 grove-core = { path = "crates/grove-core" }
@@ -244,8 +247,6 @@ windows = { version = "0.62", features = [
 raw-window-handle = "0.6"
 
 [dev-dependencies]
-# Content-address design-system/reference artifacts; already present transitively.
-sha2 = "0.10.9"
 tempfile.workspace = true
 # Tests construct a `grove_core::upgrade::Release`, whose `version` field is a
 # `semver::Version`.

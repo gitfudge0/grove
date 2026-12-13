@@ -33,3 +33,5 @@ provenance, font provenance and fixture-local instructions stay beside their
 owners. Temporary proposals and generated evidence belong in ignored scratch
 storage, not this directory. Record unresolved verification work in
 `verification.md` with its actual scope and limits.
+
+See the [remote machine decision log](remote-machines.md) for host ownership and connection design.

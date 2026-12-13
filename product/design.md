@@ -812,3 +812,7 @@ Retrying a failed destructive operation starts a fresh review. Failure to discov
 linked worktrees leaves the keep-folders removal path available.
 Cancel or Back retains project expansion and restores the action trigger.
 Successful deletion restores focus to a surviving row or the Projects page.
+
+## Remote machines
+
+The workspace menu exposes saved remote machines and Machines beside the existing workspace actions. Settings → Machines and the workspace/session switcher also open the machine manager. A dedicated Machines window is optional. The active remote view keeps the connection destination and status above its scrollable content. Disconnection must never redirect a command into the local shell. Display checkout identity before remote development actions, keep terminal keyboard capture explicit, and separate checkout arguments from the conversation draft. A remote view cannot assume that a dispatched command succeeded. Preserve the unsent text when its outcome is uncertain.

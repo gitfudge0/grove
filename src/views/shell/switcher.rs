@@ -242,6 +242,10 @@ impl Shell {
         let rows = self.switcher_rows(cx);
         let count = rows.len();
         match event.keystroke.key.as_str() {
+            "m" if event.keystroke.modifiers.alt => {
+                self.close_switcher(window, cx);
+                self.open_machines(window, cx);
+            }
             "escape" => self.close_switcher(window, cx),
             "up" | "down" if count > 0 => {
                 self.switcher_input
@@ -538,7 +542,29 @@ impl Shell {
                                 .text_size(rpx(TEXT_TITLE))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c::FG())
-                                .child("Switch to"),
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child("Switch to")
+                                .child(
+                                    super::form_action(
+                                        "switch-machines",
+                                        "Machines",
+                                        false,
+                                        window,
+                                        cx,
+                                    )
+                                    .icon(
+                                        gpui_component::Icon::default()
+                                            .path("icons/window-maximize.svg"),
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.close_switcher(window, cx);
+                                            this.open_machines(window, cx);
+                                        },
+                                    )),
+                                ),
                         )
                         .child(
                             div()
