@@ -93,11 +93,49 @@ pub(super) fn connect(key: &str) -> Result<Socket> {
     Ok(stream)
 }
 
-fn register(id: &Identity, live: &AtomicBool) -> Result<Socket> {
+pub(super) fn lookup(bucket: u8) -> Result<Vec<(String, String)>> {
+    let (mut stream, _) =
+        open().context("Could not reach the relay. Check your network or use an invitation.")?;
+    writeln!(stream, "F {}", char::from(bucket))?;
+    stream.flush()?;
+    let mut count = [0];
+    stream
+        .read_exact(&mut count)
+        .context("Relay lookup unavailable. Try an invitation.")?;
+    ensure!(count[0] <= 12);
+    let mut matches = Vec::new();
+    for _ in 0..count[0] {
+        let mut bytes = [0; 86];
+        stream.read_exact(&mut bytes)?;
+        let pin = std::str::from_utf8(&bytes[..43])?;
+        let route = std::str::from_utf8(&bytes[43..])?;
+        ensure!(nearby::valid_key(pin) && nearby::valid_key(route));
+        matches.push((pin.to_owned(), format!("relay:{route}")));
+    }
+    Ok(matches)
+}
+
+fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Socket> {
     let (mut stream, challenge) = open()?;
     let signer = signing_key(id);
-    let signature = B64.encode(signer.sign(&challenge).as_ref());
-    writeln!(stream, "H {} {signature}", key(id))?;
+    if let Some(bucket) = bucket {
+        let hint = format!("{}{}", char::from(bucket), id.public);
+        let signature = B64.encode(
+            signer
+                .sign(&[challenge.as_slice(), hint.as_bytes()].concat())
+                .as_ref(),
+        );
+        writeln!(
+            stream,
+            "B {} {} {} {signature}",
+            char::from(bucket),
+            id.public,
+            key(id)
+        )?;
+    } else {
+        let signature = B64.encode(signer.sign(&challenge).as_ref());
+        writeln!(stream, "H {} {signature}", key(id))?;
+    }
     stream.flush()?;
     expect(&mut stream, b'R')?;
     stream.sock.set_read_timeout(Some(Duration::from_secs(1)))?;
@@ -121,23 +159,49 @@ fn register(id: &Identity, live: &AtomicBool) -> Result<Socket> {
 }
 
 pub(super) fn listen(id: Identity, tx: channel::Sender<Event>, live: Arc<AtomicBool>) {
+    run(id, tx, live, None)
+}
+pub(super) fn listen_code(
+    id: Identity,
+    tx: channel::Sender<Event>,
+    live: Arc<AtomicBool>,
+    bucket: u8,
+    generation: String,
+) {
+    run(id, tx, live, Some((bucket, generation)))
+}
+fn run(
+    id: Identity,
+    tx: channel::Sender<Event>,
+    live: Arc<AtomicBool>,
+    code: Option<(u8, String)>,
+) {
     thread::spawn(move || {
+        let start = Instant::now();
         let mut workers = Vec::<thread::JoinHandle<()>>::new();
         let mut delay = 1;
         while live.load(Ordering::Acquire) {
+            if code.is_some() && start.elapsed().as_secs() >= 300 {
+                break;
+            }
             workers.retain(|w| !w.is_finished());
             if workers.len() >= 12 {
                 thread::sleep(Duration::from_millis(250));
                 continue;
             }
             let started = Instant::now();
-            match register(&id, &live) {
+            match register(&id, &live, code.as_ref().map(|c| c.0)) {
                 Ok(stream) => {
                     delay = 1;
                     let (id, mut tx, live) = (id.clone(), tx.clone(), live.clone());
+                    let alias = code.as_ref().map(|c| c.1.clone());
                     workers.push(thread::spawn(move || {
                         if live.load(Ordering::Acquire) {
-                            let _ = serve(stream, &id, &mut tx, &live);
+                            if let Some(alias) = alias {
+                                let _ = receive_code(stream, &id, &mut tx, alias);
+                            } else {
+                                let _ = serve(stream, &id, &mut tx, &live);
+                            }
                         }
                     }));
                 }
@@ -149,4 +213,15 @@ pub(super) fn listen(id: Identity, tx: channel::Sender<Event>, live: Arc<AtomicB
             }
         }
     });
+}
+
+fn receive_code(
+    socket: Socket,
+    id: &Identity,
+    tx: &mut channel::Sender<Event>,
+    alias: String,
+) -> Result<()> {
+    let mut link = Link::handshake(socket, id, None)?;
+    ensure!(link.get::<String>()? == "pair-code/1");
+    pair_code::receive(link, tx, Some(alias))
 }

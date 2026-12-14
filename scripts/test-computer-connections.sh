@@ -2,8 +2,8 @@
 # Run as a normal user. Only change networking inside fresh user/network namespaces.
 set -euo pipefail
 if [[ ${1:-} != --isolated ]]; then
-  [[ $# == 2 && -x $2 && $1 =~ ^(lan|nearby|relay)$ ]] || {
-    echo "Usage: $0 {lan|nearby|relay} /path/to/grove-test-binary" >&2
+  [[ $# == 2 && -x $2 && $1 =~ ^(lan|lan-udp|nearby|relay|code|code-(relay|udp|tcp|both|blocked|wrong|decline|cancel|direct|work|providers|offline))$ ]] || {
+    echo "Usage: $0 {lan|lan-udp|nearby|relay|code[-relay|-udp|-tcp|-both|-blocked|-wrong|-decline|-cancel|-direct|-work|-providers|-offline]} /path/to/grove-test-binary" >&2
     exit 2
   }
   mkdir -p .grove-artifacts
@@ -14,7 +14,7 @@ shift
 unset GROVE_TEST_RELAY_ENDPOINT GROVE_TEST_RELAY_CA GROVE_NETWORK_NEARBY
 unset host relay h
 out=$(mktemp -d "$PWD/.grove-artifacts/net-$1.XXXXXX")
-export GROVE_NETWORK_QA="$out"
+export GROVE_NETWORK_QA="$out" GROVE_NETWORK_MODE="$1"
 echo "$out"
 bin=$2
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
@@ -34,7 +34,7 @@ ip addr add 10.52.1.1/24 brd + dev lan
 peer() { nsenter -t "$client" -n "$@"; }
 peer ip link set peer0 up
 peer ip link set lo up
-if [[ "$1" == relay ]]; then
+if [[ "$1" =~ ^(relay|code-(relay|tcp|udp|both|direct))$ ]]; then
   unshare -n sleep 90 & host=$!
   sleep .2
   ip link add dev other type veth peer name peer1
@@ -52,11 +52,29 @@ if [[ "$1" == relay ]]; then
   GROVE_RELAY_KEY="$out/serverkey" GROVE_RELAY_CERT="$out/cert" node relay/server.mjs >"$out/node.log" 2>&1 & relay=$!
   hostcmd=(nsenter -t "$host" -n env GROVE_TEST_RELAY_ENDPOINT=10.52.2.1:8443)
   export GROVE_TEST_RELAY_ENDPOINT=10.52.1.1:8443
+  if [[ "$1" != relay && "$1" != code-relay ]]; then
+    # Host on the same LAN as the controller. Filter only this disposable namespace.
+    hostcmd=()
+  fi
 else
   hostcmd=()
 fi
 peer ip addr add 10.52.1.2/24 brd + dev peer0
+if [[ "$1" =~ ^(lan-udp|code-(udp|tcp|both|blocked|offline))$ ]]; then
+  nft add table inet groveqa
+  nft 'add chain inet groveqa input { type filter hook input priority 0; policy accept; }'
+  if [[ "$1" != code-tcp ]]; then nft add rule inet groveqa input udp dport 47220 counter drop; fi
+  if [[ "$1" != code-udp && "$1" != lan-udp ]]; then nft add rule inet groveqa input tcp dport 47219 counter drop; fi
+fi
+if [[ "$1" == code-offline ]]; then export GROVE_TEST_RELAY_ENDPOINT=10.52.1.1:8443; fi
 if [[ "$1" == nearby ]]; then export GROVE_NETWORK_NEARBY=1; fi
+if [[ "$1" == code-work || "$1" == code-providers ]]; then
+  mkdir "$out/home"
+  git init --quiet "$out/project"
+  hostcmd=(env -i HOME="$out/home" PATH=/usr/bin SHELL=/bin/bash USER="$USER" DISPLAY="$DISPLAY"
+    GROVE_NETWORK_QA="$out" GROVE_NETWORK_MODE="$1" GROVE_ISOLATED_QA=1
+    GPUI_X11_SCALE_FACTOR=1 XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR")
+fi
 args=("$bin" computers_network_qa --ignored --nocapture --test-threads=1)
 timeout 45 "${hostcmd[@]}" env GROVE_NETWORK_ROLE=host GROVE_CONFIG_DIR="$out/host" GROVE_TEST_CONFIG_DIR="$out/host" "${args[@]}" >"$out/host.log" 2>&1 & h=$!
 for i in {1..80}; do [[ -e "$out/link" ]] && break; sleep .1; done
@@ -65,5 +83,10 @@ wait "$h"
 unset h
 tail -n 8 "$out/"*.log
 test -f "$out/done"
+if [[ "$1" =~ ^(lan-udp|code-(udp|tcp|both|blocked|offline))$ ]]; then
+  nft list table inet groveqa | tee "$out/firewall"
+  grep -Eq 'counter packets [1-9]' "$out/firewall"
+fi
+if [[ "$1" =~ ^code-(blocked|wrong|decline|cancel|offline)$ ]]; then exit 0; fi
 test -f "$out/client/machines.json"
 test -f "$out/host/machines.json"

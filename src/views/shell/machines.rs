@@ -16,6 +16,7 @@ impl EventEmitter<Back> for Machines {}
 struct Service {
     host: Host,
     beacon: Option<nearby::Beacon>,
+    code: Option<pair_code::Window>,
     request: Option<nearby::Request>,
     direct: bool,
     tx: channel::Sender<Event>,
@@ -26,12 +27,22 @@ impl Service {
         cx.spawn(async move |this, cx| {
             while let Some(event) = rx.next().await {
                 let result = this.update(cx, |this, cx| {
-                    if let Event::Nearby(request)=event{
-                        if this.discoverable() && this.request.as_ref().is_none_or(|r|r.created.elapsed().as_secs()>=90){
-                            this.request=Some(request);
+                    if let Event::CodeAttempt(alias, reply) = event {
+                        let attempt = this.code.as_mut().and_then(|code| {
+                            code.attempt(alias.as_deref(), &this.host.identity)
+                        });
+                        let _ = reply.send(attempt);
+                        cx.notify();
+                        return None;
+                    }
+                    if let Event::Nearby(request) = event {
+                        if this.valid_request(&request) && this.pending_request().is_none()
+                            && (request.generation.is_none() || this.code.as_mut().is_some_and(pair_code::Window::claim))
+                        {
+                            this.request = Some(request);
                             cx.notify();
                         }
-                        return None
+                        return None;
                     }
                     let changed = !matches!(&event, Event::Call(_, _, req, _) if matches!(req.op, Op::Inspect));
                     this.host.handle(&runtime, event, cx);
@@ -58,6 +69,7 @@ impl Service {
             host,
             tx,
             beacon: None,
+            code: None,
             request: None,
             direct: false,
         }
@@ -110,6 +122,9 @@ impl Shell {
 enum Ui {
     Page(Page),
     Scan,
+    Alternatives,
+    ShowCode,
+    FindCode,
     Retry,
     Advertise,
     CopyLink,
@@ -157,6 +172,11 @@ pub(crate) struct Machines {
     buffer: Vec<u8>,
     address: Entity<InputState>,
     invitation: Entity<InputState>,
+    code_input: Entity<InputState>,
+    code_error: Option<String>,
+    finding: bool,
+    cancel_pairing: Option<pair_code::Cancel>,
+    alternatives: bool,
     invite_access: Access,
     invite_error: Option<String>,
     countdown: Option<gpui::Task<()>>,
@@ -202,6 +222,18 @@ impl Machines {
             })
             .detach();
         }
+        let code_input = cx.new(|cx| InputState::new(w, cx).placeholder("Six digits"));
+        cx.subscribe_in(&code_input, w, |this, _, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                if let Err(e) = this.action(Ui::FindCode, w, cx) {
+                    this.code_error = Some(e.to_string());
+                }
+            } else if matches!(event, InputEvent::Change) {
+                this.code_error = None;
+            }
+            cx.notify();
+        })
+        .detach();
         let invitation = cx.new(|cx| {
             InputState::new(w, cx)
                 .masked(true)
@@ -263,10 +295,15 @@ impl Machines {
             buffer: Vec::new(),
             focus: cx.focus_handle(),
             address: cx.new(|cx| {
-                InputState::new(w, cx).placeholder("studio.local:47219 or ssh:dev@studio")
+                InputState::new(w, cx).placeholder("computer.local:47219 or ssh:computer")
             }),
             invitation,
-            invite_access: Access::View,
+            code_input,
+            code_error: None,
+            finding: false,
+            cancel_pairing: None,
+            alternatives: false,
+            invite_access: Access::Development,
             invite_error: None,
             countdown: None,
             diagnostic: None,
@@ -293,14 +330,15 @@ impl Machines {
     }
     fn refresh_countdown(&mut self, cx: &mut Context<Self>) {
         self.countdown = None;
+        let service = self.service.read(cx);
         if self.page == Page::Share
-            && self
-                .service
-                .read(cx)
-                .host
-                .invitation
-                .as_ref()
-                .is_some_and(|(_, _, start)| start.elapsed().as_secs() < 300)
+            && (service.code.as_ref().is_some_and(pair_code::Window::live)
+                || service.pending_request().is_some()
+                || service
+                    .host
+                    .invitation
+                    .as_ref()
+                    .is_some_and(|(_, _, start)| start.elapsed().as_secs() < 300))
         {
             self.countdown = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor()
@@ -758,16 +796,39 @@ impl Machines {
                 self.focus.focus(w, cx);
                 self.epoch += 1;
                 self.page = page;
+                self.finding = false;
+                self.cancel_pairing = None;
+                self.alternatives = false;
+                self.code_error = None;
+                self.code_input.update(cx, |i, cx| i.set_value("", w, cx));
                 self.invite_error = None;
                 if page == Page::Share {
-                    self.invite_access = Access::View;
+                    self.invite_access = Access::Development;
                 }
                 self.refresh_countdown(cx);
                 self.status.clear();
                 self.number = None;
                 if page == Page::Connect {
-                    self.scan(cx);
-                    self.invitation.read(cx).focus_handle(cx).focus(w, cx)
+                    self.code_input.read(cx).focus_handle(cx).focus(w, cx)
+                }
+            }
+            Ui::ShowCode => {
+                self.service.update(cx, |s, cx| s.show_code(cx))?;
+                self.status.clear();
+                self.alternatives = false;
+            }
+            Ui::FindCode => self.find_code(w, cx)?,
+            Ui::Alternatives => {
+                self.alternatives = !self.alternatives;
+                if self.page == Page::Connect {
+                    if self.alternatives {
+                        self.scan(cx);
+                        self.invitation.read(cx).focus_handle(cx).focus(w, cx)
+                    } else {
+                        self.epoch += 1;
+                        self.status.clear();
+                        self.code_input.read(cx).focus_handle(cx).focus(w, cx)
+                    }
                 }
             }
             Ui::Scan => self.scan(cx),
@@ -873,6 +934,8 @@ impl Machines {
                 Ok(())
             })?,
             Ui::Disable => self.service.update(cx, |s, cx| {
+                self.alternatives = false;
+                s.code = None;
                 s.beacon = None;
                 s.request = None;
                 s.direct = false;

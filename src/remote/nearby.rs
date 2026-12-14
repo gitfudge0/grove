@@ -6,6 +6,8 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 const DISCOVERY: u16 = PORT + 1;
 const QUERY: &[u8] = b"grove-nearby/1";
 pub struct Request {
+    pub generation: Option<String>,
+    pub canceled: Option<Arc<AtomicBool>>,
     pub peer: String,
     pub name: String,
     pub number: String,
@@ -29,6 +31,12 @@ impl Beacon {
         self.1.elapsed() < Duration::from_secs(300)
     }
     pub fn start(key: String) -> Result<Self> {
+        Self::listen(key, QUERY.to_vec())
+    }
+    pub(super) fn code(key: String, bucket: u8) -> Result<Self> {
+        Self::listen(key, code_query(bucket))
+    }
+    fn listen(key: String, query: Vec<u8>) -> Result<Self> {
         let socket = UdpSocket::bind(("0.0.0.0", DISCOVERY))?;
         socket.set_read_timeout(Some(Duration::from_millis(250)))?;
         let start = Instant::now();
@@ -39,7 +47,7 @@ impl Beacon {
             let mut buf = [0; 128];
             while running.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(300) {
                 if let Ok((n, from)) = socket.recv_from(&mut buf) {
-                    if &buf[..n] == QUERY && local_peer(from) {
+                    if buf[..n] == query && local_peer(from) {
                         let _ = socket.send_to(&response, from);
                         thread::sleep(Duration::from_millis(30));
                     }
@@ -102,6 +110,15 @@ fn probe(ip: Ipv4Addr, destination: Ipv4Addr) -> std::io::Result<(UdpSocket, Ipv
 }
 
 pub fn scan(local: &str) -> Result<Vec<(String, String, String)>> {
+    scan_query(local, QUERY)
+}
+fn code_query(bucket: u8) -> Vec<u8> {
+    format!("grove-code/1/{}", char::from(bucket)).into_bytes()
+}
+pub(super) fn scan_code(local: &str, bucket: u8) -> Result<Vec<(String, String, String)>> {
+    scan_query(local, &code_query(bucket))
+}
+fn scan_query(local: &str, query: &[u8]) -> Result<Vec<(String, String, String)>> {
     let mut probes = interfaces()
         .into_iter()
         .filter_map(|a| {
@@ -120,19 +137,20 @@ pub fn scan(local: &str) -> Result<Vec<(String, String, String)>> {
     if let Ok(local) = probe(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST) {
         probes.push(local);
     }
-    Ok(discover(local, &probes, DISCOVERY))
+    Ok(discover(local, &probes, DISCOVERY, query))
 }
 
 fn discover(
     local: &str,
     probes: &[(UdpSocket, Ipv4Addr)],
     port: u16,
+    query: &[u8],
 ) -> Vec<(String, String, String)> {
     let mut found = BTreeMap::new();
     let mut buf = [0; 512];
     for _ in 0..2 {
         for (socket, target) in probes {
-            let _ = socket.send_to(QUERY, (*target, port));
+            let _ = socket.send_to(query, (*target, port));
         }
         // One time budget for all interfaces. Bound work per socket so
         // a noisy adapter cannot starve the remaining networks.
@@ -167,7 +185,7 @@ fn discover(
         .collect()
 }
 
-fn valid_key(key: &str) -> bool {
+pub(super) fn valid_key(key: &str) -> bool {
     key.len() == 43
         && key
             .bytes()
@@ -269,7 +287,7 @@ fn discovery_ignores_self_and_deduplicates_repeated_responses() {
         }
     });
     let probes = [probe(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST).unwrap()];
-    let results = discover(&"a".repeat(43), &probes, port);
+    let results = discover(&"a".repeat(43), &probes, port, QUERY);
     responder.join().unwrap();
     assert_eq!(
         results,

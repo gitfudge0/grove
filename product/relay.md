@@ -4,6 +4,10 @@ The Grove service operator owns DNS, certificates, traffic costs and incident re
 A desktop build needs a verified public endpoint for internet connections. A build
 without one can still use direct networking and SSH. Users never enter relay URLs.
 
+## Pairing code compatibility
+
+Deploy the updated relay before enabling internet code lookup in desktop builds. The existing signed H and C routes still work. A signed B registration adds a temporary Noise public key and a public one-digit lookup bucket. F returns up to twelve waiting temporary key pairs in that bucket. Registrations leave the index on use, disconnect or timeout. Neither codes nor code verifiers belong in registration messages or logs. No directory entry can authorize access. Older relays still support invitation links.
+
 ## Deploy the service before enabling desktop builds
 
 1. Allocate a Grove-controlled DNS name, a publicly trusted TLS certificate covering

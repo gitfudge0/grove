@@ -51,6 +51,7 @@ impl Host {
     }
     pub fn handle(&mut self, runtime: &Entity<Runtime>, event: Event, cx: &mut App) {
         match event {
+            Event::CodeAttempt(_, _) => {}
             Event::Nearby(request) => {
                 let _ = request.reply.send(false);
             }

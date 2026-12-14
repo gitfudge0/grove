@@ -5,6 +5,7 @@ pub mod client;
 mod host;
 pub mod invitation;
 pub mod nearby;
+pub mod pair_code;
 pub mod relay;
 mod wire;
 use anyhow::{bail, ensure, Context as _, Result};
@@ -209,6 +210,7 @@ impl Connection {
     }
 }
 pub enum Event {
+    CodeAttempt(Option<String>, mpsc::Sender<Option<pair_code::Attempt>>),
     Nearby(nearby::Request),
     Finished(String, String, bool),
     Join(String, String, Connection, mpsc::Sender<Option<Grant>>),
@@ -258,11 +260,16 @@ fn serve(
     let mut link = Link::handshake(socket, id, None)?;
     let code: String = link.get()?;
     ensure!(code.len() <= 64 && live.load(Ordering::Acquire));
+    if code == "pair-code/1" && direct {
+        return pair_code::receive(link, tx, None);
+    }
     if let Some(name) = code.strip_prefix("nearby/") {
         ensure!(direct, "Nearby pairing requires a direct connection");
         let (reply, rx) = mpsc::channel();
         tx.try_send(Event::Nearby(nearby::Request {
             peer: link.peer.clone(),
+            generation: None,
+            canceled: None,
             name: nearby::label(name),
             number: link.compare(false)?,
             created: Instant::now(),

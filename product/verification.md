@@ -3024,7 +3024,18 @@ Remaining coverage includes physically distinct hosts, external network and fire
 
 ### Two-process computer connection checks
 
-Build the Linux test executable with `cargo test --bin grove --no-run` in a checkout without a compiled relay endpoint. Pass the executable path printed by Cargo as the second argument to `scripts/test-computer-connections.sh`. Run once for each mode, `nearby`, `lan` and `relay`. Use an X11 display, unprivileged user and network namespaces, iproute2 and util-linux. Relay mode also needs OpenSSL and Node. Set `GROVE_NETWORK_CAPTURE=1` with ImageMagick available to capture the native manager. Results go under `.grove-artifacts/`.
+Build the Linux test executable with `cargo test --bin grove --no-run` in a checkout without a compiled relay endpoint. Pass the executable path printed by Cargo as the second argument to `scripts/test-computer-connections.sh`. Keep the original `nearby`, `lan` and `relay` checks alongside the code scenarios below. Use an X11 display, unprivileged user and network namespaces, iproute2 and util-linux. Relay mode also needs OpenSSL and Node. Set `GROVE_NETWORK_CAPTURE=1` with ImageMagick available to capture the native manager. Results go under `.grove-artifacts/`.
+
+For pairing changes use the following modes. All network changes run in fresh namespaces. Packet filtering requires nftables. Use a private X11 display and a checkout with no configured relay for reproducible results.
+
+| Modes | Evidence |
+|---|---|
+| `code`, `code-direct`, `code-relay` | Code entry, encrypted direct pairing, preference for LAN when a relay exists, and a relay between disjoint networks. |
+| `code-udp`, `code-tcp`, `code-both` | Drop discovery, direct transport or both. Check packet counters and require live workspace state over a local TLS relay. |
+| `lan-udp`, `code-blocked`, `code-offline` | Direct invitation without discovery, no grant without a route, and recovery guidance for an unreachable relay. |
+| `code-wrong`, `code-decline`, `code-cancel` | No saved grant after a mismatched code, rejection or withdrawn request. |
+| `code-work` | Reconnect using the saved identity, write a file in a disposable repository via the remote terminal, observe Git status and revoke access. |
+| `code-providers` | Use installed Codex and Claude executables with empty provider homes. Check that the first prompt is visible in each remote session. This cannot establish authenticated model replies. |
 
 Two Linux GPUI processes with distinct keys and configurations exchanged live workspace state. Nearby discovered the host at 10.52.1.1 from 10.52.1.2 and compared the six digits before granting view access. LAN used a single invitation. Relay put the host at 10.52.2.2 with no direct route to the controller and connected both outbound to the test TLS service. Both invitation runs checked that changing access blocks copying the previous invitation and that redemption consumes the code. The harness transfers the link privately without using the system clipboard.
 

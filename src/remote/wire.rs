@@ -62,7 +62,7 @@ pub struct Link {
     socket: Box<dyn Stream>,
     state: snow::TransportState,
     pub peer: String,
-    binding: Vec<u8>,
+    pub(super) binding: Vec<u8>,
     _tunnel: Option<Tunnel>,
 }
 fn receive(s: &mut impl Read) -> Result<Vec<u8>> {
@@ -230,6 +230,9 @@ impl Link {
             "{:06}",
             u32::from_be_bytes(hash[..4].try_into()?) % 1_000_000
         ))
+    }
+    pub(super) fn pairing_socket(&self) -> std::io::Result<TcpStream> {
+        self.socket.tcp().try_clone()
     }
     pub fn wait_for_approval(&mut self) -> Result<bool> {
         self.socket

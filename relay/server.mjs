@@ -7,6 +7,9 @@ import { createServer as httpServer } from 'node:http';
 import { createServer as tlsServer } from 'node:tls';
 import { pathToFileURL } from 'node:url';
 
+// Only temporary keys are indexed. A bucket narrows the search, never authorizes a peer.
+const BEACON = /^B ([0-9]) ([A-Za-z0-9_-]{43}) ([A-Za-z0-9_-]{43}) ([A-Za-z0-9_-]{86})\n$/;
+const LOOKUP = /^F ([0-9])\n$/;
 const HOST = /^H ([A-Za-z0-9_-]{43}) ([A-Za-z0-9_-]{86})\n$/;
 const CLIENT = /^C ([A-Za-z0-9_-]{43})\n$/;
 
@@ -24,6 +27,7 @@ function authentic(challenge, key, signature) {
 
 export function createRelay({ cert, key, waitMs = 60_000, idleMs = 120_000, attempts = 120 }) {
   const waiting = new Map();
+  const beacons = new Map();
   const addresses = new Map();
   const stats = { waiting: 0, active: 0, paired: 0, rejected: 0, unavailable: 0, expired: 0 };
   const server = tlsServer({ cert, key, minVersion: 'TLSv1.3', handshakeTimeout: 8_000 });
@@ -63,10 +67,11 @@ export function createRelay({ cert, key, waitMs = 60_000, idleMs = 120_000, atte
     });
   });
 
-  function register(socket, id) {
+  function register(socket, id, beacon) {
     const queue = waiting.get(id) ?? new Map();
     if (queue.size >= 3) return reject(socket);
     waiting.set(id, queue);
+    if (beacon) beacons.set(socket, beacon);
     queue.set(socket, remove);
     stats.waiting++;
     const expires = setTimeout(() => {
@@ -75,6 +80,7 @@ export function createRelay({ cert, key, waitMs = 60_000, idleMs = 120_000, atte
     }, waitMs);
     function remove() {
       if (!queue.delete(socket)) return;
+      beacons.delete(socket);
       stats.waiting--;
       clearTimeout(expires);
       if (!queue.size) waiting.delete(id);
@@ -121,11 +127,27 @@ export function createRelay({ cert, key, waitMs = 60_000, idleMs = 120_000, atte
     let line = '';
     socket.on('data', function read(chunk) {
       // No pipelining before the pairing acknowledgement.
-      if (line.length + chunk.length > 133) return reject(socket);
+      if (line.length + chunk.length > ((line || chunk.toString('latin1'))[0] === 'B' ? 179 : 133)) return reject(socket);
       line += chunk.toString('latin1');
       if (!line.includes('\n')) return;
       socket.off('data', read);
       clearTimeout(deadline);
+      const lookup = LOOKUP.exec(line);
+      if (lookup) {
+        const matches = [];
+        for (const { bucket, pin, id } of beacons.values()) {
+          if (bucket === lookup[1]) matches.push(pin + id);
+          if (matches.length === 12) break;
+        }
+        return socket.end(Buffer.concat([Buffer.from([matches.length]), Buffer.from(matches.join(''))]));
+      }
+      const beacon = BEACON.exec(line);
+      if (beacon) {
+        const [, bucket, pin, id, signature] = beacon;
+        const message = Buffer.concat([challenge, Buffer.from(bucket + pin)]);
+        if (!authentic(message, id, signature)) return reject(socket);
+        return register(socket, id, { bucket, pin, id });
+      }
       const client = CLIENT.exec(line);
       if (client) return connect(socket, client[1]);
       const host = HOST.exec(line);

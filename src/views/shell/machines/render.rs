@@ -51,6 +51,67 @@ fn panel() -> Div {
         .rounded(rpx(RADIUS_PANEL))
         .bg(c::BG_RAIL())
 }
+fn access_choices(selected: Access, cx: &Context<Machines>) -> Div {
+    let mut choices = row();
+    for access in [Access::View, Access::Agents, Access::Development] {
+        let label = access_name(access);
+        choices = choices.child(
+            settings_control(
+                gpui::SharedString::from(format!("grant-{access:?}")),
+                label,
+                selected == access,
+                true,
+            )
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.invite_access = access;
+                cx.notify();
+            })),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(rpx(SPACE_SM))
+        .child(choices)
+        .child(note(match selected {
+            Access::View => "Read shared sessions without making changes.",
+            Access::Agents => "Start and control agents that can edit files and run commands.",
+            Access::Development => {
+                "Allows file edits, commands, Git and terminal access with your permissions."
+            }
+        }))
+}
+
+fn pairing_title(glyph: &'static str, title: impl Into<String>, detail: impl Into<String>) -> Div {
+    const SIDE: f32 = 40.;
+    div()
+        .flex()
+        .items_center()
+        .gap(rpx(SPACE_2XL))
+        .child(
+            div()
+                .size(rpx(SIDE))
+                .flex_shrink_0()
+                .rounded(rpx(RADIUS_GROUP))
+                .border_1()
+                .border_color(c::BORDER_SOFT())
+                .bg(c::BG())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(glyph, ICON_LG, c::FG())),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_height(rpx(SIDE / 2.))
+                .child(heading(title))
+                .child(note(detail)),
+        )
+}
+
 impl Render for Machines {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let host = &self.service.read(cx).host;
@@ -76,7 +137,9 @@ impl Render for Machines {
             .icon(gpui_component::Icon::default().path(format!("icons/{glyph}.svg")))
             .on_click(cx.listener(move |this, _, w, cx| {
                 if let Err(e) = this.action(action.clone(), w, cx) {
-                    if matches!(action, Ui::Pair) {
+                    if matches!(action, Ui::FindCode) {
+                        this.code_error = Some(e.to_string())
+                    } else if matches!(action, Ui::Pair) {
                         this.invite_error = Some(e.to_string())
                     } else {
                         this.status = e.to_string()
@@ -158,19 +221,19 @@ impl Render for Machines {
                     .child(tile(
                         "share",
                         "Share this computer",
-                        if service.request.is_some() {
+                        if service.pending_request().is_some() {
                             "A computer is waiting for approval."
                         } else if host.listener.is_some() {
                             "Sharing is on. Manage who has access."
                         } else {
-                            "Create an invitation for your workspace."
+                            "Show a pairing code."
                         },
                         Page::Share,
                     ))
                     .child(tile(
                         "connect",
                         "Connect to a computer",
-                        "Paste an invitation or find a nearby computer.",
+                        "Enter a pairing code or use an invitation.",
                         Page::Connect,
                     ));
                 if !host.book.hosts.is_empty() {
@@ -215,16 +278,60 @@ impl Render for Machines {
                 }
             }
             if self.page == Page::Connect {
-                if let Some(number) = &self.number {
+                if self.finding {
+                    page = page.child(
+                        panel()
+                            .child(heading(if self.status.is_empty() {
+                                "Finding computer…"
+                            } else {
+                                "Code verified"
+                            }))
+                            .child(row().child(b!("close", "Cancel", Ui::Page(Page::Connect)))),
+                    );
+                } else if let Some(number) = &self.number {
                     page = page.child(panel()
                         .child(heading("Do the numbers match?"))
                         .child(heading(number.clone()))
                         .child(note("Allow access on the other computer only if you see this same number. Requests expire after 90 seconds."))
                         .child(row().child(b!("close","Cancel",Ui::Page(Page::Hub)))));
+                } else if !self.alternatives {
+                    let detail = if relay::configured() {
+                        "Grove tries the local network first, then the encrypted relay."
+                    } else {
+                        "Both computers must be on the same network."
+                    };
+                    page = page.child(
+                        panel()
+                            .child(pairing_title("laptop", "Enter the code", detail))
+                            .child(form_field(
+                                "pair-digits",
+                                "Pairing code",
+                                &self.code_input,
+                                self.code_error.as_deref(),
+                                w,
+                                cx,
+                            ))
+                            .child(
+                                row()
+                                    .child(b!("chev-right", "Use an invitation", Ui::Alternatives))
+                                    .child(div().flex_1())
+                                    .child(button(
+                                        "wifi",
+                                        "Find computer".into(),
+                                        Ui::FindCode,
+                                        true,
+                                    )),
+                            ),
+                    );
                 } else {
                     page = page.child(
                         panel()
                             .child(heading("Connect to a computer"))
+                            .child(row().child(b!(
+                                "chev-left",
+                                "Use a pairing code",
+                                Ui::Alternatives
+                            )))
                             .child(form_field(
                                 "pair-link",
                                 "Invitation",
@@ -246,7 +353,7 @@ impl Render for Machines {
                             .child(b!("wifi", "Search again", Ui::Scan)),
                     );
                     if self.found.is_empty() {
-                        nearby = nearby.child(note("On the other computer, choose Share this computer → Show nearby. If Wi-Fi blocks discovery, paste an invitation above."));
+                        nearby = nearby.child(note("On the other computer, open Other ways to share and choose Show nearby. If discovery fails, use an invitation."));
                     }
                     for (key, name, address) in &self.found {
                         nearby = nearby.child(
@@ -299,20 +406,40 @@ impl Render for Machines {
                     .workspaces;
                 let enabled = host.listener.is_some();
                 let ssh = enabled && !service.direct;
-                let mut sharing = panel()
-                    .child(heading(format!("Share this computer · {}", ws.name(ws.active))))
-                    .child(note(if ssh {
-                        "SSH only. Send the invitation code and SSH alias privately."
-                    } else if relay::configured() {
-                        "Sharing enables local and internet access through Grove’s encrypted relay. Previously paired devices can reconnect."
-                    } else {
-                        "Local network only. This build has no internet relay. Previously paired devices can reconnect when sharing starts."
-                    }));
-                if let Some(r) = service
-                    .request
-                    .as_ref()
-                    .filter(|r| service.discoverable() && r.created.elapsed().as_secs() < 90)
-                {
+                let scope = if ssh {
+                    "SSH only"
+                } else if relay::configured() {
+                    "Local network and encrypted internet relay"
+                } else {
+                    "Local network only"
+                };
+                let mut sharing = panel();
+                let request = service.pending_request();
+                if let Some(r) = request.filter(|r| r.generation.is_some()) {
+                    let access = self.invite_access;
+                    sharing = sharing
+                        .child(pairing_title(
+                            "laptop",
+                            format!("Allow access to {}?", ws.name(ws.active)),
+                            "Only approve if you just entered the code on the other computer.",
+                        ))
+                        .child(access_choices(access, cx))
+                        .child(
+                            row()
+                                .child(b!("close", "Decline", Ui::Allow(r.number.clone(), None)))
+                                .child(button(
+                                    "check",
+                                    match access {
+                                        Access::View => "Allow viewing",
+                                        Access::Agents => "Allow agents",
+                                        Access::Development => "Allow full access",
+                                    }
+                                    .into(),
+                                    Ui::Allow(r.number.clone(), Some(access)),
+                                    true,
+                                )),
+                        );
+                } else if let Some(r) = request {
                     let n = &r.number;
                     sharing = sharing.child(heading(format!("{} wants to connect",r.name)))
                         .child(heading(n.clone()))
@@ -322,88 +449,145 @@ impl Render for Machines {
                             .child(b!("message-circle","Allow agents",Ui::Allow(n.clone(),Some(Access::Agents))))
                             .child(b!("terminal","Full access",Ui::Allow(n.clone(),Some(Access::Development)))));
                 } else {
-                    let mut choices = row().child(note("Access"));
-                    for access in [Access::View, Access::Agents, Access::Development] {
-                        let label = access_name(access);
-                        choices = choices.child(
-                            settings_control(
-                                gpui::SharedString::from(format!("grant-{access:?}")),
-                                label,
-                                self.invite_access == access,
+                    let code = service.code.as_ref();
+                    let other = self.alternatives
+                        || ssh
+                        || service.discoverable()
+                        || host.invitation.is_some();
+                    sharing = sharing.child(pairing_title(
+                        "monitor",
+                        if ssh {
+                            "SSH sharing"
+                        } else if service.discoverable() {
+                            "Nearby pairing"
+                        } else {
+                            "Pairing code"
+                        },
+                        format!(
+                            "{} · {scope} · Paired devices can reconnect.",
+                            ws.name(ws.active)
+                        ),
+                    ));
+                    if !ssh && !service.discoverable() {
+                        if let Some(code) = code.filter(|c| c.live() && !c.exhausted()) {
+                            let seconds = code.seconds();
+                            sharing = sharing.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .bg(c::BG())
+                                    .rounded(rpx(RADIUS_CHROME))
+                                    .p(rpx(SPACE_2XL))
+                                    .child(
+                                        div()
+                                            .text_size(rpx(TEXT_DISPLAY_LG))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(code.display()),
+                                    )
+                                    .child(note(format!(
+                                        "Expires in {}:{:02} · Single use",
+                                        seconds / 60,
+                                        seconds % 60
+                                    ))),
+                            );
+                            if !code.local {
+                                sharing = sharing
+                                    .child(note("Local discovery unavailable. Trying the relay."));
+                            }
+                        } else {
+                            if code.is_some() {
+                                sharing = sharing.child(note(
+                                    "Code no longer available. Show a new code to try again.",
+                                ));
+                            }
+                            sharing = sharing.child(row().child(button(
+                                "wifi",
+                                "Show pairing code".into(),
+                                Ui::ShowCode,
                                 true,
-                            )
-                            .child(label)
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.invite_access = access;
-                                    cx.notify();
-                                },
-                            )),
-                        );
-                    }
-                    sharing = sharing.child(choices)
-                        .child(note(match self.invite_access {
-                            Access::View => "Read shared sessions without making changes.",
-                            Access::Agents => "Start and control agents that can edit files and run commands.",
-                            Access::Development => "Control agents, Git and terminals with your operating system permissions.",
-                        }));
-                    let active = host
-                        .invitation
-                        .as_ref()
-                        .filter(|(_, _, start)| start.elapsed().as_secs() < 300);
-                    let mut actions = row();
-                    if let Some((_, grant, started)) = active {
-                        let seconds = 300 - started.elapsed().as_secs().min(300);
-                        sharing = sharing.child(status::label(
-                            "invite-ready",
-                            StatusKind::Success,
-                            format!(
-                                "Invitation copied · {} · {} · Expires in {}:{:02}",
-                                ws.name(grant.workspace),
-                                access_name(grant.access),
-                                seconds / 60,
-                                seconds % 60
-                            ),
-                            ICON_SM,
-                            cx,
-                        ));
-                        if grant.workspace == ws.active && grant.access == self.invite_access {
-                            actions = actions.child(b!("copy", "Copy again", Ui::CopyInvite));
+                            )));
                         }
-                    } else if host.invitation.is_some() {
-                        sharing = sharing.child(status::label(
-                            "invite-expired",
-                            StatusKind::Warning,
-                            "Invitation expired",
-                            ICON_SM,
-                            cx,
+                    }
+                    let mut controls = row();
+                    if !ssh && !service.discoverable() && host.invitation.is_none() {
+                        controls = controls.child(button(
+                            if other { "chev-down" } else { "chev-right" },
+                            "Other ways to share".into(),
+                            Ui::Alternatives,
+                            false,
                         ));
                     }
-                    let label = if active.is_some() {
-                        "Replace invitation"
-                    } else {
-                        "Create invitation"
-                    };
-                    sharing = sharing.child(actions.child(button("copy",label.into(),Ui::Invite,true)))
+                    if enabled {
+                        controls = controls.child(div().flex_1()).child(b!(
+                            "close",
+                            "Stop sharing",
+                            Ui::Disable
+                        ));
+                    }
+                    sharing = sharing.child(controls);
+                    if other {
+                        sharing = sharing
+                            .child(heading("Private invitation"))
+                            .child(access_choices(self.invite_access, cx));
+                        let active = host
+                            .invitation
+                            .as_ref()
+                            .filter(|(_, _, start)| start.elapsed().as_secs() < 300);
+                        let mut actions = row();
+                        if let Some((_, grant, started)) = active {
+                            let seconds = 300 - started.elapsed().as_secs().min(300);
+                            sharing = sharing.child(status::label(
+                                "invite-ready",
+                                StatusKind::Success,
+                                format!(
+                                    "Invitation copied · {} · {} · Expires in {}:{:02}",
+                                    ws.name(grant.workspace),
+                                    access_name(grant.access),
+                                    seconds / 60,
+                                    seconds % 60
+                                ),
+                                ICON_SM,
+                                cx,
+                            ));
+                            if grant.workspace == ws.active && grant.access == self.invite_access {
+                                actions = actions.child(b!("copy", "Copy again", Ui::CopyInvite));
+                            }
+                        } else if host.invitation.is_some() {
+                            sharing = sharing.child(status::label(
+                                "invite-expired",
+                                StatusKind::Warning,
+                                "Invitation expired",
+                                ICON_SM,
+                                cx,
+                            ));
+                        }
+                        let label = if active.is_some() {
+                            "Replace invitation"
+                        } else {
+                            "Create invitation"
+                        };
+                        sharing = sharing.child(actions.child(button("copy",label.into(),Ui::Invite,true)))
                         .child(note("Copies a private, single-use invitation valid for five minutes. Only send it to someone you trust."));
-                }
-                if !ssh {
-                    if service.discoverable() {
-                        sharing = sharing.child(
-                            row()
-                                .child(note("Visible nearby for five minutes"))
-                                .child(b!("link", "Copy pairing link", Ui::CopyLink)),
-                        );
-                    } else {
-                        sharing = sharing.child(row().child(if enabled {
+                        if !ssh && !service.code.as_ref().is_some_and(pair_code::Window::live) {
+                            if service.discoverable() {
+                                sharing = sharing.child(
+                                    row()
+                                        .child(note("Visible nearby for five minutes"))
+                                        .child(b!("link", "Copy pairing link", Ui::CopyLink)),
+                                );
+                            } else {
+                                sharing = sharing.child(row().child(if enabled {
                             b!("wifi","Show nearby",Ui::Advertise)
                         } else {
                             b!("wifi","Show nearby",Ui::Share(true))
                         }).when(!enabled, |r| r.child(b!("lock","SSH only",Ui::Share(false)))))
                         .child(note("Show nearby shares this computer’s name for five minutes. Compare numbers before granting access."));
+                            }
+                        }
                     }
                 }
-                if enabled {
+                if request.is_some() {
                     sharing = sharing.child(row().child(b!("close", "Stop sharing", Ui::Disable)));
                 }
                 if !host.book.grants.is_empty() {

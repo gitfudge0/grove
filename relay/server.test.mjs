@@ -150,3 +150,29 @@ test('bounds connection attempts per address', { timeout: 5000 }, async t => {
   await assert.rejects(once(second, 'secureConnect'));
   assert.ok((await stats()).rejected >= 1);
 });
+
+test('code lookup returns only live signed temporary registrations in the requested bucket', { timeout: 5000 }, async t => {
+  const { open, join, register } = await setup(t);
+  await register(identity());
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const id = publicKey.export({ format: 'jwk' }).x;
+  const pin = randomBytes(32).toString('base64url');
+  async function find(bucket) {
+    const { socket } = await open();
+    socket.write('F ' + bucket + '\n');
+    const count = (await read(socket, 1))[0];
+    return count ? String(await read(socket, 86 * count)) : '';
+  }
+  for (const bucket of ['2', '1']) {
+    const { socket, challenge } = await open();
+    const message = Buffer.concat([challenge, Buffer.from('1' + pin)]);
+    socket.write('B ' + bucket + ' ' + pin + ' ' + id + ' ' + sign(null, message, privateKey).toString('base64url') + '\n');
+    if (bucket === '2') await closed(socket);
+    else assert.equal(String(await read(socket, 1)), 'R');
+  }
+  assert.equal(await find('2'), '');
+  assert.equal(await find('1'), pin + id);
+  const client = await join({ id });
+  assert.equal(String(await read(client, 1)), 'P');
+  assert.equal(await find('1'), '');
+});

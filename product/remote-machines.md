@@ -29,14 +29,21 @@ The approved scope covers two ways to reach a running Grove desktop and full dev
 | D023 | Keep the workspace sidebar during remote sessions, while excluding local session command handlers. Preserve follow-up text by device, host generation, session and checkout. Remote output remains a bounded host snapshot. |
 | D024 | A version 1 invitation includes the host key, one-time token, up to twelve private IPv4 endpoints and an optional relay registration key. Only the build chooses the relay service. A saved connection prefers direct routes and checks them again while idle on a relay. |
 | D025 | Sharing on a relay-enabled build registers an outbound TLS socket. No router changes are needed. The [managed relay](relay.md) can observe connection metadata and forwards end-to-end encrypted data. SSH-only sharing skips registration. |
+| D026 | A pairing code lasts five minutes and accepts at most five proof attempts. The first digit is a public discovery hint. Peers prove the code with SPAKE2 and directional confirmation bound to the Noise session. The first verified request consumes the code. Only explicit approval on the host saves a grant. The relay indexes temporary identities for code lookup and learns no saved pairing keys from that lookup. |
 
 ## Connect two desktops
 
-1. On the host, choose the workspace, open **Settings → Computers → Share this computer**, select access and choose **Create invitation**. This starts sharing and copies a private link. Keep Grove open. The link grants the selected access to its first recipient and expires in five minutes. Replacing it invalidates the previous link.
-2. On the other computer, open **Computers → Connect to a computer**, paste the invitation and select **Connect**. Grove tries local addresses first and uses the managed relay when available. A LAN-only build identifies itself on the sharing screen. Both computers need relay-enabled builds for internet sharing.
-3. For nearby approval instead, choose **Show nearby** on the host and select the computer in **Nearby computers** on the controller. If discovery fails, use **Copy pairing link** while visible or create a private invitation. A pairing link still requires approval. Read the six digits on both screens. If they differ, decline. If they match, choose access on the sharing computer. **View only** allows reading shared session content. **Allow agents** permits sessions and commands that can change files. **Full access** adds terminals, scripts and Git. Only grant control to a trusted device. A workspace does not sandbox an agent or a shell.
+1. On the sharing computer, open **Settings → Computers → Share this computer**. Check the workspace and network scope, then choose **Show pairing code**. Keep Grove open.
+2. On the other computer, choose **Connect to a computer**, enter the six digits and choose **Find computer**. Local discovery runs first. Internet fallback requires a configured relay on both computers.
+3. On the sharing computer, approve only the request you initiated. **Full access** is selected initially and permits file changes, commands, scripts, terminals and Git as your OS user. Choose **Agents** for agent control including edits and commands, or **View only** to read shared sessions. Decline unexpected requests. Request a new code after expiration or cancellation.
 4. The main window returns to Home with the paired computer selected. Check the **computer**, **project** and **worktree** under the prompt. Pick the agent and model inside the composer. Send a plain text prompt. Grove follows **After starting a session**. If you stay on Home, choose **Open session** or use the sidebar. Ctrl+Enter on Linux and Windows or Cmd+Enter on macOS opens the conversation for this launch.
 5. With full access, open **Checkout** for Git actions or **Terminal** to start a terminal in this checkout. Select the original session in the sidebar to return to your follow-up. Use **Type in terminal** for direct keyboard input and Shift+Escape to release it. **Send line** adds a carriage return. Review checkout **Status** before making changes. After a lost connection, inspect the session before repeating a command.
+
+### Other ways to share
+
+Choose **Other ways to share** and **Use an invitation** on the respective computers. A private invitation grants the selected access to its first recipient without another prompt. It expires in five minutes. Replacing it invalidates the previous invitation. A direct invitation skips UDP discovery but still needs a working route.
+
+For legacy nearby pairing choose **Show nearby** before showing a code, then select a nearby computer. Compare the numbers on both screens before allowing access. A copied pairing link skips discovery and still requires this comparison.
 
 ## Reach a home computer from work
 

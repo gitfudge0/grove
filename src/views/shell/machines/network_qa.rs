@@ -21,12 +21,36 @@ fn computers_network_qa() {
         dir.as_os_str()
     );
     let nearby = std::env::var_os("GROVE_NETWORK_NEARBY").is_some();
+    let mode = std::env::var("GROVE_NETWORK_MODE").unwrap_or_default();
+    let code = mode.starts_with("code");
+    let work = matches!(mode.as_str(), "code-work" | "code-providers");
+    let narrow = nearby || mode == "code-udp";
+    let failure = matches!(
+        mode.as_str(),
+        "code-blocked" | "code-wrong" | "code-decline" | "code-cancel" | "code-offline"
+    );
+    let capture = std::env::var_os("GROVE_NETWORK_CAPTURE").is_some();
     let title = format!("Grove network QA {role}");
     gpui_platform::application()
         .with_assets(crate::assets::Assets)
         .run(move |cx| {
             gpui_component::init(cx);
-            cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
+            let mut store = grove_core::storage::Store::default();
+            if work && role == "host" {
+                assert_eq!(
+                    PathBuf::from(std::env::var_os("HOME").unwrap()),
+                    out.join("home")
+                );
+                store.tmux_enabled = Some(false);
+                store.native_agents_enabled = true;
+                store.projects.push(
+                    serde_json::from_value(
+                        serde_json::json!({"name":"Demo","path":out.join("project")}),
+                    )
+                    .unwrap(),
+                );
+            }
+            cx.set_global(SettingsState::new(store));
             cx.set_global(ZoomState::new(1.0));
             cx.set_global(crate::zoom::CurrentPtyDims::default());
             cx.set_global(ThemeState::new(
@@ -34,7 +58,7 @@ fn computers_network_qa() {
                 DEFAULT_DARK_THEME.into(),
                 DEFAULT_LIGHT_THEME.into(),
             ));
-            if nearby {
+            if narrow {
                 grove_core::theme::set_by_name("grove-light");
             }
             c::sync_component_theme(cx);
@@ -48,7 +72,20 @@ fn computers_network_qa() {
                         kind: gpui::WindowKind::PopUp,
                         window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
                             gpui::point(gpui::px(20.), gpui::px(20.)),
-                            gpui::size(gpui::px(if nearby { 490. } else { 840. }), gpui::px(740.)),
+                            gpui::size(
+                                gpui::px(if code {
+                                    if narrow {
+                                        360.
+                                    } else {
+                                        660.
+                                    }
+                                } else if narrow {
+                                    490.
+                                } else {
+                                    840.
+                                }),
+                                gpui::px(740.),
+                            ),
                         ))),
                         ..Default::default()
                     },
@@ -75,6 +112,9 @@ fn computers_network_qa() {
                     cx.update_window(win.into(), |_, w, cx| {
                         panel.update(cx, |p, cx| {
                             p.action(Ui::Page(page), w, cx).unwrap();
+                            if page == Page::Connect && !code {
+                                p.action(Ui::Alternatives, w, cx).unwrap();
+                            }
                             cx.notify()
                         });
                         w.refresh();
@@ -97,7 +137,17 @@ fn computers_network_qa() {
                 if role == "host" {
                     cx.update_window(win.into(), |_, w, cx| {
                         panel.update(cx, |p, cx| {
-                            if nearby {
+                            if code {
+                                p.action(Ui::ShowCode, w, cx).unwrap();
+                                assert_eq!(p.invite_access, Access::Development);
+                                let digits = p.service.read(cx).code.as_ref().unwrap().display();
+                                grove_core::storage::write_atomic_private(
+                                    &out.join("link"),
+                                    digits.as_bytes(),
+                                )
+                                .unwrap();
+                                cx.notify();
+                            } else if nearby {
                                 p.action(Ui::Share(true), w, cx).unwrap();
                                 std::fs::write(out.join("link"), "nearby").unwrap();
                             } else {
@@ -120,7 +170,30 @@ fn computers_network_qa() {
                     cx.background_executor().timer(Duration::from_secs(2)).await;
                     let link = std::fs::read_to_string(out.join("link")).unwrap();
                     cx.update_window(win.into(), |_, w, cx| {
+                        if mode == "code" {
+                            for digit in link.chars().filter(char::is_ascii_digit) {
+                                assert!(w.dispatch_keystroke(
+                                    gpui::Keystroke::parse(
+                                        ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+                                            [digit as usize - 48]
+                                    )
+                                    .unwrap(),
+                                    cx
+                                ));
+                            }
+                            return;
+                        }
                         panel.update(cx, |p, cx| {
+                            if code {
+                                let mut digits = link;
+                                if mode == "code-wrong" {
+                                    let last = digits.pop().unwrap();
+                                    digits.push(if last == '0' { '1' } else { '0' });
+                                }
+                                p.code_input.update(cx, |i, cx| i.set_value(digits, w, cx));
+                                cx.notify();
+                                return;
+                            }
                             if nearby {
                                 let (key, _, addr) =
                                     p.found.first().expect("missing nearby host").clone();
@@ -134,10 +207,91 @@ fn computers_network_qa() {
                     })
                     .unwrap();
                 }
-                for _ in 0..200 {
+                let snapshot = |name: &str| {
+                    if capture {
+                        assert!(std::process::Command::new("import")
+                            .arg("-window")
+                            .arg(&title)
+                            .arg(out.join(format!("{role}-{name}.png")))
+                            .status()
+                            .unwrap()
+                            .success());
+                    }
+                };
+                if code {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(400))
+                        .await;
+                    snapshot("code");
+                    if role == "client" {
+                        cx.update_window(win.into(), |_, w, cx| {
+                            if mode == "code" {
+                                assert!(w.dispatch_keystroke(
+                                    gpui::Keystroke::parse("enter").unwrap(),
+                                    cx
+                                ));
+                                return;
+                            }
+                            panel.update(cx, |p, cx| {
+                                p.action(Ui::FindCode, w, cx).unwrap();
+                                cx.notify()
+                            })
+                        })
+                        .unwrap();
+                    }
+                }
+                for _ in 0..300 {
                     cx.background_executor()
                         .timer(Duration::from_millis(100))
                         .await;
+                    if mode == "code-cancel" && role == "client" && out.join("waiting").exists() {
+                        cx.update_window(win.into(), |_, w, cx| {
+                            panel.update(cx, |p, cx| {
+                                p.action(Ui::Page(Page::Connect), w, cx).unwrap();
+                            })
+                        })
+                        .unwrap();
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        std::fs::write(out.join("done"), "ok").unwrap();
+                        break;
+                    }
+                    if code && role == "host" {
+                        let request = cx.update(|cx| {
+                            panel
+                                .read(cx)
+                                .service
+                                .read(cx)
+                                .pending_request()
+                                .map(|r| r.number.clone())
+                        });
+                        if let Some(number) = request {
+                            if mode == "code-cancel" {
+                                std::fs::write(out.join("waiting"), "ok").unwrap();
+                                assert!(
+                                    !out.join("done").exists(),
+                                    "cancel did not withdraw request"
+                                );
+                                continue;
+                            }
+                            assert!(!failure || mode == "code-decline");
+                            cx.background_executor()
+                                .timer(Duration::from_millis(300))
+                                .await;
+                            snapshot("approval");
+                            cx.update_window(win.into(), |_, w, cx| {
+                                panel.update(cx, |p, cx| {
+                                    assert!(p.service.read(cx).host.book.grants.is_empty());
+                                    let access =
+                                        (mode != "code-decline").then_some(p.invite_access);
+                                    p.action(Ui::Allow(number.clone(), access), w, cx).unwrap();
+                                    assert!(p.service.read(cx).code.is_none());
+                                    assert!(p.action(Ui::Allow(number, access), w, cx).is_err());
+                                    cx.notify()
+                                })
+                            })
+                            .unwrap();
+                        }
+                    }
                     if nearby {
                         cx.update_window(win.into(), |_, w, cx| {
                             panel.update(cx, |p, cx| {
@@ -168,24 +322,85 @@ fn computers_network_qa() {
                     if role == "client" {
                         let done = cx.update(|cx| {
                             let p = panel.read(cx);
+                            if let Some(error) = &p.code_error {
+                                assert!(failure, "unexpected pairing error: {error}");
+                                assert!(!p.online && p.key.is_empty());
+                                assert!(error.contains(if mode == "code-decline" {
+                                    "declined"
+                                } else if mode == "code-offline" {
+                                    "relay"
+                                } else {
+                                    "No match"
+                                }));
+                                return true;
+                            }
                             if !p.online || p.state.generation.is_empty() {
                                 return false;
                             }
-                            assert_eq!(p.route.starts_with("relay:"), relay::configured());
-                            assert_eq!(p.access, Access::View);
+                            assert!(!failure);
+                            assert_eq!(
+                                p.route.starts_with("relay:"),
+                                relay::configured() && mode != "code-direct"
+                            );
+                            assert_eq!(
+                                p.access,
+                                if code {
+                                    Access::Development
+                                } else {
+                                    Access::View
+                                }
+                            );
                             assert!(!p.state.workspace.is_empty());
                             true
                         });
                         if done {
+                            if work {
+                                let (id, pin, route) = cx.update(|cx| {
+                                    let p = panel.read(cx);
+                                    (
+                                        p.service.read(cx).host.identity.clone(),
+                                        p.key.clone(),
+                                        p.route.clone(),
+                                    )
+                                });
+                                let dir = out.clone();
+                                let agents = mode == "code-providers";
+                                cx.background_executor()
+                                    .spawn(async move { exercise(id, pin, route, dir, agents) })
+                                    .await;
+                            }
                             std::fs::write(out.join("done"), "ok").unwrap();
                             break;
                         }
+                    } else if work && out.join("revoke").exists() && !out.join("revoked").exists() {
+                        cx.update_window(win.into(), |_, w, cx| {
+                            panel.update(cx, |p, cx| {
+                                let key = p
+                                    .service
+                                    .read(cx)
+                                    .host
+                                    .book
+                                    .grants
+                                    .keys()
+                                    .next()
+                                    .unwrap()
+                                    .clone();
+                                p.action(Ui::Revoke(key), w, cx).unwrap();
+                            })
+                        })
+                        .unwrap();
+                        std::fs::write(out.join("revoked"), "ok").unwrap();
                     } else if out.join("done").exists() {
                         break;
                     }
                 }
                 assert!(out.join("done").exists(), "no live workspace state");
-                if role == "host" && !nearby {
+                if role == "host" && failure {
+                    cx.update(|cx| {
+                        assert!(panel.read(cx).service.read(cx).host.book.grants.is_empty())
+                    });
+                }
+                if role == "host" && !nearby && !code {
                     let link = std::fs::read_to_string(out.join("link")).unwrap();
                     let (_, _, code) = invitation::parse(&link).unwrap();
                     cx.update(|cx| {
@@ -199,4 +414,105 @@ fn computers_network_qa() {
             })
             .detach();
         });
+}
+
+// Use a second authenticated connection, without the original one-time code.
+fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool) {
+    let mut client = Client::connect(&route, &id, &pin, "").unwrap();
+    assert_eq!(client.grant.access, Access::Development);
+    let mut call = |target: &Target, op| match client
+        .call(&Request {
+            target: target.clone(),
+            op,
+            id: random(),
+        })
+        .unwrap()
+    {
+        Response::Error(reason) => panic!("remote request failed: {reason}"),
+        Response::Denied => panic!("request unexpectedly denied"),
+        response => response,
+    };
+    let Response::State(state) = call(&Target::default(), Op::Inspect) else {
+        panic!("missing state")
+    };
+    let path = out.join("project").to_string_lossy().into_owned();
+    assert_eq!(state.projects, [path.clone()]);
+    let mut target = Target {
+        generation: state.generation,
+        checkout: path.clone(),
+        project: path,
+        ..Default::default()
+    };
+    if agents {
+        for name in ["Codex", "Claude"] {
+            target.session = 0;
+            let prompt = "Reply with just OK. Do not use tools.";
+            let Response::Started(_, session, _) = call(
+                &target,
+                Op::Start {
+                    agent: name.into(),
+                    prompt: prompt.into(),
+                    model: None,
+                },
+            ) else {
+                panic!("missing provider session")
+            };
+            target.session = session;
+            let mut observed = false;
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(200));
+                let Response::State(s) = call(&target, Op::Inspect) else {
+                    panic!("missing snapshot")
+                };
+                if s.first_prompt == Some(prompt_digest(prompt)) {
+                    eprintln!("{name}: first prompt visible in paired session");
+                    observed = true;
+                    break;
+                }
+            }
+            assert!(observed, "no prompt in {name} session");
+        }
+    } else {
+        let Response::Started(_, session, _) = call(&target, Op::Launch("Terminal".into())) else {
+            panic!("missing terminal")
+        };
+        target.session = session;
+        std::thread::sleep(Duration::from_millis(500));
+        call(
+            &target,
+            Op::Input(b"printf paired > pairing-check.txt\r".to_vec()),
+        );
+        for _ in 0..30 {
+            if out.join("project/pairing-check.txt").exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(
+            std::fs::read(out.join("project/pairing-check.txt")).unwrap(),
+            b"paired"
+        );
+        target.session = 0;
+        let Response::Repository(status, _, _) = call(&target, Op::Repository(Repo::Status)) else {
+            panic!("missing status")
+        };
+        assert!(status.contains("pairing-check.txt"));
+    }
+    std::fs::write(out.join("revoke"), "ok").unwrap();
+    for _ in 0..30 {
+        if out.join("revoked").exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(out.join("revoked").exists());
+    assert!(!matches!(
+        client.call(&Request {
+            target,
+            op: Op::Inspect,
+            id: random()
+        }),
+        Ok(Response::State(_))
+    ));
+    assert!(Client::connect(&route, &id, &pin, "").is_err());
 }
