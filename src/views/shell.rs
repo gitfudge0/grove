@@ -27,7 +27,7 @@ use grove_core::agent::Agent;
 const TRAFFIC_CONTROL_W: f32 = 22.0;
 const TRAFFIC_LIGHT_D: f32 = 12.0;
 const MAC_FIXED_HEADER_W: f32 =
-    TRAFFIC_CONTROL_W * 3.0 + CHROME_CONTROL_H + SPACE_LG * 2.0 + SIDEBAR_CONTENT_INSET * 2.0;
+    TRAFFIC_CONTROL_W * 3.0 + CHROME_CONTROL_H + SPACE_LG * 2.0 + SIDEBAR_CONTENT_INSET;
 
 const SWITCHER_TOP: f32 = APPBAR_TOTAL_H + SPACE_3XL * 2.0;
 const SWITCHER_MIN_H: f32 = APPBAR_H * 3.0 + SPACE_2XL;
@@ -640,7 +640,12 @@ impl Shell {
                 host.w(rpx(CHROME_CONTROL_H)).h(rpx(APPBAR_TOP_INSET))
             })
             .when(!temporary || self.caption_visible, |host| {
-                host.pt(rpx(APPBAR_TOP_INSET)).child(
+                let top = if mac {
+                    APPBAR_TOP_INSET + (APPBAR_H - CHROME_CONTROL_H) / 2.0
+                } else {
+                    APPBAR_TOP_INSET
+                };
+                host.pt(rpx(top)).child(
                     div()
                         .when(temporary, |group| group.bg(c::BG_RAIL()).occlude())
                         .child(self.window_controls(window, cx)),

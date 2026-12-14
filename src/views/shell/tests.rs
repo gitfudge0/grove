@@ -905,6 +905,10 @@ fn mac_titlebar_drag_area_uses_only_free_header_space(cx: &mut gpui::TestAppCont
         assert!(drag.left() > header.left());
         assert!(drag.size.width >= gpui::px(CHROME_CONTROL_H * 3.0 * zoom));
         let toggle = cx.debug_bounds("sidebar-toggle").expect("sidebar toggle");
+        let close = cx
+            .debug_bounds("window-close")
+            .expect("window close button");
+        assert_eq!(close.center().y, toggle.center().y);
         let press = |position| gpui::MouseDownEvent {
             button: MouseButton::Left,
             position,
@@ -925,6 +929,7 @@ fn mac_titlebar_drag_area_uses_only_free_header_space(cx: &mut gpui::TestAppCont
             let divider = cx.debug_bounds("sidebar-divider").expect("resize hit zone");
             assert!(!drag.intersects(&divider));
             let workspace = cx.debug_bounds("header-workspace").expect("workspace");
+            assert_eq!(workspace.center().y, toggle.center().y);
             assert!(toggle.right() < workspace.left());
             let gap = gpui::point(
                 toggle.right() + (workspace.left() - toggle.right()) / 2.0,
