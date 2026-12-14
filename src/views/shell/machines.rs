@@ -239,13 +239,16 @@ impl Machines {
             })
             .detach();
         }
-        let code_input = cx.new(|cx| InputState::new(w, cx).placeholder("Six digits"));
+        let code_input = cx.new(|cx| render::digits::state(w, cx));
+        cx.observe(&code_input, |_: &mut Self, _, cx| cx.notify())
+            .detach();
         cx.subscribe_in(&code_input, w, |this, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 if let Err(e) = this.action(Ui::FindCode, w, cx) {
                     this.code_error = Some(e.to_string());
                 }
             } else if matches!(event, InputEvent::Change) {
+                render::digits::normalize(&this.code_input, w, cx);
                 this.code_error = None;
             }
             cx.notify();

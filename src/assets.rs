@@ -12,6 +12,7 @@ use rust_embed::RustEmbed;
 #[include = "fonts/*"]
 #[include = "icon/32x32.png"]
 #[include = "highlights/**"]
+#[include = "computers/*.svg"]
 pub struct Assets;
 
 impl AssetSource for Assets {

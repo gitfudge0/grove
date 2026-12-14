@@ -142,6 +142,23 @@ pub(crate) fn return_local(cx: &mut App) {
 pub(crate) fn fleet(cx: &App) -> Option<Entity<Fleet>> {
     cx.try_global::<Computers>().map(|v| v.0.clone())
 }
+/// Keep Home's launch controls and draft in place. Never promise a ready
+/// destination for disconnected, view-only or incomplete selections.
+pub(crate) fn home_heading(cx: &App) -> Option<gpui::Div> {
+    let entity = fleet(cx)?;
+    let fleet = entity.read(cx);
+    let key = fleet.selected.as_ref()?;
+    let name = fleet.name(key, cx);
+    let (title, detail) = match fleet.ready(cx) {
+        Ok(_) => (
+            "Ready to work",
+            format!("{name} is selected for your next session."),
+        ),
+        Err(_) => ("Remote computer", format!("{name} is selected.")),
+    };
+    Some(super::render::pairing_ui::guide(false, title, &detail))
+}
+
 pub(crate) fn remote(cx: &App) -> bool {
     fleet(cx).is_some_and(|f| f.read(cx).selected.is_some())
 }

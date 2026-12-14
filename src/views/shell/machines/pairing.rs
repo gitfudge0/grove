@@ -146,7 +146,10 @@ impl Machines {
                         if this.epoch == epoch {
                             this.finding = false;
                             this.code_error = Some(error.to_string());
-                            this.code_input.read(cx).focus_handle(cx).focus(w, cx);
+                            this.code_input.update(cx, |input, cx| {
+                                input.focus(w, cx);
+                                input.set_selected_range(0..input.value().len(), cx);
+                            });
                             cx.notify()
                         }
                     });

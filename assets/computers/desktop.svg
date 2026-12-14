@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="92" viewBox="0 0 210 92" aria-hidden="true">
+<defs>
+<linearGradient id="desk" x2="0" y2="1">
+<stop stop-color="#39296e"/>
+<stop offset="1" stop-color="#bd9aff"/>
+</linearGradient>
+</defs>
+<g stroke="#a78bfa" stroke-dasharray="1 5" stroke-linecap="round" opacity=".7" fill="none">
+<path d="M1 48H209"/>
+<ellipse cx="105" cy="47" rx="82" ry="37"/>
+</g>
+<g fill="#bea3ff">
+<path d="M35 25l2 5 5 2-5 2-2 5-2-5-5-2 5-2ZM172 55l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5Z"/>
+<circle cx="181" cy="32" r="2"/>
+<circle cx="32" cy="63" r="2"/>
+</g>
+<g transform="translate(0 -2)">
+<rect x="54" y="12" width="102" height="62" rx="6" fill="#19181f" stroke="#b8b5c7" stroke-width="1.6"/>
+<rect x="59" y="17" width="92" height="52" rx="2" fill="url(#desk)"/>
+<g fill="#efe4ff">
+<circle cx="125" cy="34" r="8"/>
+<circle cx="73" cy="25" r="1"/>
+<circle cx="96" cy="30" r="1"/>
+<circle cx="138" cy="23" r=".8"/>
+</g>
+<path d="M59 53L79 37 108 58 132 43 151 56V69H59Z" fill="#9370d5"/>
+<path d="M59 60L88 48 115 62 145 47 151 49V69H59Z" fill="#573e94"/>
+<path d="M59 58Q77 53 99 62T151 57V69H59Z" fill="#2b204b"/>
+<path d="M98 75l-2 7h18l-2-7M88 83h34" stroke="#b8b5c7" stroke-width="2" fill="#53515f"/>
+</g>
+</svg>

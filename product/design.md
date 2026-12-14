@@ -6,6 +6,10 @@ Use the [project UI skill](../.agents/skills/grove-ui/SKILL.md) for implementati
 
 ## Connected computers
 
+- Pairing uses the desktop illustration for sharing and the laptop for connecting. Align the six digits in two groups of three. Keep one accessible editor for typing, selection and paste. Show remaining time on the sharing computer and attach validation to the editor on the connecting computer.
+- Keep the current computer above grouped destinations. Separate each saved computer’s activation target from its management menu. Display all three access levels with their consequences before approving a code request. The approval action names the chosen level.
+- The connection flow uses taller primary and secondary form actions, quiet header and footer actions and a centered content column. Home identifies the selected remote destination above the existing composer and only indicates readiness when launch is available.
+
 - Local and remote agent sessions share the conversation, composer, status groups and session card layout. A remote card adds a laptop icon followed by the computer name on a separate line immediately below status. Keep this line visible in both selected and unselected states.
 - On Home, keep destination controls below the composer and omit a separate connected-computer activity list. The standard picker reflects the selected computer’s models and settings. Attachment chips belong to their destination. Keep the draft available when transfer fails or confirmation is lost.
 

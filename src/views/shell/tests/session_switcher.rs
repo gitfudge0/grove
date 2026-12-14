@@ -686,7 +686,14 @@ fn machines_switcher_roundtrip(cx: &mut gpui::TestAppContext) {
     draw(cx);
     assert!(cx.debug_bounds("computer-share").is_some());
     assert!(cx.debug_bounds("machine-address").is_none());
-    for tile in ["computer-connect", "computer-link"] {
+    for tile in ["computer-connect", "computer-alternatives", "computer-link"] {
+        if tile == "computer-alternatives" {
+            let field = cx.debug_bounds("pair-digits").expect("one pairing field");
+            assert_eq!(field.size.height, gpui::px(FIELD_H));
+            cx.simulate_keystrokes("0 1 2 3 4 5");
+            draw(cx);
+            assert_eq!(cx.debug_bounds("pair-digits"), Some(field));
+        }
         let bounds = cx.debug_bounds(tile).expect("guided computer choice");
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
         draw(cx);
