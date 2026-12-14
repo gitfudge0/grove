@@ -628,6 +628,7 @@ impl Machines {
     fn action(&mut self, action: Ui, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         match action {
             Ui::Page(page) => {
+                self.focus.focus(w, cx);
                 self.epoch += 1;
                 self.page = page;
                 self.status.clear();

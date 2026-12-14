@@ -1,7 +1,7 @@
 //! A client per paired computer. Selections are keyed by the pinned device key,
 //! never a display name, project index or host path alone.
 use super::*;
-use crate::views::components;
+use crate::views::{components, status};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 #[derive(Default, Clone)]
@@ -335,6 +335,27 @@ enum Pick {
     Refresh,
     Checkout,
 }
+fn picker_trigger(
+    id: &'static str,
+    glyph: &'static str,
+    label: String,
+    w: &Window,
+    cx: &App,
+) -> gpui_component::button::Button {
+    components::dense_disclosure_action(id, label.clone(), w, cx)
+        .icon_only()
+        .max_w(rpx(MODAL_W_SM))
+        .child(icon(glyph, ICON_SM, c::FG_DIM()))
+        .child(
+            div()
+                .min_w_0()
+                .max_w(rpx(MODAL_W_MD / 2.))
+                .truncate()
+                .child(label),
+        )
+        .child(icon("chev-down", ICON_SM, c::FG_DIM()))
+}
+
 fn picker(
     id: &'static str,
     glyph: &'static str,
@@ -345,15 +366,23 @@ fn picker(
 ) -> gpui::AnyElement {
     let hub = fleet(cx).unwrap();
     let key = hub.read(cx).selected.clone();
-    components::form_action(id, label, false, w, cx)
-        .dropdown_caret(true)
-        .icon(gpui_component::Icon::default().path(format!("icons/{glyph}.svg")))
+    picker_trigger(id, glyph, label, w, cx)
         .dropdown_menu(move |menu, w, _| {
-            let mut menu = components::dropdown_menu(menu, w);
+            let mut menu =
+                components::dropdown_menu(menu, w).check_side(gpui_component::Side::Right);
             for (label, action, checked) in &items {
                 let (hub, action, key) = (hub.clone(), action.clone(), key.clone());
+                let mark = match &action {
+                    Pick::Agent(name) if name == "Claude" => "claude",
+                    Pick::Agent(_) => "codex",
+                    Pick::Manage => "cog",
+                    Pick::Checkout => "panel-right",
+                    Pick::Retry | Pick::Refresh => "refresh",
+                    _ => glyph,
+                };
                 menu = menu.item(
                     PopupMenuItem::new(label.clone())
+                        .icon(gpui_component::Icon::default().path(format!("icons/{mark}.svg")))
                         .checked(*checked)
                         .on_click(move |_, w, cx| {
                             hub.update(cx, |this, cx| {
@@ -445,7 +474,7 @@ fn picker(
                         }),
                 );
             }
-            menu.scrollable(true)
+            menu.scrollable(false)
         })
         .into_any_element()
 }
@@ -664,30 +693,31 @@ pub(crate) fn activity(home: bool, w: &Window, cx: &mut App) -> Option<gpui::Any
             .map_or_else(|| "All connected computers".into(), |k| f.name(k, cx));
         let mut choices = vec![("All connected computers".to_owned(), None)];
         choices.extend(f.clients.keys().map(|k| (f.name(k, cx), Some(k.clone()))));
+        let selected = f.filter.clone();
         let h = hub.clone();
-        list = list.child(
-            div().child(
-                form_action("activity-computers", label, false, w, cx)
-                    .icon(gpui_component::Icon::default().path("icons/monitor.svg"))
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |menu, w, _| {
-                        let mut menu = components::dropdown_menu(menu, w);
-                        for (name, key) in &choices {
-                            let h = h.clone();
-                            let key = key.clone();
-                            menu = menu.item(PopupMenuItem::new(name.clone()).on_click(
-                                move |_, _, cx| {
+        list = list.child(div().child(
+            picker_trigger("activity-computers", "laptop", label, w, cx).dropdown_menu(
+                move |menu, w, _| {
+                    let mut menu =
+                        components::dropdown_menu(menu, w).check_side(gpui_component::Side::Right);
+                    for (name, key) in &choices {
+                        let h = h.clone();
+                        let key = key.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .checked(key == selected)
+                                .on_click(move |_, _, cx| {
                                     h.update(cx, |f, cx| {
                                         f.filter = key.clone();
                                         cx.notify()
                                     })
-                                },
-                            ))
-                        }
-                        menu
-                    }),
+                                }),
+                        )
+                    }
+                    menu
+                },
             ),
-        );
+        ));
     }
     for (key, panel) in &f.clients {
         if home && f.filter.as_ref().is_some_and(|v| v != key) {
@@ -792,20 +822,25 @@ pub(crate) fn activity(home: bool, w: &Window, cx: &mut App) -> Option<gpui::Any
                             .child(title.splitn(3, " · ").nth(2).unwrap_or(title).to_owned()),
                     )
                     .child(icon("laptop", ICON_SM, c::FG_DIM()))
-                    .child(
+                    .child(if client.online && status != "Terminal" {
+                        status::label(
+                            format!("remote-status-{home}-{key}-{sid}"),
+                            status::session_kind(&status),
+                            status,
+                            ICON_SM,
+                            cx,
+                        )
+                        .text_size(rpx(TEXT_MICRO))
+                    } else {
                         div()
                             .text_size(rpx(TEXT_MICRO))
-                            .text_color(if status == "Needs you" {
-                                c::FG()
-                            } else {
-                                c::FG_DIM()
-                            })
+                            .text_color(c::FG_DIM())
                             .child(if client.online {
                                 status
                             } else {
                                 "Last seen".into()
-                            }),
-                    )
+                            })
+                    })
                     .when(client.online, |row| {
                         row.cursor_pointer()
                             .hover(|r| r.bg(c::BG_HOVER()))

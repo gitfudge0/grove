@@ -83,6 +83,11 @@ impl Render for Machines {
                 const SIDE: f32 = 40.;
                 div()
                     .id(glyph)
+                    .role(gpui::Role::Button)
+                    .aria_label(title)
+                    .tab_index(0)
+                    .focus_visible(|r| r.bg(c::BG_HOVER()).text_color(c::FG()))
+                    .group("neutral-control")
                     .debug_selector(move || format!("computer-{glyph}"))
                     .flex()
                     .items_center()
@@ -91,7 +96,7 @@ impl Render for Machines {
                     .rounded(rpx(RADIUS_PANEL))
                     .bg(c::BG_RAIL())
                     .cursor_pointer()
-                    .hover(|r| r.bg(c::BG_HOVER()))
+                    .hover(|r| r.bg(c::BG_HOVER()).text_color(c::FG()))
                     .child(
                         div()
                             .size(rpx(SIDE))
@@ -703,6 +708,9 @@ impl Render for Machines {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, w, cx| {
+                if !this.keyboard.is_focused(w) {
+                    traverse_unhandled_tab(e, w, cx);
+                }
                 if e.keystroke.key == "escape" && !this.keyboard.is_focused(w) {
                     let action = if this.confirm.is_some() {
                         Ui::Cancel
