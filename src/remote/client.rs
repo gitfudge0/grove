@@ -166,7 +166,10 @@ pub fn monitor(
                                 }
                             }
                         }
-                        target = call.target.clone();
+                        // Closing a background card must not retarget subsequent polls.
+                        if !matches!(call.op, Op::FinishSession) {
+                            target = call.target.clone();
+                        }
                         if matches!(call.op, Op::Inspect) {
                             continue;
                         }

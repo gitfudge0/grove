@@ -447,7 +447,10 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
     let mut client = Client::connect(route, &id, &pin, "").unwrap();
     assert_eq!(client.grant.access, Access::Development);
     let mut call = |target: &Target, op| {
-        let allow_error = matches!(&op, Op::Catalog { .. } | Op::Artifacts(_));
+        let allow_error = matches!(
+            &op,
+            Op::Catalog { .. } | Op::Artifacts(_) | Op::FinishSession
+        );
         let op = if matches!(op, Op::Start { .. } | Op::Continue(..) | Op::Prompt(_)) {
             let name = if matches!(op, Op::Start { .. }) {
                 "launch.txt"
@@ -620,6 +623,33 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             sessions.push(target.clone());
         }
         exercise_artifacts(&out, &sessions, &mut call);
+        for (index, closing) in sessions.iter().enumerate() {
+            let Response::State(before) = call(closing, Op::Inspect) else {
+                panic!("missing inventory")
+            };
+            assert!(before.finishable_sessions.contains(&closing.session));
+            let mut stale = closing.clone();
+            stale.checkout.push_str("/moved");
+            assert!(matches!(
+                call(&stale, Op::FinishSession),
+                Response::Error(_)
+            ));
+            assert!(matches!(
+                call(closing, Op::FinishSession),
+                Response::Done(_)
+            ));
+            let Response::State(after) = call(&Target::default(), Op::Inspect) else {
+                panic!("missing inventory")
+            };
+            assert!(!after.sessions.iter().any(|row| row.0 == closing.session));
+            eprintln!(
+                "Closed {:?} on host",
+                before.session_cards[&closing.session].agent
+            );
+            for other in &sessions[index + 1..] {
+                assert!(after.sessions.iter().any(|row| row.0 == other.session));
+            }
+        }
     } else {
         let Response::Started(_, session, _) = call(&target, Op::Launch("Terminal".into())) else {
             panic!("missing terminal")
@@ -740,7 +770,7 @@ fn exercise_artifacts(
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use sha2::{Digest, Sha256};
     let mut files = HashMap::new();
-    for access in [Access::Development, Access::Agents, Access::View] {
+    for access in [Access::Development, Access::View, Access::Agents] {
         let marker = out.join(format!("grant-{access:?}"));
         std::fs::write(&marker, "ok").unwrap();
         let ack = marker.with_extension("ready");
@@ -753,6 +783,16 @@ fn exercise_artifacts(
         assert!(ack.exists());
         for target in sessions {
             let session = target.session;
+            if access == Access::View {
+                let Response::State(view) = call(target, Op::Inspect) else {
+                    panic!("missing inventory")
+                };
+                assert!(view.finishable_sessions.is_empty());
+                assert!(matches!(
+                    call(target, Op::FinishSession),
+                    Response::Error(_) | Response::Denied
+                ));
+            }
             let Response::Artifacts(Reply::List { rows, next: None }) =
                 call(target, Op::Artifacts(Request::List { offset: 0 }))
             else {

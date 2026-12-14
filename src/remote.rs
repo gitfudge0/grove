@@ -139,6 +139,7 @@ pub enum Op {
     #[serde(skip)]
     Outgoing(Box<Op>, Arc<attachments::Selection>),
     Stop,
+    FinishSession,
     Approve(u64, serde_json::Value, bool),
     Answer(u64, serde_json::Value, String),
     ReplyQuestion(
@@ -189,6 +190,7 @@ impl Op {
             | Self::SideQuestion(_)
             | Self::StopSideChat(_)
             | Self::Stop
+            | Self::FinishSession
             | Self::Approve(..)
             | Self::Answer(..)
             | Self::ReplyQuestion(..) => Access::Agents,
@@ -228,6 +230,7 @@ pub struct State {
     pub side_chat: Option<SideChatState>,
     pub conversation: Option<Box<ConversationState>>,
     pub session_cards: BTreeMap<u64, SessionCard>,
+    pub finishable_sessions: Vec<u64>,
     pub attachment_support: bool,
     pub artifact_support: bool,
     pub artifact_revision: u64,
@@ -481,6 +484,7 @@ impl Op {
             Self::SideQuestion(_) => "Ask in Side chat",
             Self::StopSideChat(_) => "Stop Side chat",
             Self::Stop => "Interrupt",
+            Self::FinishSession => "Close session",
             Self::Script(_) => "Run script",
             Self::Input(_) => "Terminal input",
             Self::Resize(..) => "Resize terminal",

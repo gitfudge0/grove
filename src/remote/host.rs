@@ -6,6 +6,20 @@ use grove_core::{
     provider::{self, Action},
 };
 
+fn can_finish(access: Access, native: bool) -> bool {
+    access == Access::Development || (native && access == Access::Agents)
+}
+
+#[test]
+fn finish_session_requires_control_and_development_for_terminals() {
+    assert_eq!(Op::FinishSession.access(), Access::Agents);
+    for native in [false, true] {
+        assert!(!can_finish(Access::View, native));
+        assert_eq!(can_finish(Access::Agents, native), native);
+        assert!(can_finish(Access::Development, native));
+    }
+}
+
 // Linked worktrees can live outside both the project and Grove's managed
 // directory. Resolve against *all* registered roots before applying a grant.
 fn checkout_owner(
@@ -315,6 +329,9 @@ impl Host {
                     })
                     .and_then(|item| grove_core::tasks::current(std::slice::from_ref(item)))
                     .map(|list| (list.done(), list.total()));
+                if can_finish(grant.access, session.is_some()) {
+                    s.finishable_sessions.push(m.id.raw());
+                }
                 s.session_cards.insert(
                     m.id.raw(),
                     SessionCard {
@@ -473,6 +490,16 @@ impl Host {
             return Ok(Some(Response::State(Box::new(s))));
         }
         match req.op {
+            Op::FinishSession => {
+                let meta = selected.context("Session unavailable")?;
+                ensure!(
+                    owner_of(&meta.wt_path).is_some_and(|p| p.path == t.project),
+                    "Session project changed"
+                );
+                ensure!(can_finish(grant.access, native.is_some()), "Access denied");
+                let id = meta.id;
+                runtime.update(cx, |rt, cx| rt.kill_session(id, cx));
+            }
             Op::Artifacts(request) => {
                 let session = native.context("Session unavailable")?.read(cx);
                 ensure!(
