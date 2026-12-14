@@ -32,6 +32,8 @@ jobs:
       # Explicit members exclude third-party vendored formatting.
       - name: Check formatting
         run: cargo fmt -p grove -p grove-core -p grove-terminal -- --check
+      - name: Test managed relay pairing and isolation
+        run: node --test relay/server.test.mjs
       - name: Verify strict reference comparator mutation cases
         run: node scripts/test-ui-reference-verifier.mjs
       - name: Check build tooling

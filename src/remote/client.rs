@@ -25,6 +25,11 @@ pub fn monitor(
         for route in &routes {
             let mut client = match Client::connect(route, &identity, &key, &code) {
                 Ok(c) => c,
+                Err(e) if e.is::<AccessDenied>() => {
+                    // An authenticated refusal applies to this key on every transport.
+                    let _ = block_on(events.send(Update::Reply(Response::Denied)));
+                    return;
+                }
                 Err(e) => {
                     last = e.to_string();
                     continue;
@@ -42,6 +47,9 @@ pub fn monitor(
             {
                 return;
             }
+            let mut on_relay = route.starts_with("relay:");
+            let mut next_probe = Instant::now() + Duration::from_secs(30);
+            let mut probe: Option<thread::JoinHandle<Option<(String, Client)>>> = None;
             loop {
                 if let Some(id) = uncertain.take() {
                     let lookup = Request {
@@ -86,6 +94,47 @@ pub fn monitor(
                 }
                 match rx.recv_timeout(Duration::from_millis(750)) {
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(_) if on_relay => {
+                        // Only switch between requests. An old, queued mutation is
+                        // rejected by the generation check below, never replayed.
+                        if probe.as_ref().is_some_and(|p| p.is_finished()) {
+                            if let Some((addr, direct)) =
+                                probe.take().unwrap().join().ok().flatten()
+                            {
+                                client = direct;
+                                on_relay = false;
+                                connection += 1;
+                                if block_on(events.send(Update::Connected(
+                                    addr,
+                                    client.grant.access,
+                                    connection,
+                                )))
+                                .is_err()
+                                {
+                                    return;
+                                }
+                            }
+                        } else if probe.is_none() && Instant::now() >= next_probe {
+                            next_probe = Instant::now() + Duration::from_secs(30);
+                            let (routes, identity, key) =
+                                (routes.clone(), identity.clone(), key.clone());
+                            probe = Some(thread::spawn(move || {
+                                routes
+                                    .into_iter()
+                                    .filter(|r| {
+                                        r.parse::<std::net::SocketAddrV4>()
+                                            .is_ok_and(|a| a.ip().is_private() && a.port() == PORT)
+                                    })
+                                    .take(12)
+                                    .find_map(|addr| {
+                                        Client::connect(&addr, &identity, &key, "")
+                                            .ok()
+                                            .map(|c| (addr, c))
+                                    })
+                            }));
+                        }
+                        continue;
+                    }
                     Err(_) => continue,
                     Ok((generation, call)) => {
                         if generation != connection {
@@ -127,10 +176,6 @@ pub fn monitor(
                     uncertain = Some(req.id);
                 }
             }
-        }
-        if last.contains("Access denied") {
-            let _ = block_on(events.send(Update::Reply(Response::Denied)));
-            return;
         }
         if block_on(events.send(Update::Offline(format!("{last} · retrying in {backoff}s"))))
             .is_err()

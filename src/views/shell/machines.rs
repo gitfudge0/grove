@@ -110,6 +110,7 @@ impl Shell {
 enum Ui {
     Page(Page),
     Scan,
+    Retry,
     Advertise,
     CopyLink,
     Checkout,
@@ -121,7 +122,8 @@ enum Ui {
     Window,
     Share(bool),
     Disable,
-    Invite(Access),
+    Invite,
+    CopyInvite,
     Revoke(String),
     Forget(String),
     Pair,
@@ -155,6 +157,11 @@ pub(crate) struct Machines {
     buffer: Vec<u8>,
     address: Entity<InputState>,
     invitation: Entity<InputState>,
+    invite_access: Access,
+    invite_error: Option<String>,
+    countdown: Option<gpui::Task<()>>,
+    diagnostic: Option<String>,
+    show_diagnostic: bool,
     input: Entity<InputState>,
     argument: Entity<InputState>,
     key: String,
@@ -182,7 +189,35 @@ impl Machines {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&service, |_, _, cx| cx.notify()).detach();
+        cx.observe(&service, |this: &mut Self, _, cx| {
+            this.refresh_countdown(cx);
+            cx.notify()
+        })
+        .detach();
+        if let Some(fleet) = fleet::fleet(cx) {
+            cx.observe(&fleet, |this: &mut Self, _, cx| {
+                if !this.managed && this.page == Page::Hub && this.key.is_empty() {
+                    cx.notify()
+                }
+            })
+            .detach();
+        }
+        let invitation = cx.new(|cx| {
+            InputState::new(w, cx)
+                .masked(true)
+                .placeholder("Paste a Grove invitation")
+        });
+        cx.subscribe_in(&invitation, w, |this, _, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                if let Err(e) = this.action(Ui::Pair, w, cx) {
+                    this.invite_error = Some(e.to_string());
+                }
+            } else if matches!(event, InputEvent::Change) {
+                this.invite_error = None;
+            }
+            cx.notify();
+        })
+        .detach();
         let input = cx.new(|cx| InputState::new(w, cx));
         cx.subscribe_in(&input, w, |this, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::PressEnter { shift: false, .. })
@@ -230,11 +265,12 @@ impl Machines {
             address: cx.new(|cx| {
                 InputState::new(w, cx).placeholder("studio.local:47219 or ssh:dev@studio")
             }),
-            invitation: cx.new(|cx| {
-                InputState::new(w, cx)
-                    .masked(true)
-                    .placeholder("Paste an invitation from the host")
-            }),
+            invitation,
+            invite_access: Access::View,
+            invite_error: None,
+            countdown: None,
+            diagnostic: None,
+            show_diagnostic: false,
             input,
             key: String::new(),
             route: String::new(),
@@ -253,6 +289,28 @@ impl Machines {
             confirm: None,
             drafts: HashMap::new(),
             positions: HashMap::new(),
+        }
+    }
+    fn refresh_countdown(&mut self, cx: &mut Context<Self>) {
+        self.countdown = None;
+        if self.page == Page::Share
+            && self
+                .service
+                .read(cx)
+                .host
+                .invitation
+                .as_ref()
+                .is_some_and(|(_, _, start)| start.elapsed().as_secs() < 300)
+        {
+            self.countdown = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.refresh_countdown(cx);
+                    cx.notify();
+                });
+            }));
         }
     }
     fn draft_key(&self) -> (String, String, u64, String) {
@@ -294,6 +352,8 @@ impl Machines {
         self.epoch += 1;
         self.key.clear();
         self.route.clear();
+        self.diagnostic = None;
+        self.show_diagnostic = false;
         self.online = false;
         self.state = State::default();
         self.target = Target::default();
@@ -350,24 +410,33 @@ impl Machines {
         match event {
             Update::Connected(route, access, connection) => {
                 self.connection = connection;
-                self.route = route.clone();
+                self.route = route;
+                self.diagnostic = None;
+                self.show_diagnostic = false;
                 self.access = access;
                 self.status = "Synchronizing…".into();
+                if self.managed {
+                    // Fleet only reads saved routes. A stale reconnect must never
+                    // restore a computer that the user has just forgotten.
+                    return;
+                }
                 let key = self.key.clone();
                 if let Err(e) = self.service.update(cx, |s, cx| {
-                    let routes = s.host.book.hosts.entry(key).or_default();
-                    if routes.contains(&route) {
-                        if !self.managed {
-                            cx.notify()
-                        }
-                        return Ok(());
+                    // Persist every validated candidate after authenticating the host.
+                    // A direct connection today should also work remotely tomorrow.
+                    let mut book = s.host.book.clone();
+                    let routes = book.hosts.entry(key).or_default();
+                    let merged = merged_routes(&self.routes, routes);
+                    if *routes != merged {
+                        *routes = merged;
+                        book.save()?;
+                        s.host.book = book;
                     }
-                    routes.push(route);
                     cx.notify();
-                    s.host.book.save()
+                    Ok::<_, anyhow::Error>(())
                 }) {
                     self.status = e.to_string()
-                } else if !self.managed && !self.separate {
+                } else if !self.separate {
                     let key = self.key.clone();
                     self.disconnect(cx);
                     self.page = Page::Hub;
@@ -379,7 +448,14 @@ impl Machines {
                 self.pending = None;
                 self.online = false;
                 self.confirm = None;
-                self.status = msg;
+                self.status = if msg.starts_with("Previous action") {
+                    msg.clone()
+                } else if msg.contains("relay") || msg.contains("Relay") {
+                    "Internet connection unavailable. Retrying…".into()
+                } else {
+                    "Computer offline. Retrying…".into()
+                };
+                self.diagnostic = Some(msg);
             }
             Update::Reply(Response::Denied) => {
                 self.disconnect(cx);
@@ -625,19 +701,94 @@ impl Machines {
         }
         Ok(())
     }
+    fn invitation_link(&mut self, copy: bool, cx: &mut Context<Self>) -> Result<String> {
+        self.service.update(cx, |s, cx| -> Result<String> {
+            let workspace = cx
+                .global::<crate::settings::SettingsState>()
+                .store
+                .workspaces
+                .active;
+            let code = if copy {
+                let (code, grant, started) = s
+                    .host
+                    .invitation
+                    .as_ref()
+                    .context("Create a new invitation")?;
+                ensure!(
+                    grant.workspace == workspace
+                        && grant.access == self.invite_access
+                        && started.elapsed().as_secs() < 300,
+                    "Create a new invitation"
+                );
+                code.clone()
+            } else {
+                random()
+            };
+            let link = if s.direct || s.host.listener.is_none() {
+                invitation::create(&s.host.identity, &code)?
+            } else {
+                format!("{}.{}", s.host.identity.public, code)
+            };
+            if s.host.listener.is_none() {
+                s.host.listener = Some(Listener::start(
+                    s.host.identity.clone(),
+                    true,
+                    s.tx.clone(),
+                )?);
+                s.direct = true;
+            }
+            if !copy {
+                s.host.invitation = Some((
+                    code,
+                    Grant {
+                        workspace,
+                        access: self.invite_access,
+                    },
+                    Instant::now(),
+                ));
+            }
+            self.status.clear();
+            cx.notify();
+            Ok(link)
+        })
+    }
     fn action(&mut self, action: Ui, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         match action {
             Ui::Page(page) => {
                 self.focus.focus(w, cx);
                 self.epoch += 1;
                 self.page = page;
+                self.invite_error = None;
+                if page == Page::Share {
+                    self.invite_access = Access::View;
+                }
+                self.refresh_countdown(cx);
                 self.status.clear();
                 self.number = None;
                 if page == Page::Connect {
-                    self.scan(cx)
+                    self.scan(cx);
+                    self.invitation.read(cx).focus_handle(cx).focus(w, cx)
                 }
             }
             Ui::Scan => self.scan(cx),
+            Ui::Retry => {
+                // Wake the existing worker so a pending invite or operation receipt survives.
+                ensure!(!self.online, "Already connected");
+                self.worker
+                    .as_ref()
+                    .context("Reconnect from Computers")?
+                    .try_send((
+                        self.connection,
+                        Request {
+                            target: self.target.clone(),
+                            id: random(),
+                            op: Op::Inspect,
+                        },
+                    ))
+                    .map_err(|_| anyhow::anyhow!("Already reconnecting…"))?;
+                self.status = "Reconnecting…".into();
+                self.diagnostic = None;
+            }
             Ui::Checkout => {
                 self.checkout_open = !self.checkout_open;
                 if self.checkout_open && self.pending.is_none() {
@@ -713,7 +864,7 @@ impl Machines {
                     return Ok(());
                 }
                 self.status = if direct {
-                    "Sharing on port 47219 · SSH and private networks"
+                    "Nearby sharing enabled"
                 } else {
                     "Sharing via SSH only"
                 }
@@ -731,21 +882,10 @@ impl Machines {
                 self.status = "Sharing stopped".into();
                 cx.notify();
             }),
-            Ui::Invite(access) => self.service.update(cx, |s, cx| {
-                let workspace = cx
-                    .global::<crate::settings::SettingsState>()
-                    .store
-                    .workspaces
-                    .active;
-                let code = random();
-                cx.write_to_clipboard(ClipboardItem::new_string(format!(
-                    "{}.{}",
-                    s.host.identity.public, code
-                )));
-                s.host.invitation = Some((code, Grant { workspace, access }, Instant::now()));
-                self.status = format!("{access:?} invitation copied · One use within five minutes");
-                cx.notify();
-            }),
+            Ui::Invite | Ui::CopyInvite => {
+                let link = self.invitation_link(matches!(action, Ui::CopyInvite), cx)?;
+                cx.write_to_clipboard(ClipboardItem::new_string(link));
+            }
             Ui::Revoke(ref key) | Ui::Forget(ref key) => {
                 self.service.update(cx, |s, cx| -> Result<()> {
                     let mut book = s.host.book.clone();
@@ -770,8 +910,18 @@ impl Machines {
             }
             Ui::Pair => {
                 let route = self.address.read(cx).value().trim().to_owned();
-                ensure!(route.len() <= 255, "Address too long");
                 let invite = self.invitation.read(cx).value().trim().to_owned();
+                self.invite_error = None;
+                if invite.starts_with("grove://invite/") {
+                    let (key, routes, code) = invitation::parse(&invite)?;
+                    ensure!(
+                        key != self.service.read(cx).host.identity.public,
+                        "Use this invitation on another computer"
+                    );
+                    self.invitation.update(cx, |i, cx| i.set_value("", w, cx));
+                    self.connect(key, routes, code, w, cx);
+                    return Ok(());
+                }
                 if invite.starts_with("grove://") {
                     let (address, key) = nearby::parse_link(&invite)?;
                     ensure!(
@@ -785,8 +935,9 @@ impl Machines {
                 }
                 ensure!(
                     self.page == Page::Manual,
-                    "Paste a pairing link, or use an advanced invitation with an address"
+                    "Paste a Grove invitation. For an older code, use Advanced."
                 );
+                ensure!(route.len() <= 255, "Address too long");
                 let (key, token) = invite
                     .split_once('.')
                     .context("Paste the invitation from the host")?;
@@ -867,6 +1018,43 @@ impl Machines {
         Ok(())
     }
 }
+/// Keep fresh LAN candidates ahead of stale routes, and try the relay last.
+/// Addresses added explicitly (including SSH) survive a new invitation.
+fn merged_routes(fresh: &[String], saved: &[String]) -> Vec<String> {
+    let mut routes = Vec::new();
+    for route in fresh.iter().chain(saved) {
+        if !routes.contains(route) {
+            routes.push(route.clone());
+        }
+    }
+    routes.sort_by_key(|route| route.starts_with("relay:"));
+    routes
+}
+
+#[test]
+fn pairing_keeps_manual_routes_and_prioritizes_new_local_addresses() {
+    let old = [
+        "192.168.0.2:47219".into(),
+        "relay:host".into(),
+        "ssh:studio".into(),
+    ];
+    let fresh = ["192.168.1.2:47219".into(), "relay:host".into()];
+    let routes = merged_routes(&fresh, &old);
+    assert_eq!(
+        routes,
+        [
+            "192.168.1.2:47219",
+            "192.168.0.2:47219",
+            "ssh:studio",
+            "relay:host"
+        ]
+    );
+    assert_eq!(merged_routes(&fresh, &routes), routes);
+}
+
 mod pairing;
 mod render;
 use pairing::Page;
+
+#[cfg(all(test, target_os = "linux"))]
+mod network_qa;

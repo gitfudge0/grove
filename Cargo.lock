@@ -3349,6 +3349,7 @@ dependencies = [
  "gpui_platform",
  "grove-core",
  "grove-terminal",
+ "if-addrs",
  "image",
  "libc",
  "markdown",
@@ -3363,6 +3364,7 @@ dependencies = [
  "rust-embed",
  "rustc-hash 2.1.2",
  "rustix",
+ "rustls",
  "rustybuzz",
  "semver",
  "serde",
@@ -3375,6 +3377,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "url",
+ "webpki-roots",
  "webview2-com",
  "windows 0.62.2",
  "wry",
@@ -3881,6 +3884,16 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf39cc0423ee66021dc5eccface85580e4a001e0c5288bae8bea7ecb69225e90"
+dependencies = [
+ "libc",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

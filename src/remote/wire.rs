@@ -25,7 +25,7 @@ pub fn random() -> String {
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Identity {
-    secret: Vec<u8>,
+    pub(super) secret: Vec<u8>,
     pub public: String,
 }
 impl Identity {
@@ -44,27 +44,45 @@ impl Drop for Tunnel {
         let _ = self.0.wait();
     }
 }
+pub(super) trait Stream: Read + Write + Send {
+    fn is_direct(&self) -> bool {
+        false
+    }
+    fn tcp(&self) -> &TcpStream;
+}
+impl Stream for TcpStream {
+    fn is_direct(&self) -> bool {
+        true
+    }
+    fn tcp(&self) -> &TcpStream {
+        self
+    }
+}
 pub struct Link {
-    socket: TcpStream,
+    socket: Box<dyn Stream>,
     state: snow::TransportState,
     pub peer: String,
     binding: Vec<u8>,
     _tunnel: Option<Tunnel>,
 }
-fn receive(s: &mut TcpStream) -> Result<Vec<u8>> {
+fn receive(s: &mut impl Read) -> Result<Vec<u8>> {
     let mut len = [0; 2];
     s.read_exact(&mut len)?;
     let mut buf = vec![0; u16::from_be_bytes(len) as usize];
     s.read_exact(&mut buf)?;
     Ok(buf)
 }
-fn send(s: &mut TcpStream, data: &[u8]) -> Result<()> {
+fn send(s: &mut impl Write, data: &[u8]) -> Result<()> {
     s.write_all(&u16::try_from(data.len())?.to_be_bytes())?;
     s.write_all(data)?;
     Ok(())
 }
 impl Link {
     pub fn connect(route: &str, local: &Identity, host: &str) -> Result<Self> {
+        if let Some(key) = route.strip_prefix("relay:") {
+            let stream = super::relay::connect(key)?;
+            return Self::handshake(stream, local, Some(host));
+        }
         let (socket, tunnel) = if let Some(alias) = route.strip_prefix("ssh:") {
             ensure!(
                 !alias.is_empty()
@@ -114,23 +132,37 @@ impl Link {
                 Some(tunnel),
             )
         } else {
-            let addr = route
-                .to_socket_addrs()?
-                .next()
-                .ok_or_else(|| anyhow::anyhow!("No address"))?;
-            (
-                TcpStream::connect_timeout(&addr, Duration::from_secs(5))?,
-                None,
-            )
+            let mut addresses = route.to_socket_addrs()?.take(8);
+            let socket = addresses
+                .find_map(|addr| {
+                    let timeout = if addr.is_ipv4() && addr.port() == super::PORT {
+                        Duration::from_millis(1200)
+                    } else {
+                        Duration::from_secs(5)
+                    };
+                    TcpStream::connect_timeout(&addr, timeout).ok()
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Computer unreachable. Check sharing and network access.")
+                })?;
+            (socket, None)
         };
         let mut link = Self::handshake(socket, local, Some(host))?;
         link._tunnel = tunnel;
         Ok(link)
     }
-    pub fn handshake(mut socket: TcpStream, local: &Identity, host: Option<&str>) -> Result<Self> {
-        socket.set_nodelay(true)?;
-        socket.set_read_timeout(Some(Duration::from_secs(20)))?;
-        socket.set_write_timeout(Some(Duration::from_secs(10)))?;
+    pub(super) fn handshake(
+        mut socket: impl Stream + 'static,
+        local: &Identity,
+        host: Option<&str>,
+    ) -> Result<Self> {
+        socket.tcp().set_nodelay(true)?;
+        socket
+            .tcp()
+            .set_read_timeout(Some(Duration::from_secs(20)))?;
+        socket
+            .tcp()
+            .set_write_timeout(Some(Duration::from_secs(10)))?;
         let b = builder()
             .prologue(b"grove/machines/1")?
             .local_private_key(&local.secret)?;
@@ -155,7 +187,7 @@ impl Link {
                 .ok_or_else(|| anyhow::anyhow!("Missing identity"))?,
         );
         Ok(Self {
-            socket,
+            socket: Box::new(socket),
             binding: h.get_handshake_hash().to_vec(),
             state: h.into_transport_mode()?,
             peer,
@@ -201,6 +233,7 @@ impl Link {
     }
     pub fn wait_for_approval(&mut self) -> Result<bool> {
         self.socket
+            .tcp()
             .set_read_timeout(Some(Duration::from_secs(95)))?;
         self.get()
     }

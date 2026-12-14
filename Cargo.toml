@@ -173,6 +173,9 @@ deb_depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libx11-6", "libxext6", "xwa
 [dependencies]
 sha2 = "0.10.9"
 snow = "0.10.3"
+if-addrs = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+webpki-roots = "1"
 ring.workspace = true
 url.workspace = true
 tempfile.workspace = true

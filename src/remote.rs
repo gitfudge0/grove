@@ -3,7 +3,9 @@
 mod checkout;
 pub mod client;
 mod host;
+pub mod invitation;
 pub mod nearby;
+pub mod relay;
 mod wire;
 use anyhow::{bail, ensure, Context as _, Result};
 use futures::channel::mpsc as channel;
@@ -223,6 +225,9 @@ impl Listener {
         let listener = TcpListener::bind((if direct { "0.0.0.0" } else { "127.0.0.1" }, PORT))?;
         listener.set_nonblocking(true)?;
         let running = Arc::new(AtomicBool::new(true));
+        if direct && relay::configured() {
+            relay::listen(id.clone(), tx.clone(), running.clone());
+        }
         let live = running.clone();
         thread::spawn(move || {
             let mut workers = Vec::<thread::JoinHandle<()>>::new();
@@ -244,15 +249,17 @@ impl Listener {
     }
 }
 fn serve(
-    socket: std::net::TcpStream,
+    socket: impl wire::Stream + 'static,
     id: &Identity,
     tx: &mut channel::Sender<Event>,
     live: &Arc<AtomicBool>,
 ) -> Result<()> {
+    let direct = socket.is_direct();
     let mut link = Link::handshake(socket, id, None)?;
     let code: String = link.get()?;
     ensure!(code.len() <= 64 && live.load(Ordering::Acquire));
     if let Some(name) = code.strip_prefix("nearby/") {
+        ensure!(direct, "Nearby pairing requires a direct connection");
         let (reply, rx) = mpsc::channel();
         tx.try_send(Event::Nearby(nearby::Request {
             peer: link.peer.clone(),
@@ -314,6 +321,15 @@ fn serve(
     }
     Ok(())
 }
+#[derive(Debug)]
+struct AccessDenied;
+impl std::fmt::Display for AccessDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Access denied. Request a new invitation.")
+    }
+}
+impl std::error::Error for AccessDenied {}
+
 pub struct Client {
     pub link: Link,
     pub grant: Grant,
@@ -322,9 +338,7 @@ impl Client {
     pub fn connect(route: &str, identity: &Identity, key: &str, code: &str) -> Result<Self> {
         let mut link = Link::connect(route, identity, key)?;
         link.put(&code)?;
-        let grant = link
-            .get::<Option<Grant>>()?
-            .context("Access denied. Request a new invitation.")?;
+        let grant = link.get::<Option<Grant>>()?.ok_or(AccessDenied)?;
         Ok(Self { link, grant })
     }
     pub fn call(&mut self, req: &Request) -> Result<Response> {

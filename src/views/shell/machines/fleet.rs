@@ -64,7 +64,7 @@ impl Choice {
 pub(crate) struct Computers(pub Entity<Fleet>);
 impl gpui::Global for Computers {}
 pub(crate) struct Fleet {
-    clients: std::collections::BTreeMap<String, Entity<Machines>>,
+    pub(super) clients: std::collections::BTreeMap<String, Entity<Machines>>,
     choices: HashMap<String, Choice>,
     selected: Option<String>,
     filter: Option<String>,

@@ -1,0 +1,152 @@
+//! Outbound TLS rendezvous. The relay signs no grants and terminates no Noise
+//! sessions. Only a trusted build can select the relay, never a pasted link.
+use super::*;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use std::{
+    io::{Read, Write},
+    net::{TcpStream, ToSocketAddrs},
+};
+
+type Socket = StreamOwned<ClientConnection, TcpStream>;
+impl wire::Stream for Socket {
+    fn tcp(&self) -> &TcpStream {
+        &self.sock
+    }
+}
+
+fn endpoint() -> Option<String> {
+    #[cfg(test)]
+    if let Ok(endpoint) = std::env::var("GROVE_TEST_RELAY_ENDPOINT") {
+        return Some(endpoint);
+    }
+    option_env!("GROVE_RELAY_ENDPOINT")
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+pub fn configured() -> bool {
+    endpoint().is_some()
+}
+
+fn signing_key(identity: &Identity) -> Ed25519KeyPair {
+    use sha2::{Digest, Sha256};
+    let seed = Sha256::new()
+        .chain_update(b"grove/relay/registration/1")
+        .chain_update(&identity.secret)
+        .finalize();
+    Ed25519KeyPair::from_seed_unchecked(&seed).expect("32 byte seed")
+}
+
+pub fn key(identity: &Identity) -> String {
+    B64.encode(signing_key(identity).public_key().as_ref())
+}
+
+fn open() -> Result<(Socket, [u8; 32])> {
+    let address = endpoint().context("Internet sharing unavailable in this build")?;
+    let (host, _) = address.rsplit_once(':').context("Invalid relay address")?;
+    let mut roots = RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[cfg(test)]
+    if let Ok(path) = std::env::var("GROVE_TEST_RELAY_CA") {
+        roots.add(std::fs::read(path)?.into())?;
+    }
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    let client = ClientConnection::new(Arc::new(config), host.to_owned().try_into()?)?;
+    let tcp = address
+        .to_socket_addrs()?
+        .take(6)
+        .find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(4)).ok())
+        .context("Cannot reach Grove relay")?;
+    tcp.set_nodelay(true)?;
+    tcp.set_read_timeout(Some(Duration::from_secs(6)))?;
+    tcp.set_write_timeout(Some(Duration::from_secs(6)))?;
+    let mut stream = StreamOwned::new(client, tcp);
+    let mut challenge = [0; 32];
+    stream.read_exact(&mut challenge)?;
+    Ok((stream, challenge))
+}
+
+fn expect(stream: &mut Socket, marker: u8) -> Result<()> {
+    let mut byte = [0];
+    stream.read_exact(&mut byte)?;
+    ensure!(byte[0] == marker, "Unexpected relay response");
+    Ok(())
+}
+
+pub(super) fn connect(key: &str) -> Result<Socket> {
+    ensure!(
+        key.len() == 43 && B64.decode(key).is_ok_and(|v| v.len() == 32),
+        "Invalid relay address"
+    );
+    ensure!(configured(), "Internet sharing unavailable in this build");
+    let (mut stream, _) =
+        open().context("Cannot reach Grove relay. Check your internet connection.")?;
+    writeln!(stream, "C {key}")?;
+    stream.flush()?;
+    expect(&mut stream, b'P').context("Computer offline. Check that Grove is open and sharing.")?;
+    Ok(stream)
+}
+
+fn register(id: &Identity, live: &AtomicBool) -> Result<Socket> {
+    let (mut stream, challenge) = open()?;
+    let signer = signing_key(id);
+    let signature = B64.encode(signer.sign(&challenge).as_ref());
+    writeln!(stream, "H {} {signature}", key(id))?;
+    stream.flush()?;
+    expect(&mut stream, b'R')?;
+    stream.sock.set_read_timeout(Some(Duration::from_secs(1)))?;
+    let start = Instant::now();
+    while live.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(65) {
+        let mut marker = [0];
+        match stream.read_exact(&mut marker) {
+            Ok(()) if marker == [b'P'] => return Ok(stream),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue
+            }
+            _ => break,
+        }
+    }
+    bail!("Relay registration closed")
+}
+
+pub(super) fn listen(id: Identity, tx: channel::Sender<Event>, live: Arc<AtomicBool>) {
+    thread::spawn(move || {
+        let mut workers = Vec::<thread::JoinHandle<()>>::new();
+        let mut delay = 1;
+        while live.load(Ordering::Acquire) {
+            workers.retain(|w| !w.is_finished());
+            if workers.len() >= 12 {
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            let started = Instant::now();
+            match register(&id, &live) {
+                Ok(stream) => {
+                    delay = 1;
+                    let (id, mut tx, live) = (id.clone(), tx.clone(), live.clone());
+                    workers.push(thread::spawn(move || {
+                        if live.load(Ordering::Acquire) {
+                            let _ = serve(stream, &id, &mut tx, &live);
+                        }
+                    }));
+                }
+                Err(_) if started.elapsed() >= Duration::from_secs(50) => delay = 1,
+                Err(_) => {
+                    thread::sleep(Duration::from_secs(delay));
+                    delay = (delay * 2).min(30);
+                }
+            }
+        }
+    });
+}
