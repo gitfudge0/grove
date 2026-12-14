@@ -420,17 +420,39 @@ fn computers_network_qa() {
 fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool) {
     let mut client = Client::connect(&route, &id, &pin, "").unwrap();
     assert_eq!(client.grant.access, Access::Development);
-    let mut call = |target: &Target, op| match client
-        .call(&Request {
-            target: target.clone(),
-            op,
-            id: random(),
-        })
-        .unwrap()
-    {
-        Response::Error(reason) => panic!("remote request failed: {reason}"),
-        Response::Denied => panic!("request unexpectedly denied"),
-        response => response,
+    let mut call = |target: &Target, op| {
+        let catalog = matches!(&op, Op::Catalog { .. });
+        let op = if matches!(op, Op::Start { .. } | Op::Continue(..) | Op::Prompt(_)) {
+            let name = if matches!(op, Op::Start { .. }) {
+                "launch.txt"
+            } else {
+                "follow-up.txt"
+            };
+            let path = out.join("client").join(name);
+            std::fs::write(&path, name).unwrap();
+            Op::Outgoing(
+                Box::new(op),
+                std::sync::Arc::new(attachments::Selection {
+                    files: vec![path],
+                    images: vec![],
+                }),
+            )
+        } else {
+            op
+        };
+        match client
+            .call(&Request {
+                target: target.clone(),
+                op,
+                id: random(),
+            })
+            .unwrap()
+        {
+            Response::Error(reason) if catalog => Response::Error(reason),
+            Response::Error(reason) => panic!("remote request failed: {reason}"),
+            Response::Denied => panic!("request unexpectedly denied"),
+            response => response,
+        }
     };
     let Response::State(state) = call(&Target::default(), Op::Inspect) else {
         panic!("missing state")
@@ -446,13 +468,61 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
     if agents {
         for name in ["Codex", "Claude"] {
             target.session = 0;
+            assert!(state.detailed_catalogs);
+            let provider = if name == "Claude" {
+                grove_core::provider::Provider::Claude
+            } else {
+                grove_core::provider::Provider::Codex
+            };
+            let model = match call(
+                &target,
+                Op::Catalog {
+                    agent: name.into(),
+                    checkout: target.checkout.clone(),
+                    project: target.project.clone(),
+                    detailed: true,
+                    refresh: false,
+                },
+            ) {
+                Response::Catalog(catalog) => {
+                    assert_eq!(catalog.provider, provider);
+                    let mut projection = grove_core::provider::Snapshot::new(
+                        grove_core::provider::SavedSession::empty(
+                            random(),
+                            provider,
+                            "qa".into(),
+                            target.checkout.clone(),
+                        ),
+                    );
+                    catalog.apply(&mut projection);
+                    let preferred = projection
+                        .speed_model()
+                        .or_else(|| catalog.models.iter().find(|m| m["isDefault"] == true))
+                        .or_else(|| catalog.models.first())
+                        .and_then(|m| m["model"].as_str())
+                        .map(str::to_owned);
+                    eprintln!(
+                        "{name}: host advertised {} models, requesting {preferred:?}",
+                        catalog.models.len()
+                    );
+                    preferred
+                }
+                Response::Error(reason) => {
+                    eprintln!(
+                        "{name}: host discovery unavailable ({reason}), testing host default only"
+                    );
+                    None
+                }
+                _ => panic!("unexpected model catalog reply"),
+            };
             let prompt = "Reply with just OK. Do not use tools.";
             let Response::Started(_, session, _) = call(
                 &target,
                 Op::Start {
+                    settings: Default::default(),
                     agent: name.into(),
                     prompt: prompt.into(),
-                    model: None,
+                    model: model.clone(),
                 },
             ) else {
                 panic!("missing provider session")
@@ -464,13 +534,61 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
                 let Response::State(s) = call(&target, Op::Inspect) else {
                     panic!("missing snapshot")
                 };
-                if s.first_prompt == Some(prompt_digest(prompt)) {
-                    eprintln!("{name}: first prompt visible in paired session");
-                    observed = true;
+                if s.first_prompt.is_some() && s.prompt_receipts.values().any(|v| *v) {
+                    let conversation = s
+                        .conversation
+                        .as_ref()
+                        .expect("missing native conversation");
+                    assert_eq!(conversation.provider, provider);
+                    let first = conversation
+                        .items
+                        .iter()
+                        .find(|v| v["type"] == "userMessage")
+                        .expect("missing projected message");
+                    let text = grove_core::provider::item_text(first);
+                    let file = text
+                        .strip_prefix(&format!("{prompt}\n@"))
+                        .expect("missing attached file");
+                    assert!(std::path::Path::new(file).starts_with(out.join("host")));
+                    assert_eq!(std::fs::read_to_string(file).unwrap(), "launch.txt");
+                    assert_eq!(s.first_prompt, Some(prompt_digest(&text)));
+                    if let Some(model) = model.as_deref() {
+                        let catalog = conversation
+                            .catalog
+                            .as_ref()
+                            .expect("missing active catalog");
+                        assert!(catalog
+                            .models
+                            .iter()
+                            .any(|v| v["model"].as_str() == Some(model)));
+                    }
+                    eprintln!("{name}: first prompt visible in paired session and matched native conversation");
+                    target.turn = s.turn.clone();
+                    let follow = if conversation.status.busy() {
+                        Op::Continue("Follow up".into(), false)
+                    } else {
+                        Op::Prompt("Follow up".into())
+                    };
+                    call(&target, follow);
+                    for _ in 0..30 {
+                        std::thread::sleep(Duration::from_millis(100));
+                        let Response::State(next) = call(&target, Op::Inspect) else {
+                            panic!("missing follow-up state")
+                        };
+                        if next.prompt_receipts.values().filter(|v| **v).count() >= 2 {
+                            observed = true;
+                            eprintln!("{name}: host confirmed launch and follow-up attachments");
+                            break;
+                        }
+                    }
                     break;
                 }
             }
-            assert!(observed, "no prompt in {name} session");
+            assert!(
+                observed,
+                "unconfirmed attachment submission in {name} session"
+            );
+            target.turn = None;
         }
     } else {
         let Response::Started(_, session, _) = call(&target, Op::Launch("Terminal".into())) else {

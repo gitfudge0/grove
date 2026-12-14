@@ -1,0 +1,250 @@
+//! Remote picker data is owned by the destination, never the controller's local draft.
+use super::*;
+use grove_core::provider::{Provider, SavedSession, Snapshot};
+use std::rc::Rc;
+
+fn agent(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Codex => "Codex",
+        Provider::Claude => "Claude",
+    }
+}
+
+impl Choice {
+    pub(super) fn clear_catalogs(&mut self) {
+        self.model = None;
+        self.settings = ModelSettings::default();
+        self.catalogs.clear();
+        self.checked.clear();
+    }
+    fn snapshot(&self, key: &str) -> Snapshot {
+        let provider = if self.agent == "Claude" {
+            Provider::Claude
+        } else {
+            Provider::Codex
+        };
+        let mut state = Snapshot::new(SavedSession::empty(
+            format!(
+                "remote:{}:{}:{}",
+                key, self.target.generation, self.target.project
+            ),
+            provider,
+            self.target.project.clone(),
+            self.target.checkout.clone(),
+        ));
+        if let Some(Ok(catalog)) = self.catalogs.get(&self.agent) {
+            catalog.apply(&mut state)
+        }
+        if let Some(model) = &self.model {
+            state.model = Some(model.clone());
+            state.resolved_effort = state
+                .speed_model()
+                .and_then(|m| m["defaultReasoningEffort"].as_str())
+                .map(str::to_owned);
+            state.effort = None;
+        }
+        if let Some(effort) = &self.settings.effort {
+            state.effort = Some(effort.clone())
+        }
+        if let Some(access) = &self.settings.access {
+            state.access = Some(access.clone())
+        }
+        state.saved.composer.speed = self
+            .settings
+            .speed
+            .or(Some(grove_core::provider::Speed::Standard));
+        state
+    }
+}
+pub(crate) fn draft(cx: &App) -> Option<Rc<Snapshot>> {
+    let hub = fleet(cx)?;
+    let f = hub.read(cx);
+    let key = f.selected.as_ref()?;
+    let empty = Choice::default();
+    let choice = f.choices.get(key).unwrap_or(&empty);
+    Some(Rc::new(choice.snapshot(key)))
+}
+impl Fleet {
+    pub(super) fn prepare_models(&mut self, cx: &mut Context<Self>) {
+        let Some(choice) = self.selected.as_ref().and_then(|key| self.choices.get(key)) else {
+            return;
+        };
+        self.query_models(choice.agent.clone(), false, cx);
+    }
+    fn query_models(&mut self, agent: String, refresh: bool, cx: &mut Context<Self>) {
+        let Some(key) = self.selected.as_ref() else {
+            return;
+        };
+        let Some(panel) = self.clients.get(key) else {
+            return;
+        };
+        let Some(choice) = self.choices.get(key) else {
+            return;
+        };
+        let client = panel.read(cx);
+        let t = &choice.target;
+        if !client.online
+            || client.pending.is_some()
+            || client.draft.is_some()
+            || !client.state.detailed_catalogs
+            || !client.state.agents.contains(&agent)
+            || !client
+                .state
+                .checkouts
+                .get(&t.project)
+                .is_some_and(|v| v.iter().any(|(p, _)| p == &t.checkout))
+            || (!refresh
+                && choice.catalogs.contains_key(&agent)
+                && choice
+                    .checked
+                    .get(&agent)
+                    .is_none_or(|t| t.elapsed() < grove_core::composer_catalog::MODEL_MAX_AGE))
+        {
+            return;
+        }
+        let op = Op::Catalog {
+            agent,
+            project: t.project.clone(),
+            checkout: t.checkout.clone(),
+            detailed: true,
+            refresh,
+        };
+        panel.update(cx, |p, cx| {
+            if let Err(error) = p.send(op) {
+                self.note = error.to_string();
+            } else {
+                cx.notify();
+            }
+        });
+    }
+    pub(in crate::views::shell::machines) fn receive_catalog(
+        &mut self,
+        key: &str,
+        generation: &str,
+        op: &Op,
+        result: Result<ModelCatalog, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Op::Catalog {
+            agent: requested,
+            project,
+            checkout,
+            ..
+        } = op
+        else {
+            return;
+        };
+        let Some(choice) = self.choices.get_mut(key) else {
+            return;
+        };
+        let t = &choice.target;
+        if generation != t.generation || project != &t.project || checkout != &t.checkout {
+            return;
+        }
+        if result
+            .as_ref()
+            .is_ok_and(|c| agent(c.provider) != requested)
+        {
+            return;
+        }
+        choice.checked.insert(requested.clone(), Instant::now());
+        choice
+            .catalogs
+            .insert(requested.clone(), result.map(Rc::new));
+        if self.selected.as_deref() == Some(key) {
+            self.note.clear()
+        }
+        cx.notify();
+    }
+}
+
+pub(crate) fn available(provider: Provider, cx: &App) -> bool {
+    fleet(cx).is_some_and(|hub| {
+        let f = hub.read(cx);
+        f.selected
+            .as_ref()
+            .and_then(|k| f.clients.get(k))
+            .is_some_and(|p| {
+                let p = p.read(cx);
+                p.online && p.state.agents.iter().any(|a| a == agent(provider))
+            })
+    })
+}
+pub(crate) fn catalog_rows(
+    provider: Provider,
+    refresh: bool,
+    cx: &mut App,
+) -> Option<Result<Rc<ModelCatalog>, String>> {
+    let hub = fleet(cx)?;
+    hub.update(cx, |f, cx| {
+        let name = agent(provider);
+        f.query_models(name.to_owned(), refresh, cx);
+        let key = f.selected.as_ref()?;
+        if !f.clients.get(key)?.read(cx).state.detailed_catalogs {
+            return Some(Err(
+                "Update Grove on the other computer to browse models.".into()
+            ));
+        }
+        f.choices.get(key)?.catalogs.get(name).cloned()
+    })
+}
+
+pub(crate) fn configure_draft(
+    provider: Provider,
+    model: Option<String>,
+    settings: ModelSettings,
+    cx: &mut App,
+) {
+    let Some(hub) = fleet(cx) else { return };
+    hub.update(cx, |f, cx| {
+        let Some(key) = f.selected.as_ref() else {
+            return;
+        };
+        let Some(choice) = f.choices.get_mut(key) else {
+            return;
+        };
+        let Some(p) = f.clients.get(key) else { return };
+        let client = p.read(cx);
+        let name = agent(provider);
+        if !client.online || !client.state.agents.iter().any(|a| a == name) {
+            return;
+        }
+        if settings.needs_development() && client.access < Access::Development {
+            f.note = "Changing access requires development access on this computer.".into();
+            cx.notify();
+            return;
+        }
+        if let Some(m) = model {
+            if !choice.catalogs.get(name).is_some_and(|r| {
+                r.as_ref()
+                    .is_ok_and(|c| c.models.iter().any(|v| v["model"].as_str() == Some(&m)))
+            }) {
+                return;
+            }
+            if choice.agent != name {
+                choice.settings = ModelSettings::default()
+            }
+            choice.agent = name.to_owned();
+            choice.model = Some(m);
+            choice.settings.effort = None;
+        }
+        if settings.reset || settings.reset_access {
+            choice.model = None;
+            choice.settings.effort = None;
+            if settings.reset_access {
+                choice.settings.access = None;
+            }
+        }
+        if settings.access.is_some() {
+            choice.settings.access = settings.access
+        }
+        if settings.effort.is_some() {
+            choice.settings.effort = settings.effort
+        }
+        if settings.speed.is_some() {
+            choice.settings.speed = settings.speed
+        }
+        f.note.clear();
+        cx.notify();
+    })
+}

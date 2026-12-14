@@ -745,6 +745,11 @@ pub(crate) enum CodexViewEvent {
 impl gpui::EventEmitter<CodexViewEvent> for CodexView {}
 
 pub struct CodexView {
+    pub(crate) remote: Option<gpui::WeakEntity<crate::views::shell::machines::Machines>>,
+    pub(crate) remote_target: Option<crate::remote::Target>,
+    remote_files: Vec<std::path::PathBuf>,
+    remote_destination: Option<String>,
+    remote_failure: Option<String>,
     pub(crate) dashboard_tray: Option<Entity<super::sidebar::dashboard::DestinationTray>>,
     dashboard_pending: bool,
     dashboard_catalog_validation: Option<gpui::Task<()>>,
@@ -925,6 +930,31 @@ impl Focusable for CodexView {
     }
 }
 
+impl CodexView {
+    fn dispatch_remote(&mut self, op: crate::remote::Op, cx: &mut Context<Self>) {
+        let result = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.upgrade())
+            .zip(self.remote_target.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("Remote session unavailable"))
+            .and_then(|(panel, target)| {
+                panel.update(cx, |panel, cx| {
+                    anyhow::ensure!(
+                        panel.matches_session(target),
+                        "Session changed or disconnected"
+                    );
+                    panel.send(op)?;
+                    cx.notify();
+                    Ok(())
+                })
+            });
+        self.session.update(cx, |session, cx| {
+            session.state.error = result.err().map(|e| e.to_string());
+            cx.notify();
+        });
+    }
+}
 impl Render for CodexView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
@@ -1174,5 +1204,36 @@ fn collapsed_draft_preview(text: &str) -> String {
     match text.split_once('\n') {
         Some((first, _)) => format!("{first}…"),
         None => text.to_owned(),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl CodexView {
+    pub(crate) fn remote_qa_state(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
+        match name {
+            "attachments" => {
+                let url="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".to_owned();
+                self.previews
+                    .insert(url.clone(), image_from_url(&url).unwrap());
+                self.images.push(url);
+                self.remote_files = vec!["notes.md".into(), "fixtures/".into()];
+                self.input.update(cx, |i, cx| {
+                    i.set_value(
+                        "Compare the layout with these notes and run the fixtures.",
+                        w,
+                        cx,
+                    )
+                });
+            }
+            "interrupted" => {
+                self.remote_failure = Some("Transfer interrupted. Your draft is saved.".into())
+            }
+            "picker" => {
+                self.remote_failure = None;
+                self.open_menu(ComposerMenu::Model, w, cx);
+            }
+            _ => unreachable!(),
+        }
+        cx.notify()
     }
 }

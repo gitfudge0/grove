@@ -3,11 +3,11 @@
 use super::{
     c, icon, managed_session_status, motion, multi_project, navigation_status, rpx,
     session_age_label, session_diff_status, session_display_title, session_root_inventory,
-    session_scope, session_status_icon, session_status_icon_sized, single_line_session_title,
-    task_glance, Action, ActivityState, Duration, Instant, Selection, SessionId, SessionMeta,
-    Sidebar, HEAD_H, HIERARCHY_INSET, ROW_H, SESSION_LAUNCHER_SIZE, SESSION_LEADING_INSET,
-    SESSION_LIST_CARD_H, SESSION_LIST_FOOTER_H, SESSION_LIST_HEADER_H, SESSION_LIST_TITLE_H,
-    SESSION_META_LINE_H, SESSION_TITLE_LINE_H, SESSION_TREE_ROW_H,
+    session_scope, session_status_icon, single_line_session_title, task_glance, Action,
+    ActivityState, Duration, Instant, Selection, SessionId, SessionMeta, Sidebar, HEAD_H,
+    HIERARCHY_INSET, ROW_H, SESSION_LAUNCHER_SIZE, SESSION_LEADING_INSET, SESSION_LIST_CARD_H,
+    SESSION_LIST_FOOTER_H, SESSION_LIST_HEADER_H, SESSION_LIST_TITLE_H, SESSION_META_LINE_H,
+    SESSION_TITLE_LINE_H, SESSION_TREE_ROW_H,
 };
 use crate::views::tokens::{
     CHROME_CONTROL_H, CONTROL_H, ICON_LG, ICON_MD, ICON_SM, ICON_XS, MOTION_FAST_MS, RADIUS_GROUP,
@@ -15,12 +15,283 @@ use crate::views::tokens::{
     TEXT_MICRO, TEXT_SMALL, TEXT_TITLE,
 };
 use gpui::prelude::{FluentBuilder, InteractiveElement, IntoElement, ParentElement, Styled};
-use gpui::{div, AnyElement, App, Context, Window};
+use gpui::{div, AnyElement, App, Context, StatefulInteractiveElement, Window};
 
 const SESSION_ROW_H: f32 = 43.0;
 const SESSION_ROW_RADIUS: f32 = 7.0;
 
+/// Visual slots shared by local and connected sessions. The enclosing control
+/// owns navigation, so host ids can never be interpreted as registry keys.
+struct ListCard {
+    id: u64,
+    key: String,
+    selected: bool,
+    symbol: gpui::Div,
+    header_project: String,
+    header_worktree: String,
+    provider: &'static str,
+    title: AnyElement,
+    status: String,
+    tasks: Option<AnyElement>,
+    close: Option<AnyElement>,
+}
+
+impl ListCard {
+    fn render(
+        self,
+        row: gpui::Stateful<gpui::Div>,
+        details: impl IntoIterator<Item = AnyElement>,
+        cx: &App,
+    ) -> gpui::Stateful<gpui::Div> {
+        let Self {
+            id,
+            key,
+            selected,
+            symbol,
+            header_project,
+            header_worktree,
+            provider,
+            title,
+            status,
+            tasks,
+            close,
+        } = self;
+        let selector = |name: &'static str| {
+            let label = format!("{name}-{key}");
+            move || label.clone()
+        };
+        row.relative()
+            .group("session-row")
+            .h_auto()
+            .min_h(rpx(SESSION_LIST_CARD_H))
+            .px(rpx(SPACE_LG))
+            .py(rpx(SPACE_LG))
+            .rounded(rpx(RADIUS_GROUP))
+            .bg(if selected {
+                c::alpha(c::FG(), 0.14)
+            } else {
+                c::alpha(c::BG(), 0.0)
+            })
+            .items_start()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .relative()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .min_w_0()
+                            .h(rpx(SESSION_LIST_HEADER_H))
+                            .gap(rpx(SPACE_SM))
+                            .child(symbol)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(rpx(TEXT_MICRO))
+                                    .line_height(rpx(SESSION_LIST_FOOTER_H))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(if selected { c::FG() } else { c::FG_DIM() })
+                                    .group_hover("session-row", |label| label.text_color(c::FG()))
+                                    .id(("session-list-context", id))
+                                    .debug_selector(selector("session-list-context"))
+                                    .child(header_project),
+                            )
+                            .child(div().flex_shrink_0().ml(rpx(SPACE_SM)).child(icon(
+                                "git-branch",
+                                ICON_SM,
+                                c::FG_DIM(),
+                            )))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(rpx(TEXT_MICRO))
+                                    .line_height(rpx(SESSION_LIST_FOOTER_H))
+                                    .text_color(c::FG_DIM())
+                                    .id(("session-list-worktree", id))
+                                    .debug_selector(selector("session-list-worktree"))
+                                    .child(header_worktree),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(rpx(SIDEBAR_ICON_SLOT))
+                                    .h(rpx(SESSION_LIST_HEADER_H))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .id(("session-list-agent", id))
+                                    .debug_selector(selector("session-list-agent"))
+                                    .child(icon(provider, TEXT_MICRO, c::FG_DIM())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .w_full()
+                            .truncate()
+                            .mt(rpx(SPACE_SM))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_size(rpx(TEXT_TITLE))
+                            .line_height(rpx(SESSION_LIST_TITLE_H))
+                            .id(("session-list-title", id))
+                            .debug_selector(selector("session-list-title"))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .min_w_0()
+                            .mt(rpx(SPACE_XS))
+                            .h(rpx(CHROME_CONTROL_H))
+                            .gap(rpx(SPACE_SM))
+                            .child(motion::fast(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .min_w_0()
+                                    .gap(rpx(SPACE_SM))
+                                    .text_size(rpx(TEXT_MICRO))
+                                    .line_height(rpx(SESSION_LIST_FOOTER_H))
+                                    .id(("session-list-status", id))
+                                    .debug_selector(selector("session-list-status"))
+                                    .text_color(crate::views::status::session_kind(&status).color())
+                                    .child(div().flex_shrink_0().child(super::status_icon_sized(
+                                        key.clone().into(),
+                                        &status,
+                                        ICON_MD,
+                                        cx,
+                                    )))
+                                    .child(div().min_w_0().truncate().child(status.clone())),
+                                format!("session-status-list-{key}-{status}"),
+                                cx,
+                            ))
+                            .children(tasks)
+                            .child(div().flex_1().min_w_0())
+                            .children(close),
+                    )
+                    .children(details),
+            )
+    }
+}
+
+fn list_card_fill(
+    row: gpui::Stateful<gpui::Div>,
+    key: &str,
+    selected: bool,
+    status: &str,
+    cx: &App,
+) -> AnyElement {
+    let idle_fill = if matches!(status, "Needs you" | "Failed") {
+        c::AMBER_ROW_TINT()
+    } else {
+        c::alpha(c::BG(), 0.0)
+    };
+    let selected_fill = c::alpha(c::FG(), 0.14);
+    motion::background(
+        row,
+        format!("session-row-fill-{key}-{selected}"),
+        if selected { idle_fill } else { selected_fill },
+        if selected { selected_fill } else { idle_fill },
+        Duration::from_millis(MOTION_FAST_MS),
+        cx,
+    )
+}
+
 impl Sidebar {
+    pub(super) fn remote_session_row(
+        &self,
+        entry: crate::views::shell::machines::fleet::RemoteRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let crate::views::shell::machines::fleet::RemoteRow {
+            destination,
+            computer,
+            card,
+            selected,
+            online,
+        } = entry;
+        let id = destination.target.session;
+        let key = format!(
+            "remote-{}-{}-{id}",
+            destination.key, destination.target.generation
+        );
+        let task_suffix = card.tasks.map_or_else(String::new, |(done, total)| {
+            format!(" · {done} of {total} tasks done")
+        });
+        let row = self
+            .row(
+                key.clone(),
+                format!(
+                    "{} · {} · {} · {}{task_suffix} · {} session · {}",
+                    card.title,
+                    card.project,
+                    card.branch,
+                    card.status,
+                    card.agent.label(),
+                    computer
+                ),
+                selected,
+                Action::RemoteSession(std::rc::Rc::new(destination), online),
+                cx,
+            )
+            .aria_selected(selected);
+        let device = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .min_w_0()
+            .h(rpx(SESSION_LIST_FOOTER_H))
+            .gap(rpx(SPACE_SM))
+            .text_size(rpx(TEXT_MICRO))
+            .line_height(rpx(SESSION_LIST_FOOTER_H))
+            .text_color(c::FG_DIM())
+            .debug_selector(|| "session-list-computer".into())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .child(icon("laptop", ICON_SM, c::FG_DIM())),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(single_line_session_title(&computer)),
+            );
+        let body = ListCard {
+            id,
+            key: key.clone(),
+            selected,
+            symbol: crate::views::components::project_symbol(card.identity, ICON_MD),
+            header_project: single_line_session_title(&card.project),
+            header_worktree: single_line_session_title(&card.branch),
+            provider: card.agent.icon_name(),
+            title: div()
+                .truncate()
+                .child(single_line_session_title(&card.title))
+                .into_any_element(),
+            status: card.status.clone(),
+            tasks: card
+                .tasks
+                .map(|(done, total)| task_glance::count_progress(id, done, total)),
+            close: None,
+        }
+        .render(row, [device.into_any_element()], cx);
+        div()
+            .px(rpx(SPACE_LG))
+            .child(list_card_fill(body, &key, selected, &card.status, cx))
+            .into_any_element()
+    }
+
     pub(super) fn session_title_label(
         &self,
         id: SessionId,
@@ -117,7 +388,9 @@ impl Sidebar {
             title.clone()
         };
         let row = if list {
-            let selected = self.selection == Some(Selection::Session(id)) && !self.dashboard_open;
+            let selected = self.connected.is_none()
+                && self.selection == Some(Selection::Session(id))
+                && !self.dashboard_open;
             let worktree = self
                 .snapshot
                 .projects
@@ -178,7 +451,7 @@ impl Sidebar {
                 || (meta.project.clone(), name.clone()),
                 |scope| (scope.projects.clone(), scope.shared.clone()),
             );
-            self.row(
+            let row = self.row(
                 format!("session-{}", id.raw()),
                 format!(
                     "{title} · {full_context} · {status}{tasks_suffix} · {} · {age} · {} session{}",
@@ -195,191 +468,73 @@ impl Sidebar {
                 selected,
                 Action::Select(Selection::Session(id)),
                 cx,
-            )
-            .relative()
-            .group("session-row")
-            .h_auto()
-            .min_h(rpx(SESSION_LIST_CARD_H))
-            .px(rpx(SPACE_LG))
-            .py(rpx(SPACE_LG))
-            .rounded(rpx(RADIUS_GROUP))
-            .bg(if selected {
-                c::alpha(c::FG(), 0.14)
-            } else {
-                c::alpha(c::BG(), 0.0)
-            })
-            .items_start()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .relative()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .w_full()
-                            .min_w_0()
-                            .h(rpx(SESSION_LIST_HEADER_H))
-                            .gap(rpx(SPACE_SM))
-                            .child(crate::views::components::project_symbol_for_path(
-                                &meta.wt_path,
-                                ICON_MD,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(rpx(TEXT_MICRO))
-                                    .line_height(rpx(SESSION_LIST_FOOTER_H))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if selected { c::FG() } else { c::FG_DIM() })
-                                    .group_hover("session-row", |label| label.text_color(c::FG()))
-                                    .id(("session-list-context", id.raw()))
-                                    .debug_selector(move || {
-                                        format!("session-list-context-{}", id.raw())
-                                    })
-                                    .child(header_project),
-                            )
-                            .child(div().flex_shrink_0().ml(rpx(SPACE_SM)).child(icon(
-                                "git-branch",
-                                ICON_SM,
-                                c::FG_DIM(),
-                            )))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(rpx(TEXT_MICRO))
-                                    .line_height(rpx(SESSION_LIST_FOOTER_H))
-                                    .text_color(c::FG_DIM())
-                                    .id(("session-list-worktree", id.raw()))
-                                    .debug_selector(move || {
-                                        format!("session-list-worktree-{}", id.raw())
-                                    })
-                                    .child(header_worktree),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .w(rpx(SIDEBAR_ICON_SLOT))
-                                    .h(rpx(SESSION_LIST_HEADER_H))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .id(("session-list-agent", id.raw()))
-                                    .debug_selector(move || {
-                                        format!("session-list-agent-{}", id.raw())
-                                    })
-                                    .child(icon(meta.agent.icon_name(), TEXT_MICRO, c::FG_DIM())),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .w_full()
-                            .truncate()
-                            .mt(rpx(SPACE_SM))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_size(rpx(TEXT_TITLE))
-                            .line_height(rpx(SESSION_LIST_TITLE_H))
-                            .id(("session-list-title", id.raw()))
-                            .debug_selector(move || format!("session-list-title-{}", id.raw()))
-                            .child(self.session_title_label(
-                                id,
-                                &title,
-                                "session-list-title-shimmer",
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .w_full()
-                            .min_w_0()
-                            .mt(rpx(SPACE_XS))
-                            .h(rpx(CHROME_CONTROL_H))
-                            .gap(rpx(SPACE_SM))
-                            .child(motion::fast(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .min_w_0()
-                                    .gap(rpx(SPACE_SM))
-                                    .text_size(rpx(TEXT_MICRO))
-                                    .line_height(rpx(SESSION_LIST_FOOTER_H))
-                                    .id(("session-list-status", id.raw()))
-                                    .debug_selector(move || {
-                                        format!("session-list-status-{}", id.raw())
-                                    })
-                                    .text_color(crate::views::status::session_kind(status).color())
-                                    .child(
-                                        div().flex_shrink_0().child(session_status_icon_sized(
-                                            id, status, ICON_MD, cx,
-                                        )),
-                                    )
-                                    .child(div().min_w_0().truncate().child(status)),
-                                format!("session-status-list-{}-{status}", id.raw()),
-                                cx,
-                            ))
-                            .when_some(tasks.as_ref(), |line, tasks| {
-                                line.child(task_glance::row_progress(id, tasks))
-                            })
-                            .child(div().flex_1().min_w_0())
-                            .child(
-                                self.control(
-                                    ("close-session", id.raw()),
-                                    format!("Done: close {} in {}", meta.label, meta.project),
-                                    Action::FinishSession(id),
-                                    cx,
-                                )
-                                .debug_selector(move || format!("close-session-{}", id.raw()))
-                                .w_auto()
-                                .px(rpx(SPACE_MD))
-                                .gap(rpx(SPACE_SM))
-                                .text_size(rpx(TEXT_MICRO))
-                                .when_some(
-                                    self.session_close_focus.get(&id),
-                                    gpui::InteractiveElement::track_focus,
-                                )
-                                .opacity(0.0)
-                                .group_hover("session-row", |button| button.opacity(1.0))
-                                .focus_visible(|button| button.opacity(1.0))
-                                .when(
-                                    self.session_close_focus
-                                        .get(&id)
-                                        .is_some_and(|focus| focus.is_focused(window)),
-                                    |button| button.opacity(1.0),
-                                )
-                                .when_some(
-                                    self.session_close_bounds.get(&id).cloned(),
-                                    |button, bounds| {
-                                        button.child(
-                                            gpui::canvas(
-                                                move |rect, _, _| bounds.set(rect),
-                                                |_, (), _, _| {},
-                                            )
-                                            .absolute()
-                                            .inset_0(),
-                                        )
-                                    },
-                                )
-                                .relative()
-                                .child(icon("check", ICON_XS, c::FG_DIM()))
-                                .child("Done"),
-                            ),
-                    )
-                    .children(scope.iter().flat_map(|scope| {
-                        scope
-                            .exceptions
-                            .iter()
-                            .map(session_scope::scope_exception_line)
-                    })),
+            );
+            let close = self
+                .control(
+                    ("close-session", id.raw()),
+                    format!("Done: close {} in {}", meta.label, meta.project),
+                    Action::FinishSession(id),
+                    cx,
+                )
+                .debug_selector(move || format!("close-session-{}", id.raw()))
+                .w_auto()
+                .px(rpx(SPACE_MD))
+                .gap(rpx(SPACE_SM))
+                .text_size(rpx(TEXT_MICRO))
+                .when_some(
+                    self.session_close_focus.get(&id),
+                    gpui::InteractiveElement::track_focus,
+                )
+                .opacity(0.0)
+                .group_hover("session-row", |button| button.opacity(1.0))
+                .focus_visible(|button| button.opacity(1.0))
+                .when(
+                    self.session_close_focus
+                        .get(&id)
+                        .is_some_and(|focus| focus.is_focused(window)),
+                    |button| button.opacity(1.0),
+                )
+                .when_some(
+                    self.session_close_bounds.get(&id).cloned(),
+                    |button, bounds| {
+                        button.child(
+                            gpui::canvas(move |rect, _, _| bounds.set(rect), |_, (), _, _| {})
+                                .absolute()
+                                .inset_0(),
+                        )
+                    },
+                )
+                .relative()
+                .child(icon("check", ICON_XS, c::FG_DIM()))
+                .child("Done");
+            ListCard {
+                id: id.raw(),
+                key: id.raw().to_string(),
+                selected,
+                symbol: crate::views::components::project_symbol_for_path(
+                    &meta.wt_path,
+                    ICON_MD,
+                    cx,
+                ),
+                header_project,
+                header_worktree,
+                provider: meta.agent.icon_name(),
+                title: self.session_title_label(id, &title, "session-list-title-shimmer", cx),
+                status: status.to_owned(),
+                tasks: tasks
+                    .as_ref()
+                    .map(|tasks| task_glance::row_progress(id, tasks)),
+                close: Some(close.into_any_element()),
+            }
+            .render(
+                row,
+                scope.iter().flat_map(|scope| {
+                    scope
+                        .exceptions
+                        .iter()
+                        .map(session_scope::scope_exception_line)
+                }),
+                cx,
             )
         } else {
             let selected = self.selection == Some(Selection::Session(id));
@@ -552,22 +707,10 @@ impl Sidebar {
             )
         };
         let row = if list {
-            let selected = self.selection == Some(Selection::Session(id));
-            let attention = matches!(status, "Needs you" | "Failed");
-            let idle_fill = if attention {
-                c::AMBER_ROW_TINT()
-            } else {
-                c::alpha(c::BG(), 0.0)
-            };
-            let selected_fill = c::alpha(c::FG(), 0.14);
-            motion::background(
-                row,
-                format!("session-row-fill-{}-{selected}", id.raw()),
-                if selected { idle_fill } else { selected_fill },
-                if selected { selected_fill } else { idle_fill },
-                Duration::from_millis(MOTION_FAST_MS),
-                cx,
-            )
+            let selected = self.connected.is_none()
+                && self.selection == Some(Selection::Session(id))
+                && !self.dashboard_open;
+            list_card_fill(row, &id.raw().to_string(), selected, status, cx)
         } else {
             row.into_any_element()
         };
@@ -694,7 +837,7 @@ impl Sidebar {
                 self.row(
                     format!("home-{}", id.raw()),
                     title.clone(),
-                    self.selection == Some(Selection::Home(id)),
+                    self.connected.is_none() && self.selection == Some(Selection::Home(id)),
                     Action::Select(Selection::Home(id)),
                     cx,
                 )

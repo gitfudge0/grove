@@ -188,9 +188,13 @@ impl Sidebar {
 
 /// The sidebar row's "3/7 ▬" cell: beside project identity in list cards, trailing in tree rows.
 pub(super) fn row_progress(id: SessionId, glance: &TaskGlance) -> AnyElement {
+    count_progress(id.raw(), glance.done, glance.total)
+}
+
+pub(super) fn count_progress(id: u64, done: usize, total: usize) -> AnyElement {
     div()
-        .id(("session-tasks", id.raw()))
-        .debug_selector(move || format!("session-tasks-{}", id.raw()))
+        .id(("session-tasks", id))
+        .debug_selector(move || format!("session-tasks-{}", id))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -200,8 +204,8 @@ pub(super) fn row_progress(id: SessionId, glance: &TaskGlance) -> AnyElement {
         .line_height(rpx(SESSION_META_LINE_H))
         .text_color(c::FG_DIM())
         .whitespace_nowrap()
-        .child(glance.count_label())
-        .child(task_meter(glance.done, glance.total, ICON_LG))
+        .child(format!("{done}/{total}"))
+        .child(task_meter(done, total, ICON_LG))
         .into_any_element()
 }
 

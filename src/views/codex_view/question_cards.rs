@@ -310,6 +310,13 @@ impl CodexView {
         group.ack_after = ack_after;
         group.submitting = true;
         let epoch = state.interaction_epoch;
+        if self.remote.is_some() {
+            self.dispatch_remote(
+                crate::remote::Op::ReplyQuestion(epoch, request.instance(), id, answers),
+                cx,
+            );
+            return;
+        }
         self.session.update(cx, |session, cx| {
             session.state.clear_error();
             session.send(

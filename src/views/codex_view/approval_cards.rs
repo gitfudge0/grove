@@ -171,6 +171,26 @@ impl CodexView {
             });
         draft.submitting = true;
         let epoch = state.interaction_epoch;
+        if self.remote.is_some() {
+            if input.is_some()
+                || !matches!(choice.as_str(), "allow_once" | "deny")
+                || !draft.feedback.read(cx).value().trim().is_empty()
+            {
+                draft.submitting = false;
+                self.session.update(cx, |s, cx| {
+                    s.state.error = Some(
+                        "Use the host for edited requests, feedback or persistent approval.".into(),
+                    );
+                    cx.notify();
+                });
+                return;
+            }
+            self.dispatch_remote(
+                crate::remote::Op::Approve(epoch, id, choice == "allow_once"),
+                cx,
+            );
+            return;
+        }
         self.session.update(cx, |session, cx| {
             session.send(
                 Action::Interaction {

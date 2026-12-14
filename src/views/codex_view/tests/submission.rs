@@ -969,3 +969,58 @@ fn repeated_message_copy_extends_feedback_and_resets_after_delay(cx: &mut gpui::
     cx.run_until_parked();
     view.read_with(cx, |view, _| assert!(view.copied_message.is_none()));
 }
+
+#[gpui::test]
+fn remote_attachments_preserve_drafts_until_matching_ack(cx: &mut gpui::TestAppContext) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, actions, _updates) = fixture(cx);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("design notes.md");
+        let image_path = dir.path().join("layout.png");
+        fs_err::write(&file, "sample").unwrap();
+        fs_err::write(&image_path, test_image(image::ImageFormat::Png)).unwrap();
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, _| {
+                    session.state.saved.provider = provider;
+                });
+                view.remote_target = Some(crate::remote::Target {
+                    session: 42,
+                    generation: "host-a".into(),
+                    ..Default::default()
+                });
+                view.input
+                    .update(cx, |i, cx| i.set_value("Compare", window, cx));
+                view.attach_paths(vec![file.clone(), image_path], window, cx);
+            });
+        });
+        draw(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let draft = view.remote_draft(cx).expect("prepared draft");
+                assert_eq!(draft.selection.files, vec![file]);
+                assert_eq!(draft.selection.images.len(), 1);
+                assert!(!draft.prompt.contains("design notes.md"));
+                view.remote_target.as_mut().unwrap().session = 77;
+                assert!(view.remote_draft(cx).is_none());
+                view.acknowledge_remote(&draft, window, cx);
+                assert_eq!(view.remote_files.len(), 1);
+                view.remote_target.as_mut().unwrap().session = 42;
+                view.input
+                    .update(cx, |i, cx| i.set_value("Changed", window, cx));
+                view.acknowledge_remote(&draft, window, cx);
+                assert_eq!(view.input.read(cx).value().as_ref(), "Changed");
+                assert_eq!(view.images.len(), 1);
+                assert_eq!(view.remote_files.len(), 1);
+                let changed = view.remote_draft(cx).unwrap();
+                view.acknowledge_remote(&changed, window, cx);
+                assert!(view.input.read(cx).value().is_empty());
+                assert!(view.images.is_empty());
+                assert!(view.remote_files.is_empty());
+            });
+        });
+        assert!(!actions
+            .try_iter()
+            .any(|a| matches!(a, Action::Submit { .. })));
+    }
+}

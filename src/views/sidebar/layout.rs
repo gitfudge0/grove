@@ -79,18 +79,29 @@ impl Render for Sidebar {
             }
         }
         let global_rail = self.global_rail(window, cx);
-        if let Some(panel) = self.connected.clone() {
-            return div()
-                .size_full()
-                .flex()
-                .bg(c::BG_RAIL())
-                .text_color(c::FG())
-                .child(global_rail)
-                .child(div().flex_1().min_w_0().h_full().child(panel));
-        }
         self.shares_window_header = false;
         self.rendered_terminal_ids.clear();
-        let content = self.render_content(window, cx);
+        let content = if let Some(panel) = self.connected.clone() {
+            use crate::views::tokens::{CHROME_CONTROL_H, MODAL_W_MD, SIDEBAR_CONTENT_INSET};
+            let toggle = CHROME_CONTROL_H + 2. * SIDEBAR_CONTENT_INSET;
+            let caption = crate::platform::window_chrome::trailing_inset(window);
+            self.shares_window_header = !cfg!(target_os = "macos")
+                && panel.read(cx).conversation_view().is_some()
+                && Self::logical_window_width(window)
+                    - self.rail_width(window, cx).max(toggle)
+                    - caption
+                    >= MODAL_W_MD;
+            let insets = self.shares_window_header.then(|| {
+                (
+                    (toggle - self.animated_sidebar_width(window, cx)).max(0.),
+                    caption,
+                )
+            });
+            panel.update(cx, |p, _| p.header_insets = insets);
+            panel.into_any_element()
+        } else {
+            self.render_content(window, cx)
+        };
         if self.rendered_terminal_ids != self.cached_terminal_ids {
             let registry = self.runtime.read(cx).registry.clone();
             registry.update(cx, |registry, cx| {

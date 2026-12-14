@@ -239,6 +239,66 @@ impl CodexView {
                 );
             }
         }
+        for (index, path) in self.remote_files.iter().enumerate() {
+            let folder = path
+                .as_os_str()
+                .to_string_lossy()
+                .ends_with(std::path::MAIN_SEPARATOR);
+            let mut name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            if folder {
+                name.push('/')
+            }
+            attachments = attachments.child(
+                div()
+                    .id(("remote-attachment", index))
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .max_w_full()
+                    .rounded(rpx(RADIUS_GROUP))
+                    .bg(c::BG_HOVER())
+                    .px(rpx(SPACE_SM))
+                    .gap(rpx(SPACE_SM))
+                    .child(crate::icons::icon(
+                        if folder { "folder" } else { "file" },
+                        ICON_SM,
+                        c::FG_DIM(),
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rpx(TEXT_SMALL))
+                            .child(name),
+                    )
+                    .child(
+                        super::super::components::header_control(
+                            "remove-remote-file",
+                            "Remove attached file",
+                        )
+                        .child(crate::icons::icon("close", ICON_SM, c::FG_DIM()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if index < this.remote_files.len() {
+                                this.remote_files.remove(index);
+                                cx.notify();
+                            }
+                        }))
+                        .on_key_down(cx.listener(
+                            move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                if action_key(event) && index < this.remote_files.len() {
+                                    this.remote_files.remove(index);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                    ),
+            );
+        }
         if !state.status.busy()
             || self.interrupt_requested_for_turn != state.turn_id
             || state.error.is_some()
@@ -258,7 +318,59 @@ impl CodexView {
                 session.catalog_loading || session.catalog_error.is_some()
             }
         };
-        let draft_disabled = dashboard_catalog_blocked
+        let uploading = self.sending_attachments(cx);
+        let transfer = if uploading || self.remote_failure.is_some() {
+            let error = self.remote_failure.clone();
+            Some(
+                composer_tray(window).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(rpx(SPACE_MD))
+                        .pb(rpx(SPACE_LG))
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(crate::icons::icon(
+                            if uploading {
+                                "status-working"
+                            } else {
+                                "status-warning"
+                            },
+                            ICON_SM,
+                            c::FG_DIM(),
+                        ))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(error.unwrap_or_else(|| "Sending attachments…".into())),
+                        )
+                        .when(!uploading, |line| {
+                            line.child(
+                                form_action("remote-retry", "Retry", false, window, cx)
+                                    .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
+                            )
+                            .child(
+                                super::super::components::header_control(
+                                    "remote-dismiss",
+                                    "Dismiss transfer error",
+                                )
+                                .child(crate::icons::icon("close", ICON_SM, c::FG_DIM()))
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.remote_failure = None;
+                                        cx.notify()
+                                    },
+                                )),
+                            )
+                        }),
+                ),
+            )
+        } else {
+            None
+        };
+        let draft_disabled = uploading
+            || dashboard_catalog_blocked
             || self.edit_confirmation.is_some()
             || self.edit_request_pending
             || state.saved.pending_edit.is_some()
@@ -271,6 +383,7 @@ impl CodexView {
             || stopping
             || (self.input.read(cx).value().trim().is_empty()
                 && self.images.is_empty()
+                && self.remote_files.is_empty()
                 && self.reference.is_none());
         let steer_available = active_turn_redirect_available(state);
         let editing = self
@@ -470,9 +583,10 @@ impl CodexView {
                         .absolute()
                         .size_full(),
                     )
-                    .when(!collapsed && !self.images.is_empty(), |body| {
-                        body.child(attachments.mb(rpx(SPACE_LG)))
-                    })
+                    .when(
+                        !collapsed && (!self.images.is_empty() || !self.remote_files.is_empty()),
+                        |body| body.child(attachments.mb(rpx(SPACE_LG))),
+                    )
                     .child(
                         div()
                             .id("codex-composer-input")
@@ -605,16 +719,10 @@ impl CodexView {
             || choices.is_some()
             || !self.queue_motion_rows.is_empty();
         let mut options = self.option_triggers(state, window, cx).into_iter();
-        let remote_controls = if remote {
-            crate::views::shell::machines::fleet::controls(true, window, cx)
-        } else {
-            Vec::new()
-        };
-        let access_control = options.next().filter(|_| !remote);
-        let model_control = options.next().filter(|_| !remote);
+        let access_control = options.next();
+        let model_control = options.next();
         let add_bounds = self.option_bounds[3].clone();
-        let add_disabled = remote
-            || self.dashboard_pending
+        let add_disabled = self.dashboard_pending
             || self.submitted.is_some()
             || self.pending_attachment_picker
             || self.edit_request_pending
@@ -660,6 +768,7 @@ impl CodexView {
                             .when(!self.queue_motion_rows.is_empty(), |rail| rail.child(queued))
                             .when_some(dashboard_status, gpui::ParentElement::child)
                             .child(div().w_full().flex().flex_col().flex_shrink_0()
+                            .when_some(transfer,gpui::ParentElement::child)
                             .children(self.render_reference_preview(composer_attached, window, cx))
                             .child(
                         super::super::components::composer_surface()
@@ -675,7 +784,6 @@ impl CodexView {
                                     .flex_wrap()
                                     .items_center()
                                     .gap(rpx(SPACE_LG))
-                                    .children(remote_controls)
                                     .when_some(model_control, gpui::ParentElement::child)
                                     .when_some(access_control, gpui::ParentElement::child)
                                     .child(div().flex_1())

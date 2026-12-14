@@ -1,6 +1,8 @@
 //! Machine picker, sharing, and isolated remote views. Never put the remote
 //! runtime in Shell's local shortcut path.
+mod conversation;
 pub(crate) mod fleet;
+mod side_chat;
 use super::*;
 use crate::{
     remote::{client::Update, *},
@@ -129,6 +131,8 @@ enum Ui {
     Advertise,
     CopyLink,
     Checkout,
+    Files,
+    SideChat,
     Nearby(String, String),
     Allow(String, Option<Access>),
     Change(String, Access),
@@ -151,15 +155,28 @@ enum Ui {
     Cancel,
     CloseResult,
 }
+pub(crate) struct RemoteDraft {
+    pub destination: Option<String>,
+    pub view: gpui::WeakEntity<crate::views::codex_view::CodexView>,
+    pub text: String,
+    pub prompt: String,
+    pub selection: std::sync::Arc<attachments::Selection>,
+}
 struct HomeDraft {
-    input: gpui::WeakEntity<InputState>,
-    text: String,
+    captured: RemoteDraft,
+    operation: String,
     generation: String,
     session: Option<u64>,
+    launch: bool,
+    open: bool,
+    since: Instant,
 }
 pub(crate) struct Machines {
+    conversations: HashMap<(String, u64), conversation::Conversation>,
+    pub(crate) header_insets: Option<(f32, f32)>,
+    side_chat_open: bool,
     checkout_open: bool,
-    launched: Option<(String, u64)>,
+    files_open: bool,
     draft: Option<HomeDraft>,
     service: Entity<Service>,
     managed: bool,
@@ -282,8 +299,11 @@ impl Machines {
             .detach();
         Self {
             draft: None,
-            launched: None,
+            conversations: HashMap::new(),
+            header_insets: None,
+            side_chat_open: false,
             checkout_open: false,
+            files_open: false,
             service,
             managed: false,
             page: Page::Hub,
@@ -386,6 +406,7 @@ impl Machines {
         self.remember(cx);
         self.buffer.clear();
         self.worker = None;
+        self.conversations.clear();
         self.draft = None;
         self.epoch += 1;
         self.key.clear();
@@ -431,7 +452,7 @@ impl Machines {
                         if epoch != this.epoch {
                             return false;
                         }
-                        if matches!(&update,Update::Reply(Response::State(s)) if this.online && **s==this.state && this.target.session==s.selected){return true}
+                        if matches!(&update,Update::Reply(Response::State(s)) if this.online && this.draft.is_none() && **s==this.state && this.target.session==s.selected){return true}
                         this.receive(update, w, cx);
                         cx.notify();
                         true
@@ -443,6 +464,14 @@ impl Machines {
             }
         })
         .detach();
+    }
+    fn fail_draft(&mut self, error: &str, cx: &mut Context<Self>) {
+        if let Some(d) = self.draft.take() {
+            let _ = d
+                .captured
+                .view
+                .update(cx, |view, cx| view.transfer_failed(error, cx));
+        }
     }
     fn receive(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
         match event {
@@ -493,6 +522,7 @@ impl Machines {
                 } else {
                     "Computer offline. Retrying…".into()
                 };
+                self.conversation_error(self.status.clone(), cx);
                 self.diagnostic = Some(msg);
             }
             Update::Reply(Response::Denied) => {
@@ -507,7 +537,11 @@ impl Machines {
                     .filter(|c| !c.is_control())
                     .take(48)
                     .collect();
-                if self.online && *s == self.state && self.target.session == s.selected {
+                if self.online
+                    && self.draft.is_none()
+                    && *s == self.state
+                    && self.target.session == s.selected
+                {
                     return;
                 }
                 let initial = !self.online;
@@ -535,7 +569,7 @@ impl Machines {
                         || d.session
                             .is_some_and(|id| !s.sessions.iter().any(|r| r.0 == id))
                 }) {
-                    self.draft = None;
+                    self.fail_draft("Host or session changed. Your draft is still here.", cx);
                 }
                 if self.target.generation != s.generation {
                     self.remember(cx);
@@ -583,45 +617,78 @@ impl Machines {
                         cx.notify()
                     });
                 }
-                if self.draft.as_ref().is_some_and(|d| {
-                    d.session == Some(s.selected)
-                        && s.first_prompt.is_none()
-                        && s.activity.get(&s.selected).is_some_and(|v| v == "Failed")
-                }) {
-                    self.draft = None;
-                    self.status = "The session failed to start. Your draft is still here.".into();
-                }
-                if self.draft.as_ref().is_some_and(|d| {
-                    d.session == Some(s.selected)
-                        && d.generation == s.generation
-                        && s.first_prompt == Some(prompt_digest(&d.text))
-                }) {
-                    if let Some(d) = self.draft.take() {
-                        if let Some(input) = d
-                            .input
-                            .upgrade()
-                            .filter(|i| i.read(cx).value().as_ref() == d.text)
-                        {
-                            input.update(cx, |i, cx| i.set_value("", w, cx))
+                if let Some(d) = self
+                    .draft
+                    .as_ref()
+                    .filter(|d| d.session == Some(s.selected) && d.generation == s.generation)
+                {
+                    let accepted = s.prompt_receipts.get(&d.operation).copied().or_else(|| {
+                        (d.launch
+                            && !s.attachment_support
+                            && s.first_prompt == Some(prompt_digest(&d.captured.prompt)))
+                        .then_some(true)
+                    });
+                    let failed = s
+                        .activity
+                        .get(&s.selected)
+                        .is_some_and(|v| v == "Failed" || v == "Disconnected");
+                    if accepted == Some(true) {
+                        if let Some(d) = self.draft.take() {
+                            if d.open {
+                                fleet::open_started(cx.entity(), &self.key, cx);
+                            }
+                            let _ = d
+                                .captured
+                                .view
+                                .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
                         }
+                        self.status.clear();
+                    } else if accepted == Some(false)
+                        || failed
+                        || d.since.elapsed() > std::time::Duration::from_secs(90)
+                    {
+                        self.fail_draft(
+                            "Prompt not confirmed. Check the conversation before retrying.",
+                            cx,
+                        );
+                        self.status="Prompt not confirmed. Check the conversation before retrying. Your draft is still here.".into();
                     }
-                    self.launched = Some((s.generation.clone(), s.selected));
-                    self.status.clear();
                 }
                 self.state = *s;
+                self.sync_conversation(w, cx);
                 if initial {
                     let _ = self.send(Op::Inspect);
                 }
             }
             Update::Reply(response) => {
                 let sent = self.pending.take();
+                if matches!(&sent, Some(Op::SideQuestion(_) | Op::StopSideChat(_))) {
+                    self.side_chat_reply(response, cx);
+                    return;
+                }
+                if let Some(op @ Op::Catalog { detailed: true, .. }) = &sent {
+                    let result = match response {
+                        Response::Catalog(rows) => Ok(*rows),
+                        Response::Error(message) => Err(message),
+                        _ => Err("The host did not return a model catalog.".into()),
+                    };
+                    self.status.clear();
+                    if let Some(hub) = fleet::fleet(cx) {
+                        hub.update(cx, |f, cx| {
+                            f.receive_catalog(&self.key, &self.target.generation, op, result, cx)
+                        });
+                    }
+                    return;
+                }
                 match response {
                     Response::Started(generation, session, _) => {
                         if generation == self.target.generation {
                             // Terminal creation also reports Started. Keep the source
                             // conversation's text under its original session identity.
                             self.remember(cx);
+                            self.side_chat_open = false;
                             self.checkout_open = false;
+                            self.files_open = false;
                             self.result = None;
                             self.trees.clear();
                             self.target.session = session;
@@ -639,8 +706,11 @@ impl Machines {
                         }
                     }
                     Response::Error(e) => {
-                        if matches!(sent, Some(Op::Start { .. })) {
-                            self.draft = None;
+                        if matches!(
+                            sent,
+                            Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
+                        ) {
+                            self.fail_draft(&e, cx);
                         }
                         if matches!(sent, Some(Op::Catalog { .. } | Op::Start { .. })) {
                             if let Some(h) = fleet::fleet(cx) {
@@ -651,6 +721,7 @@ impl Machines {
                             }
                         }
                         self.buffer.clear();
+                        self.conversation_error(e.clone(), cx);
                         self.status = e;
                     }
                     Response::Repository(text, revision, paths) => {
@@ -661,9 +732,24 @@ impl Machines {
                     }
                     Response::Done(msg) => {
                         if msg.starts_with("Previous action") {
-                            self.draft = None;
+                            if !msg.contains("Dispatched")
+                                || self.draft.as_ref().is_some_and(|d| d.launch)
+                            {
+                                self.fail_draft(&msg, cx);
+                            }
                             self.status = msg;
                             return;
+                        }
+                        if !self.state.attachment_support && matches!(sent, Some(Op::Prompt(_))) {
+                            if let Some(d) = self.draft.take() {
+                                if d.open {
+                                    fleet::open_started(cx.entity(), &self.key, cx);
+                                }
+                                let _ = d
+                                    .captured
+                                    .view
+                                    .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
+                            }
                         }
                         self.status = msg;
                         if matches!(sent, Some(Op::Repository(_))) {
@@ -716,7 +802,81 @@ impl Machines {
         cx.stop_propagation();
         cx.notify()
     }
-    fn send(&mut self, op: Op) -> Result<()> {
+    pub(crate) fn sending_attachments(&self, id: gpui::EntityId) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|d| !d.captured.selection.empty() && d.captured.view.entity_id() == id)
+    }
+    pub(crate) fn follow_up(
+        &mut self,
+        target: &Target,
+        draft: RemoteDraft,
+        mode: grove_core::codex::SubmissionMode,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            self.matches_session(target) && self.access >= Access::Agents,
+            "Session changed or unavailable"
+        );
+        use grove_core::codex::SubmissionMode;
+        let op = match mode {
+            SubmissionMode::Send => Op::Prompt(draft.prompt.clone()),
+            SubmissionMode::Queue | SubmissionMode::Steer => {
+                ensure!(
+                    self.state.attachment_support,
+                    "Update Grove on the host to queue or steer prompts"
+                );
+                Op::Continue(draft.prompt.clone(), mode == SubmissionMode::Steer)
+            }
+        };
+        self.send_draft(draft, op)?;
+        cx.notify();
+        Ok(())
+    }
+    fn send_draft(&mut self, draft: RemoteDraft, op: Op) -> Result<()> {
+        ensure!(
+            self.draft.is_none(),
+            "Waiting for the last message on this computer"
+        );
+        ensure!(
+            self.state.attachment_support || draft.selection.empty(),
+            "Update Grove on the host to send attachments"
+        );
+        let operation = random();
+        let launch = matches!(op, Op::Start { .. });
+        let outgoing = if draft.selection.empty() {
+            op.clone()
+        } else {
+            Op::Outgoing(Box::new(op.clone()), draft.selection.clone())
+        };
+        self.enqueue(outgoing, operation.clone())?;
+        self.pending = Some(op);
+        self.status = if draft.selection.empty() {
+            "Waiting for host…"
+        } else {
+            "Sending attachments…"
+        }
+        .into();
+        self.draft = Some(HomeDraft {
+            captured: draft,
+            generation: self.target.generation.clone(),
+            session: (!launch).then_some(self.target.session),
+            operation,
+            launch,
+            open: false,
+            since: Instant::now(),
+        });
+        Ok(())
+    }
+    pub(crate) fn send(&mut self, op: Op) -> Result<()> {
+        self.enqueue(op.clone(), random())?;
+        if !matches!(op, Op::Inspect) {
+            self.pending = Some(op);
+            self.status = "Waiting for host…".into();
+        }
+        Ok(())
+    }
+    fn enqueue(&self, op: Op, id: String) -> Result<()> {
         ensure!(
             self.online && self.pending.is_none(),
             "Wait for the current action"
@@ -728,15 +888,11 @@ impl Machines {
                 self.connection,
                 Request {
                     target: self.target.clone(),
-                    id: random(),
-                    op: op.clone(),
+                    id,
+                    op,
                 },
             ))
             .map_err(|_| anyhow::anyhow!("Connection busy. Retry."))?;
-        if !matches!(op, Op::Inspect) {
-            self.pending = Some(op);
-            self.status = "Waiting for host…".into();
-        }
         Ok(())
     }
     fn invitation_link(&mut self, copy: bool, cx: &mut Context<Self>) -> Result<String> {
@@ -850,7 +1006,30 @@ impl Machines {
                 self.status = "Reconnecting…".into();
                 self.diagnostic = None;
             }
+            Ui::SideChat => {
+                self.files_open = false;
+                self.checkout_open = false;
+                self.side_chat_open = !self.side_chat_open;
+            }
+            Ui::Files => {
+                ensure!(
+                    self.access == Access::Development,
+                    "File access is unavailable"
+                );
+                if self.files_open {
+                    self.files_open = false;
+                } else {
+                    self.send(Op::Repository(Repo::Files(String::new())))?;
+                    self.argument.update(cx, |i, cx| i.set_value("", w, cx));
+                    self.side_chat_open = false;
+                    self.checkout_open = false;
+                    self.result = None;
+                    self.files_open = true;
+                }
+            }
             Ui::Checkout => {
+                self.files_open = false;
+                self.side_chat_open = false;
                 self.checkout_open = !self.checkout_open;
                 if self.checkout_open && self.pending.is_none() {
                     self.send(Op::Repository(Repo::Status))?;
@@ -1039,9 +1218,14 @@ impl Machines {
                 self.buffer.clear();
                 self.focus.focus(w, cx);
                 self.remember(cx);
-                self.draft = None;
+                self.fail_draft(
+                    "Session changed. Check the conversation before retrying.",
+                    cx,
+                );
                 self.status.clear();
+                self.side_chat_open = false;
                 self.checkout_open = false;
+                self.files_open = false;
                 self.target = target;
                 self.restore(w, cx);
                 self.result = None;

@@ -4,6 +4,11 @@ This is the normative UI contract for Grove’s native Rust/GPUI app. It records
 
 Use the [project UI skill](../.agents/skills/grove-ui/SKILL.md) for implementation and verification. Codex and Claude share that procedure.
 
+## Connected computers
+
+- Local and remote agent sessions share the conversation, composer, status groups and session card layout. A remote card adds a laptop icon followed by the computer name on a separate line immediately below status. Keep this line visible in both selected and unselected states.
+- On Home, keep destination controls below the composer and omit a separate connected-computer activity list. The standard picker reflects the selected computer’s models and settings. Attachment chips belong to their destination. Keep the draft available when transfer fails or confirmation is lost.
+
 ## Foundations
 
 - One app-level theme setting chooses from a single list of standalone light and dark themes. Workspace and project views never override it. Grove Light and Grove Dark preserve the established appearance; legacy System/Dark/Light settings migrate to matching Grove defaults, with explicit saved theme identity taking precedence. Main canvas, sidebar and appbar/statusbar strips are opaque. Native editors, Markdown, diffs, selection, and terminal ANSI/default colors follow the same resolved theme generation. Explicit terminal RGB colors and intrinsic assets retain their authored colors. Ordinary authored HTML retains its own styling.

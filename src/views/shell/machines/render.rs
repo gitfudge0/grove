@@ -155,6 +155,13 @@ impl Render for Machines {
         }
         let local = self.key.is_empty();
         let session = self.managed && self.target.session != 0;
+        let conversation = self.conversation_view();
+        let native = conversation.is_some();
+        let side_chat = native
+            && self.side_chat_open
+            && self.access >= Access::Agents
+            && self.state.side_chat.is_some();
+        let narrow_side = side_chat && w.viewport_size().width < rpx(1070.).to_pixels(w.rem_size());
         let mut composer = crate::views::components::composer_surface()
             .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
             .mx_auto();
@@ -765,7 +772,7 @@ impl Render for Machines {
                 && self.confirm.is_none()
                 && self.target.session == s.selected;
             let value = self.input.read(cx).value().to_string();
-            if self.target.session != 0 {
+            if self.target.session != 0 && !native {
                 let mut content = div()
                     .flex()
                     .flex_col()
@@ -846,7 +853,9 @@ impl Render for Machines {
                     w,
                     cx,
                 );
-                if session {
+                if native {
+                    // The shared conversation owns the editor.
+                } else if session {
                     composer = composer.child(field)
                 } else {
                     page = page.child(field)
@@ -979,6 +988,34 @@ impl Render for Machines {
                     }
                 }
             }
+            if native && self.files_open && self.access == Access::Development {
+                let value = self.argument.read(cx).value().to_string();
+                checkout = checkout.child(
+                    panel()
+                        .child(heading("Files"))
+                        .child(form_field(
+                            "remote-files-path",
+                            "Relative path",
+                            &self.argument,
+                            None,
+                            w,
+                            cx,
+                        ))
+                        .child(
+                            row()
+                                .child(b!(
+                                    "folder",
+                                    "List directory",
+                                    Ui::Call(Op::Repository(Repo::Files(value.clone())))
+                                ))
+                                .child(b!(
+                                    "eye",
+                                    "Read file",
+                                    Ui::Call(Op::Repository(Repo::Read(value)))
+                                )),
+                        ),
+                );
+            }
             if let Some(result) = &self.result {
                 checkout = checkout.child(
                     panel()
@@ -1001,6 +1038,8 @@ impl Render for Machines {
                 ))
                 .child(heading("Computers"))
                 .child(b!("window-maximize", "New window", Ui::Window));
+        } else if native {
+            header = self.conversation_header(cx);
         } else if session {
             let branch = self
                 .state
@@ -1052,11 +1091,12 @@ impl Render for Machines {
                     }
                 )));
         }
-        if !self.status.is_empty() {
+        if !native && !self.status.is_empty() {
             header = header.child(note(self.status.clone()));
         }
         div()
             .size_full()
+            .rounded_tl(rpx(RADIUS_PANEL))
             .bg(c::BG())
             .text_color(c::FG())
             .text_size(rpx(TEXT_BODY))
@@ -1067,7 +1107,10 @@ impl Render for Machines {
                 if !this.keyboard.is_focused(w) {
                     traverse_unhandled_tab(e, w, cx);
                 }
-                if e.keystroke.key == "escape" && !this.keyboard.is_focused(w) {
+                if e.keystroke.key == "escape"
+                    && !this.keyboard.is_focused(w)
+                    && (this.confirm.is_some() || this.active_conversation().is_none())
+                {
                     let action = if this.confirm.is_some() {
                         Ui::Cancel
                     } else if this.managed || this.key.is_empty() {
@@ -1086,28 +1129,53 @@ impl Render for Machines {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .when(narrow_side, |d| d.flex_col())
+                    .when(side_chat, |d| d.gap(rpx(SPACE_MD)))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .min_h_0()
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
-                                    .id("machines-scroll")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .child(page),
-                            )
-                            .when(session && self.access != Access::View, |d| {
+                            .when(!native || self.confirm.is_some(), |d| {
+                                d.child(
+                                    div()
+                                        .id("machines-scroll")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .child(page),
+                                )
+                            })
+                            .when_some(conversation, |d, view| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .min_w_0()
+                                        .p(rpx(SPACE_3XL))
+                                        .overflow_hidden()
+                                        .child(view),
+                                )
+                            })
+                            .when(!native && session && self.access != Access::View, |d| {
                                 d.child(div().p(rpx(SPACE_LG)).child(composer))
                             }),
                     )
+                    .when(side_chat, |d| {
+                        d.child(
+                            div()
+                                .flex_shrink_0()
+                                .when(narrow_side, |d| d.w_full().h(gpui::relative(0.4)))
+                                .when(!narrow_side, |d| d.w(rpx(400.)).h_full())
+                                .child(self.side_chat_panel(w, cx)),
+                        )
+                    })
                     .when(
                         !local
                             && self.access == Access::Development
-                            && (!session || self.checkout_open),
+                            && (!session || self.checkout_open || self.files_open),
                         |d| {
                             d.child(
                                 div()

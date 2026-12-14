@@ -1,12 +1,19 @@
 //! Host-owned desktop sessions. Only typed, explicitly authorized requests
 //! cross from network workers to the GPUI thread.
+pub mod attachments;
+mod catalog;
+pub use catalog::{ModelCatalog, ModelSettings};
 mod checkout;
+mod conversation;
+pub(crate) use conversation::ConversationState;
 pub mod client;
 mod host;
 pub mod invitation;
 pub mod nearby;
 pub mod pair_code;
 pub mod relay;
+mod side_chat;
+pub(crate) use side_chat::SideChatState;
 mod wire;
 use anyhow::{bail, ensure, Context as _, Result};
 use futures::channel::mpsc as channel;
@@ -100,20 +107,44 @@ pub enum Op {
     Receipt(String),
     Inspect,
     Launch(String),
+    Configure {
+        model: Option<String>,
+        settings: ModelSettings,
+    },
+    RefreshModels,
     Catalog {
+        #[serde(default)]
+        detailed: bool,
+        #[serde(default)]
+        refresh: bool,
         agent: String,
         project: String,
         checkout: String,
     },
     Start {
+        #[serde(default)]
+        settings: ModelSettings,
         agent: String,
         model: Option<String>,
         prompt: String,
     },
     Prompt(String),
+    SideQuestion(String),
+    StopSideChat(String),
+    // true steers, false queues. Plain Send retains the legacy Prompt shape.
+    Continue(String, bool),
+    Upload(usize, [u8; 32]),
+    #[serde(skip)]
+    Outgoing(Box<Op>, Arc<attachments::Selection>),
     Stop,
     Approve(u64, serde_json::Value, bool),
     Answer(u64, serde_json::Value, String),
+    ReplyQuestion(
+        u64,
+        u64,
+        serde_json::Value,
+        Option<grove_core::provider::QuestionAnswers>,
+    ),
     Input(Vec<u8>),
     Resize(u16, u16),
     Script(String),
@@ -140,17 +171,30 @@ impl Op {
         match self {
             Self::Inspect | Self::Receipt(_) => Access::View,
             Self::Launch(name) if name == "Codex" || name == "Claude" => Access::Agents,
-            Self::Catalog { .. }
+            Self::Configure { settings, .. } | Self::Start { settings, .. }
+                if settings.needs_development() =>
+            {
+                Access::Development
+            }
+            Self::RefreshModels
+            | Self::Configure { .. }
+            | Self::Catalog { .. }
             | Self::Start { .. }
             | Self::Prompt(_)
+            | Self::Continue(..)
+            | Self::Upload(..)
+            | Self::Outgoing(..)
+            | Self::SideQuestion(_)
+            | Self::StopSideChat(_)
             | Self::Stop
             | Self::Approve(..)
-            | Self::Answer(..) => Access::Agents,
+            | Self::Answer(..)
+            | Self::ReplyQuestion(..) => Access::Agents,
             _ => Access::Development,
         }
     }
 }
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Target {
     pub generation: String,
     pub session: u64,
@@ -165,12 +209,30 @@ pub struct Request {
     pub op: Op,
     pub id: String,
 }
+/// Host-owned presentation facts. Paths are never resolved against the controller's projects.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionCard {
+    pub project: String,
+    pub identity: grove_core::storage::identity::ProjectIdentity,
+    pub title: String,
+    pub branch: String,
+    pub agent: grove_core::agent::Agent,
+    pub status: String,
+    pub tasks: Option<(usize, usize)>,
+}
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    pub side_chat: Option<SideChatState>,
+    pub conversation: Option<Box<ConversationState>>,
+    pub session_cards: BTreeMap<u64, SessionCard>,
+    pub attachment_support: bool,
+    pub prompt_receipts: BTreeMap<String, bool>,
     pub first_prompt: Option<[u8; 32]>,
     pub computer: String,
     pub agents: Vec<String>,
+    pub detailed_catalogs: bool,
+    pub dashboard_models: BTreeMap<String, grove_core::storage::DashboardModel>,
     pub models: BTreeMap<String, Vec<String>>,
     pub checkouts: BTreeMap<String, Vec<(String, String)>>,
     pub activity: BTreeMap<u64, String>,
@@ -189,6 +251,7 @@ pub struct State {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Response {
+    Catalog(Box<ModelCatalog>),
     Started(String, u64, String),
     State(Box<State>),
     Done(String),
@@ -200,6 +263,8 @@ pub enum Response {
 // checkout worker is still producing an answer.
 #[derive(Clone)]
 pub struct Connection {
+    peer: String,
+    upload: Option<Arc<attachments::Staged>>,
     id: String,
     enabled: Arc<AtomicBool>,
     sharing: Arc<AtomicBool>,
@@ -280,6 +345,8 @@ fn serve(
     }
     let (reply, rx) = mpsc::channel();
     let connection = Connection {
+        peer: link.peer.clone(),
+        upload: None,
         id: random(),
         enabled: Arc::new(AtomicBool::new(true)),
         sharing: live.clone(),
@@ -297,13 +364,37 @@ fn serve(
 
     loop {
         let call: Request = link.get()?;
-        let repo_id =
-            matches!(call.op, Op::Repository(_) | Op::Catalog { .. }).then(|| call.id.clone());
+        let mut current = connection.clone();
+        let call = if matches!(call.op, Op::Upload(..)) {
+            ensure!(grant.as_ref().is_some_and(|g| g.access >= Access::Agents) && current.active());
+            let Some(request) = attachments::receive(
+                &mut link,
+                &mut current,
+                call,
+                &config_dir()?.join("received-files"),
+            )?
+            else {
+                continue;
+            };
+            request
+        } else {
+            call
+        };
+        let repo_id = matches!(
+            call.op,
+            Op::Repository(_)
+                | Op::Catalog {
+                    detailed: false,
+                    ..
+                }
+                | Op::RefreshModels
+        )
+        .then(|| call.id.clone());
         ensure!(live.load(Ordering::Acquire));
         let (reply, rx) = mpsc::channel();
         tx.try_send(Event::Call(
             link.peer.clone(),
-            connection.clone(),
+            current,
             Box::new(call),
             reply,
         ))
@@ -349,6 +440,10 @@ impl Client {
         Ok(Self { link, grant })
     }
     pub fn call(&mut self, req: &Request) -> Result<Response> {
+        if let Op::Outgoing(op, selection) = &req.op {
+            ensure!(self.grant.access >= Access::Agents);
+            return attachments::transmit(&mut self.link, req, op, selection);
+        }
         self.link.put(req)?;
         self.link.get()
     }
@@ -365,13 +460,18 @@ impl Op {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Inspect => "Refresh",
-            Self::Catalog { .. } => "List models",
+            Self::RefreshModels | Self::Catalog { .. } => "List models",
+            Self::Configure { .. } => "Configure model",
             Self::Receipt(_) => "Check receipt",
             Self::Launch(_) | Self::Start { .. } => "Launch",
-            Self::Prompt(_) => "Send message",
-            Self::Answer(..) => "Send answer",
+            Self::Prompt(_) | Self::Continue(..) => "Send message",
+            Self::Upload(..) => "Upload attachments",
+            Self::Outgoing(op, _) => op.label(),
+            Self::Answer(..) | Self::ReplyQuestion(..) => "Send answer",
             Self::Approve(_, _, true) => "Allow once",
             Self::Approve(..) => "Deny",
+            Self::SideQuestion(_) => "Ask in Side chat",
+            Self::StopSideChat(_) => "Stop Side chat",
             Self::Stop => "Interrupt",
             Self::Script(_) => "Run script",
             Self::Input(_) => "Terminal input",
@@ -413,6 +513,8 @@ pub struct Host {
     generation: String,
     pub receipts: std::collections::VecDeque<Receipt>,
     catalogs: Arc<std::sync::Mutex<BTreeMap<String, Vec<String>>>>,
+    side_chats: std::cell::RefCell<side_chat::Chats>,
+    submissions: attachments::Submissions,
     launches: BTreeMap<(String, String), u64>,
     controller: Option<(String, String, Instant)>,
 }
@@ -434,11 +536,14 @@ impl Host {
             generation: random(),
             receipts,
             catalogs: Default::default(),
+            side_chats: Default::default(),
+            submissions: Default::default(),
             launches: Default::default(),
             controller: None,
         })
     }
     pub fn invalidate(&mut self, peer: &str) {
+        self.side_chats.get_mut().revoke(peer);
         if self.controller() == Some(peer) {
             self.release();
         }
@@ -473,6 +578,9 @@ impl Host {
             .map(|(peer, _, _)| peer.as_str())
     }
     pub fn release(&mut self) {
+        if self.listener.is_none() {
+            *self.side_chats.get_mut() = Default::default();
+        }
         self.controller = None;
     }
     pub fn authorize(&mut self, peer: &str, connection: &str, req: &Request) -> Result<Grant> {
@@ -487,6 +595,10 @@ impl Host {
             req.target.generation == self.generation,
             "Host restarted. Refresh before acting."
         );
+        if matches!(req.op, Op::Catalog { detailed: true, .. }) {
+            // Metadata discovery is read-only and must not take the control lease.
+            return Ok(grant);
+        }
         if let Some((_, owner, last)) = &self.controller {
             if owner != connection && last.elapsed() < Duration::from_secs(5) {
                 bail!("Another window has control. Try again in five seconds.")
@@ -531,6 +643,8 @@ mod tests {
             generation: random(),
             receipts: Default::default(),
             catalogs: Default::default(),
+            side_chats: Default::default(),
+            submissions: Default::default(),
             launches: Default::default(),
             controller: None,
         }
@@ -556,6 +670,7 @@ mod tests {
         h.book.grants.get_mut("client").unwrap().access = Access::Agents;
         assert!(h.authorize("client", "link", &req).is_err());
         req.op = Op::Start {
+            settings: Default::default(),
             agent: "Claude".into(),
             model: None,
             prompt: "hello".into(),

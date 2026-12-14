@@ -123,6 +123,9 @@ pub(crate) struct DestinationTray {
     bounds: [std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>; 2],
 }
 impl Sidebar {
+    pub(crate) fn dashboard_visible(&self) -> bool {
+        self.dashboard_open && self.connected.is_none()
+    }
     pub(crate) fn open_dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dashboard_at(None, window, cx);
     }
@@ -217,6 +220,10 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The New session shortcut can bypass destination navigation.
+        if self.connected.take().is_some() {
+            crate::views::shell::machines::fleet::return_local(cx);
+        }
         self.destination = super::global_navigation::Destination::Home;
         self.dismiss_project_panel_for_navigation();
         if let Some(settings) = &self.settings_panel {
@@ -1037,23 +1044,6 @@ impl Sidebar {
                                             .w_full()
                                             .flex_shrink_0()
                                             .child(dashboard_composer),
-                                    )
-                                    .when_some(
-                                        crate::views::shell::machines::fleet::activity(
-                                            true, window, cx,
-                                        ),
-                                        |page, list| {
-                                            page.child(
-                                                div()
-                                                    .w_full()
-                                                    .max_w(rpx(CHAT_MAX_W))
-                                                    .px(rpx(SPACE_20))
-                                                    .max_h(rpx(MENU_ROW_H * 7.))
-                                                    .id("home-computer-activity")
-                                                    .overflow_y_scroll()
-                                                    .child(list),
-                                            )
-                                        },
                                     ),
                             ),
                     ),

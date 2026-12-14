@@ -171,11 +171,9 @@ impl CodexView {
                 .filter(|_| crate::views::shell::machines::fleet::remote(cx))
             {
                 self.dashboard_catalog_validation = None;
-                let text = self.input.read(cx).value().to_string();
-                let extra = !self.images.is_empty()
-                    || self.reference.is_some()
-                    || self.pending_image_pastes > 0
-                    || self.pending_attachment_picker;
+                let Some(draft) = self.remote_draft(cx) else {
+                    return;
+                };
                 f.update(cx, |f, cx| {
                     let open = open_transcript
                         || cx
@@ -183,8 +181,17 @@ impl CodexView {
                             .store
                             .after_session_start
                             == grove_core::storage::AfterSessionStart::OpenSession;
-                    f.submit(self.input.downgrade(), text, extra, open, window, cx)
+                    f.submit(draft, open, window, cx)
                 });
+                return;
+            }
+            if !self.remote_files.is_empty()
+                || (!self.images.is_empty() && self.remote_destination.is_some())
+            {
+                self.attachment_error(
+                    "Switch back to the selected computer or remove its attachments.",
+                    cx,
+                );
                 return;
             }
             // Native commands neither need metadata discovery nor activate a conversation.
@@ -228,7 +235,7 @@ impl CodexView {
         if self.submitted.is_some() {
             return;
         }
-        if self.run_command(window, cx) {
+        if self.remote.is_none() && self.run_command(window, cx) {
             return;
         }
         if self.draft_action_pending(cx) {
@@ -326,10 +333,14 @@ impl CodexView {
             return;
         }
         self.interrupt_requested_for_turn = state.turn_id.clone();
-        self.session.update(cx, |session, cx| {
-            session.state.clear_error();
-            session.send(Action::Interrupt, cx);
-        });
+        if self.remote.is_some() {
+            self.dispatch_remote(crate::remote::Op::Stop, cx);
+        } else {
+            self.session.update(cx, |session, cx| {
+                session.state.clear_error();
+                session.send(Action::Interrupt, cx);
+            });
+        }
         if self.session.read(cx).state.error.is_some() {
             self.interrupt_requested_for_turn = None;
         }
@@ -356,6 +367,26 @@ impl CodexView {
         }
         if self.queue_editor.is_some() {
             self.save_queue_edit(cx);
+            return;
+        }
+        if let Some(remote) = self.remote.clone() {
+            let Some(draft) = self.remote_draft(cx) else {
+                return;
+            };
+            let Some(target) = self.remote_target.as_ref() else {
+                return;
+            };
+            let result = remote.update(cx, |panel, cx| panel.follow_up(target, draft, mode, cx));
+            match result {
+                Ok(Ok(())) => {
+                    self.follow_after_submit = true;
+                    cx.notify();
+                }
+                Ok(Err(e)) => self.attachment_error(&e.to_string(), cx),
+                Err(_) => {
+                    self.attachment_error("Computer unavailable. Your draft is still here.", cx)
+                }
+            }
             return;
         }
         if self.submitted.is_none() && self.run_command(window, cx) {

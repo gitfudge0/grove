@@ -951,3 +951,44 @@ fn change_mode(mode: &mut ViewMode, last: &mut ViewMode, next: ViewMode) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+impl Sidebar {
+    pub(crate) fn remote_comparison_picker(&self, w: &mut Window, cx: &mut Context<Self>) {
+        self.dashboard
+            .as_ref()
+            .unwrap()
+            .view
+            .update(cx, |v, cx| v.remote_qa_state("picker", w, cx));
+    }
+    pub(crate) fn remote_comparison_local(
+        &mut self,
+        state: grove_core::provider::Snapshot,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let registry = self.runtime.read(cx).registry.clone();
+        let id = registry.update(cx, |r, _| {
+            r.insert_meta(
+                "Grove".into(),
+                "/Grove/drafts".into(),
+                state.saved.provider.agent(),
+            )
+        });
+        let session = cx.new(|cx| {
+            let mut s = crate::entities::codex_session::CodexSession::draft_pending(
+                state.saved.clone(),
+                cx,
+            );
+            s.catalog_loading = false;
+            s.state = state.into();
+            s
+        });
+        let handle = session.read(cx).handle.clone();
+        registry.update(cx, |r, _| r.attach_codex(id, session, handle));
+        self.connected = None;
+        self.sync(w, cx);
+        self.select(Selection::Session(id), cx);
+        cx.notify();
+    }
+}

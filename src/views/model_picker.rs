@@ -1,5 +1,6 @@
 //! Provider browsing is independent of the conversation's selected provider.
 use super::*;
+use crate::views::shell::machines::fleet;
 use crate::{settings::SettingsState, views::components::disabled_header_control};
 use grove_core::composer_catalog::{self, Scope};
 use serde_json::Value;
@@ -42,6 +43,7 @@ pub(super) enum PickerEvent {
     CatalogUpdated(codex::Provider, Vec<Value>, bool),
     Select(codex::Provider, String),
     Dismiss,
+    RefreshRemote,
 }
 // These results outlive the popup and are shared by matching pickers. Provider
 // rows themselves use the existing in-memory and persisted model cache.
@@ -210,6 +212,7 @@ fn shared_request(key: RequestKey, cx: &mut App) -> Entity<ModelRequest> {
 
 pub(super) struct ModelPicker {
     pub(super) passive: bool,
+    remote: bool,
     saved: codex::SavedSession,
     allow_switch: bool,
     selected: Option<String>,
@@ -332,6 +335,7 @@ impl ModelPicker {
         saved.config_args.clone_from(&state.saved.config_args);
         saved.native_config_version = state.saved.native_config_version;
         let picker = Self {
+            remote: false,
             passive: false,
             saved,
             allow_switch,
@@ -390,6 +394,62 @@ impl ModelPicker {
         picker.search.focus_handle(cx).focus(window, cx);
         picker
     }
+    pub(super) fn use_remote(&mut self, session: &Entity<CodexSession>, cx: &mut Context<Self>) {
+        self.remote = true;
+        self.availability = None;
+        self._availability_subscription = if self.allow_switch {
+            fleet::fleet(cx).map(|f| {
+                cx.observe(&f, |this, _, cx| {
+                    if !this.passive {
+                        this.discover(cx);
+                        cx.notify()
+                    }
+                })
+            })
+        } else {
+            Some(cx.observe(session, |this, session, cx| {
+                let state = &session.read(cx).state;
+                let provider = this.saved.provider;
+                if !this.passive && state.saved.provider == provider {
+                    this.catalogs[index(provider)] =
+                        Catalog::Ready(models(provider, state.models.to_vec()));
+                    cx.notify();
+                }
+            }))
+        };
+    }
+    fn remote_models(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        if !self.allow_switch {
+            if refresh {
+                cx.emit(PickerEvent::RefreshRemote)
+            }
+            return;
+        }
+        if !fleet::catalog::draft(cx)
+            .is_some_and(|s| s.saved.key == self.saved.key && s.saved.cwd == self.saved.cwd)
+        {
+            return;
+        }
+        for provider in PROVIDERS {
+            let row = &mut self.catalogs[index(provider)];
+            if !fleet::catalog::available(provider, cx) {
+                *row = Catalog::Missing
+            } else if matches!(row, Catalog::Missing) {
+                *row = Catalog::Unloaded
+            }
+        }
+        self.update_provider_groups(cx);
+        for provider in PROVIDERS {
+            if self.needs_provider(provider, cx) {
+                self.catalogs[index(provider)] =
+                    match fleet::catalog::catalog_rows(provider, refresh, cx) {
+                        Some(Ok(c)) => Catalog::Ready(models(provider, c.models.to_vec())),
+                        Some(Err(e)) => Catalog::Error(e),
+                        None => Catalog::Loading,
+                    };
+            }
+        }
+    }
     pub(super) fn use_dashboard_catalog(&mut self, fingerprint: String, values: &[Value]) {
         let provider = self.saved.provider;
         self.fingerprints[index(provider)] = Some(fingerprint);
@@ -424,6 +484,10 @@ impl ModelPicker {
             }
     }
     pub(super) fn discover(&mut self, cx: &mut Context<Self>) {
+        if self.remote {
+            self.remote_models(false, cx);
+            return;
+        }
         self.refresh_availability(false, cx);
         self.update_provider_groups(cx);
         for provider in PROVIDERS {
@@ -527,6 +591,9 @@ impl ModelPicker {
     }
 
     fn check_missing(&mut self, provider: codex::Provider, cx: &mut Context<Self>) -> bool {
+        if self.remote {
+            return matches!(self.catalogs[index(provider)], Catalog::Missing);
+        }
         // A running conversation can still use models supplied by its transport.
         if !self.allow_switch {
             return false;
@@ -556,6 +623,12 @@ impl ModelPicker {
     }
 
     fn load(&mut self, provider: codex::Provider, retry: bool, cx: &mut Context<Self>) {
+        if self.remote {
+            if !self.passive {
+                self.remote_models(retry, cx);
+            }
+            return;
+        }
         let i = index(provider);
         if self.passive || self.check_missing(provider, cx) || self.refreshing[i] {
             return;
@@ -774,6 +847,10 @@ impl ModelPicker {
     }
     fn refresh_visible(&mut self, cx: &mut Context<Self>) {
         if self.passive {
+            return;
+        }
+        if self.remote {
+            self.remote_models(true, cx);
             return;
         }
         self.refresh_availability(true, cx);
@@ -1485,6 +1562,45 @@ mod tests {
         cx.update(|window, cx| {
             window.simulate_next_frame(cx);
             let _ = window.draw(cx);
+        });
+    }
+
+    #[gpui::test]
+    fn remote_picker_uses_only_session_rows_and_updates_after_host_refresh(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
+        });
+        let mut input = state();
+        input.saved.cwd = "/missing/controller/path".into();
+        input.models =
+            vec![serde_json::json!({"model":"remote-1","displayName":"Host advertised"})].into();
+        let session =
+            cx.update(|cx| cx.new(|cx| CodexSession::draft_pending(input.saved.clone(), cx)));
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            let mut picker = ModelPicker::new(&input, false, window, cx);
+            picker.use_remote(&session, cx);
+            picker.discover(cx);
+            picker
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            let picker = picker.read(cx);
+            assert_eq!(picker.visible(cx)[0].name, "Host advertised");
+            assert!(picker.request_subscriptions.iter().all(Option::is_none));
+            assert!(!picker.shows_provider(codex::Provider::Claude, cx));
+            session.update(cx, |s, cx| {
+                s.state.models = vec![serde_json::json!({"model":"remote-2"})].into();
+                cx.notify()
+            });
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            let rows = picker.read(cx).visible(cx);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id, "remote-2");
         });
     }
 

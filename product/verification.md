@@ -1,3 +1,20 @@
+## Connected computer sessions
+
+Linux isolated native captures exercised Home, the host model picker, the named
+computer line, tasks, attachments, interrupted transfers and Side chat. The
+local and remote transcript and composer matched at 1080 × 738 with identical
+sample messages. The mock is illustrative. Grove keeps its native navigation,
+status groups and session header. The host sends a bounded transcript, image
+indicators and private queue previews. Queue editing and complex or secret
+requests still require the host.
+
+Paired Linux processes exercised Codex and Claude with disposable configurations.
+Both advertised models, accepted the selected model, showed the first prompt
+with a host file and confirmed a follow-up attachment submission. This checks
+dispatch or queue acceptance. Signed-in response completion, live Side chat,
+interactive approvals and questions, remote image interpretation, SSH and
+native macOS and Windows rendering remain unverified.
+
 ## Conversation workflow HTML artifacts
 
 Live Codex and Claude sessions exercised plans, change descriptions, code reviews,

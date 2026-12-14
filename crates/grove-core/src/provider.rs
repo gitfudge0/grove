@@ -389,7 +389,7 @@ pub struct Snapshot {
     subagent_restart_calls: Vec<String>,
     pub(crate) subagent_observation_generation: u64,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
     Starting,
     Idle,

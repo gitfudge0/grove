@@ -2,7 +2,7 @@
 use super::*;
 
 const SETTLE: Duration = Duration::from_millis(500);
-const LABELS: [&str; 4] = ["Needs you", "Review", "Working", "Ready"];
+pub(super) const LABELS: [&str; 4] = ["Needs you", "Review", "Working", "Ready"];
 
 pub(super) fn section(status: &str) -> usize {
     match status {

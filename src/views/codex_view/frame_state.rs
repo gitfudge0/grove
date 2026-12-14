@@ -1,8 +1,8 @@
 //! Snapshot synchronization, draft acknowledgements, and transcript follow state.
 
 use super::{
-    codex, composer_markdown_decorations, composer_markdown_replacements, composer_scope, rpx,
-    CodexView, Rc, TranscriptRenderCache, TurnHistory,
+    codex, composer_markdown_decorations, composer_markdown_replacements, rpx, CodexView, Rc,
+    TranscriptRenderCache, TurnHistory,
 };
 use crate::views::tokens::{MOTION_FAST_MS, SPACE_20};
 use gpui::{Context, Focusable, Window};
@@ -75,11 +75,7 @@ impl CodexView {
         }) {
             self.edit_confirmation = None;
         }
-        if self
-            .composer_menu_scope
-            .as_ref()
-            .is_some_and(|scope| *scope != composer_scope(&state))
-        {
+        if self.composer_menu_scope.is_some() && !self.composer_menu_valid(cx) {
             self.close_menu(cx);
         }
 
@@ -105,22 +101,25 @@ impl CodexView {
         }
         // checkout_context contains chrome labels such as “Main checkout”, not
         // filesystem paths. Resolve document links against the saved worktree.
-        let html_cwd = std::path::PathBuf::from(&state.saved.cwd);
-        self.file_browser
-            .update(cx, |browser, cx| browser.set_root(html_cwd.clone(), cx));
-        let html_paused = self.menu.is_some()
-            || self.popup.is_some()
-            || !self.file_suggestions.is_empty()
-            || self.edit_confirmation.is_some();
-        self.html.update(cx, |html, cx| {
-            html.sync(&state, html_cwd, html_paused, window, cx);
-            html.sync_plan_revision(
-                &state.saved.key,
-                &state.saved.rich_plans,
-                self.transcript_only(),
-                cx,
-            );
-        });
+        // A Markdown link in a host conversation is not a controller path.
+        if self.remote.is_none() {
+            let html_cwd = std::path::PathBuf::from(&state.saved.cwd);
+            self.file_browser
+                .update(cx, |browser, cx| browser.set_root(html_cwd.clone(), cx));
+            let html_paused = self.menu.is_some()
+                || self.popup.is_some()
+                || !self.file_suggestions.is_empty()
+                || self.edit_confirmation.is_some();
+            self.html.update(cx, |html, cx| {
+                html.sync(&state, html_cwd, html_paused, window, cx);
+                html.sync_plan_revision(
+                    &state.saved.key,
+                    &state.saved.rich_plans,
+                    self.transcript_only(),
+                    cx,
+                );
+            });
+        }
         self.sync_queue_editor(&state, window, cx);
         self.sync_queue_motion(&state, cx);
         if self

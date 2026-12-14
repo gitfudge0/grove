@@ -8,12 +8,16 @@ use super::{
     truncation_safe_label_width, Action, ClosingComposerPopup, CodexView, ComposerMenu, EffortDrag,
     EffortVisual, PopupMenu, PopupMenuItem, COMPOSER_MENU_W, MODEL_EFFORT_CARD_W,
 };
-use crate::settings::SettingsState;
 use crate::views::sidebar::dashboard::dashboard_launch_args;
 use crate::views::tokens::{
     CHROME_CONTROL_H, CONTROL_H, ICON_BTN_W, ICON_MD, ICON_SM, ICON_XS, MOTION_BASE_MS,
     MOTION_FAST_MS, OPACITY_DISABLED, RADIUS_FULL, RADIUS_PANEL, SPACE_2XL, SPACE_3XL, SPACE_LG,
     SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, TEXT_BODY, TEXT_MICRO, TEXT_SMALL, TEXT_TITLE,
+};
+use crate::{
+    remote::{ModelSettings, Op},
+    settings::SettingsState,
+    views::shell::machines::fleet,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -24,6 +28,60 @@ use gpui::{div, App, Context, Focusable, Window};
 use grove_core::storage::DashboardModel;
 
 impl CodexView {
+    fn remote_home(&self, cx: &App) -> bool {
+        self.dashboard_tray.is_some() && fleet::remote(cx)
+    }
+    fn option_snapshot(&self, cx: &App) -> std::rc::Rc<codex::Snapshot> {
+        self.dashboard_tray
+            .as_ref()
+            .and_then(|_| fleet::catalog::draft(cx))
+            .unwrap_or_else(|| self.session.read(cx).state.shared())
+    }
+    fn configure_remote(
+        &mut self,
+        provider: codex::Provider,
+        model: Option<String>,
+        settings: ModelSettings,
+        cx: &mut Context<Self>,
+    ) {
+        if self.remote.is_some() {
+            self.dispatch_remote(Op::Configure { model, settings }, cx);
+        } else if self.remote_home(cx) {
+            fleet::catalog::configure_draft(provider, model, settings, cx);
+        }
+        cx.notify();
+    }
+    fn configure_options(&mut self, action: Action, cx: &mut Context<Self>) {
+        if self.remote.is_none() && !self.remote_home(cx) {
+            self.session
+                .update(cx, |session, cx| session.send(action, cx));
+            return;
+        }
+        let mut settings = ModelSettings::default();
+        let mut selected = None;
+        match action {
+            Action::Configure {
+                model,
+                effort,
+                access,
+            } => {
+                selected = model;
+                settings.effort = effort;
+                settings.access = access;
+            }
+            Action::ResetModelEffort => settings.reset = true,
+            Action::ResetConfiguration => settings.reset_access = true,
+            Action::SetSpeed(speed) => settings.speed = Some(speed),
+            _ => return,
+        }
+        self.configure_remote(
+            self.option_snapshot(cx).saved.provider,
+            selected,
+            settings,
+            cx,
+        );
+    }
+
     fn retain_popup_exit(&mut self, cx: &mut Context<Self>) {
         let Some(menu) = self.menu else {
             return;
@@ -43,7 +101,7 @@ impl CodexView {
             popup: self.popup.clone(),
             model_picker: self.model_picker.clone(),
             bounds: self.option_bounds[index].get(),
-            scope: composer_scope(&self.session.read(cx).state),
+            scope: composer_scope(&self.option_snapshot(cx)),
         });
         self.popup_motion.hide(cx);
         let generation = self.popup_generation;
@@ -94,7 +152,7 @@ impl CodexView {
         cx: &mut Context<Self>,
     ) {
         self.clear_stop_confirmation(cx);
-        let state = self.session.read(cx).state.clone();
+        let state = self.option_snapshot(cx);
         if menu == ComposerMenu::Add
             && (self.submitted.is_some()
                 || self.pending_attachment_picker
@@ -129,7 +187,9 @@ impl CodexView {
             let allow_switch = self.dashboard_tray.is_some() && self.session.read(cx).is_deferred();
             let picker =
                 cx.new(|cx| model_picker::ModelPicker::new(&state, allow_switch, window, cx));
-            if allow_switch && !state.models.is_empty() {
+            if self.remote.is_some() || self.remote_home(cx) {
+                picker.update(cx, |p, cx| p.use_remote(&self.session, cx));
+            } else if allow_switch && !state.models.is_empty() {
                 let args = dashboard_launch_args(&state.saved, state.saved.provider, cx);
                 if let Ok(Some((_, fingerprint))) =
                     self.session.read(cx).dashboard_catalog_token(&args)
@@ -175,6 +235,9 @@ impl CodexView {
                                 });
                             }
                         }
+                        model_picker::PickerEvent::RefreshRemote => {
+                            this.dispatch_remote(Op::RefreshModels, cx);
+                        }
                         model_picker::PickerEvent::Dismiss => {
                             if this.model_from_card {
                                 this.model_from_card = false;
@@ -186,6 +249,17 @@ impl CodexView {
                             }
                         }
                         model_picker::PickerEvent::Select(provider, model) => {
+                            if this.remote.is_some() || this.remote_home(cx) {
+                                this.configure_remote(
+                                    *provider,
+                                    Some(model.clone()),
+                                    ModelSettings::default(),
+                                    cx,
+                                );
+                                this.model_from_card = false;
+                                this.open_menu(ComposerMenu::Settings, window, cx);
+                                return;
+                            }
                             let current = this.session.read(cx).state.saved.provider;
                             if this.dashboard_tray.is_some() && this.session.read(cx).is_deferred()
                             {
@@ -372,7 +446,7 @@ impl CodexView {
     pub(super) fn composer_menu_valid(&self, cx: &App) -> bool {
         self.composer_menu_scope
             .as_ref()
-            .is_some_and(|scope| *scope == composer_scope(&self.session.read(cx).state))
+            .is_some_and(|scope| *scope == composer_scope(&self.option_snapshot(cx)))
             && self.composer_menu_launch_config.is_some_and(|config| {
                 config
                     == cx.try_global::<crate::settings::SettingsState>().map_or(
@@ -503,7 +577,7 @@ impl CodexView {
             self.close_menu(cx);
             return;
         }
-        let state = &self.session.read(cx).state;
+        let state = &self.option_snapshot(cx);
         if !Self::effort_choices(state)
             .iter()
             .any(|choice| choice == value)
@@ -516,16 +590,14 @@ impl CodexView {
             self.move_effort_visual(effort_fraction(index, choices.len()), MOTION_BASE_MS, cx);
         }
         self.effort_pending = Some((model, value.to_owned()));
-        self.session.update(cx, |session, cx| {
-            session.send(
-                Action::Configure {
-                    model: None,
-                    effort: Some(value.to_owned()),
-                    access: None,
-                },
-                cx,
-            );
-        });
+        self.configure_options(
+            Action::Configure {
+                model: None,
+                effort: Some(value.to_owned()),
+                access: None,
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -539,7 +611,7 @@ impl CodexView {
         if bounds.size.width <= gpui::px(0.) {
             return;
         }
-        let state = &self.session.read(cx).state;
+        let state = &self.option_snapshot(cx);
         let valid = self.effort_drag.as_ref().is_some_and(|drag| {
             drag.scope == composer_scope(state)
                 && drag.model == Self::effort_model(state)
@@ -627,6 +699,10 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.remote.is_some() || self.remote_home(cx) {
+            self.configure_options(action, cx);
+            return;
+        }
         if !self.save_dashboard_model(None, cx) {
             return;
         }
@@ -670,17 +746,10 @@ impl CodexView {
             self.close_menu(cx);
             return;
         }
-        if self
-            .session
-            .read(cx)
-            .state
-            .speed_unavailable(speed)
-            .is_some()
-        {
+        if self.option_snapshot(cx).speed_unavailable(speed).is_some() {
             return;
         }
-        self.session
-            .update(cx, |session, cx| session.send(Action::SetSpeed(speed), cx));
+        self.configure_options(Action::SetSpeed(speed), cx);
         cx.notify();
     }
 
@@ -832,6 +901,11 @@ impl CodexView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let remote = self
+            .dashboard_tray
+            .as_ref()
+            .and_then(|_| fleet::catalog::draft(cx));
+        let state = remote.as_deref().unwrap_or(state);
         let choices = Self::effort_choices(state);
         if !passive {
             self.sync_effort_visual(state, &choices, cx);
@@ -997,7 +1071,7 @@ impl CodexView {
                     if !this.composer_menu_valid(cx) {
                         return;
                     }
-                    let state = &this.session.read(cx).state;
+                    let state = &this.option_snapshot(cx);
                     let choices = Self::effort_choices(state);
                     if choices.len() > 1 {
                         this.effort_drag = Some(EffortDrag {
@@ -1014,7 +1088,7 @@ impl CodexView {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                let state = &this.session.read(cx).state;
+                let state = &this.option_snapshot(cx);
                 let choices = Self::effort_choices(state);
                 let index = this.effort_index(state, &choices).unwrap_or(0);
                 if let Some(index) = effort_key_index(&event.keystroke.key, index, choices.len()) {
@@ -1151,6 +1225,11 @@ impl CodexView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
+        let remote = self
+            .dashboard_tray
+            .as_ref()
+            .and_then(|_| fleet::catalog::draft(cx));
+        let state = remote.as_deref().unwrap_or(state);
         let model = composer_model_name(state);
         let effort = state
             .effort
@@ -1509,8 +1588,7 @@ impl CodexView {
                 effort: (menu == ComposerMenu::Effort).then(|| value.to_owned()),
                 access: (menu == ComposerMenu::Access).then(|| value.to_owned()),
             };
-            self.session
-                .update(cx, |session, cx| session.send(action, cx));
+            self.configure_options(action, cx);
         } else {
             self.accept_suggestion(value, true, window, cx);
         }

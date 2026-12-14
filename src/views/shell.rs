@@ -1318,10 +1318,6 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Keep local command handlers out of the remote focus path.
-        if self.sidebar.read(cx).connected.is_some() && !self.machines_open {
-            return self.sidebar.clone().into_any_element();
-        }
         if let Some(panel) = self.machines.as_ref().filter(|_| self.machines_open) {
             return panel.clone().into_any_element();
         }
@@ -1535,7 +1531,9 @@ impl Render for Shell {
             }))
             .on_action(
                 cx.listener(|this, _: &k::NewSessionInWorktree, window, cx| {
-                    if !this.shortcut_blocked_in(window, cx) {
+                    if this.sidebar.read(cx).connected.is_none()
+                        && !this.shortcut_blocked_in(window, cx)
+                    {
                         if let Some((project, path)) = this.sidebar.read(cx).selected_worktree() {
                             this.sidebar
                                 .update(cx, super::sidebar::Sidebar::dismiss_project_context);
@@ -1563,14 +1561,18 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|this, action: &k::GridMove, window, cx| {
-                if !this.shortcut_blocked_in(window, cx) {
+                if this.sidebar.read(cx).connected.is_none()
+                    && !this.shortcut_blocked_in(window, cx)
+                {
                     this.sidebar.update(cx, |sidebar, cx| {
                         sidebar.grid_move(action.dx, action.dy, window, cx);
                     });
                 }
             }))
             .on_action(cx.listener(|this, action: &k::GridSwap, window, cx| {
-                if !this.shortcut_blocked_in(window, cx) {
+                if this.sidebar.read(cx).connected.is_none()
+                    && !this.shortcut_blocked_in(window, cx)
+                {
                     this.sidebar.update(cx, |sidebar, cx| {
                         sidebar.grid_swap(action.dx, action.dy, window, cx);
                     });
@@ -1625,25 +1627,33 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|this, _: &k::ToggleGrid, window, cx| {
-                if !this.shortcut_blocked_in(window, cx) {
+                if this.sidebar.read(cx).connected.is_none()
+                    && !this.shortcut_blocked_in(window, cx)
+                {
                     this.sidebar
                         .update(cx, |sidebar, cx| sidebar.toggle_grid(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &k::ToggleZen, window, cx| {
-                if !this.shortcut_blocked_in(window, cx) {
+                if this.sidebar.read(cx).connected.is_none()
+                    && !this.shortcut_blocked_in(window, cx)
+                {
                     this.sidebar
                         .update(cx, |sidebar, cx| sidebar.toggle_zen(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &k::NewHomeTerminal, window, cx| {
-                if !this.shortcut_blocked_in(window, cx) {
+                if this.sidebar.read(cx).connected.is_none()
+                    && !this.shortcut_blocked_in(window, cx)
+                {
                     this.sidebar
                         .update(cx, |sidebar, cx| sidebar.add_terminal(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &k::CloseFocusedSession, window, cx| {
-                if !this.shortcut_blocked_in(window, cx) {
+                if this.sidebar.read(cx).connected.is_none()
+                    && !this.shortcut_blocked_in(window, cx)
+                {
                     this.sidebar
                         .update(cx, |sidebar, cx| sidebar.request_close_focused(window, cx));
                 }

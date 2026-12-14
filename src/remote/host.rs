@@ -104,7 +104,7 @@ impl Host {
                     )));
                     return;
                 }
-                let id = if matches!(req.op, Op::Inspect) {
+                let id = if matches!(req.op, Op::Inspect | Op::Catalog { detailed: true, .. }) {
                     String::new()
                 } else {
                     req.id.clone()
@@ -209,8 +209,10 @@ impl Host {
         let project = projects.iter().find(|p| p.path == t.project).copied();
         if matches!(req.op, Op::Inspect) {
             let mut s = State {
+                attachment_support: grant.access >= Access::Agents,
                 generation: self.generation.clone(),
                 workspace: workspace.name.clone(),
+                detailed_catalogs: true,
                 projects: projects.iter().map(|p| p.path.clone()).collect(),
                 ..Default::default()
             };
@@ -229,6 +231,11 @@ impl Host {
                     }
                 }
                 s.checkouts.insert(p.path.clone(), trees);
+                if grant.access >= Access::Agents {
+                    if let Some(selected) = &p.dashboard_model {
+                        s.dashboard_models.insert(p.path.clone(), selected.clone());
+                    }
+                }
             }
             if grant.access >= Access::Agents && crate::runtime::native_codex_enabled(store, None) {
                 for (agent, name) in [(Agent::Codex, "Codex"), (Agent::Claude, "Claude")] {
@@ -282,6 +289,42 @@ impl Host {
                 let title = session
                     .and_then(|s| s.saved.title.clone())
                     .unwrap_or_else(|| m.label.clone());
+                let project = owner_of(&m.wt_path)
+                    .map(|p| p.path.clone())
+                    .unwrap_or_default();
+                let branch = s
+                    .checkouts
+                    .get(&project)
+                    .and_then(|trees| trees.iter().find(|(path, _)| path == &m.wt_path))
+                    .map(|(_, branch)| branch.clone())
+                    .filter(|branch| !branch.is_empty())
+                    .unwrap_or_else(|| crate::paths::path_basename(&m.wt_path));
+                // A card needs only counts. Do not reconstruct task history for every
+                // session on every poll or transmit task descriptions in the inventory.
+                let tasks = session
+                    .and_then(|snap| {
+                        snap.saved
+                            .items
+                            .iter()
+                            .rev()
+                            .find(|item| grove_core::tasks::is_checklist(item))
+                    })
+                    .and_then(|item| grove_core::tasks::current(std::slice::from_ref(item)))
+                    .map(|list| (list.done(), list.total()));
+                s.session_cards.insert(
+                    m.id.raw(),
+                    SessionCard {
+                        project: m.project.clone(),
+                        identity: store.project_appearance(&project).current(),
+                        title: title.clone(),
+                        branch,
+                        agent: m.agent,
+                        status: session
+                            .map_or("Terminal", |snap| snap.session_status())
+                            .into(),
+                        tasks,
+                    },
+                );
                 s.sessions.push((
                     m.id.raw(),
                     format!(
@@ -291,9 +334,7 @@ impl Host {
                         title
                     ),
                     m.wt_path.clone(),
-                    owner_of(&m.wt_path)
-                        .map(|p| p.path.clone())
-                        .unwrap_or_default(),
+                    project,
                 ));
             }
             s.selected = t.session;
@@ -321,7 +362,19 @@ impl Host {
             }
             if let Some(native) = native {
                 let snap = &native.read(cx).state;
+                if grant.access >= Access::Agents {
+                    let key =
+                        side_chat::Key::new(&connection.peer, grant.workspace, &t, &snap.saved);
+                    s.side_chat = Some(self.side_chats.borrow().snapshot(&key));
+                    s.prompt_receipts = self.submissions.observe(&connection.peer, t.session, snap);
+                }
                 s.turn = snap.turn_id.clone();
+                let mut conversation = ConversationState::capture(snap, grant.access);
+                if grant.access >= Access::Agents {
+                    conversation.queued =
+                        self.submissions.queued(&connection.peer, t.session, snap);
+                }
+                s.conversation = Some(Box::new(conversation));
                 s.first_prompt = snap
                     .saved
                     .items
@@ -491,7 +544,13 @@ impl Host {
                     std::path::Path::new(&t.checkout).is_dir(),
                     "Worktree no longer exists"
                 );
-                if let Op::Catalog { agent, .. } = &req.op {
+                if let Op::Catalog {
+                    agent,
+                    detailed,
+                    refresh,
+                    ..
+                } = &req.op
+                {
                     use grove_core::codex::{Provider, SavedSession};
                     let provider = match agent.as_str() {
                         "Claude" => Provider::Claude,
@@ -507,6 +566,35 @@ impl Host {
                     let args = crate::views::sidebar::dashboard::dashboard_launch_args(
                         &saved, provider, cx,
                     );
+                    if *detailed {
+                        let refresh = *refresh;
+                        thread::spawn(move || {
+                            let discover = if refresh {
+                                grove_core::composer_catalog::retry
+                            } else {
+                                grove_core::composer_catalog::discover
+                            };
+                            let response = match discover(saved, args) {
+                                Ok(snapshot) => {
+                                    let catalog = ModelCatalog::from_snapshot(&snapshot);
+                                    if serde_json::to_vec(&catalog)
+                                        .is_ok_and(|bytes| bytes.len() < 1_048_576)
+                                    {
+                                        Response::Catalog(Box::new(catalog))
+                                    } else {
+                                        Response::Error(
+                                            "The host catalog exceeds the transfer limit.".into(),
+                                        )
+                                    }
+                                }
+                                Err(_) => Response::Error(
+                                    "Check the agent sign-in on the other computer.".into(),
+                                ),
+                            };
+                            let _ = reply.send(response);
+                        });
+                        return Ok(None);
+                    }
                     let key = format!("{agent}:{}", t.checkout);
                     let catalogs = self.catalogs.clone();
                     thread::spawn(move || {
@@ -537,6 +625,7 @@ impl Host {
                     return Ok(None);
                 }
                 if let Op::Start {
+                    settings,
                     agent,
                     model,
                     prompt,
@@ -560,7 +649,10 @@ impl Host {
                                 .is_updating(agent),
                         "Provider not installed on this computer"
                     );
-                    grove_core::codex::validate_prompt(&prompt, &[]).map_err(anyhow::Error::msg)?;
+                    let batch = connection.upload.clone().unwrap_or_default();
+                    let prompt = batch.prompt(prompt);
+                    grove_core::codex::validate_prompt(&prompt, &batch.images)
+                        .map_err(anyhow::Error::msg)?;
                     ensure!(
                         model.as_ref().is_none_or(|m| m.len() <= 256),
                         "Invalid model"
@@ -587,6 +679,8 @@ impl Host {
                         .context("Expected a native session")?
                         .downgrade();
                     let workspace = grant.workspace;
+                    let submissions = self.submissions.clone();
+                    let operation = req.id.clone();
                     cx.spawn(async move |cx| {
                         for tick in 0..600 {
                             cx.background_executor()
@@ -605,7 +699,7 @@ impl Host {
                                     }
                                     if state.status != Status::Idle
                                         || state.turn_id.is_some()
-                                        || !state.saved.draft.is_empty()
+                                        || attachments::occupied(&state.saved)
                                         || state
                                             .saved
                                             .items
@@ -614,31 +708,25 @@ impl Host {
                                     {
                                         return true;
                                     }
-                                    if let Some(m) = &model {
-                                        if !state
-                                            .models
-                                            .iter()
-                                            .any(|v| v["model"].as_str() == Some(m))
-                                        {
-                                            session.state.error = Some(
-                                                "Selected model unavailable. Prompt was not sent."
-                                                    .into(),
-                                            );
+                                    match settings.actions(model.clone(), state) {
+                                        Ok(actions) => for action in actions {
+                                            session.send(action, cx);
+                                        },
+                                        Err(error) => {
+                                            session.state.error = Some(format!("{error}. Prompt was not sent."));
                                             cx.notify();
                                             return true;
                                         }
-                                        session.send(
-                                            Action::Configure {
-                                                model: Some(m.clone()),
-                                                effort: None,
-                                                access: None,
-                                            },
-                                            cx,
-                                        );
                                     }
-                                    if let Err(error) = session.prompt(prompt.clone(), cx) {
-                                        session.state.error = Some(error);
-                                        cx.notify()
+                                    match session.prompt_with_images(prompt.clone(), batch.images.clone(), cx) {
+                                        Ok(submission)=>{
+                                            batch.track(submission,cx);
+                                            submissions.record(&connection.peer,id.raw(),&operation,submission,None,Some(attachments::fingerprint(&session.state.saved)));
+                                        }
+                                        Err(error)=>{
+                                            session.state.error = Some(error);
+                                            cx.notify()
+                                        }
                                     }
                                     true
                                 })
@@ -692,6 +780,64 @@ impl Host {
                     }
                 }
             }
+            Op::SideQuestion(_) | Op::StopSideChat(_) => {
+                let native = native.context("Session unavailable")?;
+                let parent = &native.read(cx).state.saved;
+                ensure!(
+                    owner_of(&t.checkout).is_some_and(|p| p.path == t.project),
+                    "Side chat checkout changed"
+                );
+                let key = side_chat::Key::new(&connection.peer, grant.workspace, &t, parent);
+                match req.op {
+                    Op::SideQuestion(question) => self
+                        .side_chats
+                        .borrow_mut()
+                        .ask(key, parent, req.id, question)?,
+                    Op::StopSideChat(id) => self.side_chats.borrow().stop(&key, &id)?,
+                    _ => unreachable!(),
+                }
+            }
+            Op::RefreshModels => {
+                let native = native.context("Session unavailable")?;
+                let state = &native.read(cx).state;
+                let mut saved = provider::SavedSession::empty(
+                    random(),
+                    state.saved.provider,
+                    state.saved.project.clone(),
+                    state.saved.cwd.clone(),
+                );
+                saved.config_args.clone_from(&state.saved.config_args);
+                saved.native_config_version = state.saved.native_config_version;
+                let args = crate::views::sidebar::dashboard::dashboard_launch_args(
+                    &saved,
+                    saved.provider,
+                    cx,
+                );
+                let session = native.downgrade();
+                cx.spawn(async move |cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            grove_core::composer_catalog::retry(saved, args)
+                                .map(|s| s.models.to_vec())
+                        })
+                        .await;
+                    let updated = result.is_ok_and(|rows| {
+                        connection.active()
+                            && session
+                                .update(cx, |s, cx| s.update_models(rows, cx))
+                                .is_ok()
+                    });
+                    let response = if updated {
+                        Response::Done("Models refreshed".into())
+                    } else {
+                        Response::Error("Could not refresh models on this computer.".into())
+                    };
+                    let _ = reply.send(response);
+                })
+                .detach();
+                return Ok(None);
+            }
             Op::Input(bytes) => {
                 ensure!(bytes.len() <= 16384);
                 terminal
@@ -711,8 +857,33 @@ impl Host {
                     let snap = &session.state;
                     ensure!(t.turn == snap.turn_id, "Turn changed. Refresh first.");
                     let action = match op {
-                        Op::Prompt(text) => {
-                            return session.prompt(text, cx).map_err(anyhow::Error::msg)
+                        Op::Configure { model, settings } => {
+                            for action in settings.actions(model, snap)? {
+                                session.send(action, cx);
+                            }
+                            return Ok(());
+                        }
+                        Op::Prompt(_) | Op::Continue(..) => {
+                            use grove_core::codex::SubmissionMode;
+                            let (text,mode)=match op{
+                                Op::Prompt(text)=>(text,SubmissionMode::Send),
+                                Op::Continue(text,true)=>(text,SubmissionMode::Steer),
+                                Op::Continue(text,false)=>(text,SubmissionMode::Queue),
+                                _=>unreachable!(),
+                            };
+                            let batch=connection.upload.clone().unwrap_or_default();
+                            let preview=matches!(mode,SubmissionMode::Queue).then(||{
+                                let mut label=text.chars().take(512).collect::<String>();
+                                if connection.upload.is_some(){label.push_str(" [Attachment]");}
+                                label
+                            });
+                            if mode==SubmissionMode::Send{
+                                ensure!(self.submissions.may_send(&connection.peer,t.session,snap),"The host has an unsent draft. Finish it on that computer before sending.");
+                            }
+                            let submission=session.submit_with_mode(batch.prompt(text),batch.images.clone(),mode,cx).map_err(anyhow::Error::msg)?;
+                            batch.track(submission,cx);
+                            self.submissions.record(&connection.peer,t.session,&req.id,submission,preview,(mode==SubmissionMode::Send).then(||attachments::fingerprint(&session.state.saved)));
+                            return Ok(());
                         }
                         Op::Stop => Action::Interrupt,
                         Op::Approve(epoch, id, allow) => {
@@ -740,6 +911,16 @@ impl Host {
                                     feedback: None,
                                 }),
                             }
+                        }
+                        Op::ReplyQuestion(epoch, instance, id, answers) => {
+                            let q=snap.questions.first().context("Question already resolved")?;
+                            ensure!(epoch==snap.interaction_epoch && q.instance()==instance && q.id==id &&
+                                q.questions.len()==1 && !q.questions[0].secret,"Question changed");
+                            if let Some(values)=&answers {
+                                q.validate(values).map_err(anyhow::Error::msg)?;
+                                ensure!(values.len()==1, "Unexpected answers");
+                            }
+                            Action::Interaction {epoch,action:Box::new(Action::AnswerQuestions(id,answers))}
                         }
                         Op::Answer(epoch, id, text) => {
                             let q = snap

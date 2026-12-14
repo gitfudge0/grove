@@ -284,6 +284,9 @@ impl CodexView {
     ) -> (AnyElement, AnyElement) {
         use crate::views::components::dense_disclosure_action;
 
+        if self.remote.is_some() {
+            return (div().into_any_element(), div().into_any_element());
+        }
         let snippet = self.ensure_snippet(key, code, cwd, cx);
         let can_run = snippet.can_run_original(cx);
         let folder = std::path::Path::new(&snippet.cwd)

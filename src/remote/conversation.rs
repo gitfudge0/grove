@@ -1,0 +1,282 @@
+//! The controller receives display data, never the host's saved session, credentials,
+//! pending drafts, provider resume tokens, local file handles or configuration args.
+use super::{Access, ModelCatalog};
+use grove_core::provider::{ContextUsage, Provider, QuestionRequest, Snapshot, Status, WorkPeriod};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ConversationState {
+    pub provider: Provider,
+    pub status: Status,
+    pub error: Option<String>,
+    pub items: Vec<Value>,
+    pub periods: Vec<(usize, Option<usize>, Option<u64>)>,
+    pub context: Option<ContextUsage>,
+    pub catalog: Option<ModelCatalog>,
+    #[serde(default)]
+    pub queued: Vec<(u64, String)>,
+    pub epoch: u64,
+    pub approval: Option<Value>,
+    pub question: Option<QuestionRequest>,
+}
+
+impl ConversationState {
+    pub fn capture(s: &Snapshot, access: Access) -> Self {
+        let control = access >= Access::Agents;
+        let mut remaining = 384 * 1024usize;
+        let mut items = Vec::new();
+        for item in s.saved.items.iter().rev().take(160) {
+            let mut v = match item["type"].as_str() {
+                Some("userMessage" | "agentMessage") => {
+                    let text = grove_core::provider::item_text(item);
+                    let mut text = text.chars().take(32000).collect::<String>();
+                    if item["type"] == "userMessage" {
+                        let count = item["content"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|v| {
+                                matches!(
+                                    v["type"].as_str(),
+                                    Some("image" | "localImage" | "input_image")
+                                )
+                            })
+                            .count();
+                        if count > 0 {
+                            if !text.is_empty() {
+                                text.push('\n');
+                            }
+                            if count == 1 {
+                                text.push_str("[Attached image]");
+                            } else {
+                                text.push_str(&format!("[{count} attached images]"));
+                            }
+                        }
+                    }
+                    if text.is_empty() {
+                        Value::Null
+                    } else if item["type"] == "userMessage" {
+                        json!({"type":"userMessage","id":item["id"],"content":[{"type":"text","text":text}]})
+                    } else {
+                        json!({"type":"agentMessage","id":item["id"],"text":text})
+                    }
+                }
+                Some("plan") => {
+                    json!({"id":item["id"],"type":"plan","plan":item["plan"],"explanation":item["explanation"]})
+                }
+                Some("providerNotice") => {
+                    json!({"id":item["id"],"type":"providerNotice","text":grove_core::provider::item_text(item)})
+                }
+                Some(
+                    "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch"
+                    | "dynamicToolCall",
+                ) if control => {
+                    // Only send the summary. Paths, command output and tool arguments
+                    // can contain secrets and are not part of the summary.
+                    json!({"type":item["type"],"id":item["id"],"status":item["status"],"tool":item["tool"]})
+                }
+                _ => Value::Null,
+            };
+            if let Some(id) = item["turnId"].as_str().filter(|_| !v.is_null()) {
+                v["turnId"] = json!(id)
+            }
+            let size = serde_json::to_vec(&v).map_or(usize::MAX, |bytes| bytes.len());
+            if size > remaining && !items.is_empty() {
+                break;
+            }
+            if size > remaining {
+                v = Value::Null;
+            }
+            remaining = remaining.saturating_sub(size);
+            items.push(v);
+        }
+        // Retain the host's half-open turn boundaries while filtering hidden items.
+        items.reverse();
+        let start = s.saved.items.len() - items.len();
+        let mut offsets = vec![0];
+        for item in &items {
+            offsets.push(offsets.last().unwrap() + usize::from(!item.is_null()));
+        }
+        let offset = |index: usize| offsets[index.saturating_sub(start).min(items.len())];
+        let periods = s
+            .saved
+            .work_periods
+            .iter()
+            .filter_map(|p| {
+                let from = offset(p.start_item);
+                let to = p.end_item.map(offset);
+                (to != Some(from)).then_some((from, to, p.duration_ms))
+            })
+            .collect();
+        items.retain(|v| !v.is_null());
+        let approval = s
+            .approvals
+            .first()
+            .filter(|a| control && serde_json::to_vec(a).is_ok_and(|v| v.len() <= 16384))
+            .cloned();
+        let question = s
+            .questions
+            .first()
+            .filter(|q| {
+                control
+                    && q.questions.len() == 1
+                    && !q.questions[0].secret
+                    && serde_json::to_vec(q).is_ok_and(|v| v.len() <= 16384)
+            })
+            .cloned();
+        let catalog = control
+            .then(|| ModelCatalog::from_snapshot(s))
+            .filter(|c| serde_json::to_vec(c).is_ok_and(|v| v.len() < 1_048_576));
+        let needs_host = (approval.is_none() && !s.approvals.is_empty())
+            || (question.is_none() && !s.questions.is_empty())
+            || !s.elicitations.is_empty();
+        Self {
+            provider: s.saved.provider,
+            status: s.status,
+            items,
+            periods,
+            context: s.saved.context,
+            catalog,
+            queued: vec![],
+            epoch: s.interaction_epoch,
+            approval,
+            question,
+            error: if needs_host {
+                Some("Review this request on the host computer.".into())
+            } else {
+                s.error.as_ref().map(|e| e.chars().take(4096).collect())
+            },
+        }
+    }
+    pub fn apply(&self, s: &mut Snapshot, turn: Option<String>) {
+        s.status = self.status;
+        s.queued_prompts = self
+            .queued
+            .iter()
+            .map(|(id, text)| grove_core::provider::QueuedPrompt {
+                id: *id,
+                text: text.clone(),
+                images: vec![],
+            })
+            .collect();
+        s.saved.provider = self.provider;
+        s.turn_id = turn;
+        if s.saved.items != self.items {
+            s.saved.items = self.items.clone().into();
+        }
+        s.saved.work_periods = self
+            .periods
+            .iter()
+            .map(|&(start_item, end_item, duration_ms)| WorkPeriod {
+                start_item,
+                end_item,
+                duration_ms,
+                subagents: vec![],
+            })
+            .collect();
+        s.saved.context = self.context;
+        s.error.clone_from(&self.error);
+        s.interaction_epoch = self.epoch;
+        s.approvals = self.approval.clone().into_iter().collect();
+        s.questions = self.question.clone().into_iter().collect();
+        if let Some(catalog) = &self.catalog {
+            catalog.apply(s);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grove_core::provider::{item_text, SavedSession};
+    fn session(provider: Provider) -> Snapshot {
+        Snapshot::new(SavedSession::empty(
+            "local-key".into(),
+            provider,
+            "Grove".into(),
+            "/private/path".into(),
+        ))
+    }
+    #[test]
+    fn projected_turns_preserve_roles_tasks_and_client_drafts_for_both_providers() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut host = session(provider);
+            host.saved.draft = "private-host-draft".into();
+            host.saved.config_args = vec!["private-launch-arg".into()];
+            host.saved.items.push(json!({"type":"userMessage","id":"u","content":[{"type":"text","text":"Fix drafts"}]}));
+            host.saved
+                .items
+                .push(json!({"type":"reasoning","content":["private-reasoning"]}));
+            host.saved.items.push(json!({"type":"plan","id":"p","plan":[{"step":"Inspect","status":"completed"},{"step":"Test","status":"in_progress"}]}));
+            host.saved
+                .items
+                .push(json!({"type":"agentMessage","id":"a","text":"Testing now"}));
+            host.saved.work_periods.push(WorkPeriod {
+                start_item: 1,
+                end_item: Some(4),
+                duration_ms: Some(3150),
+                subagents: vec![],
+            });
+            host.status = Status::Working;
+            let data = ConversationState::capture(&host, Access::Agents);
+            let wire = serde_json::to_string(&data).unwrap();
+            assert!(!wire.contains("private"));
+            let data: ConversationState = serde_json::from_str(&wire).unwrap();
+            let mut client = session(provider);
+            client.saved.draft = "still typing".into();
+            data.apply(&mut client, Some("turn".into()));
+            assert_eq!(client.saved.draft, "still typing");
+            assert_eq!(client.saved.items.len(), 3);
+            assert_eq!(item_text(&client.saved.items[0]), "Fix drafts");
+            assert_eq!(item_text(&client.saved.items[2]), "Testing now");
+            assert_eq!(client.saved.work_periods[0].end_item, Some(3));
+            assert_eq!(
+                grove_core::tasks::current(&client.saved.items)
+                    .unwrap()
+                    .done(),
+                1
+            );
+            assert_eq!(client.status, Status::Working);
+        }
+    }
+
+    #[test]
+    fn image_only_and_mixed_messages_keep_a_safe_indicator() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut host = session(provider);
+            for text in ["", "Check this"] {
+                host.saved.items.push(json!({"type":"userMessage","content":[{"type":"text","text":text},{"type":"image","url":"private-data"}]}));
+            }
+            let data = ConversationState::capture(&host, Access::Agents);
+            assert_eq!(item_text(&data.items[0]), "[Attached image]");
+            assert_eq!(item_text(&data.items[1]), "Check this\n[Attached image]");
+            assert!(!serde_json::to_string(&data)
+                .unwrap()
+                .contains("private-data"));
+        }
+    }
+    #[test]
+    fn read_only_and_secret_questions_never_expose_action_inputs() {
+        let mut s = session(Provider::Claude);
+        s.questions.push(
+            QuestionRequest::from_codex(
+                json!(1),
+                &json!({"questions":[{"id":"q","question":"Private prompt","isSecret":true}]}),
+            )
+            .unwrap(),
+        );
+        s.approvals
+            .push(json!({"id":2,"params":{"command":"private command"}}));
+        let view = ConversationState::capture(&s, Access::View);
+        assert!(view.question.is_none() && view.approval.is_none() && view.catalog.is_none());
+        let agent = ConversationState::capture(&s, Access::Agents);
+        assert!(agent.question.is_none() && agent.approval.is_some());
+        s.questions[0].questions[0].secret = false;
+        let ordinary = ConversationState::capture(&s, Access::Agents);
+        assert_eq!(
+            ordinary.question.unwrap().instance(),
+            s.questions[0].instance()
+        );
+    }
+}

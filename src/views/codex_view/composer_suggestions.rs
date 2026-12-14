@@ -349,6 +349,14 @@ impl CodexView {
     }
 
     pub(super) fn refresh_files(&mut self, cx: &mut Context<Self>) {
+        // Host paths are never resolved against the controller filesystem.
+        if self.remote.is_some()
+            || (self.dashboard_tray.is_some() && crate::views::shell::machines::fleet::remote(cx))
+        {
+            self.file_suggestions.clear();
+            self.file_lookup = None;
+            return;
+        }
         let text = self.input.read(cx).value().to_string();
         let Some((_, '@', query)) = completion_trigger(&text, self.input.read(cx).cursor()) else {
             self.file_suggestions.clear();

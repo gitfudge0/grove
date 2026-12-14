@@ -5,21 +5,22 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// A live provider request. Answers are deliberately never persisted in SavedSession.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
 pub struct QuestionRequest {
     pub id: Value,
     pub questions: Vec<Question>,
     pub title: Option<String>,
+    #[serde(skip)]
     pub(crate) claude_input: Option<Value>,
     pub(crate) source: QuestionSource,
     pub(crate) instance: u64,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
 pub(crate) enum QuestionSource {
     ServerRequest,
     AsyncMessage,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
 pub struct Question {
     pub id: String,
     pub header: String,
@@ -72,13 +73,13 @@ impl Question {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
 pub enum QuestionKind {
     Choice,
     Text,
     Number(QuestionNumber),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
 pub struct QuestionNumber {
     pub min: f64,
     pub max: f64,
@@ -86,7 +87,7 @@ pub struct QuestionNumber {
     pub default_value: Option<f64>,
     pub unit: Option<String>,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
 pub struct QuestionOption {
     pub label: String,
     #[serde(default)]

@@ -237,7 +237,11 @@ impl Sidebar {
             Action::GroupSessions(_) | Action::ToggleGrid | Action::OpenWorkspaces
         );
         let grouping_control = matches!(&action, Action::GroupSessions(_) | Action::ToggleGrid);
-        let enabled = !matches!(&action, Action::ToggleGrid) || self.grid_navigation_available();
+        let enabled = match &action {
+            Action::RemoteSession(_, online) => *online,
+            Action::ToggleGrid => self.grid_navigation_available(),
+            _ => true,
+        };
         let danger = matches!(action, Action::ConfirmWorktreeRemoval);
         let primary = matches!(action, Action::DismissWorktreeRemoval);
         let confirm = matches!(action, Action::ConfirmClose(_) | Action::ConfirmHome(_));

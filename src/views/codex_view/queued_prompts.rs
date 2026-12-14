@@ -19,6 +19,9 @@ use gpui::{div, Context, Focusable, Window};
 
 impl CodexView {
     pub(super) fn queue_action(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
+        if self.remote.is_some() {
+            return false;
+        }
         let steering = if let Action::SteerQueued(id) = &action {
             self.session
                 .read(cx)
@@ -58,6 +61,9 @@ impl CodexView {
     }
 
     pub(super) fn begin_queue_edit(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.remote.is_some() {
+            return;
+        }
         self.dismiss_next_reply(cx);
         if self.queue_editor.is_some()
             || self.submitted.is_some()
@@ -360,40 +366,43 @@ impl CodexView {
                             .child(pending_count.to_string()),
                     )
                     .child(div().flex_1())
-                    .when(!state.status.busy() && count > 0, |header| {
-                        header.child(
-                            header_control_with_label_tooltip(
-                                "codex-resume-queue",
-                                "Send next queued message",
+                    .when(
+                        self.remote.is_none() && !state.status.busy() && count > 0,
+                        |header| {
+                            header.child(
+                                header_control_with_label_tooltip(
+                                    "codex-resume-queue",
+                                    "Send next queued message",
+                                )
+                                .debug_selector(|| "codex-resume-queue".into())
+                                .when(!resume_enabled, gpui::Styled::cursor_default)
+                                .track_focus(
+                                    &self
+                                        .queue_resume_focus
+                                        .clone()
+                                        .tab_stop(resume_enabled)
+                                        .tab_index(0),
+                                )
+                                .focus_visible(|style| style.bg(c::BG_HOVER()))
+                                .child(crate::icons::icon("arrow-up", ICON_MD, c::FG_DIM()))
+                                .on_key_down(cx.listener(
+                                    move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                        if resume_enabled && action_key(event) {
+                                            this.queue_action(Action::ResumeQueue, cx);
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                ))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        if resume_enabled {
+                                            this.queue_action(Action::ResumeQueue, cx);
+                                        }
+                                    },
+                                )),
                             )
-                            .debug_selector(|| "codex-resume-queue".into())
-                            .when(!resume_enabled, gpui::Styled::cursor_default)
-                            .track_focus(
-                                &self
-                                    .queue_resume_focus
-                                    .clone()
-                                    .tab_stop(resume_enabled)
-                                    .tab_index(0),
-                            )
-                            .focus_visible(|style| style.bg(c::BG_HOVER()))
-                            .child(crate::icons::icon("arrow-up", ICON_MD, c::FG_DIM()))
-                            .on_key_down(cx.listener(
-                                move |this, event: &gpui::KeyDownEvent, _, cx| {
-                                    if resume_enabled && action_key(event) {
-                                        this.queue_action(Action::ResumeQueue, cx);
-                                        cx.stop_propagation();
-                                    }
-                                },
-                            ))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if resume_enabled {
-                                        this.queue_action(Action::ResumeQueue, cx);
-                                    }
-                                },
-                            )),
-                        )
-                    })
+                        },
+                    )
                     .child(
                         header_control_with_label_tooltip(
                             "codex-collapse-queue",
@@ -437,7 +446,10 @@ impl CodexView {
                     continue;
                 }
                 let exiting = motion_row.exiting;
-                let locked = exiting || !state.queue_editable(id) || self.queue_editor.is_some();
+                let locked = self.remote.is_some()
+                    || exiting
+                    || !state.queue_editable(id)
+                    || self.queue_editor.is_some();
                 let steer = !locked && active_turn_redirect_available(state);
                 let selected = self.queue_selected == Some(id);
                 let label =

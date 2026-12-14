@@ -7,7 +7,134 @@ use super::{
 use base64::Engine as _;
 use gpui::{Context, Focusable, Window};
 
+use crate::views::shell::machines::{fleet, RemoteDraft};
 impl CodexView {
+    pub(super) fn attachment_error(&self, message: &str, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| {
+            session.state.error = Some(message.to_owned());
+            cx.notify()
+        });
+        cx.notify();
+    }
+    fn attachment_destination(&self, cx: &gpui::App) -> Option<String> {
+        if let Some(target) = &self.remote_target {
+            return Some(format!(
+                "{}\0{}\0{}\0{}",
+                target.generation, target.session, target.project, target.checkout
+            ));
+        }
+        if self.dashboard_tray.is_some() && fleet::remote(cx) {
+            return Some(
+                fleet::fleet(cx)
+                    .and_then(|f| f.read(cx).attachment_destination())
+                    .unwrap_or_default(),
+            );
+        }
+        None
+    }
+    fn check_destination(&self, cx: &mut Context<Self>) -> bool {
+        if !self.images.is_empty() || !self.remote_files.is_empty() {
+            if self.remote_destination != self.attachment_destination(cx) {
+                self.attachment_error(
+                    "The destination changed. Return to it or remove and reattach your files.",
+                    cx,
+                );
+                return false;
+            }
+        }
+        true
+    }
+    pub(crate) fn transfer_failed(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.remote_failure = Some(message.to_owned());
+        cx.notify();
+    }
+    pub(super) fn sending_attachments(&self, cx: &Context<Self>) -> bool {
+        if let Some(remote) = &self.remote {
+            return remote
+                .upgrade()
+                .is_some_and(|p| p.read(cx).sending_attachments(cx.entity_id()));
+        }
+        self.dashboard_tray.is_some()
+            && fleet::fleet(cx).is_some_and(|f| f.read(cx).sending_attachments(cx.entity_id(), cx))
+    }
+    pub(super) fn remote_draft(&mut self, cx: &mut Context<Self>) -> Option<RemoteDraft> {
+        if self.sending_attachments(cx)
+            || self.pending_image_pastes > 0
+            || self.pending_attachment_picker
+            || !self.check_destination(cx)
+        {
+            return None;
+        }
+        let text = self.input.read(cx).value().to_string();
+        if text.trim().is_empty()
+            && self.images.is_empty()
+            && self.remote_files.is_empty()
+            && self.reference.is_none()
+        {
+            return None;
+        }
+        if self.dashboard_tray.is_some()
+            && (self.reference.is_some()
+                || self
+                    .picked_tokens
+                    .iter()
+                    .any(|token| token.value.starts_with('@') && text.contains(&token.value)))
+        {
+            self.attachment_error(
+                "Remove local references before sending to another computer.",
+                cx,
+            );
+            return None;
+        }
+        let prompt = self
+            .reference
+            .as_ref()
+            .map_or_else(|| text.clone(), |r| r.serialize(&text));
+        self.remote_failure = None;
+        Some(RemoteDraft {
+            destination: self.attachment_destination(cx),
+            view: cx.weak_entity(),
+            text,
+            prompt,
+            selection: Arc::new(crate::remote::attachments::Selection {
+                files: self.remote_files.clone(),
+                images: self.images.clone(),
+            }),
+        })
+    }
+    pub(crate) fn acknowledge_remote(
+        &mut self,
+        draft: &RemoteDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.attachment_destination(cx) != draft.destination
+            || self.input.read(cx).value().as_ref() != draft.text
+            || self.images != draft.selection.images
+            || self.remote_files != draft.selection.files
+            || self.pending_attachment_picker
+            || self.pending_image_pastes > 0
+            || self
+                .reference
+                .as_ref()
+                .map_or_else(|| draft.text.clone(), |r| r.serialize(&draft.text))
+                != draft.prompt
+        {
+            return;
+        }
+        self.input.update(cx, |i, cx| i.set_value("", window, cx));
+        self.remote_failure = None;
+        self.remote_files.clear();
+        self.remote_destination = None;
+        self.images.clear();
+        self.reference = None;
+        self.session.update(cx, |s, cx| {
+            s.send(Action::Draft(String::new()), cx);
+            s.send(Action::DraftImages(Vec::new()), cx);
+            s.send(Action::DraftReference(None), cx);
+        });
+        cx.notify()
+    }
     pub(super) fn attach_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dashboard_pending
             || self.submitted.is_some()
@@ -19,6 +146,7 @@ impl CodexView {
         }
         self.pending_attachment_picker = true;
         cx.notify();
+        let source = self.attachment_destination(cx);
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: true,
@@ -35,6 +163,10 @@ impl CodexView {
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pending_attachment_picker = false;
+                if this.attachment_destination(cx) != source {
+                    this.attachment_error("Destination changed. Select the files again.", cx);
+                    return;
+                }
                 this.attach_paths(paths, window, cx);
             });
         })
@@ -62,6 +194,11 @@ impl CodexView {
         {
             return;
         }
+        if !self.check_destination(cx) {
+            return;
+        }
+        let destination = self.attachment_destination(cx);
+        let remote = destination.is_some();
         self.set_composer_collapsed(false, cx);
         self.pending_attachment_picker = true;
         let editor = self.queue_editor.as_ref().map(|editor| editor.id);
@@ -70,8 +207,10 @@ impl CodexView {
             let attachments = cx
                 .background_executor()
                 .spawn(async move {
+                    let mut files = Vec::new();
                     let mut references = Vec::new();
                     let mut images = Vec::new();
+                    let mut image_budget = 20 * 1024 * 1024;
                     for path in paths {
                         let format = path
                             .extension()
@@ -85,15 +224,40 @@ impl CodexView {
                                 "bmp" => Some(gpui::ImageFormat::Bmp),
                                 _ => None,
                             });
+                        if remote {
+                            let meta =
+                                fs_err::symlink_metadata(&path).map_err(|e| e.to_string())?;
+                            if meta.is_dir() {
+                                // Retain the folder glyph without probing the filesystem while rendering.
+                                files.push(path.join(""));
+                                continue;
+                            }
+                            if !meta.is_file() {
+                                return Err(
+                                    "Only regular files and folders can be attached.".to_owned()
+                                );
+                            }
+                            if format.is_some() {
+                                if images.len() >= 10 || meta.len() > image_budget {
+                                    return Err("Attach up to 10 images, totaling at most 20 MiB."
+                                        .to_owned());
+                                }
+                                image_budget -= meta.len();
+                            }
+                        }
                         if let Some(format) = format {
                             if let Ok(bytes) = fs_err::read(&path) {
                                 images.push(gpui::Image::from_bytes(format, bytes));
                                 continue;
                             }
                         }
-                        references.push(format!("@{}", path.display()));
+                        if remote {
+                            files.push(path)
+                        } else {
+                            references.push(format!("@{}", path.display()));
+                        }
                     }
-                    (references.join("\n"), images)
+                    Ok((references.join("\n"), images, files))
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -105,14 +269,53 @@ impl CodexView {
                 {
                     return;
                 }
-                let (references, images) = attachments;
+                if this.attachment_destination(cx) != destination || !this.check_destination(cx) {
+                    this.attachment_error("Destination changed. Select the files again.", cx);
+                    return;
+                }
+                let (references, images, files) = match attachments {
+                    Ok(values) => values,
+                    Err(error) => {
+                        this.attachment_error(&error, cx);
+                        return;
+                    }
+                };
+                if !files.is_empty() {
+                    this.remote_destination = destination;
+                    for f in files {
+                        if !this.remote_files.contains(&f) {
+                            this.remote_files.push(f);
+                        }
+                    }
+                }
                 if !images.is_empty() {
                     this.paste_images(images, window, cx);
                 }
                 if !references.is_empty() {
+                    let mut start = this.input.read(cx).cursor() + 1;
                     this.input.update(cx, |input, cx| {
                         input.insert(format!(" {references} "), window, cx);
                     });
+                    // Keep the origin of local path inserts across Home destination changes.
+                    if this.dashboard_tray.is_some() {
+                        for value in references.split('\n') {
+                            let end = start + value.len();
+                            let decoration = this.input.update(cx, |input, cx| {
+                                input.create_decorations_collection(
+                                    vec![TextDecoration::new(
+                                        start..end,
+                                        gpui::HighlightStyle::default(),
+                                    )],
+                                    cx,
+                                )
+                            });
+                            this.picked_tokens.push(ComposerToken {
+                                value: value.into(),
+                                decoration,
+                            });
+                            start = end + 1;
+                        }
+                    }
                 }
                 let text = this.input.read(cx).value().to_string();
                 if this.queue_editor.is_none() {
@@ -241,6 +444,10 @@ impl CodexView {
             return;
         }
         let editor = self.queue_editor.as_ref().map(|editor| editor.id);
+        if !self.check_destination(cx) {
+            return;
+        }
+        let destination = self.attachment_destination(cx);
         let cursor = self.input.read(cx).cursor();
         let original = self.input.read(cx).value();
         let previous = original[..cursor]
@@ -267,7 +474,10 @@ impl CodexView {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pending_image_pastes -= 1;
-                if this.queue_editor.as_ref().map(|editor| editor.id) != editor {
+                if this.queue_editor.as_ref().map(|editor| editor.id) != editor
+                    || this.attachment_destination(cx) != destination
+                    || !this.check_destination(cx)
+                {
                     if let Some(anchor) = &anchor {
                         anchor.clear(cx);
                     }
@@ -285,6 +495,7 @@ impl CodexView {
                                 cx.notify();
                             });
                         } else {
+                            this.remote_destination = destination;
                             let selection = this.input.read(cx).selected_range();
                             let insertion = anchor
                                 .as_ref()

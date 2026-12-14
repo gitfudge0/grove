@@ -14,6 +14,10 @@ use gpui::{Context, Focusable, Window};
 pub(super) enum Action {
     Destination(global_navigation::Destination),
     Select(Selection),
+    RemoteSession(
+        std::rc::Rc<crate::views::shell::machines::fleet::RemoteTarget>,
+        bool,
+    ),
     #[cfg(test)]
     ToggleProject(String),
     Mode(ViewMode),
@@ -344,6 +348,11 @@ impl Sidebar {
                 }
                 self.open_project_panel(projects::Page::Move(path), window, cx);
             }
+            Action::RemoteSession(destination, online) => {
+                if online && self.close_settings_for_session_navigation(window, cx) {
+                    destination.open(window, cx);
+                }
+            }
             Action::Select(s) => {
                 let leaving_project_panel = self.project_panel.is_some();
                 if let Selection::Session(id) = s {
@@ -367,6 +376,9 @@ impl Sidebar {
                 }
             }
             Action::Mode(mode) => {
+                if self.connected.take().is_some() {
+                    crate::views::shell::machines::fleet::return_local(cx);
+                }
                 let leaving_project_panel = self.project_panel.is_some();
                 self.dismiss_project_panel_for_navigation();
                 change_mode(&mut self.mode, &mut self.last_mode, mode);

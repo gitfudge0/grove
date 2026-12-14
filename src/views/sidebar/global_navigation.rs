@@ -1,6 +1,7 @@
 //! App destinations and the single workspace-scoped sidebar.
 use super::*;
 use crate::entities::upgrade_state::restart_available;
+use crate::views::shell::machines::fleet::{self, RemoteRow};
 use grove_core::storage::LandingPage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +28,58 @@ impl SessionGrouping {
         }
     }
 }
+pub(super) struct SessionGroup {
+    pub label: String,
+    pub local: Vec<SessionId>,
+    pub remote: Vec<RemoteRow>,
+}
+
+/// Host and checkout identity, never the visible label, own a worktree group.
+/// Activity categories, conversely, are shared by all computers.
+pub(super) fn combined_groups(
+    grouping: SessionGrouping,
+    local: Vec<(String, Vec<SessionId>)>,
+    rows: Vec<RemoteRow>,
+) -> Vec<SessionGroup> {
+    let mut groups: Vec<_> = local
+        .into_iter()
+        .map(|(label, local)| SessionGroup {
+            label,
+            local,
+            remote: Vec::new(),
+        })
+        .collect();
+    for row in rows {
+        let label = match grouping {
+            SessionGrouping::Activity => {
+                session_placement::LABELS[session_placement::section(&row.card.status)].to_owned()
+            }
+            SessionGrouping::Worktrees => format!("{} / {}", row.card.project, row.card.branch),
+        };
+        let group = groups.iter_mut().find(|group| match grouping {
+            SessionGrouping::Activity => group.label == label,
+            SessionGrouping::Worktrees => group.remote.first().is_some_and(|first| {
+                first.destination.key == row.destination.key
+                    && first.destination.target.project == row.destination.target.project
+                    && first.destination.target.checkout == row.destination.target.checkout
+            }),
+        });
+        if let Some(group) = group {
+            group.remote.push(row);
+        } else {
+            groups.push(SessionGroup {
+                label,
+                local: Vec::new(),
+                remote: vec![row],
+            });
+        }
+    }
+    if grouping == SessionGrouping::Activity {
+        groups.sort_by_key(|group| session_placement::section(&group.label));
+    }
+    groups
+}
+
 impl From<LandingPage> for Destination {
     fn from(page: LandingPage) -> Self {
         match page {
@@ -44,6 +97,29 @@ const NAVIGATION_ITEMS: [(Destination, &str, &str); 3] = [
 ];
 
 impl Sidebar {
+    pub(crate) fn present_remote(
+        &mut self,
+        panel: Entity<crate::views::shell::machines::Machines>,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_project_panel_for_navigation();
+        self.dismiss_project_context(cx);
+        self.checkout_panel.change_tools.dismiss();
+        self.session_history_selected = None;
+        self.session_history_view = None;
+        self.zen_return = None;
+        self.initial_selection_pending = false;
+        self.pending_canvas_focus = None;
+        self.pending_grid_workspace_focus = None;
+        self.selection = None;
+        self.destination = Destination::Sessions;
+        self.mode = ViewMode::List;
+        self.last_mode = self.mode;
+        self.dashboard_open = false;
+        self.connected = Some(panel);
+        cx.notify();
+    }
+
     pub(super) fn update_footer_action(&self, cx: &App) -> Option<(&'static str, &'static str)> {
         let upgrade = self.runtime.read(cx).upgrade.read(cx);
         if restart_available(upgrade.state()) {
@@ -194,6 +270,7 @@ impl Sidebar {
             .is_some_and(|panel| panel.read(cx).is_open());
         for (index, (destination, label, glyph)) in NAVIGATION_ITEMS.into_iter().enumerate() {
             let selected = !settings
+                && self.connected.is_none()
                 && self.destination == destination
                 && (self.selection.is_none()
                     || matches!(destination, Destination::Home | Destination::History));
@@ -379,12 +456,22 @@ impl Sidebar {
             groups.insert(position, (label.clone(), Vec::new()));
         }
         let mut count = 0;
-        for (label, ids) in groups {
+        let remote = if showing_history {
+            Vec::new()
+        } else {
+            fleet::session_rows(self.connected.as_ref(), cx)
+        };
+        for SessionGroup {
+            label,
+            local: ids,
+            remote,
+        } in combined_groups(grouping, groups, remote)
+        {
             let refs = references
                 .iter()
                 .position(|(existing, _)| *existing == label)
                 .map_or_default(|index| references.remove(index).1);
-            if ids.is_empty() && refs.is_empty() {
+            if ids.is_empty() && refs.is_empty() && remote.is_empty() {
                 continue;
             }
             {
@@ -418,17 +505,14 @@ impl Sidebar {
                     sessions = sessions.child(self.session_motion_row(id, row));
                 }
             }
+            for row in remote {
+                sessions = sessions.child(self.remote_session_row(row, cx));
+                count += 1;
+            }
             for id in refs {
                 if let Some(meta) = self.runtime.read(cx).registry.read(cx).meta(id).cloned() {
                     sessions = sessions.child(self.session_reference_row(&meta, &label, cx));
                 }
-            }
-        }
-        if !showing_history {
-            if let Some(remote) = crate::views::shell::machines::fleet::activity(false, window, cx)
-            {
-                sessions = sessions.child(remote);
-                count += 1;
             }
         }
         if count == 0 && !showing_history {
@@ -721,7 +805,9 @@ impl Sidebar {
                         .and_then(|session| session.read(cx).title())
                 }),
         );
-        let selected = self.selection == Some(Selection::Session(id)) && !self.dashboard_open;
+        let selected = self.connected.is_none()
+            && self.selection == Some(Selection::Session(id))
+            && !self.dashboard_open;
         let primary = self.worktree_group_label(&meta.project, &meta.wt_path);
         let key = group.bytes().fold(0u64, |hash, byte| {
             hash.wrapping_mul(31).wrapping_add(u64::from(byte))
@@ -844,6 +930,88 @@ mod tests {
             let _ = window.draw(cx);
         });
     }
+
+    fn remote_row(key: &str, status: &str) -> RemoteRow {
+        RemoteRow {
+            destination: fleet::RemoteTarget {
+                key: key.into(),
+                target: crate::remote::Target {
+                    generation: "launch".into(),
+                    session: 1,
+                    project: "/grove".into(),
+                    checkout: "/grove/drafts".into(),
+                    ..Default::default()
+                },
+            },
+            computer: "Office Mac with a long name that must stay inside the sidebar".into(),
+            card: crate::remote::SessionCard {
+                project: "Grove".into(),
+                identity: grove_core::storage::identity::ProjectIdentity::for_path("/grove"),
+                title: "Restore unsent messages".into(),
+                branch: "drafts".into(),
+                agent: Agent::Codex,
+                status: status.into(),
+                tasks: Some((2, 3)),
+            },
+            selected: true,
+            online: true,
+        }
+    }
+
+    #[test]
+    fn remote_cards_share_activity_but_keep_matching_checkouts_on_different_computers_separate() {
+        let local = SessionId::from_raw(1);
+        let groups = combined_groups(
+            SessionGrouping::Activity,
+            vec![("Review".into(), vec![local])],
+            vec![remote_row("a", "Done"), remote_row("b", "Approval needed")],
+        );
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].label, "Needs you");
+        assert_eq!(groups[1].local, [local]);
+        assert_eq!(groups[1].remote[0].destination.key, "a");
+        let groups = combined_groups(
+            SessionGrouping::Worktrees,
+            vec![("Grove / drafts".into(), vec![local])],
+            vec![remote_row("a", "Done"), remote_row("b", "Done")],
+        );
+        assert_eq!(groups.len(), 3);
+        assert!(groups[0].remote.is_empty());
+        assert_eq!(groups[1].remote[0].destination.key, "a");
+        assert_eq!(groups[2].remote[0].destination.key, "b");
+    }
+
+    struct RemoteCardProbe(Entity<Sidebar>);
+    impl Render for RemoteCardProbe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update(cx, |sidebar, cx| {
+                sidebar.remote_session_row(remote_row("office", "Done"), cx)
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn remote_computer_name_has_a_dedicated_line_below_status(cx: &mut gpui::TestAppContext) {
+        cx.update(init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let runtime = cx.new(Runtime::new);
+            RemoteCardProbe(cx.new(|cx| Sidebar::new(runtime, window, cx)))
+        });
+        for width in [220., 256., 360.] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(240.)));
+            draw(cx);
+            let card = cx.debug_bounds("remote-office-launch-1").unwrap();
+            let status = cx
+                .debug_bounds("session-list-status-remote-office-launch-1")
+                .unwrap();
+            let computer = cx.debug_bounds("session-list-computer").unwrap();
+            assert!(computer.top() >= status.bottom());
+            assert_eq!(computer.left(), status.left());
+            assert!(computer.bottom() <= card.bottom());
+            assert!(computer.right() <= card.right() && card.right() <= gpui::px(width));
+        }
+    }
+
     #[gpui::test]
     fn history_cards_replace_sidebar_sessions_and_open_record_in_canvas(
         cx: &mut gpui::TestAppContext,

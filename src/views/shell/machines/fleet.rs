@@ -1,7 +1,8 @@
 //! A client per paired computer. Selections are keyed by the pinned device key,
 //! never a display name, project index or host path alone.
+pub(crate) mod catalog;
 use super::*;
-use crate::views::{components, status};
+use crate::views::components;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 #[derive(Default, Clone)]
@@ -9,12 +10,27 @@ struct Choice {
     target: Target,
     agent: String,
     model: Option<String>,
+    settings: ModelSettings,
+    checked: HashMap<String, Instant>,
+    catalogs: HashMap<String, Result<std::rc::Rc<ModelCatalog>, String>>,
 }
 impl Choice {
     fn reconcile(&mut self, s: &State) {
         if s.generation.is_empty() {
             return;
         }
+        if self.target.generation != s.generation {
+            self.agent.clear();
+            self.clear_catalogs()
+        }
+        if !s
+            .checkouts
+            .get(&self.target.project)
+            .is_some_and(|rows| rows.iter().any(|(p, _)| p == &self.target.checkout))
+        {
+            self.catalogs.clear();
+        }
+        self.catalogs.retain(|k, _| s.agents.contains(k));
         self.target.generation = s.generation.clone();
         if self.target.project.is_empty() {
             if let Some(p) = s.projects.first() {
@@ -22,13 +38,23 @@ impl Choice {
             }
         }
         if self.agent.is_empty() {
-            self.agent = s.agents.first().cloned().unwrap_or_default()
+            if let Some(default) = s.dashboard_models.get(&self.target.project) {
+                self.agent = match default.provider {
+                    grove_core::provider::Provider::Claude => "Claude",
+                    grove_core::provider::Provider::Codex => "Codex",
+                }
+                .into();
+                self.model = Some(default.model.clone());
+            } else {
+                self.agent = s.agents.first().cloned().unwrap_or_default()
+            }
         }
     }
     fn project(&mut self, p: String) {
+        self.agent.clear();
         self.target.project = p.clone();
         self.target.checkout = p;
-        self.model = None;
+        self.clear_catalogs();
     }
     fn validate(&self, s: &State) -> Result<()> {
         ensure!(
@@ -49,16 +75,26 @@ impl Choice {
             s.agents.contains(&self.agent),
             "Choose an available agent on this computer"
         );
+        ensure!(
+            s.detailed_catalogs,
+            "Update Grove on the other computer to choose models"
+        );
+        let catalog = self
+            .catalogs
+            .get(&self.agent)
+            .context("Waiting for host models")?
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         if let Some(m) = &self.model {
-            ensure!(self.models(s).contains(m), "Choose an available model")
+            ensure!(
+                catalog
+                    .models
+                    .iter()
+                    .any(|v| v["model"].as_str() == Some(m)),
+                "Choose an available model"
+            )
         }
         Ok(())
-    }
-    fn models(&self, s: &State) -> Vec<String> {
-        s.models
-            .get(&format!("{}:{}", self.agent, self.target.checkout))
-            .cloned()
-            .unwrap_or_default()
     }
 }
 pub(crate) struct Computers(pub Entity<Fleet>);
@@ -67,11 +103,20 @@ pub(crate) struct Fleet {
     pub(super) clients: std::collections::BTreeMap<String, Entity<Machines>>,
     choices: HashMap<String, Choice>,
     selected: Option<String>,
-    filter: Option<String>,
     pub(super) note: String,
     pub(super) service: Entity<Service>,
 }
+pub(super) fn open_started(panel: Entity<Machines>, key: &str, cx: &mut App) {
+    if let Some(hub) = fleet(cx) {
+        hub.update(cx, |f, cx| {
+            if f.selected.as_deref() == Some(key) {
+                cx.emit(Navigate::Launched(panel));
+            }
+        });
+    }
+}
 enum Navigate {
+    Launched(Entity<Machines>),
     Open(Entity<Machines>),
     Home,
     Local,
@@ -82,6 +127,7 @@ pub(super) fn use_computer(key: String, cx: &mut App) {
     if let Some(hub) = fleet(cx) {
         hub.update(cx, |this, cx| {
             this.selected = Some(key);
+            this.prepare_models(cx);
             this.note.clear();
             cx.emit(Navigate::Home);
             cx.notify()
@@ -117,7 +163,6 @@ impl Shell {
                 clients: Default::default(),
                 choices: HashMap::new(),
                 selected: None,
-                filter: None,
                 note: String::new(),
             }
         });
@@ -134,11 +179,10 @@ impl Shell {
             match event {
                 Navigate::Local => (),
                 Navigate::Manage => this.open_machines(w, cx),
-                Navigate::Open(panel) => {
-                    this.sidebar.update(cx, |s, cx| {
-                        s.connected = Some(panel.clone());
-                        cx.notify()
-                    });
+                Navigate::Launched(_) if !this.sidebar.read(cx).dashboard_visible() => return,
+                Navigate::Open(panel) | Navigate::Launched(panel) => {
+                    this.sidebar
+                        .update(cx, |s, cx| s.present_remote(panel.clone(), cx));
                     this.machines_open = false;
                     panel.read(cx).focus.clone().focus(w, cx);
                 }
@@ -162,9 +206,7 @@ impl Fleet {
     fn sync(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let hosts = self.service.read(cx).host.book.hosts.clone();
         self.clients.retain(|key, _| hosts.contains_key(key));
-        if self.filter.as_ref().is_some_and(|k| !hosts.contains_key(k)) {
-            self.filter = None
-        }
+        self.choices.retain(|key, _| hosts.contains_key(key));
         for (key, routes) in hosts {
             if let Some(panel) = self.clients.get(&key) {
                 let client = panel.read(cx);
@@ -206,7 +248,10 @@ impl Fleet {
                     this.choices
                         .entry(id.clone())
                         .or_default()
-                        .reconcile(&client.state)
+                        .reconcile(&client.state);
+                    if this.selected.as_ref() == Some(&id) {
+                        this.prepare_models(cx)
+                    }
                 }
                 for n in notices {
                     cx.emit(n)
@@ -262,21 +307,33 @@ impl Fleet {
     pub(crate) fn blocked(&self, cx: &App) -> bool {
         self.selected.is_some() && self.ready(cx).is_err()
     }
+    pub(crate) fn sending_attachments(&self, id: gpui::EntityId, cx: &App) -> bool {
+        self.selected
+            .as_ref()
+            .and_then(|key| self.clients.get(key))
+            .is_some_and(|p| p.read(cx).sending_attachments(id))
+    }
+    pub(crate) fn attachment_destination(&self) -> Option<String> {
+        let key = self.selected.as_ref()?;
+        let t = &self.choices.get(key)?.target;
+        Some(format!(
+            "{key}\0{}\0{}\0{}",
+            t.generation, t.project, t.checkout
+        ))
+    }
     pub(crate) fn submit(
         &mut self,
-        input: gpui::WeakEntity<InputState>,
-        prompt: String,
-        extra: bool,
+        draft: RemoteDraft,
         open: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let result = (|| -> Result<()> {
+            let prompt = draft.prompt.clone();
             ensure!(
-                !extra,
-                "Remove local attachments and references before sending to another computer."
+                !prompt.trim().is_empty() || !draft.selection.empty(),
+                "Enter a prompt"
             );
-            ensure!(!prompt.trim().is_empty(), "Enter a prompt");
             ensure!(
                 !prompt.trim_start().starts_with('/'),
                 "Local slash commands cannot run in a remote draft."
@@ -285,8 +342,9 @@ impl Fleet {
             let panel = panel.clone();
             let choice = choice.clone();
             panel.update(cx, |p, cx| {
+                p.side_chat_open = false;
                 p.checkout_open = false;
-                p.launched = None;
+                p.files_open = false;
                 p.remember(cx);
                 p.target = choice.target;
                 p.restore(w, cx);
@@ -298,25 +356,20 @@ impl Fleet {
                 p.buffer.clear();
                 p.state.approval = None;
                 p.state.question = None;
-                p.draft = Some(HomeDraft {
-                    input,
-                    text: prompt.clone(),
-                    generation: p.target.generation.clone(),
-                    session: None,
-                });
-                let result = p.send(Op::Start {
-                    agent: choice.agent,
-                    model: choice.model,
-                    prompt,
-                });
-                if result.is_err() {
-                    p.draft = None;
+                p.send_draft(
+                    draft,
+                    Op::Start {
+                        agent: choice.agent,
+                        model: choice.model,
+                        settings: choice.settings,
+                        prompt,
+                    },
+                )?;
+                if let Some(d) = &mut p.draft {
+                    d.open = open;
                 }
-                result
+                Ok::<_, anyhow::Error>(())
             })?;
-            if open {
-                cx.emit(Navigate::Open(panel));
-            }
             Ok(())
         })();
         self.note = result.err().map(|e| e.to_string()).unwrap_or_default();
@@ -328,11 +381,8 @@ enum Pick {
     Computer(Option<String>),
     Project(String),
     Tree(String),
-    Agent(String),
-    Model(Option<String>),
     Manage,
     Retry,
-    Refresh,
     Checkout,
 }
 fn picker_trigger(
@@ -373,11 +423,9 @@ fn picker(
             for (label, action, checked) in &items {
                 let (hub, action, key) = (hub.clone(), action.clone(), key.clone());
                 let mark = match &action {
-                    Pick::Agent(name) if name == "Claude" => "claude",
-                    Pick::Agent(_) => "codex",
                     Pick::Manage => "cog",
                     Pick::Checkout => "panel-right",
-                    Pick::Retry | Pick::Refresh => "refresh",
+                    Pick::Retry => "refresh",
                     _ => glyph,
                 };
                 menu = menu.item(
@@ -399,31 +447,15 @@ fn picker(
                                         let Some(k) = key.as_ref() else { return };
                                         let choice = this.choices.entry(k.clone()).or_default();
                                         match action {
-                                            Pick::Project(p) => choice.project(p),
+                                            Pick::Project(p) => {
+                                                choice.project(p);
+                                                if let Some(panel) = this.clients.get(k) {
+                                                    choice.reconcile(&panel.read(cx).state);
+                                                }
+                                            }
                                             Pick::Tree(p) => {
                                                 choice.target.checkout = p;
-                                                choice.model = None
-                                            }
-                                            Pick::Agent(a) => {
-                                                choice.agent = a;
-                                                choice.model = None
-                                            }
-                                            Pick::Refresh => {
-                                                if let Some(p) = this.clients.get(k) {
-                                                    let op = Op::Catalog {
-                                                        agent: choice.agent.clone(),
-                                                        project: choice.target.project.clone(),
-                                                        checkout: choice.target.checkout.clone(),
-                                                    };
-                                                    p.update(cx, |p, cx| {
-                                                        p.target.generation =
-                                                            choice.target.generation.clone();
-                                                        if let Err(e) = p.send(op) {
-                                                            this.note = e.to_string()
-                                                        }
-                                                        cx.notify();
-                                                    })
-                                                }
+                                                choice.clear_catalogs()
                                             }
                                             Pick::Retry => {
                                                 if let (Some(p), Some(routes)) = (
@@ -450,7 +482,6 @@ fn picker(
                                                     });
                                                 }
                                             }
-                                            Pick::Model(m) => choice.model = m,
                                             Pick::Checkout => {
                                                 if let Some(p) = this.clients.get(k) {
                                                     let target = choice.target.clone();
@@ -469,6 +500,7 @@ fn picker(
                                         }
                                     }
                                 }
+                                this.prepare_models(cx);
                                 cx.notify()
                             });
                         }),
@@ -478,7 +510,7 @@ fn picker(
         })
         .into_any_element()
 }
-pub(crate) fn controls(provider: bool, w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
+pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     let Some(hub) = fleet(cx) else { return vec![] };
     let f = hub.read(cx);
 
@@ -516,11 +548,16 @@ pub(crate) fn controls(provider: bool, w: &mut Window, cx: &mut App) -> Vec<gpui
         .map_or_else(|| "This computer".to_owned(), |k| f.name(k, cx));
     let mut controls = vec![picker("computer-choice", "laptop", name, pcs, w, cx)];
     let Some(k) = key else { return controls };
-    if provider {
-        controls.clear();
-    }
     let f = hub.read(cx);
-    let err = f.ready(cx).err().map(|e| e.to_string());
+    let browsing = f.clients.get(&k).is_some_and(|p| {
+        let p = p.read(cx);
+        p.online && (p.pending.is_some() || p.draft.is_some())
+    });
+    let err = f
+        .ready(cx)
+        .err()
+        .filter(|_| !browsing)
+        .map(|e| e.to_string());
     let note = if !f.note.is_empty() {
         Some(f.note.clone())
     } else {
@@ -554,82 +591,16 @@ pub(crate) fn controls(provider: bool, w: &mut Window, cx: &mut App) -> Vec<gpui
                 false,
             ))
         }
-        let agents = s
-            .agents
-            .iter()
-            .map(|a| (a.clone(), Pick::Agent(a.clone()), a == &choice.agent))
-            .collect();
-        let mut models = vec![(
-            "Default".to_owned(),
-            Pick::Model(None),
-            choice.model.is_none(),
-        )];
-        models.extend(choice.models(s).into_iter().map(|m| {
-            (
-                m.clone(),
-                Pick::Model(Some(m.clone())),
-                choice.model.as_ref() == Some(&m),
-            )
-        }));
-        models.push(("Refresh models from computer".into(), Pick::Refresh, false));
-        let (agent, model, project) = (
-            choice.agent.clone(),
-            choice.model.clone().unwrap_or_else(|| "Default".into()),
-            crate::paths::path_basename(&t.project),
+        let project = crate::paths::path_basename(&t.project);
+        controls.push(picker("remote-project", "folder", project, projects, w, cx));
+        controls.push(
+            div()
+                .ml_auto()
+                .child(picker("remote-tree", "git-branch", tree, trees, w, cx))
+                .into_any_element(),
         );
-        if !provider {
-            controls.push(picker("remote-project", "folder", project, projects, w, cx));
-            controls.push(
-                div()
-                    .ml_auto()
-                    .child(picker("remote-tree", "git-branch", tree, trees, w, cx))
-                    .into_any_element(),
-            );
-        }
-        if provider && !agent.is_empty() {
-            controls.push(picker(
-                "remote-agent",
-                if agent == "Claude" { "claude" } else { "codex" },
-                agent,
-                agents,
-                w,
-                cx,
-            ));
-            controls.push(picker("remote-model", "cog", model, models, w, cx));
-        }
     }
-    if !provider {
-        if let Some(panel) = hub.read(cx).clients.get(&k) {
-            let client = panel.read(cx);
-            if let Some((generation, sid)) = &client.launched {
-                if let Some((_, _, wt, project)) = client.state.sessions.iter().find(|row| {
-                    row.0 == *sid
-                        && generation == &client.state.generation
-                        && client.online
-                        && hub.read(cx).choices.get(&k).is_some_and(|c| {
-                            c.target.project == row.3 && c.target.checkout == row.2
-                        })
-                }) {
-                    let target = Target {
-                        generation: generation.clone(),
-                        session: *sid,
-                        checkout: wt.clone(),
-                        project: project.clone(),
-                        ..Default::default()
-                    };
-                    let panel = panel.clone();
-                    let hub = hub.clone();
-                    controls.push(
-                        components::form_action("last-session", "Open session", false, w, cx)
-                            .icon(gpui_component::Icon::default().path("icons/arrow-right.svg"))
-                            .on_click(move |_, w, cx| open_target(&panel, &hub, &target, w, cx))
-                            .into_any_element(),
-                    );
-                }
-            }
-        }
-    }
-    if let Some(note) = note.filter(|_| !provider) {
+    if let Some(note) = note {
         controls.push(
             div()
                 .text_color(c::FG_DIM())
@@ -674,184 +645,103 @@ fn open_target(
     }
 }
 
-pub(crate) fn activity(home: bool, w: &Window, cx: &mut App) -> Option<gpui::AnyElement> {
-    let hub = fleet(cx)?;
+/// Only the pinned host and captured target can resolve a sidebar action.
+/// A remote id must never enter the local session registry.
+#[derive(Clone)]
+pub(crate) struct RemoteTarget {
+    pub key: String,
+    pub target: Target,
+}
+
+impl RemoteTarget {
+    pub fn open(&self, window: &mut Window, cx: &mut App) {
+        let Some(hub) = fleet(cx) else { return };
+        let Some(panel) = hub.read(cx).clients.get(&self.key).cloned() else {
+            return;
+        };
+        open_target(&panel, &hub, &self.target, window, cx);
+    }
+}
+
+pub(crate) struct RemoteRow {
+    pub destination: RemoteTarget,
+    pub computer: String,
+    pub card: SessionCard,
+    pub selected: bool,
+    pub online: bool,
+}
+
+// Old hosts sent a combined title. Keep their rows navigable without letting
+// display strings participate in session identity or dispatch.
+fn legacy_card(s: &State, sid: u64, title: &str, wt: &str, project: &str) -> SessionCard {
+    use grove_core::{agent::Agent, storage::identity::ProjectIdentity};
+    let mut parts = title.splitn(3, " · ");
+    let name = parts.next().unwrap_or_default();
+    let agent = match parts.next() {
+        Some("Codex") => Agent::Codex,
+        Some("Claude" | "Claude Code") => Agent::Claude,
+        _ => Agent::Terminal,
+    };
+    let parsed = parts.next();
+    SessionCard {
+        project: if parsed.is_some() {
+            name.to_owned()
+        } else {
+            crate::paths::path_basename(project)
+        },
+        identity: ProjectIdentity::for_path(project),
+        title: parsed.unwrap_or(title).to_owned(),
+        branch: crate::paths::path_basename(wt),
+        status: s
+            .activity
+            .get(&sid)
+            .cloned()
+            .unwrap_or_else(|| "Terminal".into()),
+        agent,
+        tasks: None,
+    }
+}
+
+pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec<RemoteRow> {
+    let Some(hub) = fleet(cx) else {
+        return Vec::new();
+    };
     let f = hub.read(cx);
-    if f.clients.is_empty() {
-        return None;
-    }
-    let mut list = div()
-        .flex()
-        .flex_col()
-        .gap(rpx(SPACE_XS))
-        .pt(rpx(SPACE_LG))
-        .text_size(rpx(TEXT_SMALL));
-    if home {
-        let label = f
-            .filter
-            .as_ref()
-            .map_or_else(|| "All connected computers".into(), |k| f.name(k, cx));
-        let mut choices = vec![("All connected computers".to_owned(), None)];
-        choices.extend(f.clients.keys().map(|k| (f.name(k, cx), Some(k.clone()))));
-        let selected = f.filter.clone();
-        let h = hub.clone();
-        list = list.child(div().child(
-            picker_trigger("activity-computers", "laptop", label, w, cx).dropdown_menu(
-                move |menu, w, _| {
-                    let mut menu =
-                        components::dropdown_menu(menu, w).check_side(gpui_component::Side::Right);
-                    for (name, key) in &choices {
-                        let h = h.clone();
-                        let key = key.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(name.clone())
-                                .checked(key == selected)
-                                .on_click(move |_, _, cx| {
-                                    h.update(cx, |f, cx| {
-                                        f.filter = key.clone();
-                                        cx.notify()
-                                    })
-                                }),
-                        )
-                    }
-                    menu
-                },
-            ),
-        ));
-    }
+    let mut rows = Vec::new();
     for (key, panel) in &f.clients {
-        if home && f.filter.as_ref().is_some_and(|v| v != key) {
-            continue;
-        }
         let client = panel.read(cx);
         let s = &client.state;
-        let title = f.name(key, cx);
-        let h = hub.clone();
-        let p = panel.clone();
-        let state = if !client.online {
-            "Offline"
-        } else if s.sessions.is_empty() {
-            "No sessions"
-        } else {
-            "Online"
-        };
-        list = list.child(
-            div()
-                .id(gpui::SharedString::from(format!("host-{home}-{key}")))
-                .cursor_pointer()
-                .rounded(rpx(RADIUS_CONTROL))
-                .px(rpx(SPACE_SM))
-                .h(rpx(MENU_ROW_H))
-                .flex()
-                .items_center()
-                .gap(rpx(SPACE_SM))
-                .hover(|r| r.bg(c::BG_HOVER()))
-                .child(icon("laptop", ICON_SM, c::FG_DIM()))
-                .child(div().min_w_0().flex_1().truncate().child(title))
-                .child(div().text_color(c::FG_DIM()).child(state))
-                .on_click(move |_, _, cx| {
-                    h.update(cx, |_, cx| {
-                        cx.emit(if p.read(cx).key.is_empty() {
-                            Navigate::Manage
-                        } else {
-                            Navigate::Open(p.clone())
-                        })
-                    })
-                }),
-        );
-        let mut rows = s.sessions.iter().collect::<Vec<_>>();
-        rows.sort_by_key(|(sid, _, _, project)| {
-            (
-                project.as_str(),
-                !s.activity.get(sid).is_some_and(|v| v == "Needs you"),
-            )
-        });
-        let mut group = None;
-        for (sid, title, wt, project) in rows {
-            if group != Some(project) {
-                group = Some(project);
-                list = list.child(
-                    div()
-                        .px(rpx(SPACE_SM))
-                        .pt(rpx(SPACE_MD))
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(crate::paths::path_basename(project)),
-                );
-            }
-            let status = s
-                .activity
+        let computer = f.name(key, cx);
+        for (sid, title, wt, project) in &s.sessions {
+            let mut card = s
+                .session_cards
                 .get(sid)
-                .map(String::as_str)
-                .unwrap_or("Terminal")
-                .to_owned();
-            let target = Target {
-                generation: s.generation.clone(),
-                session: *sid,
-                project: project.clone(),
-                checkout: wt.clone(),
-                ..Default::default()
-            };
-            let h = hub.clone();
-            let p = panel.clone();
-            list = list.child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "remote-{home}-{key}-{sid}"
-                    )))
-                    .flex()
-                    .items_center()
-                    .gap(rpx(SPACE_SM))
-                    .h(rpx(MENU_ROW_H))
-                    .rounded(rpx(RADIUS_CONTROL))
-                    .px(rpx(SPACE_SM))
-                    .child(icon(
-                        if status == "Terminal" {
-                            "terminal"
-                        } else {
-                            "message-circle"
-                        },
-                        ICON_SM,
-                        c::FG_DIM(),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(title.splitn(3, " · ").nth(2).unwrap_or(title).to_owned()),
-                    )
-                    .child(icon("laptop", ICON_SM, c::FG_DIM()))
-                    .child(if client.online && status != "Terminal" {
-                        status::label(
-                            format!("remote-status-{home}-{key}-{sid}"),
-                            status::session_kind(&status),
-                            status,
-                            ICON_SM,
-                            cx,
-                        )
-                        .text_size(rpx(TEXT_MICRO))
-                    } else {
-                        div()
-                            .text_size(rpx(TEXT_MICRO))
-                            .text_color(c::FG_DIM())
-                            .child(if client.online {
-                                status
-                            } else {
-                                "Last seen".into()
-                            })
-                    })
-                    .when(client.online, |row| {
-                        row.cursor_pointer()
-                            .hover(|r| r.bg(c::BG_HOVER()))
-                            .on_click(move |_, w, cx| {
-                                open_target(&p, &h, &target, w, cx);
-                            })
-                    }),
-            );
+                .cloned()
+                .unwrap_or_else(|| legacy_card(s, *sid, title, wt, project));
+            if !client.online {
+                card.status = "Disconnected".into();
+            }
+            rows.push(RemoteRow {
+                destination: RemoteTarget {
+                    key: key.clone(),
+                    target: Target {
+                        generation: s.generation.clone(),
+                        session: *sid,
+                        project: project.clone(),
+                        checkout: wt.clone(),
+                        ..Default::default()
+                    },
+                },
+                selected: selected == Some(panel)
+                    && client.target.generation == s.generation
+                    && client.target.session == *sid,
+                online: client.online,
+                computer: computer.clone(),
+                card,
+            });
         }
     }
-    Some(list.into_any_element())
+    rows
 }
 
 #[cfg(test)]
@@ -861,6 +751,7 @@ mod tests {
     fn remote_destination_never_falls_back_after_inventory_changes() {
         let mut s = State {
             generation: random(),
+            detailed_catalogs: true,
             projects: vec!["main".into()],
             agents: vec!["Claude".into()],
             ..Default::default()
@@ -874,12 +765,20 @@ mod tests {
         );
         let mut choice = Choice::default();
         choice.reconcile(&s);
+        choice
+            .catalogs
+            .insert("Claude".into(), Ok(Default::default()));
         choice.validate(&s).unwrap();
         choice.target.checkout = "branch".into();
         choice.model = Some("host-model".into());
         assert!(choice.validate(&s).is_err());
-        s.models
-            .insert("Claude:branch".into(), vec!["host-model".into()]);
+        let mut catalog = ModelCatalog::default();
+        catalog
+            .models
+            .push(serde_json::json!({"model":"host-model"}));
+        choice
+            .catalogs
+            .insert("Claude".into(), Ok(std::rc::Rc::new(catalog)));
         choice.validate(&s).unwrap();
         s.checkouts.get_mut("main").unwrap().pop();
         choice.reconcile(&s);
@@ -891,3 +790,6 @@ mod tests {
         assert!(choice.validate(&s).is_err());
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod native_qa;

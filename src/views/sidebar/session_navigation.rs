@@ -1,8 +1,9 @@
 //! Session destination selection and focus routing from the Sidebar.
 
 use super::{
-    group_sessions_for_list, session_display_title, step_session, ActivityState, HashMap, HashSet,
-    Instant, Selection, SessionId, SessionListEntry, SettingsState, Sidebar, ViewMode,
+    global_navigation::{combined_groups, SessionGrouping},
+    group_sessions_for_list, session_display_title, step_session, Action, ActivityState, HashMap,
+    HashSet, Instant, Selection, SessionId, SessionListEntry, SettingsState, Sidebar, ViewMode,
 };
 use gpui::{App, Context, Focusable, Window};
 
@@ -188,6 +189,36 @@ impl Sidebar {
         }
     }
 
+    /// A host session number can also be a valid local id. Preserve the full
+    /// destination through keyboard dispatch, in the same order as drawn cards.
+    fn mixed_shortcuts(&self, cx: &App) -> Option<Vec<(bool, Action)>> {
+        if self.mode == ViewMode::Grid {
+            return None;
+        }
+        let remote =
+            crate::views::shell::machines::fleet::session_rows(self.connected.as_ref(), cx);
+        if remote.is_empty() {
+            return None;
+        }
+        let grouping = SessionGrouping::current(&cx.global::<SettingsState>().store);
+        let mut targets = Vec::new();
+        for group in combined_groups(grouping, self.sidebar_session_groups(cx), remote) {
+            for id in group.local {
+                let selection = Selection::Session(id);
+                let selected =
+                    self.connected.is_none() && self.selection.as_ref() == Some(&selection);
+                targets.push((selected, Action::Select(selection)));
+            }
+            for row in group.remote.into_iter().filter(|row| row.online) {
+                targets.push((
+                    row.selected,
+                    Action::RemoteSession(std::rc::Rc::new(row.destination), true),
+                ));
+            }
+        }
+        Some(targets)
+    }
+
     pub(crate) fn select_next_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select_relative_session(1, window, cx);
     }
@@ -201,6 +232,19 @@ impl Sidebar {
             return;
         }
         self.sync(window, cx);
+        if let Some(targets) = self.mixed_shortcuts(cx) {
+            if !targets.is_empty() {
+                let len = targets.len();
+                let current = targets.iter().position(|(selected, _)| *selected);
+                let index = if delta > 0 {
+                    current.map_or(0, |index| (index + 1) % len)
+                } else {
+                    (current.unwrap_or(0) + len - 1) % len
+                };
+                self.act(targets[index].1.clone(), window, cx);
+            }
+            return;
+        }
         let selected = self
             .selection
             .as_ref()
@@ -224,7 +268,11 @@ impl Sidebar {
             return;
         }
         self.sync(window, cx);
-        if let Some(id) = self.visible_session_order(cx).get(number - 1).copied() {
+        if let Some(targets) = self.mixed_shortcuts(cx) {
+            if let Some((_, action)) = targets.into_iter().nth(number - 1) {
+                self.act(action, window, cx);
+            }
+        } else if let Some(id) = self.visible_session_order(cx).get(number - 1).copied() {
             self.navigate_to_session(id, window, cx);
         }
     }
@@ -272,6 +320,22 @@ impl Sidebar {
                 session.update(cx, |terminal, _| terminal.snap_to_bottom());
             }
             self.navigate_to_session(id, window, cx);
+        } else if let Some(row) =
+            crate::views::shell::machines::fleet::session_rows(self.connected.as_ref(), cx)
+                .into_iter()
+                .find(|row| {
+                    row.online
+                        && matches!(
+                            row.card.status.as_str(),
+                            "Needs you" | "Approval needed" | "Answer needed"
+                        )
+                })
+        {
+            self.act(
+                Action::RemoteSession(std::rc::Rc::new(row.destination), true),
+                window,
+                cx,
+            );
         }
     }
 }
