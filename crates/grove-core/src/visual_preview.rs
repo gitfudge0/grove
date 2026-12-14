@@ -22,6 +22,7 @@ pub fn set_wake(wake: Wake) {
 }
 
 pub struct Request {
+    started: Arc<AtomicBool>,
     pub html: String,
     pub width: u32,
     pub height: u32,
@@ -43,7 +44,14 @@ pub fn has_pending() -> bool {
 }
 
 pub fn next() -> Option<Request> {
-    QUEUE.get()?.lock().ok()?.pop_front()
+    let mut queue = QUEUE.get()?.lock().ok()?;
+    while let Some(request) = queue.pop_front() {
+        if !request.cancelled.load(Ordering::Relaxed) {
+            request.started.store(true, Ordering::Release);
+            return Some(request);
+        }
+    }
+    None
 }
 pub fn capture(
     html: String,
@@ -57,16 +65,19 @@ pub fn capture(
     }
     let (reply, receive) = mpsc::sync_channel(1);
     let cancelled = Arc::new(AtomicBool::new(false));
+    let started = Arc::new(AtomicBool::new(false));
     let digest = crate::visuals::digest(html.as_bytes());
     {
         let mut queue = QUEUE
             .get_or_init(Default::default)
             .lock()
             .map_err(|_| "Native capture queue unavailable")?;
-        if queue.len() >= 2 {
-            return Err("Native capture is busy; retry after the current preview".into());
+        queue.retain(|r| !r.cancelled.load(Ordering::Relaxed));
+        if queue.len() >= 16 {
+            return Err("Preview queue capacity reached".into());
         }
         queue.push_back(Request {
+            started: started.clone(),
             html,
             width,
             height,
@@ -80,8 +91,13 @@ pub fn capture(
             wake();
         }
     }
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let queue_deadline = Instant::now() + Duration::from_secs(40);
+    let mut active_deadline = None;
     loop {
+        if started.load(Ordering::Acquire) {
+            active_deadline.get_or_insert_with(|| Instant::now() + Duration::from_secs(20));
+        }
+        let deadline = active_deadline.unwrap_or(queue_deadline);
         if stop.load(Ordering::Relaxed)
             || turn_cancel.load(Ordering::Relaxed)
             || Instant::now() >= deadline
@@ -130,7 +146,7 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
         }));
         enable();
-        let workers: Vec<_> = (0..2)
+        let workers: Vec<_> = (0..3)
             .map(|index| {
                 std::thread::spawn(move || {
                     capture(
@@ -144,7 +160,7 @@ mod tests {
             })
             .collect();
         let deadline = Instant::now() + Duration::from_secs(2);
-        while notified.load(Ordering::SeqCst) < 2 {
+        while notified.load(Ordering::SeqCst) < 3 {
             assert!(
                 Instant::now() < deadline,
                 "capture requests failed to queue"
@@ -167,6 +183,11 @@ mod tests {
             .unwrap()
             .reply
             .send(Ok(serde_json::json!(2)))
+            .unwrap();
+        next()
+            .unwrap()
+            .reply
+            .send(Ok(serde_json::json!(3)))
             .unwrap();
         assert!(!has_pending());
         for worker in workers {

@@ -1366,7 +1366,12 @@ impl SettingsPanel {
                     )
                     .child(Self::setting_row(
                         "Grove version",
-                        format!("v{}", crate::BUILD_VERSION),
+                        match crate::BUILD_VERSION.rsplit_once(".g") {
+                            Some((version, revision)) => {
+                                format!("v{version} · Revision {revision}")
+                            }
+                            None => format!("v{}", crate::BUILD_VERSION),
+                        },
                         actions,
                     )),
             )

@@ -481,6 +481,62 @@ fn recover_in(saved: &mut crate::provider::SavedSession, root: &Path) {
     }
 }
 
+// Browser handoffs grant only the exact exported bytes for this process and session.
+static EXPORTS: std::sync::Mutex<Vec<(String, PathBuf, String)>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub fn register_export(session: &str, path: &Path, bytes: &[u8]) {
+    if session.is_empty() {
+        return;
+    }
+    let Ok(target) = path.canonicalize() else {
+        return;
+    };
+
+    if let Ok(mut entries) = EXPORTS.lock() {
+        if entries.len() >= 256 {
+            entries.remove(0);
+        }
+        entries.push((session.into(), target, digest(bytes)));
+    }
+}
+
+pub(crate) fn export_source(session: &str, path: &Path) -> Result<Option<String>, String> {
+    if !path.is_absolute()
+        || path.to_string_lossy().starts_with("\\\\")
+        || path.to_string_lossy().starts_with("//")
+    {
+        return Ok(None);
+    }
+    if EXPORTS
+        .lock()
+        .map_err(|_| "Export registry unavailable")?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let Ok(target) = path.canonicalize() else {
+        return Ok(None);
+    };
+    let expected = EXPORTS
+        .lock()
+        .map_err(|_| "Export registry unavailable")?
+        .iter()
+        .rev()
+        .find(|(owner, file, _)| owner == session && *file == target)
+        .map(|e| e.2.clone());
+    let Some(expected) = expected else {
+        return Ok(None);
+    };
+    let bytes = read_local(&target, std::slice::from_ref(&target), DOCUMENT_LIMIT)?;
+    if digest(&bytes) != expected {
+        return Err("Browser export changed. Pass inline HTML instead.".into());
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| "HTML must be UTF-8".into())
+}
+
 pub(crate) fn read_local(path: &Path, roots: &[PathBuf], limit: usize) -> Result<Vec<u8>, String> {
     if path.to_string_lossy().starts_with("\\\\") || path.to_string_lossy().starts_with("//") {
         return Err("Network paths are unsupported".into());
@@ -493,7 +549,7 @@ pub(crate) fn read_local(path: &Path, roots: &[PathBuf], limit: usize) -> Result
         .filter_map(|root| root.canonicalize().ok())
         .collect();
     if !allowed_roots.iter().any(|root| target.starts_with(root)) {
-        return Err("Visual file must be within a registered conversation root".into());
+        return Err("Visual file must be within a registered conversation root. Save it under the active checkout or pass inline html.".into());
     }
     let before = fs_err::metadata(&target).map_err(|e| e.to_string())?;
     if !before.is_file() || before.len() > limit as u64 {
@@ -668,17 +724,21 @@ pub fn prepare(
 fn validate_css(css: &str) -> Result<(), String> {
     // Escaped URL tokens can hide dependencies; require authors to use plain inline CSS.
     let lower = css.to_ascii_lowercase();
-    if lower.contains("@import")
-        || lower.contains('\\')
-        || lower.contains("url(")
-            && !lower
-                .split("url(")
-                .skip(1)
-                .all(|v| v.trim_start_matches([' ', '\'', '"']).starts_with("data:"))
-    {
+    if lower.contains("@import") {
+        return Err("Replace CSS @import with the stylesheet contents inside <style>.".into());
+    }
+    if lower.contains('\\') {
         return Err(
-            "Inline CSS dependencies as data URLs; imports and escaped CSS are unsupported".into(),
+            "Replace CSS backslash escapes with literal Unicode characters or simpler selectors."
+                .into(),
         );
+    }
+    if lower
+        .split("url(")
+        .skip(1)
+        .any(|v| !v.trim_start_matches([' ', '\'', '"']).starts_with("data:"))
+    {
+        return Err("Replace external CSS url(...) references with url(data:...) containing the embedded asset.".into());
     }
     Ok(())
 }
@@ -700,6 +760,45 @@ mod tests {
             preview_region: None,
         }
     }
+    #[test]
+    fn dependency_errors_identify_the_repair() {
+        for (css, hint) in [
+            ("@import 'x'", "stylesheet"),
+            (r".a\:b", "Unicode"),
+            ("url(x)", "data:"),
+        ] {
+            assert!(validate_css(css).unwrap_err().contains(hint));
+        }
+        for (source, hint) in [
+            ("<template></template>", "hidden"),
+            ("<script src='x'></script>", "without src"),
+        ] {
+            assert!(prepare(
+                &input(&format!("<html><body>{source}</body></html>")),
+                Path::new("."),
+                &[],
+                false
+            )
+            .unwrap_err()
+            .contains(hint));
+        }
+    }
+
+    #[test]
+    fn exports_are_scoped_and_immutable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grove-document-test.html");
+        std::fs::write(&path, "original").unwrap();
+        register_export("owner", &path, b"original");
+        assert_eq!(
+            export_source("owner", &path).unwrap().as_deref(),
+            Some("original")
+        );
+        assert!(export_source("other", &path).unwrap().is_none());
+        std::fs::write(&path, "changed").unwrap();
+        assert!(export_source("owner", &path).is_err());
+    }
+
     #[test]
     fn delegated_html_checks_source_and_reuses_the_original_publication() {
         let root = tempfile::tempdir().unwrap();
@@ -1224,9 +1323,12 @@ fn visit(
     }
     if let NodeData::Element { name, attrs, .. } = &node.data {
         let tag = name.local.as_ref();
+        if tag == "template" {
+            return Err("Replace <template> with a hidden <div> and clone its children, or emit the final markup directly.".into());
+        }
         if matches!(
             tag,
-            "base" | "iframe" | "frame" | "object" | "embed" | "link" | "template"
+            "base" | "iframe" | "frame" | "object" | "embed" | "link"
         ) {
             return Err(format!(
                 "Inline all dependencies; {tag} elements are unsupported"
@@ -1287,7 +1389,7 @@ fn visit(
                     *bytes += uri.len();
                     attr.value = uri.into();
                 } else {
-                    return Err(format!("Unsupported dependency {key}; inline it as data or authorize a registered local raster image"));
+                    return Err(format!("Unsupported <{tag}> {key}. Embed the asset as a data URL, put JavaScript in <script> without src, or use an authorized local PNG, JPEG or WebP for <img>."));
                 }
                 if *bytes > BUNDLE_LIMIT {
                     return Err("Visual bundle exceeds 10 MiB".into());

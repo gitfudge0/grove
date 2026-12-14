@@ -339,6 +339,16 @@ fn call(
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    if reads && input.html.is_none() {
+        if let Some(path) = input.path.as_deref() {
+            if let Some(source) =
+                crate::visuals::export_source(&session, std::path::Path::new(path))?
+            {
+                input.html = Some(source);
+                input.path = None;
+            }
+        }
+    }
     let html = crate::visuals::prepare(&input, &cwd, &roots, reads)?;
     let ctx = context.lock().map_err(|_| "Visual context unavailable")?;
     if stop.load(Ordering::Relaxed)
@@ -364,8 +374,16 @@ fn call(
             input.presentation_options().height,
             stop,
             &turn_cancel,
-        )?;
-        return Ok(capture);
+        );
+        return match capture {
+            _ if stop.load(Ordering::Relaxed) || turn_cancel.load(Ordering::Relaxed) => {
+                Err("Preview cancelled".into())
+            }
+            Ok(value) => Ok(value),
+            Err(reason) => Ok(
+                json!({"status":"preview unavailable","reason":reason,"message":"No screenshot was captured. Continue with render_html and disclose the unchecked preview."}),
+            ),
+        };
     }
     let turn_cancel = ctx.turn_cancel.clone();
     let references = ctx.references.clone();
@@ -616,6 +634,31 @@ mod tests {
             assert_eq!(tool["annotations"]["openWorldHint"], false);
         }
     }
+    #[test]
+    fn authorized_worktree_preview_degrades_without_a_ui() {
+        let worktree = tempfile::tempdir().unwrap();
+        let path = worktree.path().join("fixture.html");
+        std::fs::write(&path, "<html><body>Offline</body></html>").unwrap();
+        let args = json!({"request_id":"check", "title":"Worktree", "path":path});
+        let ctx = Mutex::new(Context {
+            turn: Some("turn".into()),
+            calls: vec![("item".into(), "preview_html".into(), args.clone())],
+            roots: vec![worktree.path().into()],
+            ..Default::default()
+        });
+        let stop = AtomicBool::new(false);
+        let preview = || call("preview_html", &args, &ctx, &stop);
+        assert!(preview().unwrap_err().contains("not authorized"));
+        ctx.lock().unwrap().host_reads = true;
+        let response = preview().unwrap();
+        assert_eq!(response["status"], "preview unavailable");
+        assert!(response.get("png").is_none());
+        ctx.lock().unwrap().roots.clear();
+        assert!(preview()
+            .unwrap_err()
+            .contains("registered conversation root"));
+    }
+
     #[test]
     fn context_requires_active_root_tool_and_effective_permissions() {
         use crate::provider::{Provider, SavedSession, Snapshot, Status};

@@ -287,7 +287,12 @@ MCP endpoint alongside metadata-only `grove_activity`. Visual calls bind to a
 uniquely matching observed root tool event, stable request ID and active turn;
 the parent can publish a delegated document with a `handoff` containing the observed child ID (or unique Codex task path), task, and SHA-256 of the original HTML bytes. The parent supplies the document inline or through its own authorized path and vouches for the child's attribution. The service checks the ID and digest; identical handoffs in the session resolve to the original publication. Direct unattributed child calls are unsupported. Existing user MCP registrations survive.
 The endpoint checks effective host-read permission itself; tool approval does not
-grant path access. Turn changes cancel pending captures, shutdown cancels endpoint
+grant path access. With effective host reads, a conversation may also reuse its own
+unchanged browser exports during this process. Grove remembers the most recent
+256 exports by canonical path and digest. It never registers the temporary directory.
+Preview requests queue for up to 40 seconds before a separate 20-second capture budget.
+Backend failures return `status: "preview unavailable"` without an image. Invalid
+input and cancellation still fail the call. Turn changes cancel pending captures, shutdown cancels endpoint
 work, and atomic commit precedes tool success. Saved publication references live
 in shared session state and reconcile against private durable bundles on reload.
 

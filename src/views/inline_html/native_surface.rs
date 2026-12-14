@@ -420,14 +420,13 @@ impl Render for HtmlArtifact {
                             .suffix(".html")
                             .tempfile()
                             .map_err(|e| e.to_string())?;
-                        file.write_all(this.version.active.as_bytes())
-                            .map_err(|e| e.to_string())?;
                         // Browser exports have no native host to signal the initial canvas frame.
-                        file.write_all(
-                        b"<script>window.dispatchEvent(new Event('grove:activate-view'));</script>",
-                    )
-                    .map_err(|e| e.to_string())?;
+                        let source = format!("{}<script>window.dispatchEvent(new Event('grove:activate-view'));</script>", this.version.active);
+                        file.write_all(source.as_bytes()).map_err(|e| e.to_string())?;
                         let (_, path) = file.keep().map_err(|e| e.to_string())?;
+                        if let Some(owner) = this.session.upgrade() {
+                            grove_core::visuals::register_export(&owner.read(cx).export_owner, &path, source.as_bytes());
+                        }
                         Ok(path)
                     })()
                 };

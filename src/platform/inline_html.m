@@ -313,7 +313,7 @@ int grove_html_capture_poll(void *handle) {
     if (doc.status == 2) return -1;
     if (doc.status == 1 && doc.captureState == 0) {
         doc.captureState = 1;
-        NSString *script = @"(()=>{if(globalThis.__groveInitialViewReady===false||document.readyState!=='complete'||document.fonts.status!=='loaded'||!Array.from(document.images).every(i=>i.complete))return false;return JSON.stringify({contentHeight:Math.ceil(document.body ? document.body.getBoundingClientRect().height : 0),consoleMessages:(globalThis.__groveCaptureConsole||[]).slice(0,32).map(m=>({level:String(m.level).slice(0,32),text:String(m.text).slice(0,512)}))})})()";
+        NSString *script = @"(()=>{for(const i of document.images)if(i.loading==='lazy')i.loading='eager';if(globalThis.__groveInitialViewReady===false||document.readyState!=='complete'||document.fonts.status!=='loaded'||!Array.from(document.images).every(i=>i.complete))return false;return JSON.stringify({contentHeight:Math.ceil(document.body ? document.body.getBoundingClientRect().height : 0),consoleMessages:(globalThis.__groveCaptureConsole||[]).slice(0,32).map(m=>({level:String(m.level).slice(0,32),text:String(m.text).slice(0,512)}))})})()";
         [doc.web evaluateJavaScript:script completionHandler:^(id value, NSError *error) {
             if (doc.disposed) return;
             if (error) { doc.captureState = -1; return; }

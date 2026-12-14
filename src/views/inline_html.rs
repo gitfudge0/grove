@@ -508,6 +508,7 @@ struct DocumentResponse {
 }
 
 pub(super) struct HtmlSession {
+    export_owner: String,
     legacy: bool,
     report_readonly: bool,
     historical_reports: HashMap<String, Vec<grove_core::visuals::Reference>>,

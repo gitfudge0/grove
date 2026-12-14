@@ -39,6 +39,7 @@ impl HtmlSession {
     }
     pub(in crate::views) fn new(cwd: PathBuf, scroll: ScrollHandle) -> Self {
         Self {
+            export_owner: String::new(),
             legacy: true,
             historical_reports: HashMap::new(),
             report_readonly: true,
@@ -106,6 +107,7 @@ impl HtmlSession {
             }
         }
         self.identity = Some(identity);
+        self.export_owner.clone_from(&state.saved.key);
         self.cwd = cwd;
         self.roots = state
             .saved

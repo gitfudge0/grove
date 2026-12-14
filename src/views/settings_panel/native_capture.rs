@@ -122,6 +122,12 @@ fn settings_native_snapshots() {
             output.join(format!("projects-archived-{suffix}.png")),
         );
 
+        cx.update_window(window.into(), |_, _, cx| {
+            panel.update(cx, |panel, cx| panel.select_category(Category::About, cx));
+        })
+        .unwrap();
+        capture(&mut cx, window, output.join(format!("about-{suffix}.png")));
+
         cx.update_window(window.into(), |_, window, cx| {
             panel.update(cx, |panel, cx| {
                 panel.select_category(Category::Agents, cx);
