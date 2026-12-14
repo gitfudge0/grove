@@ -169,7 +169,7 @@ const AGENTS_VISIBLE: usize = 5;
 const AGENT_ROW_H: f32 = 32.;
 
 /// Later work periods replace earlier observations, including terminal states.
-pub(super) fn checkout_agents(
+pub(in crate::views) fn checkout_agents(
     periods: &[grove_core::codex::WorkPeriod],
 ) -> Vec<grove_core::codex::Subagent> {
     let mut latest: Vec<grove_core::codex::Subagent> = Vec::new();
@@ -265,7 +265,7 @@ pub(in crate::views::sidebar) fn checkout_agent_presentation(
     }
 }
 
-pub(in crate::views::sidebar) fn checkout_agent_row(
+pub(in crate::views) fn checkout_agent_row(
     agent: &grove_core::codex::Subagent,
     provider: &'static str,
     cx: &App,

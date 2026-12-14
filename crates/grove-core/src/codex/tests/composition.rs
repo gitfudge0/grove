@@ -1035,3 +1035,42 @@ fn compaction_is_rejected_while_busy_or_empty_and_failure_is_inline() {
         COMPACT_DISCONNECTED
     );
 }
+
+#[test]
+fn remote_queue_edit_is_atomic_and_stale_actions_do_not_override_local_changes() {
+    let mut actor = actor();
+    actor
+        .state
+        .queued_prompts
+        .push(crate::provider::QueuedPrompt {
+            id: 61,
+            text: "before".into(),
+            images: Vec::new(),
+        });
+    let revision = actor.state.queue_revision();
+    let edit = |text: &str| Action::CheckedQueue {
+        revision,
+        action: Box::new(Action::SaveQueuedEdit {
+            id: 61,
+            text: text.into(),
+            images: vec![],
+        }),
+    };
+    assert!(actor.action(edit("")).is_err());
+    assert_eq!(actor.state.queue_edit, None);
+    actor.action(edit("after")).unwrap();
+    assert_eq!(actor.state.queue_edit, None);
+    assert_eq!(actor.state.queued_prompts[0].text, "after");
+    assert!(actor.action(edit("stale")).is_err());
+    assert_eq!(actor.state.queued_prompts[0].text, "after");
+    let current = actor.state.queue_revision();
+    actor.action(Action::BeginQueuedEdit(61)).unwrap();
+    assert!(actor
+        .action(Action::CheckedQueue {
+            revision: current,
+            action: Box::new(Action::RemoveQueued(61))
+        })
+        .is_err());
+    assert_eq!(actor.state.queue_edit, Some(61));
+    assert_eq!(actor.state.queued_prompts[0].text, "after");
+}

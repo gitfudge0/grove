@@ -22,7 +22,7 @@ fn finish_session_requires_control_and_development_for_terminals() {
 
 // Linked worktrees can live outside both the project and Grove's managed
 // directory. Resolve against *all* registered roots before applying a grant.
-fn checkout_owner(
+pub(super) fn checkout_owner(
     projects: &[grove_core::storage::Project],
     path: &str,
     mut registered: impl FnMut(usize) -> bool,
@@ -118,10 +118,7 @@ impl Host {
                     )));
                     return;
                 }
-                let id = if matches!(
-                    req.op,
-                    Op::Inspect | Op::Artifacts(_) | Op::Catalog { detailed: true, .. }
-                ) {
+                let id = if req.op.passive() {
                     String::new()
                 } else {
                     req.id.clone()
@@ -198,7 +195,11 @@ impl Host {
                 let Some(owner) = owner_of(&m.wt_path) else {
                     return false;
                 };
-                projects.iter().any(|p| p.path == owner.path) && m.context_roots.is_empty()
+                projects.iter().any(|p| p.path == owner.path)
+                    && m.context_roots.iter().all(|root| {
+                        owner_of(&root.wt_path)
+                            .is_some_and(|owner| projects.iter().any(|p| p.path == owner.path))
+                    })
             })
             .collect::<Vec<_>>();
         let selected = visible
@@ -224,8 +225,10 @@ impl Host {
                     .map(|run| run.terminal.clone())
             });
         let project = projects.iter().find(|p| p.path == t.project).copied();
-        if matches!(req.op, Op::Inspect) {
+        if matches!(req.op, Op::Inspect | Op::InspectDelta) {
+            let delta = matches!(req.op, Op::InspectDelta);
             let mut s = State {
+                parity: true,
                 artifact_support: true,
                 attachment_support: grant.access >= Access::Agents,
                 generation: self.generation.clone(),
@@ -386,15 +389,26 @@ impl Host {
                 if grant.access >= Access::Agents {
                     let key =
                         side_chat::Key::new(&connection.peer, grant.workspace, &t, &snap.saved);
-                    s.side_chat = Some(self.side_chats.borrow().snapshot(&key));
+                    s.draft_identity = key.identity();
+                    s.side_chat = Some(self.side_chats.borrow_mut().snapshot(&key));
                     s.prompt_receipts = self.submissions.observe(&connection.peer, t.session, snap);
                 }
                 s.artifact_revision = artifacts::revision(snap);
                 s.turn = snap.turn_id.clone();
-                let mut conversation = ConversationState::capture(snap, grant.access);
+                let mut conversation = if delta {
+                    ConversationState::capture_for_poll(snap, grant.access, false)
+                } else {
+                    ConversationState::capture(snap, grant.access)
+                };
                 if grant.access >= Access::Agents {
                     conversation.queued =
                         self.submissions.queued(&connection.peer, t.session, snap);
+                    conversation.queue = self.submissions.queue_state(
+                        &connection.peer,
+                        t.session,
+                        snap,
+                        &mut conversation.queued,
+                    );
                 }
                 s.conversation = Some(Box::new(conversation));
                 s.first_prompt = snap
@@ -403,6 +417,9 @@ impl Host {
                     .iter()
                     .find(|i| i["type"] == "userMessage")
                     .map(|i| prompt_digest(&provider::item_text(i)));
+                if delta {
+                    return Ok(Some(Response::State(Box::new(s))));
+                }
                 let mut lines = Vec::new();
                 let mut bytes = 0;
                 for item in snap.saved.items.iter().rev().take(100) {
@@ -484,12 +501,319 @@ impl Host {
             } else if let Some(term) = terminal {
                 ensure!(grant.access == Access::Development);
                 s.terminal = true;
+                s.terminal_frame = term.read(cx).remote_viewport(0);
+                if matches!(
+                    term.read(cx).backend(),
+                    crate::entities::terminal_session::Backend::Tmux { .. }
+                ) {
+                    // The real history length is queried on demand only.
+                    if let Some(frame) = &mut s.terminal_frame {
+                        frame.history = crate::terminal::mouse::SCROLLBACK_LINES;
+                    }
+                }
                 s.app_cursor = term.read(cx).app_cursor();
                 s.text = term.update(cx, |term, _| term.tail_contents(120));
             }
             return Ok(Some(Response::State(Box::new(s))));
         }
         match req.op {
+            Op::History { base, offset } => {
+                let session = native.context("Session unavailable")?.read(cx);
+                ensure!(
+                    !session.awaiting_restore()
+                        && owner_of(&t.checkout).is_some_and(|p| p.path == t.project)
+                        && session.state.saved.cwd == t.checkout,
+                    "Session unavailable"
+                );
+                let snapshot = (offset == 0).then(|| session.state.clone());
+                let scope = artifacts::Scope::new(grant, t.session, &session.state.saved);
+                let access = grant.access;
+                cx.background_executor()
+                    .spawn(async move {
+                        let response = connection
+                            .history
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .serve(scope, access, base, offset, snapshot.as_ref())
+                            .unwrap_or_else(|e| Response::Error(e.to_string()));
+                        let _ = reply.send(response);
+                    })
+                    .detach();
+                return Ok(None);
+            }
+            Op::Suggest(query) => {
+                ensure!(
+                    query.len() <= 1024
+                        && native.is_some()
+                        && owner_of(&t.checkout).is_some_and(|p| p.path == t.project),
+                    "Checkout unavailable"
+                );
+                cx.background_executor()
+                    .spawn(async move {
+                        let choices = crate::views::file_choices(&t.checkout, &query);
+                        let _ = reply.send(Response::Suggestions(query, choices));
+                    })
+                    .detach();
+                return Ok(None);
+            }
+            Op::Session(SessionCommand::Rewind { id, files }) => {
+                let native = native.context("Session unavailable")?;
+                let snap = &native.read(cx).state;
+                ensure!(
+                    t.turn == snap.turn_id && snap.saved.cwd == t.checkout,
+                    "Conversation changed"
+                );
+                let index = session::position(snap, &id)?;
+                let checkpoint = snap.rewind_target(index).map_err(anyhow::Error::msg)?;
+                let reservation = if files {
+                    if let Some(error) = snap.rewind_files_unavailable(index) {
+                        bail!(error);
+                    }
+                    let roots = checkpoint.files.context("Checkpoint unavailable")?.roots();
+                    for other in reg.all().iter().filter(|m| m.id.raw() != t.session) {
+                        for path in std::iter::once(&other.wt_path)
+                            .chain(other.context_roots.iter().map(|r| &r.wt_path))
+                        {
+                            let Ok(path) = std::path::Path::new(path).canonicalize() else {
+                                continue;
+                            };
+                            let paths = grove_core::checkpoint::repository_roots(
+                                std::slice::from_ref(&path),
+                            )
+                            .unwrap_or_else(|_| vec![path]);
+                            ensure!(
+                                !roots.iter().any(|r| paths
+                                    .iter()
+                                    .any(|p| p.starts_with(r) || r.starts_with(p))),
+                                "Another session uses this checkout"
+                            );
+                        }
+                    }
+                    Some(
+                        grove_core::checkpoint::acquire_restore(&roots)
+                            .map_err(anyhow::Error::msg)?,
+                    )
+                } else {
+                    None
+                };
+                native.update(cx, |s, cx| {
+                    s.send(
+                        Action::RemoteRewind {
+                            index,
+                            message_id: id,
+                            reservation,
+                        },
+                        cx,
+                    )
+                });
+            }
+            Op::Plan(token, artifacts::plan::Command::Change(action)) => {
+                use artifacts::plan::ChangeAction;
+                use grove_core::{
+                    change_artifacts::ResultDocument as D, change_description::Scope,
+                };
+                let source = selected.context("Missing session")?.id;
+                let session = native.context("Session unavailable")?.read(cx);
+                ensure!(
+                    grant.access == Access::Development
+                        && !session.awaiting_restore()
+                        && session.state.saved.cwd == t.checkout
+                        && owner_of(&t.checkout).is_some_and(|p| p.path == t.project),
+                    "Session unavailable"
+                );
+                let saved = session.state.saved.clone();
+                let runtime = runtime.clone();
+                let generation = self.generation.clone();
+                let workspace = grant.workspace;
+                let job = cx
+                    .background_executor()
+                    .spawn(async move { artifacts::plan::resolve(&saved, &token) });
+                cx.spawn(async move |cx| {
+                    let document = job.await;
+                    let result = cx.update(|cx| -> Result<Option<Response>> {
+                        let doc = document?;
+                        ensure!(
+                            connection.active()
+                                && cx
+                                    .global::<SettingsState>()
+                                    .store
+                                    .workspace_projects(workspace)
+                                    .any(|(_, p)| p.path == t.project),
+                            "Session unavailable"
+                        );
+                        let session = runtime
+                            .read(cx)
+                            .registry
+                            .read(cx)
+                            .codex(source)
+                            .cloned()
+                            .context("Missing session")?;
+                        let snap = &session.read(cx).state;
+                        ensure!(
+                            snap.saved.cwd == t.checkout
+                                && snap.turn_id == t.turn
+                                && !snap.provider_work_active(),
+                            "Session changed or busy"
+                        );
+                        match action {
+                            ChangeAction::Publish(body) => {
+                                let D::Description(description) = doc else {
+                                    bail!("No PR description")
+                                };
+                                ensure!(
+                                    matches!(description.snapshot.scope, Scope::PullRequest { .. })
+                                        && !body.trim().is_empty()
+                                        && body.len() <= 65536,
+                                    "Invalid PR description"
+                                );
+                                let reply = reply.clone();
+                                cx.background_executor()
+                                    .spawn(async move {
+                                        let result =
+                                            grove_core::change_description_store::Store::open()
+                                                .and_then(|store| {
+                                                    if !connection.active() {
+                                                        return Err("Connection closed".into());
+                                                    }
+                                                    store.publish_current(
+                                                        std::path::Path::new(&t.checkout),
+                                                        &description,
+                                                        &body,
+                                                    )
+                                                });
+                                        let _ = reply.send(match result {
+                                            Ok(()) => {
+                                                Response::Done("PR description updated".into())
+                                            }
+                                            Err(e) => Response::Error(e),
+                                        });
+                                    })
+                                    .detach();
+                                Ok(None)
+                            }
+                            ChangeAction::Regenerate => {
+                                let id = crate::views::sidebar::remote_workflow::start(
+                                    &runtime,
+                                    source,
+                                    matches!(doc, D::Review(_)),
+                                    doc.snapshot().scope.clone(),
+                                    cx,
+                                )
+                                .map_err(anyhow::Error::msg)?;
+                                Ok(Some(Response::Started(generation, id.raw(), req.id)))
+                            }
+                            ChangeAction::Feedback(text) => {
+                                ensure!(
+                                    !attachments::occupied(&snap.saved)
+                                        && !text.trim().is_empty()
+                                        && text.len() <= 65536,
+                                    "Check feedback and host draft"
+                                );
+                                let text = format!(
+                                    "Feedback on {} (snapshot {}):\n\n{}",
+                                    doc.title(),
+                                    doc.snapshot().fingerprint,
+                                    text
+                                );
+                                session.update(cx, |s, cx| {
+                                    s.send(grove_core::provider::Action::Prompt(text), cx)
+                                });
+                                Ok(Some(Response::Done("Feedback dispatched".into())))
+                            }
+                        }
+                    });
+                    if let Some(response) =
+                        result.unwrap_or_else(|e| Some(Response::Error(e.to_string())))
+                    {
+                        let _ = reply.send(response);
+                    }
+                })
+                .detach();
+                return Ok(None);
+            }
+            Op::Session(SessionCommand::Changes(text)) => {
+                let source = selected.context("Session unavailable")?.id;
+                let snap = &native.context("Session unavailable")?.read(cx).state;
+                ensure!(
+                    snap.saved.cwd == t.checkout
+                        && owner_of(&t.checkout).is_some_and(|p| p.path == t.project),
+                    "Session changed"
+                );
+                let (review, scope) = session::workflow(&text)?;
+                if let Some(scope) = scope {
+                    let id = crate::views::sidebar::remote_workflow::start(
+                        runtime, source, review, scope, cx,
+                    )
+                    .map_err(anyhow::Error::msg)?;
+                    return Ok(Some(Response::Started(
+                        self.generation.clone(),
+                        id.raw(),
+                        req.id,
+                    )));
+                }
+                let runtime = runtime.clone();
+                let generation = self.generation.clone();
+                let workspace = grant.workspace;
+                let path = t.checkout.clone();
+                let job = cx
+                    .background_executor()
+                    .spawn(async move { session::attached(&path) });
+                cx.spawn(async move |cx| {
+                    let scope = job.await;
+                    let result = cx.update(|cx| -> Result<Response> {
+                        ensure!(
+                            connection.active()
+                                && cx
+                                    .global::<SettingsState>()
+                                    .store
+                                    .workspace_projects(workspace)
+                                    .any(|(_, p)| p.path == t.project),
+                            "Session unavailable"
+                        );
+                        let reg = runtime.read(cx).registry.read(cx);
+                        ensure!(
+                            reg.codex(source)
+                                .is_some_and(|s| s.read(cx).state.saved.cwd == t.checkout),
+                            "Checkout changed"
+                        );
+                        let id = crate::views::sidebar::remote_workflow::start(
+                            &runtime,
+                            source,
+                            review,
+                            scope.map_err(anyhow::Error::msg)?,
+                            cx,
+                        )
+                        .map_err(anyhow::Error::msg)?;
+                        Ok(Response::Started(generation, id.raw(), req.id))
+                    });
+                    let _ = reply.send(result.unwrap_or_else(|e| Response::Error(e.to_string())));
+                })
+                .detach();
+                return Ok(None);
+            }
+            Op::Session(SessionCommand::Fork { id, restore }) => {
+                let source = selected.context("Session unavailable")?.id;
+                let snap = &native.context("Session unavailable")?.read(cx).state;
+                ensure!(
+                    t.turn == snap.turn_id && snap.saved.cwd == t.checkout,
+                    "Conversation changed"
+                );
+                let boundary = session::position(snap, &id)? + usize::from(!restore);
+                ensure!(
+                    snap.can_fork_at(boundary, restore)
+                        && (!restore || snap.saved.items[boundary]["type"] == "userMessage"),
+                    "Fork unavailable"
+                );
+                // The initiating controller restores the selected message privately.
+                let fork = runtime
+                    .update(cx, |rt, cx| rt.fork_session(source, boundary, false, cx))
+                    .map_err(anyhow::Error::msg)?;
+                return Ok(Some(Response::Started(
+                    self.generation.clone(),
+                    fork.raw(),
+                    req.id,
+                )));
+            }
             Op::FinishSession => {
                 let meta = selected.context("Session unavailable")?;
                 ensure!(
@@ -499,6 +823,16 @@ impl Host {
                 ensure!(can_finish(grant.access, native.is_some()), "Access denied");
                 let id = meta.id;
                 runtime.update(cx, |rt, cx| rt.kill_session(id, cx));
+            }
+            Op::Archive(request) => {
+                ensure!(
+                    grant.access >= Access::Agents
+                        && native.is_some()
+                        && owner_of(&t.checkout).is_some_and(|p| p.path == t.project),
+                    "Checkout unavailable"
+                );
+                archive::dispatch(runtime, grant, connection, t, req.id, request, reply, cx);
+                return Ok(None);
             }
             Op::Artifacts(request) => {
                 let session = native.context("Session unavailable")?.read(cx);
@@ -566,7 +900,11 @@ impl Host {
                 .detach();
                 return Ok(None);
             }
-            Op::Launch(_) | Op::Script(_) | Op::Start { .. } | Op::Catalog { .. } => {
+            Op::Launch(_)
+            | Op::Script(_)
+            | Op::Snippet { .. }
+            | Op::Start { .. }
+            | Op::Catalog { .. } => {
                 let p = project.context("Select a host project")?.clone();
                 if matches!(&req.op, Op::Launch(agent) if agent != "Terminal") {
                     ensure!(
@@ -796,7 +1134,46 @@ impl Host {
                         req.id,
                     )));
                 }
-                let terminal = matches!(&req.op,Op::Launch(name) if name=="Terminal");
+                if let Op::Snippet {
+                    command,
+                    checkout,
+                    source_id,
+                    source_digest,
+                } = &req.op
+                {
+                    ensure!(
+                        !command.trim().is_empty()
+                            && !command.contains('\0')
+                            && command.len() <= 128 * 1024,
+                        "Invalid command"
+                    );
+                    let source = &native
+                        .as_ref()
+                        .context("Session unavailable")?
+                        .read(cx)
+                        .state;
+                    ensure!(
+                        source.saved.cwd == t.checkout
+                            && t.turn == source.turn_id
+                            && source.saved.items.iter().any(|item| item["id"].as_str()
+                                == Some(source_id.as_str())
+                                && item["type"] == "agentMessage"
+                                && (item["groveCompleted"] == true
+                                    || item["status"] == "completed")
+                                && item["status"] != "inProgress"
+                                && item["text"]
+                                    .as_str()
+                                    .is_some_and(|s| prompt_digest(s) == *source_digest)),
+                        "Message changed. Refresh the conversation."
+                    );
+                    ensure!(
+                        owner_of(checkout).is_some_and(|owner| owner.path == p.path),
+                        "Checkout unavailable"
+                    );
+                    t.checkout = checkout.clone();
+                }
+                let terminal = matches!(&req.op,Op::Launch(name) if name=="Terminal")
+                    || matches!(&req.op, Op::Snippet { .. });
                 let before = reg.all().iter().map(|m| m.id).collect::<Vec<_>>();
                 let cwd = t.checkout.clone();
                 let started = runtime.update(cx, |rt, cx| match req.op {
@@ -808,6 +1185,9 @@ impl Host {
                             _ => return false,
                         };
                         rt.spawn_session_in(p.name, t.checkout, agent, cx)
+                    }
+                    Op::Snippet { command, .. } => {
+                        rt.spawn_checkout_command(&p.path, &t.checkout, &command, cx)
                     }
                     Op::Script(id) => rt.spawn_project_script(&p.path, &t.checkout, &id, cx),
                     _ => false,
@@ -833,7 +1213,7 @@ impl Host {
                     }
                 }
             }
-            Op::SideQuestion(_) | Op::StopSideChat(_) => {
+            Op::OlderSide(_) | Op::SideQuestion(_) | Op::StopSideChat(_) => {
                 let native = native.context("Session unavailable")?;
                 let parent = &native.read(cx).state.saved;
                 ensure!(
@@ -842,6 +1222,13 @@ impl Host {
                 );
                 let key = side_chat::Key::new(&connection.peer, grant.workspace, &t, parent);
                 match req.op {
+                    Op::OlderSide(before) => {
+                        return Ok(Some(Response::SideHistory(
+                            key.identity(),
+                            before,
+                            self.side_chats.borrow().older(&key, before)?,
+                        )))
+                    }
                     Op::SideQuestion(question) => self
                         .side_chats
                         .borrow_mut()
@@ -891,6 +1278,33 @@ impl Host {
                 .detach();
                 return Ok(None);
             }
+            Op::TerminalPage(offset) => {
+                let terminal = terminal.context("Terminal unavailable")?;
+                if let crate::entities::terminal_session::Backend::Tmux { name } =
+                    terminal.read(cx).backend()
+                {
+                    let name = name.clone();
+                    let (rows, cols) = terminal.read(cx).dims();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let response = TerminalFrame::tmux(&name, rows, cols, offset)
+                                .map(Response::TerminalPage)
+                                .unwrap_or_else(|| {
+                                    Response::Error("No earlier tmux output available.".into())
+                                });
+                            if connection.active() {
+                                let _ = reply.send(response);
+                            }
+                        })
+                        .detach();
+                    return Ok(None);
+                }
+                let page = terminal
+                    .read(cx)
+                    .remote_viewport(offset)
+                    .context("Terminal too large. Resize before scrolling.")?;
+                return Ok(Some(Response::TerminalPage(page)));
+            }
             Op::Input(bytes) => {
                 ensure!(bytes.len() <= 16384);
                 terminal
@@ -906,10 +1320,27 @@ impl Host {
             }
             op => {
                 let native = native.context("Session unavailable")?;
+                if matches!(op, Op::Plan(..)) {
+                    ensure!(
+                        owner_of(&t.checkout).is_some_and(|p| p.path == t.project)
+                            && !native.read(cx).awaiting_restore(),
+                        "Session unavailable"
+                    );
+                }
                 native.update(cx, |session, cx| -> Result<()> {
                     let snap = &session.state;
                     ensure!(t.turn == snap.turn_id, "Turn changed. Refresh first.");
                     let action = match op {
+                        Op::Plan(token, command) => {
+                            ensure!(grant.access>=Access::Agents && snap.saved.cwd==t.checkout,"Session unavailable");
+                            command.action(&snap.saved,&token)?
+                        }
+                        Op::Session(SessionCommand::Clear)=>{
+                            ensure!(!attachments::occupied(&snap.saved),"The host has an unsent draft");
+                            return session.clear_conversation(cx).map_err(anyhow::Error::msg);
+                        }
+                        Op::Session(SessionCommand::Compact)=>return session.compact(cx).map_err(anyhow::Error::msg),
+                        Op::Session(command)=>command.action(snap)?,
                         Op::Configure { model, settings } => {
                             for action in settings.actions(model, snap)? {
                                 session.send(action, cx);
@@ -936,9 +1367,16 @@ impl Host {
                             let submission=session.submit_with_mode(batch.prompt(text),batch.images.clone(),mode,cx).map_err(anyhow::Error::msg)?;
                             batch.track(submission,cx);
                             self.submissions.record(&connection.peer,t.session,&req.id,submission,preview,(mode==SubmissionMode::Send).then(||attachments::fingerprint(&session.state.saved)));
+                            if mode==SubmissionMode::Queue {
+                                self.submissions.remember_files(&req.id,batch.prompt(String::new()));
+                            }
                             return Ok(());
                         }
                         Op::Stop => Action::Interrupt,
+                        Op::Respond(reply) => reply.action(snap, grant.access)?,
+                        Op::Queue(revision, command) => self.submissions.queue_action(
+                            &connection.peer, t.session, snap, revision, command
+                        )?,
                         Op::Approve(epoch, id, allow) => {
                             let request = snap
                                 .approvals
@@ -966,13 +1404,7 @@ impl Host {
                             }
                         }
                         Op::ReplyQuestion(epoch, instance, id, answers) => {
-                            let q=snap.questions.first().context("Question already resolved")?;
-                            ensure!(epoch==snap.interaction_epoch && q.instance()==instance && q.id==id &&
-                                q.questions.len()==1 && !q.questions[0].secret,"Question changed");
-                            if let Some(values)=&answers {
-                                q.validate(values).map_err(anyhow::Error::msg)?;
-                                ensure!(values.len()==1, "Unexpected answers");
-                            }
+                            interactions::validate_question(snap,epoch,instance,&id,answers.as_ref())?;
                             Action::Interaction {epoch,action:Box::new(Action::AnswerQuestions(id,answers))}
                         }
                         Op::Answer(epoch, id, text) => {

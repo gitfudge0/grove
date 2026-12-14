@@ -12,6 +12,8 @@ const MAX_ANSWER: usize = MAX_HISTORY / 2;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SideChatState {
+    #[serde(default)]
+    pub before: usize,
     pub request: String,
     pub messages: Vec<(String, String)>,
     pub busy: bool,
@@ -28,6 +30,7 @@ fn bounded(mut text: String, limit: usize) -> String {
 
 impl SideChatState {
     fn begin(&mut self, id: String, question: String) {
+        let previous = self.messages.len();
         let mut size = self
             .messages
             .iter()
@@ -43,6 +46,7 @@ impl SideChatState {
                 size -= self.messages.remove(0).1.len();
             }
         }
+        self.before += previous - self.messages.len();
         self.messages.push(("user".into(), question));
         self.request = id;
         self.busy = true;
@@ -66,7 +70,7 @@ impl SideChatState {
     }
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Key {
     peer: String,
     workspace: u64,
@@ -76,6 +80,14 @@ pub(super) struct Key {
 }
 
 impl Key {
+    /// Parent keys survive a host restart. Numeric session IDs do not.
+    pub fn identity(&self) -> String {
+        grove_core::visuals::digest(
+            &serde_json::to_vec(&(&self.peer, self.workspace, &self.checkout, &self.parent))
+                .unwrap(),
+        )
+    }
+
     pub fn new(peer: &str, workspace: u64, target: &Target, parent: &SavedSession) -> Self {
         Self {
             peer: peer.into(),
@@ -87,8 +99,43 @@ impl Key {
     }
 }
 
+type Messages = Vec<(String, String)>;
+
+#[derive(Serialize, Deserialize)]
+struct Journal {
+    past: Messages,
+    latest: SideChatState,
+}
+
+impl Journal {
+    fn save(&self, path: &std::path::Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        write_atomic_private(path, &serde_json::to_vec(self)?)?;
+        Ok(())
+    }
+    fn load(path: &std::path::Path) -> Result<Self> {
+        let mut journal: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        ensure!(
+            journal.latest.before == journal.past.len(),
+            "Side chat history changed."
+        );
+        if journal.latest.busy {
+            journal.latest.busy = false;
+            journal.latest.error = Some("Host restarted before the response completed.".into());
+        }
+        Ok(journal)
+    }
+}
+
+fn path(identity: &str) -> Result<std::path::PathBuf> {
+    Ok(config_dir()?.join("remote-side-chats").join(identity))
+}
+
 #[derive(Default)]
 struct Chat {
+    past: Arc<Mutex<Messages>>,
     state: Arc<Mutex<SideChatState>>,
     // Only background workers touch the provider lock. Polls do not wait for answers.
     backend: Arc<Mutex<Session>>,
@@ -103,6 +150,41 @@ impl Drop for Chat {
 }
 
 impl Chat {
+    fn open(key: &Key) -> Self {
+        let mut chat = Self::default();
+        let identity = key.identity();
+        let state = chat.state.clone();
+        let past = chat.past.clone();
+        chat.state.lock().unwrap().busy = true;
+        if thread::Builder::new()
+            .name("grove-side-history".into())
+            .spawn(move || {
+                let result = path(&identity).and_then(|file| {
+                    if file.try_exists()? {
+                        Journal::load(&file).map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                });
+                if let Ok(mut current) = state.lock() {
+                    current.busy = false;
+                    match result {
+                        Ok(Some(saved)) => {
+                            *past.lock().unwrap_or_else(|e| e.into_inner()) = saved.past;
+                            *current = saved.latest;
+                        }
+                        Ok(None) => {}
+                        Err(_) => current.error = Some("Could not restore saved Side chat.".into()),
+                    }
+                }
+            })
+            .is_err()
+        {
+            chat.state = Default::default();
+        }
+        chat
+    }
+
     fn busy(&self) -> bool {
         self.state.lock().is_ok_and(|state| state.busy)
     }
@@ -116,11 +198,42 @@ impl Chats {
         self.0.retain(|key, _| key.peer != peer);
     }
 
-    pub fn snapshot(&self, key: &Key) -> SideChatState {
-        self.0
-            .get(key)
+    fn get(&mut self, key: &Key) -> Option<&mut Chat> {
+        if !self.0.contains_key(key) && self.0.len() >= MAX_CHATS {
+            let oldest = self
+                .0
+                .iter()
+                .filter(|(_, chat)| !chat.busy())
+                .min_by_key(|(_, chat)| chat.used)
+                .map(|(key, _)| key.clone())?;
+            self.0.remove(&oldest);
+        }
+        let chat = self.0.entry(key.clone()).or_insert_with(|| Chat::open(key));
+        chat.used = Some(Instant::now());
+        Some(chat)
+    }
+    pub fn snapshot(&mut self, key: &Key) -> SideChatState {
+        self.get(key)
             .and_then(|chat| chat.state.lock().ok().map(|state| state.clone()))
             .unwrap_or_default()
+    }
+    pub fn older(&self, key: &Key, before: usize) -> Result<Messages> {
+        let chat = self.0.get(key).context("Reopen Side chat")?;
+        let past = chat
+            .past
+            .lock()
+            .map_err(|_| anyhow::anyhow!("History unavailable"))?;
+        ensure!(before > 0 && before <= past.len(), "Side chat changed");
+        let mut start = before;
+        let mut bytes = 0;
+        while start > 0 && before - start < 46 {
+            bytes += past[start - 1].1.len();
+            if bytes > MAX_HISTORY {
+                break;
+            }
+            start -= 1;
+        }
+        Ok(past[start..before].to_vec())
     }
 
     pub fn stop(&self, key: &Key, request: &str) -> Result<()> {
@@ -150,17 +263,9 @@ impl Chats {
             self.0.values().filter(|chat| chat.busy()).count() < MAX_ACTIVE,
             "Other side conversations are running. Try again shortly."
         );
-        if !self.0.contains_key(&key) && self.0.len() >= MAX_CHATS {
-            let oldest = self
-                .0
-                .values()
-                .filter(|chat| !chat.busy())
-                .filter_map(|chat| chat.used)
-                .min();
-            self.0.retain(|_, chat| chat.busy() || chat.used != oldest);
-        }
         let cwd = key.checkout.clone();
-        let chat = self.0.entry(key).or_default();
+        let identity = key.identity();
+        let chat = self.get(&key).context("Side chat is busy")?;
         let mut current = chat
             .state
             .lock()
@@ -168,6 +273,8 @@ impl Chats {
         ensure!(!current.busy, "Wait for the current side response");
         let mut next = current.clone();
         next.begin(id, question);
+        let archived = current.messages[..next.before - current.before].to_vec();
+        let past = chat.past.clone();
         let messages = next.messages.clone();
         let state = chat.state.clone();
         let backend = chat.backend.clone();
@@ -177,6 +284,18 @@ impl Chats {
         thread::Builder::new()
             .name("grove-side-chat".into())
             .spawn(move || {
+                let file = path(&identity).ok();
+                let mut journal = Journal {
+                    past: {
+                        let mut log = past.lock().unwrap_or_else(|e| e.into_inner());
+                        log.extend(archived);
+                        log.clone()
+                    },
+                    latest: state.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                };
+                if let Some(file) = file.as_ref() {
+                    let _ = journal.save(file);
+                }
                 let answer = backend
                     .lock()
                     .map_err(|_| "Side chat unavailable".to_owned())
@@ -192,7 +311,15 @@ impl Chats {
                         Ok(text) => progress.update(text),
                         Err(error) => progress.error = Some(bounded(error, 2048)),
                     }
+                    journal.latest = progress.clone();
+                    journal.latest.busy = false;
+                    drop(progress);
+                    let written = file.is_some_and(|file| journal.save(&file).is_ok());
+                    let mut progress = state.lock().unwrap_or_else(|e| e.into_inner());
                     progress.busy = false;
+                    if !written && progress.error.is_none() {
+                        progress.error = Some("Could not save Side chat history.".into());
+                    }
                 }
             })?;
         chat.used = Some(Instant::now());
@@ -241,6 +368,43 @@ mod tests {
         assert!(cancel.load(Ordering::Acquire));
         chats.revoke("laptop");
         assert!(chats.snapshot(&key("laptop", 1)).messages.is_empty());
+    }
+
+    #[test]
+    fn saved_history_follows_parent_across_restarts_and_pages_only_for_its_peer() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = |peer: &str, session: u64| Key {
+            peer: peer.into(),
+            workspace: 2,
+            session,
+            checkout: "/repo".into(),
+            parent: "parent-key".into(),
+        };
+        let alice = key("alice", 1);
+        let path = dir.path().join(alice.identity());
+        let journal = Journal {
+            past: (0..60).map(|i| ("user".into(), i.to_string())).collect(),
+            latest: SideChatState {
+                before: 60,
+                busy: true,
+                request: "pending".into(),
+                messages: vec![("user".into(), "private".into())],
+                error: None,
+            },
+        };
+        journal.save(&path).unwrap();
+        let saved = Journal::load(&dir.path().join(key("alice", 9).identity())).unwrap();
+        assert!(!saved.latest.busy);
+        assert!(saved.latest.error.is_some());
+        assert!(Journal::load(&dir.path().join(key("bob", 9).identity())).is_err());
+        let mut chats = Chats::default();
+        let chat = Chat::default();
+        *chat.past.lock().unwrap() = saved.past;
+        chats.0.insert(alice.clone(), chat);
+        assert_eq!(chats.older(&alice, 60).unwrap().len(), 46);
+        assert_eq!(chats.older(&alice, 14).unwrap()[0].1, "0");
+        assert!(chats.older(&alice, 61).is_err());
+        assert!(chats.older(&key("bob", 1), 60).is_err());
     }
 
     #[test]

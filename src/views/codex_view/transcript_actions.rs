@@ -450,8 +450,18 @@ impl CodexView {
             .then_some(boundary)
     }
 
-    pub(super) fn fork_from_item(&self, id: &str, restore_user: bool, cx: &mut Context<Self>) {
+    pub(super) fn fork_from_item(&mut self, id: &str, restore_user: bool, cx: &mut Context<Self>) {
         if let Some(boundary) = self.fork_boundary(id, restore_user, cx) {
+            if self.remote.is_some() {
+                self.session_command(
+                    crate::remote::SessionCommand::Fork {
+                        id: id.to_owned(),
+                        restore: restore_user,
+                    },
+                    cx,
+                );
+                return;
+            }
             cx.emit(CodexViewEvent::ForkRequested(boundary, restore_user));
         }
     }

@@ -235,7 +235,7 @@ impl CodexView {
         if self.submitted.is_some() {
             return;
         }
-        if self.remote.is_none() && self.run_command(window, cx) {
+        if self.run_command(window, cx) {
             return;
         }
         if self.draft_action_pending(cx) {

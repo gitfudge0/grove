@@ -164,6 +164,27 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         );
     }
 }
+pub fn current_change(
+    saved: &crate::provider::SavedSession,
+    reference: &visuals::Reference,
+) -> Option<ResultDocument> {
+    let (_, _, doc) = if reference.turn_id.starts_with("grove-review-") {
+        review(&saved.key)?
+    } else if reference.turn_id.starts_with("grove-description-") {
+        description(&saved.key)?
+    } else {
+        return None;
+    };
+    if doc.snapshot().checkout != saved.cwd
+        || doc.anchor(saved) != reference.item_id
+        || doc.publication_revision().ok()? != reference.turn_id
+        || reference.scope != visuals::digest(saved.key.as_bytes())
+    {
+        return None;
+    }
+    doc.verify_owner(&saved.key).ok()?;
+    Some(doc)
+}
 fn description(key: &str) -> Option<(String, u64, ResultDocument)> {
     let store = change_description_store::Store::open().ok()?;
     let source = store.source_for_session(key).ok()??;

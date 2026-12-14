@@ -6,6 +6,39 @@ use gpui::{Context, Focusable, Window};
 impl CodexView {
     pub(super) fn run_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let native_command = self.input.read(cx).value().to_string();
+        if self.remote.is_some() && self.reference.is_none() {
+            use crate::remote::SessionCommand as Command;
+            let text = native_command.trim();
+            let command = match text {
+                "/context" => Some(Command::RefreshContext),
+                "/rename" => Some(Command::RegenerateTitle),
+                "/reconnect" => Some(Command::Reconnect),
+                _ if text.starts_with("/rename ") => Some(Command::Rename(text[8..].to_owned())),
+                _ if grove_core::review_skill::is_invocation(text)
+                    || grove_core::describe_skill::is_invocation(text) =>
+                {
+                    Some(Command::Changes(text.to_owned()))
+                }
+                _ => None,
+            };
+            if let Some(command) = command {
+                let preserve = matches!(command, Command::Changes(_));
+                if preserve
+                    && (!self.images.is_empty()
+                        || !self.remote_files.is_empty()
+                        || self.pending_image_pastes > 0)
+                {
+                    self.session.update(cx,|s,cx|{s.state.error=Some("Remove attachments before starting a checkout workflow. Your draft is preserved.".into());cx.notify();});
+                    return true;
+                }
+                self.session_command(command, cx);
+                if !preserve && self.session.read(cx).state.error.is_none() {
+                    self.input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                return true;
+            }
+        }
         if grove_core::review_skill::is_invocation(&native_command) {
             if self.reference.is_some() || !self.images.is_empty() || self.pending_image_pastes > 0
             {
@@ -100,6 +133,26 @@ impl CodexView {
                             .clone()
                             .map_or(Ok(()), Err)
                     }
+                }
+                "/queue" if self.remote.is_some() => self
+                    .queue_action(Action::ResumeQueue, cx)
+                    .then_some(())
+                    .ok_or_else(|| "Cannot resume this queue.".to_string()),
+                "/clear" | "/compact" if self.remote.is_some() => {
+                    self.session_command(
+                        if command == "/clear" {
+                            crate::remote::SessionCommand::Clear
+                        } else {
+                            crate::remote::SessionCommand::Compact
+                        },
+                        cx,
+                    );
+                    self.session
+                        .read(cx)
+                        .state
+                        .error
+                        .clone()
+                        .map_or(Ok(()), Err)
                 }
                 "/queue" => self.session.update(cx, CodexSession::resume_queue),
                 "/compact" => self.session.update(cx, CodexSession::compact),

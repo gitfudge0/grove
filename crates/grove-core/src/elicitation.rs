@@ -1,12 +1,12 @@
 //! Restricted MCP elicitation forms. Unsupported constraints are rejected, never ignored.
 use serde_json::{Map, Value};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ElicitationOption {
     pub value: String,
     pub title: String,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ElicitationKind {
     String {
         format: Option<String>,
@@ -28,7 +28,7 @@ pub enum ElicitationKind {
         max_items: Option<usize>,
     },
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ElicitationField {
     pub name: String,
     pub title: String,
@@ -37,7 +37,7 @@ pub struct ElicitationField {
     pub kind: ElicitationKind,
     pub default: Option<Value>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ElicitationForm {
     pub fields: Vec<ElicitationField>,
 }
@@ -46,12 +46,12 @@ pub struct ElicitationValidationError {
     pub field: String,
     pub message: String,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ElicitationMode {
     Form(ElicitationForm),
     Url { url: String, elicitation_id: String },
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ElicitationRequest {
     pub id: Value,
     pub turn_id: Option<String>,

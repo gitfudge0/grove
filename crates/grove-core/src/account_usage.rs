@@ -2,7 +2,7 @@
 use jiff::{tz::TimeZone, Timestamp};
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsageStatus {
     Unknown,
     Allowed,
@@ -10,7 +10,7 @@ pub enum UsageStatus {
     Limited,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct UsageWindow {
     pub name: String,
     /// Missing/invalid values remain unknown, never a zero or full allowance.
@@ -18,7 +18,7 @@ pub struct UsageWindow {
     pub resets_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct AccountUsage {
     pub observed_at: u64,
     pub windows: Vec<UsageWindow>,

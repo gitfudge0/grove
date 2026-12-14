@@ -1,0 +1,256 @@
+//! Controllers can address a plan only by its opaque publication identity.
+//! The host owns the actual reference, current revision and delivery state.
+use super::{anchor, Access};
+use anyhow::{bail, ensure, Context, Result};
+use grove_core::{
+    provider::{Action, SavedSession},
+    rich_plan::{PlanRevision, ResponseDelivery},
+    visuals::Reference,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    pub token: Option<String>,
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<Change>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub markdown: String,
+    pub preview: Option<(String, String)>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum ChangeAction {
+    Feedback(String),
+    Regenerate,
+    Publish(String),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Command {
+    Change(ChangeAction),
+    Approve,
+    ChangeDecisions,
+    Feedback {
+        answers: BTreeMap<String, String>,
+        response: String,
+    },
+}
+
+fn current(saved: &SavedSession, plan: &PlanRevision) -> bool {
+    use ResponseDelivery::{Draft, Failed, Sent};
+    let state = &plan.review;
+    plan.actionable_in(&saved.key)
+        && saved
+            .rich_plans
+            .revisions
+            .iter()
+            .rev()
+            .find(|r| r.document.plan_id == plan.document.plan_id)
+            .is_some_and(|latest| latest.document.revision_id == plan.document.revision_id)
+        && matches!(state.approval, Draft | Failed { .. })
+        && (matches!(state.delivery, Draft | Failed { .. })
+            || (!plan.needs_finalization() && matches!(state.delivery, Sent { .. })))
+        && !state.request_decision_revision
+}
+
+pub(crate) fn metadata(
+    saved: &SavedSession,
+    reference: &Reference,
+    access: Access,
+) -> Option<Plan> {
+    if access == Access::Development {
+        if let Some(doc) = grove_core::artifacts::current_change(saved, reference) {
+            use grove_core::{change_artifacts::ResultDocument as D, change_description::Scope};
+            let (markdown, preview) = match &doc {
+                D::Review(r) => (r.markdown(), None),
+                D::Description(d) => (
+                    d.markdown(),
+                    match &d.snapshot.scope {
+                        Scope::Local => None,
+                        Scope::PullRequest { url } => Some((url.clone(), d.pr_body())),
+                    },
+                ),
+            };
+            let change = Change { markdown, preview };
+            if serde_json::to_vec(&change).ok()?.len() > 512 * 1024 {
+                return None;
+            }
+            return Some(Plan {
+                token: Some(change_token(reference, &doc)),
+                revision: doc.snapshot().fingerprint.clone(),
+                change: Some(change),
+            });
+        }
+    }
+    let plan = saved
+        .rich_plans
+        .revisions
+        .iter()
+        .find(|r| r.publication.as_ref() == Some(reference))?;
+    Some(Plan {
+        token: (access >= Access::Agents && current(saved, plan))
+            .then(|| anchor(&reference.publication_id)),
+        revision: plan.document.revision_id.clone(),
+        change: None,
+    })
+}
+
+fn change_token(
+    reference: &Reference,
+    doc: &grove_core::change_artifacts::ResultDocument,
+) -> String {
+    // Invalidate an open editable preview after a successful publish, even when analysis is unchanged.
+    anchor(&format!(
+        "{}:{:?}",
+        reference.publication_id,
+        doc.snapshot().original_body
+    ))
+}
+pub(crate) fn resolve(
+    saved: &SavedSession,
+    token: &str,
+) -> Result<grove_core::change_artifacts::ResultDocument> {
+    let document = saved
+        .visuals
+        .iter()
+        .rev()
+        .find_map(|reference| {
+            let doc = grove_core::artifacts::current_change(saved, reference)?;
+            (change_token(reference, &doc) == token
+                && grove_core::visuals::read_with_provenance(reference).ok()?.1)
+                .then_some(doc)
+        })
+        .context("Result changed. Reopen the latest artifact.")?;
+    Ok(document)
+}
+impl Command {
+    pub(crate) fn action(self, saved: &SavedSession, token: &str) -> Result<Action> {
+        let (plan, reference) = saved
+            .rich_plans
+            .revisions
+            .iter()
+            .find_map(|plan| {
+                let reference = plan.publication.as_ref()?;
+                (anchor(&reference.publication_id) == token).then_some((plan, reference))
+            })
+            .context("Plan unavailable")?;
+        ensure!(
+            current(saved, plan),
+            "Open the current plan revision on the host"
+        );
+        let reference = reference.clone();
+        match self {
+            Self::Change(_) => bail!("Not a plan action"),
+            Self::Approve | Self::ChangeDecisions => {
+                if let Some(error) = saved
+                    .rich_plans
+                    .approval_error(&plan.document.plan_id, &plan.document.revision_id)
+                {
+                    bail!(error)
+                }
+                if matches!(self, Self::Approve) {
+                    Ok(Action::ApprovePlanArtifact { reference })
+                } else {
+                    ensure!(
+                        plan.document.finalized_from.is_some(),
+                        "No decisions to change"
+                    );
+                    Ok(Action::ChangePlanArtifactDecisions { reference })
+                }
+            }
+            Self::Feedback { answers, response } => {
+                ensure!(
+                    response.len()
+                        + answers
+                            .iter()
+                            .map(|(a, b)| a.len() + b.len())
+                            .sum::<usize>()
+                        <= 65536,
+                    "Plan response too large"
+                );
+                let mut plans = saved.rich_plans.clone();
+                plans
+                    .record_artifact_feedback(&reference, &answers, &response)
+                    .map_err(anyhow::Error::msg)?;
+                Ok(Action::PlanArtifactFeedback {
+                    reference,
+                    answers,
+                    response,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grove_core::provider::Provider;
+    use serde_json::json;
+
+    #[test]
+    fn remote_plan_uses_original_message_and_rejects_stale_or_inherited_approval() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut saved =
+                SavedSession::empty("key".into(), provider, "project".into(), "/checkout".into());
+            let revision:PlanRevision=serde_json::from_value(json!({
+                "message_id":"answer","source":"plan","assets":[],
+                "document":{"schema_version":1,"plan_id":"test","revision_id":"r1","title":"Test plan","markdown":"Ship"},
+                "publication":{
+                    "scope":grove_core::visuals::digest(saved.key.as_bytes()),
+                    "visual_id":"series","revision_id":"r1","publication_id":"publication",
+                    "source_digest":"digest","item_id":"synthetic-plan-id","turn_id":"turn",
+                    "title":"Test plan"
+                }
+            })).unwrap();
+            let reference = revision.publication.clone().unwrap();
+            saved.rich_plans.revisions.push(revision.clone());
+            let inventory = grove_core::artifacts::remote_artifacts(&saved, false);
+            let row = super::super::row(&inventory[0], &saved).unwrap();
+            assert_eq!(row.anchor, Some(anchor("answer")));
+            assert!(metadata(&saved, &reference, Access::View)
+                .unwrap()
+                .token
+                .is_none());
+            let token = metadata(&saved, &reference, Access::Agents)
+                .unwrap()
+                .token
+                .unwrap();
+            assert!(
+                matches!(Command::Approve.action(&saved,&token),Ok(Action::ApprovePlanArtifact { reference: r }) if r==reference)
+            );
+            assert!(Command::Approve.action(&saved, "unrelated").is_err());
+            saved.rich_plans.revisions[0].inherited = true;
+            assert!(Command::Approve.action(&saved, &token).is_err());
+            saved.rich_plans.revisions[0].inherited = false;
+            let mut newer = revision;
+            newer.document.revision_id = "r2".into();
+            newer.publication.as_mut().unwrap().publication_id = "publication2".into();
+            saved.rich_plans.revisions.push(newer);
+            assert!(Command::Approve.action(&saved, &token).is_err());
+        }
+    }
+}
+
+#[test]
+fn remote_change_actions_require_full_access_and_current_host_result() {
+    use crate::remote::Op;
+    for action in [
+        ChangeAction::Publish("edited".into()),
+        ChangeAction::Regenerate,
+        ChangeAction::Feedback("note".into()),
+    ] {
+        let op = Op::Plan("expired".into(), Command::Change(action));
+        assert_eq!(op.access(), Access::Development);
+    }
+    use grove_core::provider::Provider;
+    for provider in [Provider::Codex, Provider::Claude] {
+        let saved =
+            SavedSession::empty("session".into(), provider, "project".into(), "/repo".into());
+        assert!(resolve(&saved, "expired").is_err());
+    }
+}

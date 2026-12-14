@@ -32,12 +32,12 @@ pub(super) struct Key {
 #[derive(Default)]
 pub(super) struct Descriptions {
     entries: HashMap<Key, Entry>,
-    open: Option<Key>,
+    pub(super) open: Option<Key>,
     scopes: HashMap<(String, String), Scope>,
     revision: u64,
     focus: Option<FocusHandle>,
     return_focus: Option<FocusHandle>,
-    focus_pending: bool,
+    pub(super) focus_pending: bool,
     sessions: HashMap<SessionId, gpui::Subscription>,
     hydrated: HashSet<(SessionId, String)>,
     linked: HashMap<SessionId, Key>,

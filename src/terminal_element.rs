@@ -22,8 +22,31 @@ use crate::terminal::mouse::{self, AbsCell};
 use crate::theme as c;
 use crate::zoom::ZoomState;
 
+/// An immutable host viewport with a local paint cache. It cannot resize,
+/// attach, launch or send input to any terminal on the controller.
+pub(crate) struct RemoteGrid {
+    pub snapshot: grove_terminal::Snapshot,
+    pub cursor: (u16, u16, bool),
+    pub offset: usize,
+    scene: std::cell::RefCell<Option<(TermSceneKey, Rc<TermScene>)>>,
+}
+impl RemoteGrid {
+    pub(crate) fn new(frame: &crate::remote::TerminalFrame) -> Option<Rc<Self>> {
+        Some(Rc::new(Self {
+            snapshot: frame.decode()?,
+            cursor: frame.cursor,
+            offset: frame.offset,
+            scene: Default::default(),
+        }))
+    }
+}
+enum Source {
+    Local(gpui::Entity<TerminalSession>),
+    Remote(Rc<RemoteGrid>),
+}
+
 pub struct TerminalElement {
-    session: gpui::Entity<TerminalSession>,
+    source: Source,
     selection: Option<(AbsCell, AbsCell)>,
     cursor_visible: bool,
     zoom: f32,
@@ -32,6 +55,20 @@ pub struct TerminalElement {
 }
 
 impl TerminalElement {
+    pub(crate) fn remote(
+        grid: Rc<RemoteGrid>,
+        selection: Option<(AbsCell, AbsCell)>,
+        zoom: f32,
+        bounds_out: Rc<StdCell<Bounds<Pixels>>>,
+    ) -> Self {
+        Self {
+            source: Source::Remote(grid),
+            selection,
+            cursor_visible: true,
+            zoom,
+            bounds_out,
+        }
+    }
     pub fn new(
         session: gpui::Entity<TerminalSession>,
         selection: Option<(AbsCell, AbsCell)>,
@@ -40,7 +77,7 @@ impl TerminalElement {
         bounds_out: Rc<StdCell<Bounds<Pixels>>>,
     ) -> Self {
         Self {
-            session,
+            source: Source::Local(session),
             selection,
             cursor_visible,
             zoom,
@@ -138,14 +175,21 @@ impl Element for TerminalElement {
         let cell_h = zoom.cell_h();
 
         // Resize before reading the snapshot, never the reverse, so the painted frame matches the dims the PTY was just told about.
-        let dims = zoom.pty_dims(f32::from(bounds.size.width), f32::from(bounds.size.height));
-        self.session.update(cx, |session, cx| {
-            session.resize(dims.0, dims.1);
-            // Deferred to here so a reattached tmux client is born at the final tile size, avoiding an attach-then-relayout SIGWINCH.
-            if session.is_pending_attach() {
-                session.attach_now(cx);
+        let dims = match &self.source {
+            Source::Remote(grid) => (grid.snapshot.rows, grid.snapshot.cols),
+            Source::Local(session) => {
+                let dims =
+                    zoom.pty_dims(f32::from(bounds.size.width), f32::from(bounds.size.height));
+                session.update(cx, |session, cx| {
+                    session.resize(dims.0, dims.1);
+                    // Deferred to here so a reattached tmux client is born at the final tile size, avoiding an attach-then-relayout SIGWINCH.
+                    if session.is_pending_attach() {
+                        session.attach_now(cx);
+                    }
+                });
+                dims
             }
-        });
+        };
 
         let regular = gpui::font(fonts::MONO_FAMILY);
         let bold_font = gpui::font(fonts::MONO_FAMILY).bold();
@@ -163,11 +207,27 @@ impl Element for TerminalElement {
             theme_generation: cx.global::<c::ThemeState>().generation,
             background_bits: background_bits(background),
         };
-        let (key, (cur_row, cur_col, cur_hidden), snapshot) =
-            self.session.read(cx).render_frame(geom);
+        let ((key, (cur_row, cur_col, cur_hidden), snapshot), cache) = match &self.source {
+            Source::Local(session) => {
+                let local = session.read(cx);
+                (local.render_frame(geom), local.scene_cache().cloned())
+            }
+            Source::Remote(grid) => (
+                (
+                    TermSceneKey {
+                        geom,
+                        damage_gen: 0,
+                        display_offset: grid.offset,
+                    },
+                    grid.cursor,
+                    None,
+                ),
+                grid.scene.borrow().clone(),
+            ),
+        };
         let scrollback = key.display_offset;
         // Cheapest first: full key match reuses the whole scene; `geom`-only match re-keys rows by content hash; else discard everything.
-        let (cached, reusable_rows) = match self.session.read(cx).scene_cache() {
+        let (cached, reusable_rows) = match cache.as_ref() {
             Some((k, scene)) if *k == key => (Some(scene.clone()), None),
             Some((k, scene)) if k.geom == key.geom => (None, Some(scene.clone())),
             _ => (None, None),
@@ -176,7 +236,10 @@ impl Element for TerminalElement {
         let scene = match cached {
             Some(scene) => scene,
             None => {
-                let snapshot = snapshot.unwrap_or_else(|| self.session.read(cx).snapshot());
+                let snapshot = snapshot.unwrap_or_else(|| match &self.source {
+                    Source::Remote(grid) => grid.snapshot.clone(),
+                    Source::Local(session) => session.read(cx).snapshot(),
+                });
                 // Content-addressed pool of the previous frame's rows, rebuilt per miss.
                 let pool: std::collections::HashMap<u64, Rc<RowScene>> = reusable_rows
                     .iter()
@@ -297,8 +360,12 @@ impl Element for TerminalElement {
                 let rows = grove_core::theme::with_current(render_grid);
                 let scene = Rc::new(TermScene { rows });
                 // Cache lives on the session, not gpui element state: element state is keyed by the ancestor id path, which embeds the tile slot — moving a tile would invalidate it.
-                self.session
-                    .update(cx, |session, _| session.set_scene_cache(key, scene.clone()));
+                match &self.source {
+                    Source::Remote(grid) => *grid.scene.borrow_mut() = Some((key, scene.clone())),
+                    Source::Local(local) => {
+                        local.update(cx, |session, _| session.set_scene_cache(key, scene.clone()))
+                    }
+                }
                 scene
             }
         };

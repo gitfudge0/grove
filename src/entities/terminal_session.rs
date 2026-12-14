@@ -879,6 +879,10 @@ impl TerminalSession {
         (key, term.cursor(), snapshot)
     }
 
+    pub(crate) fn remote_viewport(&self, offset: usize) -> Option<crate::remote::TerminalFrame> {
+        crate::remote::TerminalFrame::capture(&self.model(), offset)
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.model().snapshot()
     }

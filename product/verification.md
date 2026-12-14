@@ -4,9 +4,19 @@ Linux isolated native captures exercised Home, the host model picker, the named
 computer line, tasks, attachments, interrupted transfers and Side chat. The
 local and remote transcript and composer matched at 1080 × 738 with identical
 sample messages. The mock is illustrative. Grove keeps its native navigation,
-status groups and session header. The host sends a bounded transcript, image
-indicators and private queue previews. Queue editing and complex or secret
-requests still require the host.
+status groups and session header. A further Linux run checked inline artifact
+rows, revision selection, a read-only child transcript, Side chat, attachments
+and files in the native test app. Paired processes checked seeded
+publication anchors against the paged transcript for all three grants, plus
+terminal and Git dispatch. Tests with provider fixtures covered grouped
+answers, forms, approval changes, private queue edits and history updates.
+A separate signed-in Codex run on a disposable local checkout checked
+description generation, reopening the exact publication via the keyboard,
+staleness, draft preservation and the remote action metadata for each grant.
+The full navigation check used a 1680 × 1050 display. The checkout menu was
+unavailable in the 1080 × 738 live fixture. Signed-in generation over a paired
+connection, live plan responses, PR publishing, concurrent edits and provider
+recovery still require separate verification.
 
 Paired Linux processes exercised Codex and Claude with disposable configurations.
 Both advertised models, accepted the selected model, showed the first prompt

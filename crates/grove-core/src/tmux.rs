@@ -384,6 +384,54 @@ pub fn scroll(name: &str, up: bool, lines: usize) -> Option<usize> {
     Some(value.trim().parse().unwrap_or(0))
 }
 
+/// Read a second viewport without putting the shared pane into copy-mode or
+/// changing the host's scroll position or paste buffer. Run off the UI thread.
+pub fn capture_history(name: &str, rows: u16, offset: usize) -> Option<(usize, usize, Vec<u8>)> {
+    let target = format!("={name}:");
+    let details = tmux()
+        .args([
+            "display-message",
+            "-p",
+            "-t",
+            &target,
+            "#{session_name} #{pane_id} #{history_size}",
+        ])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !details.status.success() {
+        return None;
+    }
+    let message = std::str::from_utf8(&details.stdout).ok()?;
+    let mut fields = message.split_whitespace();
+    if fields.next()? != name {
+        return None;
+    }
+    let pane = fields.next()?;
+    let history: usize = fields.next()?.parse().ok()?;
+    let offset = history.min(offset);
+    let start = -(i64::try_from(offset).ok()?);
+    let end = start + i64::from(rows) - 1;
+    let data = tmux()
+        .args([
+            "capture-pane",
+            "-e",
+            "-p",
+            "-t",
+            pane,
+            "-S",
+            &start.to_string(),
+            "-E",
+            &end.to_string(),
+        ])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    data.status
+        .success()
+        .then_some((history, offset, data.stdout))
+}
+
 /// Copies a Grove selection from tmux's own history. Tmux-backed sessions are
 /// rendered on an alternate screen, so GroveTerm only contains the current
 /// copy-mode viewport and cannot read an endpoint after it scrolls off screen.
@@ -1093,6 +1141,14 @@ mod tests {
             "selection fixture viewport must stay fixed"
         );
 
+        let (history, offset, content) =
+            capture_history(name, 6, 99).expect("read remote viewport");
+        assert_eq!(offset, history);
+        assert_eq!(offset, 10);
+        let text = String::from_utf8(content).unwrap();
+        assert!(text.contains("line-01-abcdefghij"));
+        assert!(!text.contains("line-07-abcdefghij"));
+        assert_eq!(display(name, "#{pane_in_mode}"), "0");
         // Output ends in a newline: absolute row 0 is blank, row 1 is
         // line-15, row 2 is line-14, and row 12 is line-04. Endpoint columns
         // are zero-based and inclusive, exactly as GroveTerm::selection_text.

@@ -11,11 +11,19 @@ pub(crate) struct ConversationState {
     pub status: Status,
     pub error: Option<String>,
     pub items: Vec<Value>,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(skip)]
+    pub history: Option<super::history::Display>,
     pub periods: Vec<(usize, Option<usize>, Option<u64>)>,
     pub context: Option<ContextUsage>,
     pub catalog: Option<ModelCatalog>,
     #[serde(default)]
     pub queued: Vec<(u64, String)>,
+    #[serde(default)]
+    pub requests: super::interactions::Requests,
+    #[serde(default)]
+    pub queue: super::interactions::Queue,
     pub epoch: u64,
     pub approval: Option<Value>,
     pub question: Option<QuestionRequest>,
@@ -23,10 +31,19 @@ pub(crate) struct ConversationState {
 
 impl ConversationState {
     pub fn capture(s: &Snapshot, access: Access) -> Self {
+        Self::capture_for_poll(s, access, true)
+    }
+    pub(super) fn capture_for_poll(s: &Snapshot, access: Access, include_recent: bool) -> Self {
         let control = access >= Access::Agents;
         let mut remaining = 384 * 1024usize;
         let mut items = Vec::new();
-        for item in s.saved.items.iter().rev().take(160) {
+        for item in s
+            .saved
+            .items
+            .iter()
+            .rev()
+            .take(if include_recent { 160 } else { 0 })
+        {
             let mut v = match item["type"].as_str() {
                 Some("userMessage" | "agentMessage") => {
                     let text = grove_core::provider::item_text(item);
@@ -110,35 +127,26 @@ impl ConversationState {
             })
             .collect();
         items.retain(|v| !v.is_null());
-        let approval = s
-            .approvals
-            .first()
-            .filter(|a| control && serde_json::to_vec(a).is_ok_and(|v| v.len() <= 16384))
-            .cloned();
-        let question = s
-            .questions
-            .first()
-            .filter(|q| {
-                control
-                    && q.questions.len() == 1
-                    && !q.questions[0].secret
-                    && serde_json::to_vec(q).is_ok_and(|v| v.len() <= 16384)
-            })
-            .cloned();
+        let mut requests = super::interactions::Requests::capture(s, access);
+        let needs_host = requests.needs_host(s);
+        // Preserve the single-request fields used by older controllers.
+        let approval = (!requests.approvals.is_empty()).then(|| requests.approvals.remove(0));
+        let question = (!requests.questions.is_empty()).then(|| requests.questions.remove(0));
         let catalog = control
             .then(|| ModelCatalog::from_snapshot(s))
             .filter(|c| serde_json::to_vec(c).is_ok_and(|v| v.len() < 1_048_576));
-        let needs_host = (approval.is_none() && !s.approvals.is_empty())
-            || (question.is_none() && !s.questions.is_empty())
-            || !s.elicitations.is_empty();
         Self {
             provider: s.saved.provider,
             status: s.status,
             items,
+            revision: super::history::revision(s, access),
+            history: None,
             periods,
             context: s.saved.context,
             catalog,
             queued: vec![],
+            queue: Default::default(),
+            requests,
             epoch: s.interaction_epoch,
             approval,
             question,
@@ -162,24 +170,30 @@ impl ConversationState {
             .collect();
         s.saved.provider = self.provider;
         s.turn_id = turn;
-        if s.saved.items != self.items {
-            s.saved.items = self.items.clone().into();
+        if let Some(history) = &self.history {
+            history.apply(s);
+        } else {
+            if s.saved.items != self.items {
+                s.saved.items = self.items.clone().into();
+            }
+            s.saved.work_periods = self
+                .periods
+                .iter()
+                .map(|&(start_item, end_item, duration_ms)| WorkPeriod {
+                    start_item,
+                    end_item,
+                    duration_ms,
+                    subagents: vec![],
+                })
+                .collect();
         }
-        s.saved.work_periods = self
-            .periods
-            .iter()
-            .map(|&(start_item, end_item, duration_ms)| WorkPeriod {
-                start_item,
-                end_item,
-                duration_ms,
-                subagents: vec![],
-            })
-            .collect();
         s.saved.context = self.context;
         s.error.clone_from(&self.error);
         s.interaction_epoch = self.epoch;
         s.approvals = self.approval.clone().into_iter().collect();
         s.questions = self.question.clone().into_iter().collect();
+        self.requests.apply(s);
+        self.queue.apply(s);
         if let Some(catalog) = &self.catalog {
             catalog.apply(s);
         }

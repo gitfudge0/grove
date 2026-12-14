@@ -4,6 +4,8 @@ use crate::views::{
     status::{self, StatusKind},
 };
 use gpui::Div;
+const SIDE_SPLIT_MIN_WIDTH: f32 = 1070.;
+const SIDE_CHAT_WIDTH: f32 = 400.;
 
 fn access_name(access: Access) -> &'static str {
     match access {
@@ -83,6 +85,7 @@ fn access_choices(selected: Access, cx: &Context<Machines>) -> Div {
         }))
 }
 
+mod checkout;
 mod devices;
 pub(super) mod digits;
 pub(super) mod pairing_ui;
@@ -105,7 +108,9 @@ impl Render for Machines {
                 Ui::Open(key) | Ui::Forget(key) | Ui::Route(key) | Ui::Revoke(key) => {
                     format!("{glyph}:{key}")
                 }
+                Ui::SnippetDestination(path) => format!("snippet:{path}"),
                 Ui::Call(Op::Script(id)) => format!("script:{id}"),
+                Ui::Call(Op::Repository(repo)) => format!("repo:{repo:?}"),
                 _ => format!("{glyph}:{label}"),
             };
             let id = gpui::SharedString::from(format!("machine-{identity}"));
@@ -160,14 +165,23 @@ impl Render for Machines {
             && self.side_chat_open
             && self.access >= Access::Agents
             && self.state.side_chat.is_some();
-        let narrow_side = side_chat && w.viewport_size().width < rpx(1070.).to_pixels(w.rem_size());
+        let narrow_side = side_chat
+            && w.viewport_size().width < rpx(SIDE_SPLIT_MIN_WIDTH).to_pixels(w.rem_size());
         let mut composer = crate::views::components::composer_surface()
             .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
             .mx_auto();
         let mut checkout = div().flex().flex_col().gap(rpx(SPACE_LG));
         let show_artifacts = native && self.checkout_open && self.state.artifact_support;
         if show_artifacts {
+            if self.state.parity && self.access >= Access::Agents {
+                checkout = checkout.children(self.child_activity(cx));
+            }
             checkout = checkout.child(self.render_artifacts(w, cx));
+            if self.state.parity && self.access >= Access::Agents {
+                checkout = checkout
+                    .child(self.render_archive(w, cx))
+                    .child(self.session_details(w, cx));
+            }
         }
         let mut page = div()
             .w_full()
@@ -698,6 +712,24 @@ impl Render for Machines {
                             }
                             _ => op.preview(),
                         }))
+                        .when(matches!(op, Op::Snippet { .. }), |d| {
+                            let mut destinations = row();
+                            for (path, branch) in
+                                s.checkouts.get(&self.target.project).into_iter().flatten()
+                            {
+                                destinations = destinations.child(button(
+                                    "folder",
+                                    if branch.is_empty() {
+                                        path.clone()
+                                    } else {
+                                        branch.clone()
+                                    },
+                                    Ui::SnippetDestination(path.clone()),
+                                    matches!(op,Op::Snippet{checkout,..} if path==checkout),
+                                ));
+                            }
+                            d.child(destinations)
+                        })
                         .child(row().child(b!("close", "Cancel", Ui::Cancel)).child(button(
                             "check",
                             "Confirm".into(),
@@ -725,17 +757,42 @@ impl Render for Machines {
                                 .unwrap_or_default(),
                         ))
                     })
-                    .child(
-                        div()
-                            .id("remote-output")
-                            .when(!session, |d| d.max_h(rpx(MODAL_SCROLL_MAX_H)))
-                            .overflow_y_scroll()
-                            .child(
-                                div()
-                                    .when(s.terminal, |d| d.font_family(crate::fonts::MONO_FAMILY))
-                                    .child(s.text.clone()),
-                            ),
-                    );
+                    .child(self.remote_output(session, cx));
+                if let Some((offset, history, step, selection)) = self
+                    .screen
+                    .controls()
+                    .filter(|_| s.terminal && self.access == Access::Development)
+                {
+                    let mut controls = row().child(b!(
+                        "copy",
+                        if selection {
+                            "Copy selection"
+                        } else {
+                            "Copy screen"
+                        },
+                        Ui::CopyTerminal
+                    ));
+                    if ready && offset < history {
+                        controls = controls.child(b!(
+                            "arrow-up",
+                            "Older",
+                            Ui::Call(Op::TerminalPage((offset + step).min(history)))
+                        ));
+                    }
+                    if offset > 0 || selection {
+                        if ready && offset > step {
+                            controls = controls.child(b!(
+                                "arrow-down",
+                                "Newer",
+                                Ui::Call(Op::TerminalPage(offset - step))
+                            ));
+                        }
+                        controls = controls
+                            .child(b!("refresh", "Live", Ui::LiveTerminal))
+                            .child(note(format!("{offset} lines back")));
+                    }
+                    content = content.child(controls);
+                }
                 if s.terminal && self.online {
                     content = content.child(
                         row()
@@ -870,8 +927,24 @@ impl Render for Machines {
                         for (glyph, label, op) in [
                             ("list", "Status", Repo::Status),
                             ("diff", "Diff", Repo::Diff),
-                            ("folder", "List directory", Repo::Files(value.clone())),
-                            ("eye", "Read file", Repo::Read(value.clone())),
+                            (
+                                "folder",
+                                "List directory",
+                                if s.parity {
+                                    Repo::Browse(Browse::Directory(value.clone()), 0)
+                                } else {
+                                    Repo::Files(value.clone())
+                                },
+                            ),
+                            (
+                                "eye",
+                                "Read file",
+                                if s.parity {
+                                    Repo::Browse(Browse::File(value.clone()), 0)
+                                } else {
+                                    Repo::Read(value.clone())
+                                },
+                            ),
                         ] {
                             git = git.child(button(
                                 glyph,
@@ -879,6 +952,32 @@ impl Render for Machines {
                                 Ui::Call(Op::Repository(op)),
                                 false,
                             ));
+                        }
+                        if s.parity {
+                            for (glyph, label, query) in [
+                                ("list", "Changes", Browse::Changes),
+                                ("list", "History", Browse::History),
+                                ("list", "Branches", Browse::Branches),
+                                ("list", "Pull request", Browse::PullRequest),
+                                ("trash", "Review discard", Browse::DiscardScope),
+                                ("search", "Find file", Browse::Find(value.clone())),
+                            ] {
+                                git = git.child(button(
+                                    glyph,
+                                    label.into(),
+                                    Ui::Call(Op::Repository(Repo::Browse(query, 0))),
+                                    false,
+                                ));
+                            }
+                            if !self.target.revision.is_empty() && !value.trim().is_empty() {
+                                git = git.child(b!(
+                                    "arrow-up",
+                                    "Publish to remote",
+                                    Ui::Call(Op::Repository(Repo::Edit(Edit::Publish(
+                                        value.clone()
+                                    ))))
+                                ));
+                            }
                         }
                         if !self.target.revision.is_empty() {
                             for (glyph, label, op) in [
@@ -915,7 +1014,7 @@ impl Render for Machines {
                                 .child(note("Review Status before making changes."))
                                 .child(form_field(
                                     "checkout-argument",
-                                    "Relative path, commit message or worktree name",
+                                    "Path, commit message, worktree or remote name",
                                     &self.argument,
                                     None,
                                     w,
@@ -945,15 +1044,36 @@ impl Render for Machines {
                                 .child(b!(
                                     "folder",
                                     "List directory",
-                                    Ui::Call(Op::Repository(Repo::Files(value.clone())))
+                                    Ui::Call(Op::Repository(if s.parity {
+                                        Repo::Browse(Browse::Directory(value.clone()), 0)
+                                    } else {
+                                        Repo::Files(value.clone())
+                                    }))
                                 ))
                                 .child(b!(
                                     "eye",
                                     "Read file",
-                                    Ui::Call(Op::Repository(Repo::Read(value)))
-                                )),
+                                    Ui::Call(Op::Repository(if s.parity {
+                                        Repo::Browse(Browse::File(value.clone()), 0)
+                                    } else {
+                                        Repo::Read(value.clone())
+                                    }))
+                                ))
+                                .when(s.parity, |d| {
+                                    d.child(b!(
+                                        "search",
+                                        "Find file",
+                                        Ui::Call(Op::Repository(Repo::Browse(
+                                            Browse::Find(value.clone()),
+                                            0
+                                        )))
+                                    ))
+                                }),
                         ),
                 );
+            }
+            if native && (self.files_open || self.checkout_open) && !self.status.is_empty() {
+                checkout = checkout.child(note(self.status.clone()));
             }
             if let Some(result) = self
                 .result
@@ -963,7 +1083,12 @@ impl Render for Machines {
                 checkout = checkout.child(
                     panel()
                         .child(row().child(b!("close", "Close result", Ui::CloseResult)))
-                        .child(result.clone()),
+                        .child(match &self.checkout_page {
+                            Some((query, offset, data)) => {
+                                self.checkout_results(query, *offset, data, w, cx)
+                            }
+                            None => div().child(result.clone()),
+                        }),
                 );
             }
         }
@@ -1117,7 +1242,7 @@ impl Render for Machines {
                             div()
                                 .flex_shrink_0()
                                 .when(narrow_side, |d| d.w_full().h(gpui::relative(0.4)))
-                                .when(!narrow_side, |d| d.w(rpx(400.)).h_full())
+                                .when(!narrow_side, |d| d.w(rpx(SIDE_CHAT_WIDTH)).h_full())
                                 .child(self.side_chat_panel(w, cx)),
                         )
                     })

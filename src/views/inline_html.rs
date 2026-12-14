@@ -5,12 +5,14 @@ mod session;
 #[cfg(test)]
 use session::{browser_link_label, output_html_link};
 mod native_surface;
+pub(super) use native_surface::attachment;
 #[cfg(all(test, target_os = "macos"))]
 use native_surface::recovery_action;
 #[cfg(test)]
 use native_surface::{surface_is_selected, NativeElement};
 
 mod document;
+mod remote_preview;
 
 use document::{read_document, MAX_HTML_BYTES};
 
@@ -447,6 +449,17 @@ fn expanded(artifact: &Entity<HtmlArtifact>, cx: &App) -> bool {
         .is_some_and(|weak| weak.entity_id() == artifact.entity_id())
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn expanded_publication(cx: &App) -> Option<grove_core::visuals::Reference> {
+    cx.try_global::<HtmlUi>()?
+        .expanded
+        .as_ref()?
+        .upgrade()?
+        .read(cx)
+        .publication
+        .clone()
+}
+
 pub(super) fn dismiss_expanded(window: &mut Window, cx: &mut App) -> bool {
     let Some(ui) = cx.try_global::<HtmlUi>() else {
         return false;
@@ -622,11 +635,18 @@ impl Drop for SurfaceLease {
     }
 }
 
-/// Remote HTML is display-only. Never recreate a host publication reference
-/// or attach the document to the selected local conversation.
+/// Only a host-verified workflow gets a response channel. A remote viewer never
+/// gains a local publication reference or access to a local conversation.
+pub(super) struct RemotePlan {
+    pub metadata: crate::remote::artifacts::plan::Plan,
+    pub draft: Rc<std::cell::RefCell<Option<grove_core::rich_plan::ArtifactDraft>>>,
+    pub dispatch: remote_preview::Dispatch,
+}
+
 pub(super) fn open_remote_publication(
     title: String,
     bytes: Vec<u8>,
+    plan: Option<RemotePlan>,
     cx: &mut App,
 ) -> Result<(), String> {
     if bytes.is_empty() || bytes.len() > grove_core::visuals::BUNDLE_LIMIT {
@@ -642,7 +662,7 @@ pub(super) fn open_remote_publication(
             ..Default::default()
         },
         move |window, cx| {
-            let viewer = cx.new(|cx| HtmlArtifact::remote(title, source, window, cx));
+            let viewer = cx.new(|cx| HtmlArtifact::remote(title, source, plan, window, cx));
             cx.new(|cx| gpui_component::Root::new(viewer, window, cx).bordered(false))
         },
     )
@@ -652,6 +672,7 @@ pub(super) fn open_remote_publication(
 
 struct HtmlArtifact {
     remote_title: Option<String>,
+    remote_plan: Option<RemotePlan>,
     publication: Option<grove_core::visuals::Reference>,
     publication_failed: bool,
     workflow: bool,
@@ -688,7 +709,13 @@ struct HtmlArtifact {
     report_theme: String,
 }
 impl HtmlArtifact {
-    fn remote(title: String, source: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn remote(
+        title: String,
+        source: String,
+        plan: Option<RemotePlan>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let scroll = ScrollHandle::new();
         // Only a weak pointer survives construction. No local session owns the viewer.
         let owner = cx.new(|_| HtmlSession::new(PathBuf::new(), scroll.clone()));
@@ -704,6 +731,23 @@ impl HtmlArtifact {
         artifact.remote_title = Some(title);
         artifact.workflow_actions_enabled = false;
         artifact.workflow_status = "Remote · Read only".into();
+        if let Some(plan) = plan {
+            artifact.workflow = true;
+            artifact.workflow_actions_enabled = plan.metadata.token.is_some();
+            if artifact.workflow_actions_enabled {
+                artifact.workflow_status = format!("Revision {}", plan.metadata.revision);
+                let review = grove_core::rich_plan::ReviewState {
+                    artifact_draft: plan.draft.borrow().clone(),
+                    ..Default::default()
+                };
+                let value =
+                    serde_json::json!({"answers":{},"comments":{},"draft":review.artifact_draft})
+                        .to_string()
+                        .replace('<', "\\u003c");
+                artifact.plan_review = Some((review, value));
+                artifact.remote_plan = Some(plan);
+            }
+        }
         // A backtick sequence in untrusted source must not end its code block.
         let fence = "`".repeat(
             source
@@ -733,6 +777,7 @@ impl HtmlArtifact {
         let anchor = gpui::ScrollAnchor::for_handle(scroll.clone());
         let mut artifact = Self {
             remote_title: None,
+            remote_plan: None,
             publication: None,
             publication_failed: false,
             workflow: false,
@@ -781,6 +826,74 @@ impl HtmlArtifact {
         }
         artifact
     }
+    fn remote_response(&mut self, payload: DocumentResponse, cx: &mut Context<Self>) {
+        use crate::remote::artifacts::plan::Command;
+        let Some(plan) = self
+            .remote_plan
+            .as_ref()
+            .filter(|_| self.workflow_actions_enabled)
+        else {
+            return;
+        };
+        let command = if let Some(change) = &plan.metadata.change {
+            use crate::remote::artifacts::plan::ChangeAction;
+            match payload.action.as_str() {
+                "copy-markdown" => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(change.markdown.clone()));
+                    self.workflow_status = "Copied Markdown".into();
+                    cx.notify();
+                    return;
+                }
+                "preview-pr" => {
+                    let Some((url, body)) = &change.preview else {
+                        return;
+                    };
+                    if let Err(e) =
+                        remote_preview::open(url.clone(), body.clone(), plan.dispatch.clone(), cx)
+                    {
+                        self.workflow_status = e;
+                        cx.notify();
+                    }
+                    return;
+                }
+                "regenerate" => Command::Change(ChangeAction::Regenerate),
+                "feedback" => Command::Change(ChangeAction::Feedback(payload.response)),
+                _ => return,
+            }
+        } else {
+            match payload.action.as_str() {
+                "plan-draft" => {
+                    // Keep unsent answers in this controller, separate from the host draft.
+                    if let Ok(comments) = serde_json::from_str(&payload.response) {
+                        *plan.draft.borrow_mut() = Some(grove_core::rich_plan::ArtifactDraft {
+                            answers: payload.answers,
+                            comments,
+                        });
+                    }
+                    return;
+                }
+                "approve" => Command::Approve,
+                "change-decisions" => Command::ChangeDecisions,
+                "feedback" => Command::Feedback {
+                    answers: payload.answers,
+                    response: payload.response,
+                },
+                _ => return,
+            }
+        };
+        self.workflow_status = match (plan.dispatch)(command, cx) {
+            Ok(()) => {
+                self.workflow_actions_enabled = false;
+                if let Some(surface) = &self.surface {
+                    surface.native.report_theme("window.__groveWorkflowActionsEnabled=false;window.dispatchEvent(new Event('grove:action-state'));",false);
+                }
+                "Requested · Check the host session for confirmation".into()
+            }
+            Err(error) => error,
+        };
+        cx.notify();
+    }
+
     fn read_publication(&mut self, cx: &mut Context<Self>) {
         let Some(reference) = self.publication.clone() else {
             return;
@@ -933,6 +1046,16 @@ impl HtmlArtifact {
                     this.surface = None;
                 }
                 let visible = expanded(&cx.entity(), cx);
+                if this.remote_plan.is_some() && status == Some(LoadStatus::Ready) {
+                    if let Some(payload) = this
+                        .surface
+                        .as_ref()
+                        .and_then(|s| s.native.take_workflow_response())
+                        .and_then(|raw| serde_json::from_str::<DocumentResponse>(&raw).ok())
+                    {
+                        this.remote_response(payload, cx);
+                    }
+                }
                 if visible && this.plan_review.is_some() {
                     this.last_plan_view = Some(std::time::Instant::now());
                 }

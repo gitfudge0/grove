@@ -294,6 +294,23 @@ impl ResultDocument {
     }
 
     pub fn publish(&self, session: &str, anchor: &str) -> Result<visuals::Reference, String> {
+        let revision = self.publication_revision()?;
+        if let Some(reference) =
+            visuals::existing_publication(&visuals::directory()?, session, anchor, &revision, true)?
+        {
+            return Ok(reference);
+        }
+        workflow_document::publish_in_series(
+            session,
+            anchor,
+            &revision,
+            self.marker(),
+            &self.title(),
+            self.html(),
+        )
+    }
+
+    pub fn publication_revision(&self) -> Result<String, String> {
         // Bind to the validated source, so a runtime upgrade reopens the original bytes.
         let mut source = match self {
             Self::Description(d) => serde_json::to_value(d.as_ref()),
@@ -307,20 +324,7 @@ impl ResultDocument {
             self.marker(),
             visuals::digest(source.to_string().as_bytes())
         );
-        if let Some(reference) =
-            visuals::existing_publication(&visuals::directory()?, session, anchor, &revision, true)?
-        {
-            return Ok(reference);
-        }
-        let html = self.html();
-        workflow_document::publish_in_series(
-            session,
-            anchor,
-            &revision,
-            self.marker(),
-            &self.title(),
-            html,
-        )
+        Ok(revision)
     }
 }
 fn priority(value: u8) -> String {

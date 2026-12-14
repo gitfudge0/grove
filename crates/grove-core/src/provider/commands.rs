@@ -80,6 +80,11 @@ pub enum Action {
         index: usize,
         message_id: String,
     },
+    RemoteRewind {
+        index: usize,
+        message_id: String,
+        reservation: Option<crate::checkpoint::RestoreReservation>,
+    },
     RewindMessage {
         index: usize,
         message_id: String,
@@ -127,6 +132,11 @@ pub enum Action {
         text: String,
         images: Vec<String>,
         mode: SubmissionMode,
+    },
+    /// Compare a controller's queue view again when the actor receives the action.
+    CheckedQueue {
+        revision: u64,
+        action: Box<Action>,
     },
     RemoveQueued(u64),
     BeginQueuedEdit(u64),

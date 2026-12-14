@@ -183,6 +183,9 @@ pub struct PendingEdit {
     /// Rewind-first handoff, distinct from the legacy inline editor.
     #[serde(default)]
     pub rewind: bool,
+    /// The requesting computer restores the message in its own composer.
+    #[serde(default)]
+    pub remote_rewind: bool,
     #[serde(default)]
     pub composer_draft: Option<(String, Vec<String>)>,
     #[serde(default)]

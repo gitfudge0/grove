@@ -21,6 +21,7 @@ pub mod tokens;
 mod worktree_launcher;
 
 mod codex_view;
+pub(crate) use codex_view::file_choices;
 #[cfg(test)]
 pub(crate) use codex_view::CodexView;
 pub mod components;

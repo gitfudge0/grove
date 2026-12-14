@@ -6,11 +6,13 @@ use gpui_component::text::TextView;
 const SIDE_CHAT_USER_MAX_WIDTH: f32 = 320.;
 
 pub(super) struct SideChat {
-    input: Entity<InputState>,
+    pub(super) input: Entity<InputState>,
     _subscription: gpui::Subscription,
     scroll: gpui::ScrollHandle,
     pending: Option<(String, String, Instant)>,
     error: Option<String>,
+    before: usize,
+    earlier: Vec<(String, String)>,
 }
 
 impl SideChat {
@@ -39,6 +41,8 @@ impl SideChat {
             scroll: Default::default(),
             pending: None,
             error: None,
+            before: 0,
+            earlier: Vec::new(),
         }
     }
 
@@ -49,6 +53,10 @@ impl SideChat {
         cx: &mut Context<Machines>,
     ) {
         let Some(state) = state else { return };
+        if state.before != self.before {
+            self.earlier.clear();
+            self.before = state.before;
+        }
         let acknowledged = self
             .pending
             .as_ref()
@@ -83,7 +91,19 @@ impl Machines {
 
     pub(super) fn side_chat_reply(&mut self, response: Response, cx: &mut Context<Self>) {
         self.status.clear();
-        if let Response::Error(error) = response {
+        if let Response::SideHistory(identity, before, mut page) = response {
+            if self.state.draft_identity == identity && self.matches_session(&self.target) {
+                if let Some(chat) = self.side_chat_mut() {
+                    if before == chat.before.saturating_sub(chat.earlier.len())
+                        && page.len() <= before
+                    {
+                        page.append(&mut chat.earlier);
+                        chat.earlier = page;
+                        chat.error = None;
+                    }
+                }
+            }
+        } else if let Response::Error(error) = response {
             if let Some(chat) = self.side_chat_mut() {
                 chat.error = Some(error);
                 chat.pending = None;
@@ -164,7 +184,36 @@ impl Machines {
             .flex()
             .flex_col()
             .gap(rpx(SPACE_2XL));
-        for (index, (role, text)) in state.messages.iter().enumerate() {
+        let before = state.before.saturating_sub(chat.earlier.len());
+        if before > 0 && self.matches_session(&self.target) {
+            let target = self.target.clone();
+            history = history.child(
+                components::transcript_action(
+                    "side-chat-older",
+                    "Load earlier messages",
+                    false,
+                    w,
+                    cx,
+                )
+                .icon(
+                    gpui_component::Icon::default()
+                        .path("icons/arrow-up.svg")
+                        .size(rpx(ICON_SM)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.pending.is_none() && this.matches_session(&target) {
+                        if let Err(error) = this.send(Op::OlderSide(before)) {
+                            if let Some(chat) = this.side_chat_mut() {
+                                chat.error = Some(error.to_string());
+                            }
+                        }
+                        cx.notify();
+                    }
+                })),
+            );
+        }
+        for (offset, (role, text)) in chat.earlier.iter().chain(&state.messages).enumerate() {
+            let index = before + offset;
             let user = role == "user";
             let body = TextView::markdown(("side-chat-text", index), text.clone())
                 .style(codex_view::markdown_style(w))
@@ -248,6 +297,7 @@ impl Machines {
                 let question = question.clone();
                 history = history.child(
                     components::transcript_action("side-chat-retry", "Retry", false, w, cx)
+                        .icon(gpui_component::Icon::default().path("icons/refresh.svg"))
                         .on_click(cx.listener(move |this, _, w, cx| {
                             let Some(current) =
                                 this.active_conversation().map(|c| &c.side_chat.input)

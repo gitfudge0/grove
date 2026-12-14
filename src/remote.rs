@@ -1,20 +1,28 @@
 //! Host-owned desktop sessions. Only typed, explicitly authorized requests
 //! cross from network workers to the GPUI thread.
+pub(crate) mod archive;
 pub(crate) mod artifacts;
 pub mod attachments;
 mod catalog;
 pub use catalog::{ModelCatalog, ModelSettings};
 mod checkout;
+pub(crate) use checkout::{Browse, CheckoutPage, Edit};
 mod conversation;
 pub(crate) use conversation::ConversationState;
 pub mod client;
+mod history;
 mod host;
+pub(crate) mod interactions;
+mod session;
+pub(crate) use session::Command as SessionCommand;
+mod activity;
 pub mod invitation;
 pub mod nearby;
 pub mod pair_code;
 pub mod relay;
 mod side_chat;
 pub(crate) use side_chat::SideChatState;
+mod terminal_frame;
 mod wire;
 use anyhow::{bail, ensure, Context as _, Result};
 use futures::channel::mpsc as channel;
@@ -30,6 +38,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+pub(crate) use terminal_frame::TerminalFrame;
 pub use wire::{random, Identity, Link};
 pub fn computer_name() -> String {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -107,7 +116,16 @@ impl Book {
 pub enum Op {
     Receipt(String),
     Inspect,
+    InspectDelta,
+    Session(SessionCommand),
+    Suggest(String),
+    History {
+        base: u64,
+        offset: usize,
+    },
+    Archive(archive::Request),
     Artifacts(artifacts::Request),
+    Plan(String, artifacts::plan::Command),
     Launch(String),
     Configure {
         model: Option<String>,
@@ -132,6 +150,7 @@ pub enum Op {
     },
     Prompt(String),
     SideQuestion(String),
+    OlderSide(usize),
     StopSideChat(String),
     // true steers, false queues. Plain Send retains the legacy Prompt shape.
     Continue(String, bool),
@@ -140,6 +159,8 @@ pub enum Op {
     Outgoing(Box<Op>, Arc<attachments::Selection>),
     Stop,
     FinishSession,
+    Respond(interactions::Reply),
+    Queue(u64, interactions::QueueAction),
     Approve(u64, serde_json::Value, bool),
     Answer(u64, serde_json::Value, String),
     ReplyQuestion(
@@ -148,6 +169,13 @@ pub enum Op {
         serde_json::Value,
         Option<grove_core::provider::QuestionAnswers>,
     ),
+    Snippet {
+        command: String,
+        checkout: String,
+        source_id: String,
+        source_digest: [u8; 32],
+    },
+    TerminalPage(usize),
     Input(Vec<u8>),
     Resize(u16, u16),
     Script(String),
@@ -155,6 +183,8 @@ pub enum Op {
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub enum Repo {
+    Browse(Browse, usize),
+    Edit(Edit),
     Status,
     Diff,
     Stage,
@@ -170,16 +200,47 @@ pub enum Repo {
     Read(String),
 }
 impl Op {
+    /// Passive reads do not claim control, record a receipt, or write the
+    /// activity journal. Grant and generation checks still apply.
+    pub(crate) fn passive(&self) -> bool {
+        matches!(
+            self,
+            Self::Inspect
+                | Self::InspectDelta
+                | Self::Receipt(_)
+                | Self::OlderSide(_)
+                | Self::Suggest(_)
+                | Self::History { .. }
+                | Self::TerminalPage(_)
+                | Self::Repository(
+                    Repo::Browse(..) | Repo::Diff | Repo::Status | Repo::Files(_) | Repo::Read(_)
+                )
+                | Self::Archive(archive::Request::List(_))
+                | Self::Artifacts(_)
+                | Self::Catalog { detailed: true, .. }
+        )
+    }
+
     pub fn access(&self) -> Access {
         match self {
-            Self::Inspect | Self::Receipt(_) | Self::Artifacts(_) => Access::View,
+            Self::Session(command) => command.access(),
+            Self::History { .. }
+            | Self::InspectDelta
+            | Self::Inspect
+            | Self::Receipt(_)
+            | Self::Artifacts(_) => Access::View,
             Self::Launch(name) if name == "Codex" || name == "Claude" => Access::Agents,
             Self::Configure { settings, .. } | Self::Start { settings, .. }
                 if settings.needs_development() =>
             {
                 Access::Development
             }
-            Self::RefreshModels
+            Self::Plan(_, artifacts::plan::Command::Change(_)) => Access::Development,
+            Self::Respond(reply) => reply.access(),
+            Self::Archive(_)
+            | Self::Queue(..)
+            | Self::Plan(..)
+            | Self::RefreshModels
             | Self::Configure { .. }
             | Self::Catalog { .. }
             | Self::Start { .. }
@@ -187,6 +248,7 @@ impl Op {
             | Self::Continue(..)
             | Self::Upload(..)
             | Self::Outgoing(..)
+            | Self::OlderSide(_)
             | Self::SideQuestion(_)
             | Self::StopSideChat(_)
             | Self::Stop
@@ -227,6 +289,8 @@ pub struct SessionCard {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    pub parity: bool,
+    pub draft_identity: String,
     pub side_chat: Option<SideChatState>,
     pub conversation: Option<Box<ConversationState>>,
     pub session_cards: BTreeMap<u64, SessionCard>,
@@ -252,13 +316,19 @@ pub struct State {
     pub scripts: Vec<(String, String)>,
     pub text: String,
     pub terminal: bool,
+    pub terminal_frame: Option<TerminalFrame>,
     pub approval: Option<(u64, serde_json::Value, String)>,
     pub question: Option<(u64, serde_json::Value, String)>,
     pub turn: Option<String>,
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Response {
+    SideHistory(String, usize, Vec<(String, String)>),
+    TerminalPage(TerminalFrame),
+    Archive(archive::Page),
     Artifacts(artifacts::Reply),
+    History(String, bool),
+    Suggestions(String, Vec<String>),
     Catalog(Box<ModelCatalog>),
     Started(String, u64, String),
     State(Box<State>),
@@ -271,6 +341,7 @@ pub enum Response {
 // checkout worker is still producing an answer.
 #[derive(Clone)]
 pub struct Connection {
+    history: Arc<std::sync::Mutex<history::Transfer>>,
     artifacts: Arc<std::sync::Mutex<artifacts::Transfer>>,
     peer: String,
     upload: Option<Arc<attachments::Staged>>,
@@ -354,6 +425,7 @@ fn serve(
     }
     let (reply, rx) = mpsc::channel();
     let connection = Connection {
+        history: Default::default(),
         artifacts: Default::default(),
         peer: link.peer.clone(),
         upload: None,
@@ -393,6 +465,7 @@ fn serve(
         let repo_id = matches!(
             call.op,
             Op::Repository(_)
+                | Op::Archive(archive::Request::Reopen(_))
                 | Op::Catalog {
                     detailed: false,
                     ..
@@ -469,8 +542,19 @@ pub struct Receipt {
 impl Op {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Inspect => "Refresh",
+            Self::Session(_) => "Update session",
+            Self::Suggest(_) => "Find files",
+            Self::History { .. } => "Read conversation",
+            Self::Inspect | Self::InspectDelta => "Refresh",
+            Self::Archive(archive::Request::List(_)) => "Read session history",
+            Self::Archive(archive::Request::Reopen(_)) => "Reopen session",
             Self::Artifacts(_) => "Read artifacts",
+            Self::Plan(
+                _,
+                artifacts::plan::Command::Change(artifacts::plan::ChangeAction::Publish(_)),
+            ) => "Update PR description",
+            Self::Plan(_, artifacts::plan::Command::Change(_)) => "Respond to change artifact",
+            Self::Plan(..) => "Respond to plan",
             Self::RefreshModels | Self::Catalog { .. } => "List models",
             Self::Configure { .. } => "Configure model",
             Self::Receipt(_) => "Check receipt",
@@ -479,16 +563,23 @@ impl Op {
             Self::Upload(..) => "Upload attachments",
             Self::Outgoing(op, _) => op.label(),
             Self::Answer(..) | Self::ReplyQuestion(..) => "Send answer",
+            Self::Respond(_) => "Respond to request",
+            Self::Queue(..) => "Update queue",
             Self::Approve(_, _, true) => "Allow once",
             Self::Approve(..) => "Deny",
+            Self::OlderSide(_) => "Load earlier Side chat",
             Self::SideQuestion(_) => "Ask in Side chat",
             Self::StopSideChat(_) => "Stop Side chat",
             Self::Stop => "Interrupt",
             Self::FinishSession => "Close session",
             Self::Script(_) => "Run script",
+            Self::Snippet { .. } => "Run shell snippet",
+            Self::TerminalPage(_) => "Terminal scrollback",
             Self::Input(_) => "Terminal input",
             Self::Resize(..) => "Resize terminal",
             Self::Repository(op) => match op {
+                Repo::Browse(..) => "Inspect checkout",
+                Repo::Edit(edit) => edit.label(),
                 Repo::Status => "Status",
                 Repo::Diff => "Diff",
                 Repo::Files(_) => "List directory",
@@ -507,7 +598,11 @@ impl Op {
     }
     pub fn preview(&self) -> String {
         match self {
+            Self::Snippet {
+                command, checkout, ..
+            } => format!("Run in {checkout}\n{command}"),
             Self::Launch(name) => format!("Start {name}"),
+            Self::Repository(Repo::Edit(edit)) => edit.preview(),
             Self::Answer(_, _, answer) => format!("Send answer · {answer}"),
             Self::Repository(Repo::Commit(value) | Repo::Create(value)) => {
                 format!("{} · {value}", self.label())
@@ -599,7 +694,7 @@ impl Host {
         ensure!(self.listener.is_some(), "Sharing off");
         let grant = self.book.grants.get(peer).context("Revoked")?.clone();
         ensure!(grant.access >= req.op.access(), "Access denied");
-        if matches!(req.op, Op::Inspect | Op::Receipt(_)) {
+        if matches!(req.op, Op::Inspect | Op::InspectDelta | Op::Receipt(_)) {
             // Passive Home monitors must never hold a control lease.
             return Ok(grant);
         }
@@ -607,11 +702,7 @@ impl Host {
             req.target.generation == self.generation,
             "Host restarted. Refresh before acting."
         );
-        if matches!(
-            req.op,
-            Op::Artifacts(_) | Op::Catalog { detailed: true, .. }
-        ) {
-            // Artifact retrieval and metadata discovery are read-only and must not take the control lease.
+        if req.op.passive() {
             return Ok(grant);
         }
         if let Some((_, owner, last)) = &self.controller {
@@ -663,6 +754,35 @@ mod tests {
             launches: Default::default(),
             controller: None,
         }
+    }
+    #[test]
+    fn archive_reads_check_grant_and_reopen_requires_control() {
+        let mut h = host();
+        h.book.grants.insert(
+            "reader".into(),
+            Grant {
+                workspace: 1,
+                access: Access::View,
+            },
+        );
+        let mut request = Request {
+            op: Op::Archive(archive::Request::List(0)),
+            target: Target {
+                generation: h.generation.clone(),
+                ..Default::default()
+            },
+            id: random(),
+        };
+        assert!(h.authorize("reader", "link", &request).is_err());
+        h.book.grants.get_mut("reader").unwrap().access = Access::Agents;
+        h.controller = Some(("other".into(), "another".into(), Instant::now()));
+        assert!(h.authorize("reader", "link", &request).is_ok());
+        request.op = Op::Archive(archive::Request::Reopen("record".into()));
+        assert!(h.authorize("reader", "link", &request).is_err());
+        assert!(h.receipts.is_empty());
+        h.controller = None;
+        assert!(h.authorize("reader", "link", &request).is_ok());
+        assert_eq!(h.receipts.len(), 1);
     }
     #[test]
     fn artifact_reads_check_generation_without_claiming_control() {

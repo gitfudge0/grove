@@ -7,6 +7,7 @@ pub enum Update {
     Connected(String, Access, u64),
     Reply(Response),
     Artifact(String, Response),
+    Suggestions(Target, String, Vec<String>),
     Offline(String),
 }
 pub fn monitor(
@@ -48,6 +49,7 @@ pub fn monitor(
             {
                 return;
             }
+            let mut history = history::Mirror::default();
             let mut on_relay = route.starts_with("relay:");
             let mut next_probe = Instant::now() + Duration::from_secs(30);
             let mut probe: Option<thread::JoinHandle<Option<(String, Client)>>> = None;
@@ -74,12 +76,40 @@ pub fn monitor(
                     }
                 }
                 let request = Request {
-                    op: Op::Inspect,
+                    op: if history.ready(&target) {
+                        Op::InspectDelta
+                    } else {
+                        Op::Inspect
+                    },
                     target: target.clone(),
                     id: String::new(),
                 };
                 match client.call(&request) {
-                    Ok(Response::State(state)) => {
+                    Ok(Response::State(mut state)) => {
+                        if state.parity
+                            && state.selected != 0
+                            && state.selected == target.session
+                            && state.generation == target.generation
+                        {
+                            // Show the tail immediately while older display records arrive.
+                            if !history.ready(&target)
+                                && state.conversation.is_some()
+                                && block_on(
+                                    events.send(Update::Reply(Response::State(state.clone()))),
+                                )
+                                .is_err()
+                            {
+                                return;
+                            }
+                            if let Some(data) = state.conversation.as_mut() {
+                                if let Err(error) = history.sync(&mut client, &target, data) {
+                                    last = error.to_string();
+                                    break;
+                                }
+                            }
+                        } else {
+                            history = history::Mirror::default();
+                        }
                         if block_on(events.send(Update::Reply(Response::State(state)))).is_err() {
                             return;
                         }
@@ -103,6 +133,7 @@ pub fn monitor(
                                 probe.take().unwrap().join().ok().flatten()
                             {
                                 client = direct;
+                                history = history::Mirror::default();
                                 on_relay = false;
                                 connection += 1;
                                 if block_on(events.send(Update::Connected(
@@ -141,10 +172,30 @@ pub fn monitor(
                         if generation != connection {
                             // A late UI command can race the disconnect notification.
                             // It was authorized on a different link, so never transmit it.
-                            if !matches!(call.op, Op::Inspect | Op::Artifacts(_)) {
+                            if !matches!(call.op, Op::Inspect | Op::Suggest(_) | Op::Artifacts(_)) {
                                 let _ = block_on(events.send(Update::Reply(Response::Error(
                                     "Connection changed. Action not sent.".into(),
                                 ))));
+                            }
+                            continue;
+                        }
+                        if let Op::Suggest(query) = &call.op {
+                            let choices = match client.call(&call) {
+                                Ok(Response::Suggestions(q, choices)) if &q == query => choices,
+                                Ok(_) => vec![],
+                                Err(error) => {
+                                    last = error.to_string();
+                                    break;
+                                }
+                            };
+                            if block_on(events.send(Update::Suggestions(
+                                call.target,
+                                query.clone(),
+                                choices,
+                            )))
+                            .is_err()
+                            {
+                                return;
                             }
                             continue;
                         }
@@ -179,6 +230,10 @@ pub fn monitor(
                                     return;
                                 }
                             }
+                            Err(error) if call.op.passive() => {
+                                last = error.to_string();
+                                break;
+                            }
                             Err(_) => {
                                 uncertain = Some(call.id);
                                 last = "Checking the last action".into();
@@ -194,7 +249,7 @@ pub fn monitor(
             }
             // Fence the old connection before considering any alternative.
             while let Ok((_, req)) = rx.try_recv() {
-                if !matches!(req.op, Op::Inspect | Op::Artifacts(_)) {
+                if !req.op.passive() {
                     uncertain = Some(req.id);
                 }
             }
@@ -207,7 +262,7 @@ pub fn monitor(
         match rx.recv_timeout(Duration::from_secs(backoff)) {
             Err(mpsc::RecvTimeoutError::Timeout) => backoff = (backoff * 2).min(30),
             Ok((_, req)) => {
-                if !matches!(req.op, Op::Inspect | Op::Artifacts(_)) {
+                if !req.op.passive() {
                     uncertain = Some(req.id);
                 }
             }

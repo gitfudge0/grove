@@ -9,8 +9,13 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct Panel {
     lifetime: std::rc::Rc<()>,
+    drafts: HashMap<
+        String,
+        std::rc::Rc<std::cell::RefCell<Option<grove_core::rich_plan::ArtifactDraft>>>,
+    >,
     revision: Option<u64>,
     rows: Vec<Row>,
+    transcript: std::rc::Rc<HashMap<String, Vec<Row>>>,
     expanded: HashSet<String>,
     pending: Option<(String, Read)>,
     download: Option<Download>,
@@ -64,11 +69,12 @@ impl Machines {
                 this.artifact_navigation = None;
             }
         }));
+        self.sync_artifacts();
     }
 
     fn artifacts_available(&self) -> bool {
         self.online
-            && self.checkout_open
+            && (self.checkout_open || self.artifact_navigation.is_some())
             && self.state.artifact_support
             && self.active_conversation().is_some()
     }
@@ -131,8 +137,62 @@ impl Machines {
         if let Err(error) = self.apply_artifact_reply(read, response, cx) {
             self.artifacts.download = None;
             self.artifacts.error = Some(error.to_string());
+            if !self.checkout_open {
+                self.service
+                    .read(cx)
+                    .toast
+                    .clone()
+                    .update(cx, |toast, cx| toast.set_error(error.to_string(), cx));
+            }
         } else {
             self.sync_artifacts();
+        }
+        if let Some(view) = self.conversation_view() {
+            view.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    pub(crate) fn transcript_artifacts(
+        &self,
+        view: gpui::EntityId,
+    ) -> (std::rc::Rc<HashMap<String, Vec<Row>>>, bool) {
+        if self.artifacts_available()
+            && self
+                .conversation_view()
+                .is_some_and(|v| v.entity_id() == view)
+        {
+            (
+                self.artifacts.transcript.clone(),
+                self.artifacts.pending.is_some(),
+            )
+        } else {
+            Default::default()
+        }
+    }
+
+    pub(crate) fn open_transcript_artifact(
+        &mut self,
+        view: gpui::EntityId,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.artifacts_available()
+            && self
+                .conversation_view()
+                .is_some_and(|v| v.entity_id() == view)
+        {
+            self.start_download(id, cx);
+        }
+    }
+
+    fn start_download(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.artifacts.pending.is_none() && self.artifacts.rows.iter().any(|r| r.id == id) {
+            self.artifacts.download = Some(Download::default());
+            self.request_artifact(Read::Read { id, offset: 0 });
+            if let Some(view) = self.conversation_view() {
+                gpui::App::notify(cx, view.entity_id());
+            }
+            cx.notify();
         }
     }
 
@@ -159,6 +219,16 @@ impl Machines {
                     ensure!(n > offset && n == panel.rows.len(), "Invalid artifact page");
                     self.request_artifact(Read::List { offset: n });
                 } else {
+                    let mut transcript = HashMap::<_, Vec<_>>::new();
+                    for row in &panel.rows {
+                        if let Some(anchor) = &row.anchor {
+                            transcript
+                                .entry(anchor.clone())
+                                .or_default()
+                                .push(row.clone());
+                        }
+                    }
+                    panel.transcript = std::rc::Rc::new(transcript);
                     panel
                         .expanded
                         .retain(|key| panel.rows.iter().any(|r| r.group == *key));
@@ -167,6 +237,7 @@ impl Machines {
             (
                 Read::Read { id, offset },
                 Response::Artifacts(Reply::Chunk {
+                    plan,
                     id: actual,
                     offset: start,
                     total,
@@ -187,6 +258,44 @@ impl Machines {
                         .context("Artifact unavailable")?;
                     let bytes = panel.download.take().context("Download canceled")?.bytes;
                     let toast = self.service.read(cx).toast.clone();
+                    if let Some(mut plan) = plan {
+                        ensure!(row.extension.is_none(), "Unexpected plan file");
+                        if self.access < Access::Agents || !self.state.parity {
+                            plan.token = None;
+                        }
+                        let lifetime = std::rc::Rc::downgrade(&panel.lifetime);
+                        let machines = cx.weak_entity();
+                        let target = self.target.clone();
+                        let token = plan.token.clone();
+                        let controls = crate::views::inline_html::RemotePlan {
+                            metadata: plan,
+                            draft: panel.drafts.entry(id).or_default().clone(),
+                            dispatch: std::rc::Rc::new(move |command, cx| {
+                                let token = token.clone().ok_or("Read-only plan")?;
+                                machines
+                                    .update(cx, |host, cx| {
+                                        if lifetime.upgrade().is_none()
+                                            || !host.matches_session(&target)
+                                        {
+                                            return Err("Session changed. Reopen the plan.".into());
+                                        }
+                                        host.send(Op::Plan(token, command))
+                                            .map_err(|e| e.to_string())?;
+                                        cx.notify();
+                                        Ok(())
+                                    })
+                                    .map_err(|_| "Connection closed".to_string())?
+                            }),
+                        };
+                        crate::views::inline_html::open_remote_publication(
+                            row.title.clone(),
+                            bytes,
+                            Some(controls),
+                            cx,
+                        )
+                        .map_err(anyhow::Error::msg)?;
+                        return Ok(());
+                    }
                     crate::views::artifact_open::open_remote(
                         row.title.clone(),
                         row.extension.clone(),
@@ -367,14 +476,7 @@ impl Machines {
                 ),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            if this.artifacts.pending.is_none() && this.artifacts.rows.iter().any(|r| r.id == id) {
-                this.artifacts.download = Some(Download::default());
-                this.request_artifact(Read::Read {
-                    id: id.clone(),
-                    offset: 0,
-                });
-                cx.notify();
-            }
+            this.start_download(id.clone(), cx);
         }))
     }
 }

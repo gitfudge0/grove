@@ -38,6 +38,26 @@ impl CodexView {
                 "Files and folders · relative to this worktree",
             ),
             '$' => (skill_choices(state, query), "Skills"),
+            '/' if self.remote.is_some() => {
+                let mut choices = slash_choices(state, "");
+                choices.retain(|(cmd, _)| {
+                    !matches!(cmd.as_str(), "/rename" | "/context" | "/reconnect")
+                        && (self.remote_development(cx)
+                            || !matches!(cmd.as_str(), "/review" | "/describe-changes"))
+                });
+                choices.extend(
+                    [
+                        (
+                            "/rename",
+                            "Set a title or regenerate it without an argument",
+                        ),
+                        ("/context", "Refresh context usage"),
+                        ("/reconnect", "Reconnect the provider"),
+                    ]
+                    .map(|(cmd, label)| (cmd.into(), format!("{cmd} · {label}"))),
+                );
+                (fuzzy_completion_choices(choices, query), "Commands")
+            }
             '/' => (slash_choices(state, query), "Commands"),
             _ => return None,
         })
@@ -348,9 +368,20 @@ impl CodexView {
             .into_any_element()
     }
 
+    pub(crate) fn receive_suggestions(
+        &mut self,
+        query: String,
+        choices: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_lookup.as_ref() == Some(&query) {
+            self.file_suggestions = choices;
+            cx.notify();
+        }
+    }
     pub(super) fn refresh_files(&mut self, cx: &mut Context<Self>) {
         // Host paths are never resolved against the controller filesystem.
-        if self.remote.is_some()
+        if (self.remote.is_some() && !self.remote_development(cx))
             || (self.dashboard_tray.is_some() && crate::views::shell::machines::fleet::remote(cx))
         {
             self.file_suggestions.clear();
@@ -372,6 +403,17 @@ impl CodexView {
         self.file_lookup = Some(query.to_owned());
         query.clone_into(&mut self.file_query);
         let query = query.to_owned();
+        if let Some(panel) = &self.remote {
+            let sent = panel
+                .upgrade()
+                .zip(self.remote_target.as_ref())
+                .is_some_and(|(p, target)| p.read(cx).suggest(target, query));
+            if !sent {
+                self.file_lookup = None;
+                self.file_suggestions.clear();
+            }
+            return;
+        }
         let cwd = self.session.read(cx).state.saved.cwd.clone();
         cx.spawn(async move |this, cx| {
             let lookup = query.clone();
@@ -525,7 +567,7 @@ pub(super) fn trailing_trigger(text: &str) -> Option<(char, &str)> {
     }
 }
 /// Search only the active checkout, including untracked but non-ignored files.
-pub(super) fn file_choices(cwd: &str, query: &str) -> Vec<String> {
+pub(crate) fn file_choices(cwd: &str, query: &str) -> Vec<String> {
     let root = std::path::Path::new(cwd);
     let output = std::process::Command::new("git")
         .args([

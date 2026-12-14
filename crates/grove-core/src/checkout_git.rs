@@ -26,6 +26,19 @@ pub struct CheckoutGitState {
 }
 
 impl CheckoutGitState {
+    /// Bind an explicit remote confirmation to the branch, destination,
+    /// staged blob IDs and complete worktree capture, including new files.
+    pub fn captured_identity(&self) -> Option<[u8; 32]> {
+        Some(digest(
+            &[
+                self.target_identity(),
+                self.staged_identity,
+                self.working_identity?,
+            ]
+            .concat(),
+        ))
+    }
+
     /// Identifies the branch, commit and remote configuration without exposing remote URLs.
     pub fn target_identity(&self) -> [u8; 32] {
         let mut bytes = self.configuration_identity.to_vec();

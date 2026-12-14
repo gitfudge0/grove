@@ -381,6 +381,7 @@ impl CodexView {
             edit_confirmation: None,
             edit_request_pending: false,
             rewind_attempt: None,
+            remote_rewind: None,
             edited_messages: 0,
             edit_cancel_focus: cx.focus_handle(),
             edit_confirm_focus: cx.focus_handle(),

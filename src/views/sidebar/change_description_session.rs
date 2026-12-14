@@ -156,27 +156,55 @@ impl Sidebar {
         _source: Option<FocusHandle>,
         cx: &mut Context<Self>,
     ) {
-        let source = match (Source {
+        if let Err(error) = self.begin_retained_description(path, scope, None, cx) {
+            self.description_error(error, cx);
+        }
+    }
+    pub(in crate::views::sidebar) fn begin_retained_description(
+        &mut self,
+        path: String,
+        scope: Scope,
+        remote: Option<(SessionId, SavedSession)>,
+        cx: &mut Context<Self>,
+    ) -> Result<SessionId, String> {
+        let background = remote.is_some();
+        let source = Source {
             checkout: path,
             scope,
-        })
-        .normalized()
-        {
-            Ok(source) => source,
-            Err(error) => {
-                self.description_error(error, cx);
-                return;
+        }
+        .normalized()?;
+        if let Some((id, _)) = &remote {
+            if let Some(target) = self.descriptions.linked.get(id).cloned().filter(|t| {
+                t.path == source.checkout
+                    && self
+                        .descriptions
+                        .entries
+                        .get(t)
+                        .is_some_and(|e| e.scope.as_ref() == Some(&source.scope))
+            }) {
+                self.run_session_description(target, cx);
+                return Ok(*id);
             }
-        };
+        }
         let path = source.checkout.clone();
         let scope = source.scope.clone();
         if let Some((id, target)) = self.active_description_for_source(&source, cx) {
-            self.open_description_session(id, target, cx);
-            return;
+            if background && target.path != source.checkout {
+                return Err("This source is already in use in another checkout.".into());
+            }
+            if !background {
+                self.open_description_session(id, target, cx);
+            }
+            return Ok(id);
         }
         let result = (|| -> Result<_, String> {
-            let provider = self.checkout_commit_provider(cx)?;
-            let template = if self.dashboard_open {
+            let provider = match &remote {
+                Some((_, s)) => s.provider,
+                None => self.checkout_commit_provider(cx)?,
+            };
+            let template = if let Some((_, seed)) = remote {
+                Some(seed)
+            } else if self.dashboard_open {
                 self.dashboard
                     .as_ref()
                     .map(|d| d.session.read(cx).state.saved.clone())
@@ -219,31 +247,30 @@ impl Sidebar {
             })?;
             Ok((id, new_key))
         })();
-        let (id, session_key) = match result {
-            Ok(value) => value,
-            Err(error) => {
-                self.description_error(error, cx);
-                return;
-            }
-        };
-        self.dashboard_open = false;
-        self.snapshot = self.runtime.update(cx, |runtime, cx| runtime.snapshot(cx));
-        self.select(Selection::Session(id), cx);
-        self.checkout_panel.chosen_root = Some(path.clone());
-        let target = key(&self.selection, &path, &scope);
+        let (id, session_key) = result?;
+        if !background {
+            self.dashboard_open = false;
+            self.snapshot = self.runtime.update(cx, |runtime, cx| runtime.snapshot(cx));
+            self.select(Selection::Session(id), cx);
+            self.checkout_panel.chosen_root = Some(path.clone());
+        }
+        let target = key(&Some(Selection::Session(id)), &path, &scope);
         let entry = self.descriptions.entries.entry(target.clone()).or_default();
         entry.scope = Some(scope);
         entry.session = Some(id);
         entry.session_key = Some(session_key.clone());
         self.descriptions.linked.insert(id, target.clone());
         self.descriptions.hydrated.insert((id, session_key));
-        self.descriptions.open = Some(target.clone());
-        self.descriptions.focus_pending = true;
-        // The source composer belongs to a different session. Back goes to the
-        // new conversation; its view supplies focus once mounted.
-        self.descriptions.return_focus = None;
+        if !background {
+            self.descriptions.open = Some(target.clone());
+            self.descriptions.focus_pending = true;
+            // The source composer belongs to a different session. Back goes to the
+            // new conversation; its view supplies focus once mounted.
+            self.descriptions.return_focus = None;
+        }
         self.observe_description_session(id, target.clone(), cx);
         self.run_session_description(target, cx);
+        Ok(id)
     }
 
     pub(in crate::views::sidebar) fn run_session_description(

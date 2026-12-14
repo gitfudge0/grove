@@ -134,6 +134,8 @@ impl CodexView {
         choice: String,
         cx: &mut Context<Self>,
     ) {
+        let parity = self.remote_parity(cx);
+        let full = self.remote_development(cx);
         let state = &self.session.read(cx).state;
         let Some(request) = state.approvals.iter().find(|request| {
             Self::approval_key(request, state.interaction_epoch) == key && request["id"] == id
@@ -172,6 +174,28 @@ impl CodexView {
         draft.submitting = true;
         let epoch = state.interaction_epoch;
         if self.remote.is_some() {
+            if parity {
+                let reply = crate::remote::interactions::Reply::Approval {
+                    epoch,
+                    id,
+                    choice,
+                    input,
+                    feedback,
+                    fingerprint: crate::remote::interactions::fingerprint(request),
+                };
+                if !full && reply.access() == crate::remote::Access::Development {
+                    draft.submitting = false;
+                    self.session.update(cx, |s, cx| {
+                        s.state.error = Some(
+                            "Edited requests and permission changes require Full access.".into(),
+                        );
+                        cx.notify();
+                    });
+                    return;
+                }
+                self.dispatch_remote(crate::remote::Op::Respond(reply), cx);
+                return;
+            }
             if input.is_some()
                 || !matches!(choice.as_str(), "allow_once" | "deny")
                 || !draft.feedback.read(cx).value().trim().is_empty()

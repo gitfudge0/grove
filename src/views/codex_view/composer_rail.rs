@@ -348,6 +348,11 @@ impl CodexView {
                         .when(!uploading, |line| {
                             line.child(
                                 form_action("remote-retry", "Retry", false, window, cx)
+                                    .icon(
+                                        gpui_component::Icon::default()
+                                            .path("icons/refresh.svg")
+                                            .size(rpx(ICON_SM)),
+                                    )
                                     .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
                             )
                             .child(
@@ -477,7 +482,7 @@ impl CodexView {
                             .disabled(disabled)
                             .debug_selector(|| "codex-restore-rewind-draft".into())
                             .on_click(cx.listener(
-                                move |this, _, _, cx| {
+                                move |this, _, window, cx| {
                                     if disabled
                                         || this.edit_request_pending
                                         || this.pending_image_pastes > 0
@@ -486,6 +491,21 @@ impl CodexView {
                                         return;
                                     }
                                     this.dismiss_next_reply(cx);
+                                    if this.remote.is_some() {
+                                        let draft = this
+                                            .session
+                                            .read(cx)
+                                            .state
+                                            .saved
+                                            .rewind_drafts
+                                            .iter()
+                                            .find(|d| d.id == id)
+                                            .cloned();
+                                        if let Some(draft) = draft {
+                                            this.apply_remote_rewind(draft, window, cx);
+                                        }
+                                        return;
+                                    }
                                     this.sync_composer_before_rewind(cx);
                                     this.edit_request_pending = true;
                                     this.rewind_attempt =

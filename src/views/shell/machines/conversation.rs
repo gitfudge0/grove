@@ -11,10 +11,37 @@ pub(super) struct Conversation {
     session: Entity<CodexSession>,
     view: Entity<CodexView>,
     readonly: bool,
+    child: Option<(String, Entity<CodexView>)>,
     pub(super) side_chat: side_chat::SideChat,
+    _drafts: Vec<gpui::Subscription>,
 }
 
 impl Machines {
+    pub(crate) fn queue_state(
+        &self,
+        target: &Target,
+    ) -> Option<&crate::remote::interactions::Queue> {
+        (self.supports_parity() && self.matches_session(target))
+            .then(|| self.state.conversation.as_ref().map(|c| &c.queue))
+            .flatten()
+    }
+    pub(crate) fn checkpoint(&self, target: &Target, id: &str) -> Option<bool> {
+        if !self.matches_session(target) {
+            return None;
+        }
+        self.state
+            .conversation
+            .as_ref()?
+            .history
+            .as_ref()?
+            .checkpoint(id)
+    }
+    pub(crate) fn supports_development(&self) -> bool {
+        self.state.parity && self.access == Access::Development
+    }
+    pub(crate) fn supports_parity(&self) -> bool {
+        self.state.parity
+    }
     pub(crate) fn matches_session(&self, target: &Target) -> bool {
         self.online
             && self.target.session != 0
@@ -27,6 +54,21 @@ impl Machines {
             && self.access >= Access::Agents
     }
 
+    pub(super) fn fork_message(
+        &self,
+        id: &str,
+        cx: &App,
+    ) -> Option<grove_core::provider::SavedComposerDraft> {
+        self.active_conversation()?
+            .session
+            .read(cx)
+            .state
+            .saved
+            .items
+            .iter()
+            .find(|item| item["id"] == id && item["type"] == "userMessage")
+            .map(|item| CodexView::remote_message_draft(item))
+    }
     pub(super) fn sync_conversation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.managed {
             return;
@@ -79,11 +121,27 @@ impl Machines {
                 view.set_checkout_context(card.branch.clone(), card.branch.clone(), cx);
                 view
             });
+            let side_chat = side_chat::SideChat::new(w, cx);
+            let _drafts = if !readonly && !s.draft_identity.is_empty() && !self.key.is_empty() {
+                drafts::watch(
+                    &self.key,
+                    &s.draft_identity,
+                    &session,
+                    &view,
+                    &side_chat.input,
+                    w,
+                    cx,
+                )
+            } else {
+                Vec::new()
+            };
             Conversation {
                 session,
                 view,
                 readonly,
-                side_chat: side_chat::SideChat::new(w, cx),
+                child: None,
+                _drafts,
+                side_chat,
             }
         });
         conversation.side_chat.sync(s.side_chat.as_ref(), w, cx);
@@ -92,6 +150,18 @@ impl Machines {
             session.state.saved.title = Some(card.title.clone());
             cx.notify();
         });
+        if !readonly
+            && self
+                .fork_draft
+                .as_ref()
+                .is_some_and(|(g, id, _)| g == &s.generation && *id == s.selected)
+        {
+            if let Some((_, _, draft)) = self.fork_draft.take() {
+                conversation
+                    .view
+                    .update(cx, |view, cx| view.restore_remote_draft(draft, w, cx));
+            }
+        }
         if self.focus.is_focused(w) && !readonly {
             conversation.view.focus_handle(cx).focus(w, cx);
         }
@@ -114,6 +184,140 @@ impl Machines {
                 cx.notify()
             });
         }
+    }
+    fn toggle_child(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let key = (self.target.generation.clone(), self.target.session);
+        let Some(active) = self.conversations.get_mut(&key) else {
+            return;
+        };
+        if active
+            .child
+            .as_ref()
+            .is_some_and(|(selected, _)| selected == id)
+        {
+            active.child = None;
+        } else if !active.readonly {
+            let panel = cx.weak_entity();
+            let view = cx.new(|cx| {
+                let mut v = CodexView::child_preview(active.session.clone(), id.into(), w, cx);
+                v.remote = Some(panel);
+                v.remote_target = Some(self.target.clone());
+                v
+            });
+            active.child = Some((id.into(), view));
+        }
+        cx.notify();
+    }
+    pub(super) fn child_activity(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        use crate::views::sidebar::{checkout_agent_row, checkout_agents};
+        const PREVIEW_HEIGHT: f32 = 360.;
+        let active = self.active_conversation()?;
+        let saved = &active.session.read(cx).state.saved;
+        let agents = checkout_agents(&saved.work_periods);
+        if agents.is_empty() {
+            return None;
+        }
+        let mut panel = render::panel().child(render::heading("Agents"));
+        for agent in agents.iter().rev() {
+            let expanded = active.child.as_ref().filter(|(id, _)| id == &agent.id);
+            let target = self.target.clone();
+            let id = agent.id.clone();
+            let toggle = move |this: &mut Machines, w: &mut Window, cx: &mut Context<Machines>| {
+                if this.matches_session(&target) {
+                    this.toggle_child(&id, w, cx)
+                }
+            };
+            let click = toggle.clone();
+            panel = panel.child(
+                checkout_agent_row(agent, saved.provider.agent().icon_name(), cx)
+                    .tab_index(0)
+                    .aria_expanded(expanded.is_some())
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, w, cx| click(this, w, cx)))
+                    .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
+                        if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                            toggle(this, w, cx);
+                            w.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })),
+            );
+            if let Some((_, view)) = expanded {
+                panel = panel.child(
+                    div()
+                        .h(rpx(PREVIEW_HEIGHT))
+                        .w_full()
+                        .overflow_hidden()
+                        .child(view.clone()),
+                );
+            }
+        }
+        Some(panel)
+    }
+    #[cfg(test)]
+    pub(super) fn fixture_child(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        use grove_core::provider::{Subagent, SubagentStatus};
+        let active = self.active_conversation().unwrap();
+        active.session.update(cx,|s,cx|{
+            s.state.saved.work_periods[0].subagents.push(Subagent{id:"qa-child".into(),name:"Regression tests".into(),task:Some("Check draft recovery".into()),activity:"Tested session switching".into(),role:None,status:SubagentStatus::Completed});
+            s.state.subagent_activity.entry("qa-child".into()).or_default().items.push(serde_json::json!({"id":"result","type":"agentMessage","text":"The draft and attachments survived switching sessions."}));
+            cx.notify();
+        });
+        self.toggle_child("qa-child", w, cx);
+    }
+    pub(super) fn session_details(&self, w: &Window, cx: &Context<Self>) -> gpui::Div {
+        let Some(active) = self.active_conversation() else {
+            return div();
+        };
+        let state = &active.session.read(cx).state;
+        let mut panel = render::panel().child(render::heading("Context"));
+        if let Some(usage) = state.saved.context {
+            panel = panel.child(render::note(format!(
+                "{} of {} tokens · {}%",
+                usage.used,
+                usage.window,
+                usage.percent()
+            )));
+        }
+        if let Some(details) = &state.saved.context_details {
+            for category in &details.categories {
+                panel = panel.child(render::note(format!(
+                    "{} · {}",
+                    category.label, category.tokens
+                )));
+                for entry in &category.entries {
+                    panel = panel.child(
+                        render::note(format!("{} · {}", entry.label, entry.tokens))
+                            .pl(rpx(SPACE_LG)),
+                    );
+                }
+            }
+        }
+        if let Some(usage) = &state.account_usage {
+            for limit in &usage.windows {
+                if let Some(remaining) = limit.remaining_percent {
+                    panel = panel.child(render::note(format!(
+                        "{} · {remaining:.0}% remaining",
+                        limit.name
+                    )));
+                }
+            }
+        }
+        let target = self.target.clone();
+        panel.child(
+            form_action("remote-context-refresh", "Refresh context", false, w, cx)
+                .icon(gpui_component::Icon::default().path("icons/refresh.svg"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.matches_session(&target) {
+                        if let Err(e) =
+                            this.send(Op::Session(crate::remote::SessionCommand::RefreshContext))
+                        {
+                            this.status = e.to_string();
+                        }
+                        cx.notify();
+                    }
+                })),
+        )
     }
     pub(super) fn conversation_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         let card = &self.state.session_cards[&self.state.selected];

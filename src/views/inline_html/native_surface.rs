@@ -48,6 +48,84 @@ fn document_action(
         .child(crate::icons::action_icon(glyph, ICON_MD))
 }
 
+pub(in crate::views) fn attachment(
+    title: String,
+    kind: &str,
+    loading: bool,
+    anchor: Option<gpui::ScrollAnchor>,
+    open_button: gpui_component::button::Button,
+    browser_action: Option<gpui_component::button::Button>,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("html-publication-attachment")
+        .debug_selector(|| "html-publication-attachment".into())
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(rpx(SPACE_SM))
+        .py(rpx(SPACE_LG))
+        .px(rpx(SPACE_2XL))
+        .border_1()
+        .border_color(c::BORDER())
+        .rounded(rpx(RADIUS_GROUP))
+        .anchor_scroll(anchor)
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(rpx(SPACE_LG))
+                .w_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(rpx(SPACE_LG))
+                        .flex_grow(1.)
+                        .flex_basis(rpx(ARTIFACT_IDENTITY_BASIS))
+                        .min_w_0()
+                        .child(crate::views::components::description_icon(
+                            crate::icons::icon("file", ICON_MD, c::FG_DIM()),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "html-artifact-title".into())
+                                        .text_size(rpx(TEXT_SMALL))
+                                        .line_clamp(2)
+                                        .text_ellipsis()
+                                        .child(title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .debug_selector(|| "html-artifact-format".into())
+                                        .text_size(rpx(TEXT_MICRO))
+                                        .text_color(c::FG_DIM())
+                                        .child(format!(
+                                            "{} · {}",
+                                            if loading { "Loading artifact…" } else { kind },
+                                            title
+                                        )),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(rpx(SPACE_SM))
+                        .child(open_button)
+                        .children(browser_action),
+                ),
+        )
+}
+
 impl Render for HtmlArtifact {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let standalone = self.remote_title.is_some();
@@ -463,110 +541,38 @@ impl Render for HtmlArtifact {
                 .detach();
             }));
         if self.publication.is_some() && !expanded {
-            return div()
-                .id("html-publication-attachment")
-                .debug_selector(|| "html-publication-attachment".into())
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(rpx(SPACE_SM))
-                .py(rpx(SPACE_LG))
-                .px(rpx(SPACE_2XL))
-                .border_1()
-                .border_color(c::BORDER())
-                .rounded(rpx(RADIUS_GROUP))
-                .anchor_scroll(Some(self.anchor.clone()))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(rpx(SPACE_LG))
-                        .w_full()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(rpx(SPACE_LG))
-                                .flex_grow(1.)
-                                .flex_basis(rpx(ARTIFACT_IDENTITY_BASIS))
-                                .min_w_0()
-                                .child(crate::views::components::description_icon(
-                                    crate::icons::icon("file", ICON_MD, c::FG_DIM()),
-                                ))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .debug_selector(|| "html-artifact-title".into())
-                                                .text_size(rpx(TEXT_SMALL))
-                                                .line_clamp(2)
-                                                .text_ellipsis()
-                                                .child(title.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .debug_selector(|| "html-artifact-format".into())
-                                                .text_size(rpx(TEXT_MICRO))
-                                                .text_color(c::FG_DIM())
-                                                .child(format!(
-                                                    "{} · {}",
-                                                    if self.loading_file {
-                                                        "Loading artifact…"
-                                                    } else {
-                                                        "HTML artifact"
-                                                    },
-                                                    title
-                                                )),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap(rpx(SPACE_SM))
-                                .child(
-                                    recovery_action(
-                                        "html-publication-open",
-                                        "Open artifact",
-                                        "zen",
-                                        window,
-                                        cx,
-                                    )
-                                    .debug_selector(|| "html-publication-open".into())
-                                    .with_focus_handle(self.expand_focus.clone())
-                                    .disabled(self.loading_file || self.publication_failed)
-                                    .on_click(cx.listener(Self::toggle_expand_click)),
-                                )
-                                .child(browser_action),
-                        ),
-                )
-                .when_some(
-                    self.error.clone().filter(|_| self.publication_failed),
-                    |card, error| {
-                        card.child(
-                            div()
-                                .text_size(rpx(TEXT_SMALL))
-                                .text_color(c::FORM_ERROR())
-                                .child(error),
-                        )
-                    },
-                )
-                .when_some(self.recovery_error.clone(), |card, error| {
+            return attachment(
+                title,
+                "HTML artifact",
+                self.loading_file,
+                Some(self.anchor.clone()),
+                recovery_action("html-publication-open", "Open artifact", "zen", window, cx)
+                    .debug_selector(|| "html-publication-open".into())
+                    .with_focus_handle(self.expand_focus.clone())
+                    .disabled(self.loading_file || self.publication_failed)
+                    .on_click(cx.listener(Self::toggle_expand_click)),
+                Some(browser_action),
+            )
+            .when_some(
+                self.error.clone().filter(|_| self.publication_failed),
+                |card, error| {
                     card.child(
                         div()
                             .text_size(rpx(TEXT_SMALL))
                             .text_color(c::FORM_ERROR())
                             .child(error),
                     )
-                })
-                .into_any_element();
+                },
+            )
+            .when_some(self.recovery_error.clone(), |card, error| {
+                card.child(
+                    div()
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FORM_ERROR())
+                        .child(error),
+                )
+            })
+            .into_any_element();
         }
         let version_notice = self.version.pending.is_some().then(|| div().p(rpx(SPACE_LG)).text_size(rpx(TEXT_SMALL)).text_color(c::FG_DIM()).child("A new version is available. Load new version resets this document’s edits, tab and scroll."));
         let mut body = div()

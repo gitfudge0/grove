@@ -114,7 +114,8 @@ use work_activity::{
 };
 
 #[cfg(test)]
-use composer_suggestions::{completion_trigger, file_choices, skill_choices, slash_choices};
+pub(crate) use composer_suggestions::file_choices;
+use composer_suggestions::{completion_trigger, skill_choices, slash_choices};
 #[cfg(test)]
 use minimap::{message_minimap_entries, minimap_excerpt, MINIMAP_BUILDS};
 #[cfg(test)]
@@ -692,6 +693,8 @@ struct ComposerToken {
 }
 
 struct QueueEditor {
+    remote_revision: Option<u64>,
+    remote_pending: Option<String>,
     id: u64,
     draft: String,
     images: Vec<String>,
@@ -848,6 +851,7 @@ pub struct CodexView {
     message_action_bounds: HashMap<String, Rc<Cell<gpui::Bounds<gpui::Pixels>>>>,
     edit_request_pending: bool,
     rewind_attempt: Option<u64>,
+    remote_rewind: Option<(String, grove_core::provider::SavedComposerDraft)>,
     edited_messages: u64,
     edit_cancel_focus: FocusHandle,
     edit_confirm_focus: FocusHandle,
@@ -931,6 +935,28 @@ impl Focusable for CodexView {
 }
 
 impl CodexView {
+    fn session_command(&mut self, command: crate::remote::SessionCommand, cx: &mut Context<Self>) {
+        if self.remote_parity(cx) {
+            self.dispatch_remote(crate::remote::Op::Session(command), cx);
+        } else {
+            self.session.update(cx, |session, cx| {
+                session.state.error = Some("Update Grove on the host to use this action.".into());
+                cx.notify();
+            });
+        }
+    }
+    fn remote_development(&self, cx: &App) -> bool {
+        self.remote
+            .as_ref()
+            .and_then(|p| p.upgrade())
+            .is_some_and(|p| p.read(cx).supports_development())
+    }
+    fn remote_parity(&self, cx: &App) -> bool {
+        self.remote
+            .as_ref()
+            .and_then(|p| p.upgrade())
+            .is_some_and(|p| p.read(cx).supports_parity())
+    }
     fn dispatch_remote(&mut self, op: crate::remote::Op, cx: &mut Context<Self>) {
         let result = self
             .remote

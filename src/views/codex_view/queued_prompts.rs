@@ -18,9 +18,51 @@ use gpui::AnimationExt as _;
 use gpui::{div, Context, Focusable, Window};
 
 impl CodexView {
+    fn remote_queue(&self, cx: &gpui::App) -> Option<crate::remote::interactions::Queue> {
+        self.remote
+            .as_ref()?
+            .upgrade()?
+            .read(cx)
+            .queue_state(self.remote_target.as_ref()?)
+            .cloned()
+    }
+
     pub(super) fn queue_action(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
         if self.remote.is_some() {
-            return false;
+            use crate::remote::interactions::QueueAction;
+            // Remote editing is optimistic. Never hold a host queue across a network disconnect.
+            if matches!(action, Action::CancelQueuedEdit(_)) {
+                return true;
+            }
+            let Some(queue) = self.remote_queue(cx) else {
+                self.attachment_error("Remote queue unavailable. Check the connection.", cx);
+                return false;
+            };
+            let command = match action {
+                Action::BeginQueuedEdit(id) => return queue.editable.contains(&id),
+                Action::SaveQueuedEdit { id, text, .. } => {
+                    if self.queue_editor.as_ref().and_then(|e| e.remote_revision)
+                        != Some(queue.revision)
+                    {
+                        self.attachment_error(
+                            "Queue changed. Copy your edits before reopening the message.",
+                            cx,
+                        );
+                        return false;
+                    }
+                    if let Some(editor) = &mut self.queue_editor {
+                        editor.remote_pending = Some(text.clone());
+                    }
+                    QueueAction::Edit(id, text)
+                }
+                Action::RemoveQueued(id) => QueueAction::Remove(id),
+                Action::SteerQueued(id) => QueueAction::Steer(id),
+                Action::DismissUncertainQueued(id) => QueueAction::Dismiss(id),
+                Action::ResumeQueue if queue.resume => QueueAction::Resume,
+                _ => return false,
+            };
+            self.dispatch_remote(crate::remote::Op::Queue(queue.revision, command), cx);
+            return self.session.read(cx).state.error.is_none();
         }
         let steering = if let Action::SteerQueued(id) = &action {
             self.session
@@ -61,7 +103,12 @@ impl CodexView {
     }
 
     pub(super) fn begin_queue_edit(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.remote.is_some() {
+        let remote_revision = self.remote_queue(cx).map(|queue| queue.revision);
+        if self.remote.is_some() && (remote_revision.is_none() || !self.remote_files.is_empty()) {
+            self.attachment_error(
+                "Check the connection and remove pending files before editing a queued prompt.",
+                cx,
+            );
             return;
         }
         self.dismiss_next_reply(cx);
@@ -74,6 +121,8 @@ impl CodexView {
             return;
         }
         let editor = QueueEditor {
+            remote_revision,
+            remote_pending: None,
             id,
             draft: self.input.read(cx).value().to_string(),
             images: self.images.clone(),
@@ -140,10 +189,12 @@ impl CodexView {
             self.input.update(cx, |input, cx| {
                 input.set_value(editor.draft.clone(), window, cx);
             });
-            self.session.update(cx, |session, cx| {
-                session.send(Action::Draft(editor.draft), cx);
-                session.send(Action::DraftImages(self.images.clone()), cx);
-            });
+            if self.remote.is_none() {
+                self.session.update(cx, |session, cx| {
+                    session.send(Action::Draft(editor.draft), cx);
+                    session.send(Action::DraftImages(self.images.clone()), cx);
+                });
+            }
             self.queue_selected = None;
             self.input.focus_handle(cx).focus(window, cx);
         }
@@ -169,8 +220,20 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let remote = self.remote_queue(cx);
         if let Some(editor) = &mut self.queue_editor {
-            if !editor.loaded && state.queue_edit == Some(editor.id) {
+            if !editor.loaded
+                && editor.remote_revision.is_some()
+                && remote.as_ref().map(|q| q.revision) != editor.remote_revision
+            {
+                self.queue_editor = None;
+                self.queue_selected = None;
+                self.attachment_error("Queue changed on the host. Reopen the queued message.", cx);
+                return;
+            }
+            if !editor.loaded
+                && (state.queue_edit == Some(editor.id) || editor.remote_revision.is_some())
+            {
                 if let Some(prompt) = state
                     .queued_prompts
                     .iter()
@@ -201,6 +264,20 @@ impl CodexView {
                         input.set_value(text, window, cx);
                     });
                     self.input.focus_handle(cx).focus(window, cx);
+                }
+            } else if editor.saving && editor.remote_revision.is_some() {
+                let current = state.queued_prompts.iter().find(|q| q.id == editor.id);
+                if current.is_some_and(|q| Some(&q.text) == editor.remote_pending.as_ref()) {
+                    self.restore_queue_draft(window, cx);
+                } else if state.error.is_some()
+                    || remote.as_ref().map(|q| q.revision) != editor.remote_revision
+                {
+                    editor.saving = false;
+                    editor.remote_pending = None;
+                    self.attachment_error(
+                        "Queue update unconfirmed. Check the host before retrying.",
+                        cx,
+                    );
                 }
             } else if editor.saving && state.queue_edit != Some(editor.id) {
                 self.restore_queue_draft(window, cx);
@@ -327,10 +404,11 @@ impl CodexView {
             })
             .map(|pending| pending.submission)
             .collect();
-        if self
-            .queue_motion_rows
-            .iter()
-            .all(|row| steering_ids.contains(&row.prompt.id))
+        if self.queue_editor.is_none()
+            && self
+                .queue_motion_rows
+                .iter()
+                .all(|row| steering_ids.contains(&row.prompt.id))
         {
             return div().into_any_element();
         }
@@ -340,6 +418,7 @@ impl CodexView {
             .filter(|prompt| !steering_ids.contains(&prompt.id))
             .count();
         let pending_count = count;
+        let remote = self.remote_queue(cx);
         let resume_enabled =
             state.status != codex::Status::Disconnected && state.queue_uncertain.is_empty();
         let collapsed = self.queue_collapsed;
@@ -367,7 +446,9 @@ impl CodexView {
                     )
                     .child(div().flex_1())
                     .when(
-                        self.remote.is_none() && !state.status.busy() && count > 0,
+                        (self.remote.is_none() || remote.as_ref().is_some_and(|q| q.resume))
+                            && !state.status.busy()
+                            && count > 0,
                         |header| {
                             header.child(
                                 header_control_with_label_tooltip(
@@ -446,7 +527,8 @@ impl CodexView {
                     continue;
                 }
                 let exiting = motion_row.exiting;
-                let locked = self.remote.is_some()
+                let locked = (self.remote.is_some()
+                    && !remote.as_ref().is_some_and(|q| q.editable.contains(&id)))
                     || exiting
                     || !state.queue_editable(id)
                     || self.queue_editor.is_some();
@@ -457,6 +539,11 @@ impl CodexView {
                         format!(
                             "Plan approval · {} · Revision {}",
                             plan.document.title, plan.document.revision_id
+                        )
+                    } else if remote.as_ref().is_some_and(|q| q.attached.contains(&id)) {
+                        format!(
+                            "{} [Attachment]",
+                            collapsed_draft_preview(&reference_prompt_copy(&prompt.text))
                         )
                     } else if prompt.images.is_empty() {
                         collapsed_draft_preview(&reference_prompt_copy(&prompt.text))
@@ -491,7 +578,9 @@ impl CodexView {
                             .text_size(rpx(TEXT_SMALL))
                             .child(label),
                     );
-                if state.queue_edit == Some(id) {
+                if state.queue_edit == Some(id)
+                    || self.queue_editor.as_ref().is_some_and(|e| e.id == id)
+                {
                     row = row.child(
                         div()
                             .text_size(rpx(TEXT_MICRO))

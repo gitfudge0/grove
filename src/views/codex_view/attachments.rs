@@ -102,6 +102,52 @@ impl CodexView {
             }),
         })
     }
+    /// A late disk read must never overwrite input or an attachment selection.
+    pub(crate) fn restore_remote_draft(
+        &mut self,
+        mut draft: grove_core::provider::SavedComposerDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.remote.is_none()
+            || !self.input.read(cx).value().is_empty()
+            || self.queue_editor.is_some()
+            || !self.images.is_empty()
+            || !self.remote_files.is_empty()
+            || self.reference.is_some()
+            || self.pending_image_pastes > 0
+            || self.pending_attachment_picker
+        {
+            return;
+        }
+        if let Some(reference) = draft.reference.as_mut() {
+            reference
+                .thread_id
+                .clone_from(&self.session.read(cx).state.saved.thread_id);
+        }
+        if !draft.images.is_empty() {
+            self.remote_destination = self.attachment_destination(cx);
+        }
+        self.images.clone_from(&draft.images);
+        self.reference.clone_from(&draft.reference);
+        for url in &self.images {
+            if let Some(image) = image_from_url(url) {
+                self.previews.insert(url.clone(), image);
+            }
+        }
+        self.input.update(cx, |input, cx| {
+            input.set_value(draft.text.clone(), window, cx)
+        });
+        self.restore_image_tokens(window, cx);
+        self.session.update(cx, |s, cx| {
+            s.state.saved.draft = draft.text;
+            s.state.saved.draft_images = draft.images;
+            s.state.saved.draft_reference = draft.reference;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
     pub(crate) fn acknowledge_remote(
         &mut self,
         draft: &RemoteDraft,
@@ -192,6 +238,10 @@ impl CodexView {
                 .as_ref()
                 .is_some_and(|editor| !editor.loaded || editor.saving)
         {
+            return;
+        }
+        if self.remote.is_some() && self.queue_editor.is_some() {
+            self.attachment_error("Remote queue edits preserve the original attachments.", cx);
             return;
         }
         if !self.check_destination(cx) {
@@ -444,6 +494,10 @@ impl CodexView {
             return;
         }
         let editor = self.queue_editor.as_ref().map(|editor| editor.id);
+        if self.remote.is_some() && self.queue_editor.is_some() {
+            self.attachment_error("Remote queue edits preserve the original attachments.", cx);
+            return;
+        }
         if !self.check_destination(cx) {
             return;
         }

@@ -1,9 +1,12 @@
 //! Machine picker, sharing, and isolated remote views. Never put the remote
 //! runtime in Shell's local shortcut path.
+mod archive_panel;
 mod artifact_panel;
 mod conversation;
+mod drafts;
 pub(crate) mod fleet;
 mod side_chat;
+mod terminal_panel;
 use super::*;
 use crate::{
     remote::{client::Update, *},
@@ -33,23 +36,26 @@ impl Service {
             while let Some(event) = rx.next().await {
                 let result = this.update(cx, |this, cx| {
                     if let Event::CodeAttempt(alias, reply) = event {
-                        let attempt = this.code.as_mut().and_then(|code| {
-                            code.attempt(alias.as_deref(), &this.host.identity)
-                        });
+                        let attempt = this
+                            .code
+                            .as_mut()
+                            .and_then(|code| code.attempt(alias.as_deref(), &this.host.identity));
                         let _ = reply.send(attempt);
                         cx.notify();
                         return None;
                     }
                     if let Event::Nearby(request) = event {
-                        if this.valid_request(&request) && this.pending_request().is_none()
-                            && (request.generation.is_none() || this.code.as_mut().is_some_and(pair_code::Window::claim))
+                        if this.valid_request(&request)
+                            && this.pending_request().is_none()
+                            && (request.generation.is_none()
+                                || this.code.as_mut().is_some_and(pair_code::Window::claim))
                         {
                             this.request = Some(request);
                             cx.notify();
                         }
                         return None;
                     }
-                    let changed = !matches!(&event, Event::Call(_, _, req, _) if matches!(req.op, Op::Inspect | Op::Artifacts(_)));
+                    let changed = !matches!(&event, Event::Call(_, _, req, _) if req.op.passive());
                     this.host.handle(&runtime, event, cx);
                     if changed {
                         cx.notify();
@@ -61,15 +67,17 @@ impl Service {
                 let Ok(snapshot) = result else { break };
                 // Preserve write ordering without running file I/O on the UI thread.
                 if let Some(records) = snapshot {
-                    let saved = cx.background_executor().spawn(async move {
-                        Host::persist_activity(&records)
-                    }).await;
+                    let saved = cx
+                        .background_executor()
+                        .spawn(async move { Host::persist_activity(&records) })
+                        .await;
                     if let Err(error) = saved {
                         tracing::warn!("machine activity unavailable: {error}");
                     }
                 }
             }
-        }).detach();
+        })
+        .detach();
         Self {
             toast,
             host,
@@ -141,6 +149,9 @@ enum Ui {
     Allow(String, Option<Access>),
     Change(String, Access),
     Keyboard,
+    CopyTerminal,
+    LiveTerminal,
+    SnippetDestination(String),
     Back,
     Window,
     Share(bool),
@@ -176,11 +187,13 @@ struct HomeDraft {
     since: Instant,
 }
 pub(crate) struct Machines {
+    fork_draft: Option<(String, u64, grove_core::provider::SavedComposerDraft)>,
     conversations: HashMap<(String, u64), conversation::Conversation>,
     pub(crate) header_insets: Option<(f32, f32)>,
     side_chat_open: bool,
     artifact_navigation: Option<gpui::Subscription>,
     artifacts: artifact_panel::Panel,
+    archive: Option<archive::Page>,
     checkout_open: bool,
     files_open: bool,
     draft: Option<HomeDraft>,
@@ -220,6 +233,8 @@ pub(crate) struct Machines {
     state: State,
     trees: Vec<String>,
     result: Option<String>,
+    checkout_page: Option<(Browse, usize, CheckoutPage)>,
+    screen: terminal_panel::Screen,
     pending: Option<Op>,
     confirm: Option<Op>,
     drafts: HashMap<(String, String, u64, String), String>,
@@ -308,11 +323,13 @@ impl Machines {
             .detach();
         Self {
             draft: None,
+            fork_draft: None,
             conversations: HashMap::new(),
             header_insets: None,
             side_chat_open: false,
             artifact_navigation: None,
             artifacts: Default::default(),
+            archive: None,
             checkout_open: false,
             files_open: false,
             service,
@@ -353,6 +370,8 @@ impl Machines {
             state: State::default(),
             trees: vec![],
             result: None,
+            checkout_page: None,
+            screen: Default::default(),
             pending: None,
             confirm: None,
             drafts: HashMap::new(),
@@ -417,6 +436,7 @@ impl Machines {
         self.remember(cx);
         self.buffer.clear();
         self.worker = None;
+        self.archive = None;
         self.artifacts = Default::default();
         self.conversations.clear();
         self.draft = None;
@@ -427,7 +447,9 @@ impl Machines {
         self.show_diagnostic = false;
         self.online = false;
         self.state = State::default();
+        self.screen = Default::default();
         self.target = Target::default();
+        self.checkout_page = None;
         self.result = None;
         self.trees.clear();
         self.confirm = None;
@@ -487,15 +509,25 @@ impl Machines {
     }
     fn receive(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Update::Suggestions(target, query, choices) => {
+                if self.matches_session(&target) && self.supports_development() {
+                    if let Some(view) = self.conversation_view() {
+                        view.update(cx, |v, cx| v.receive_suggestions(query, choices, cx));
+                    }
+                }
+            }
             Update::Artifact(id, reply) => self.artifact_reply(id, reply, cx),
             Update::Connected(route, access, connection) => {
+                self.archive = None;
                 self.artifacts = Default::default();
                 self.online = false;
                 self.connection = connection;
                 self.route = route;
                 self.diagnostic = None;
                 self.show_diagnostic = false;
+                self.screen = Default::default();
                 if self.access != access {
+                    self.checkout_page = None;
                     self.result = None;
                     self.trees.clear();
                     self.target.revision.clear();
@@ -533,6 +565,7 @@ impl Machines {
                 }
             }
             Update::Offline(msg) => {
+                self.archive = None;
                 self.artifacts = Default::default();
                 self.buffer.clear();
                 self.pending = None;
@@ -604,6 +637,7 @@ impl Machines {
                         ..Default::default()
                     };
                     self.restore(w, cx);
+                    self.checkout_page = None;
                     self.result = None;
                     self.trees.clear();
                     self.confirm = None;
@@ -681,6 +715,14 @@ impl Machines {
                         self.status="Prompt not confirmed. Check the conversation before retrying. Your draft is still here.".into();
                     }
                 }
+                if self.access == Access::Development
+                    && s.terminal
+                    && s.selected == self.target.session
+                {
+                    self.screen.sync(s.terminal_frame.as_ref());
+                } else {
+                    self.screen = Default::default();
+                }
                 self.state = *s;
                 self.sync_conversation(w, cx);
                 self.sync_artifacts();
@@ -699,7 +741,10 @@ impl Machines {
                     }
                     return;
                 }
-                if matches!(&sent, Some(Op::SideQuestion(_) | Op::StopSideChat(_))) {
+                if matches!(
+                    &sent,
+                    Some(Op::OlderSide(_) | Op::SideQuestion(_) | Op::StopSideChat(_))
+                ) {
                     self.side_chat_reply(response, cx);
                     return;
                 }
@@ -718,22 +763,46 @@ impl Machines {
                     return;
                 }
                 match response {
+                    Response::Archive(page) => {
+                        if matches!(sent, Some(Op::Archive(archive::Request::List(offset))) if offset == page.offset)
+                            && page.rows.len() <= archive::PAGE
+                        {
+                            self.archive = Some(page);
+                            self.status.clear();
+                        }
+                    }
                     Response::Started(generation, session, _) => {
                         if generation == self.target.generation {
+                            if let Some(Op::Session(crate::remote::SessionCommand::Fork {
+                                id,
+                                restore: true,
+                            })) = &sent
+                            {
+                                self.fork_draft = self
+                                    .fork_message(id, cx)
+                                    .map(|d| (generation.clone(), session, d));
+                            }
                             // Terminal creation also reports Started. Keep the source
                             // conversation's text under its original session identity.
                             self.remember(cx);
                             self.side_chat_open = false;
                             self.checkout_open = false;
+                            self.archive = None;
                             self.artifacts = Default::default();
                             self.files_open = false;
+                            self.checkout_page = None;
                             self.result = None;
                             self.trees.clear();
+                            if let Some(Op::Snippet { checkout, .. }) = &sent {
+                                self.target.checkout = checkout.clone();
+                                self.target.revision.clear();
+                            }
                             self.target.session = session;
                             self.state.text.clear();
                             self.state.approval = None;
                             self.state.question = None;
                             self.state.terminal = false;
+                            self.screen = Default::default();
                             self.restore(w, cx);
                             if let Some(d) = &mut self.draft {
                                 d.session = Some(session)
@@ -759,10 +828,34 @@ impl Machines {
                             }
                         }
                         self.buffer.clear();
+                        if matches!(
+                            sent,
+                            Some(Op::Session(crate::remote::SessionCommand::Rewind { .. }))
+                        ) {
+                            if let Some(view) = self.conversation_view() {
+                                view.update(cx, |v, _| v.cancel_remote_rewind());
+                            }
+                        }
                         self.conversation_error(e.clone(), cx);
                         self.status = e;
                     }
+                    Response::TerminalPage(frame)
+                        if matches!(sent, Some(Op::TerminalPage(_)))
+                            && self.state.terminal
+                            && self.access == Access::Development =>
+                    {
+                        self.screen.show(&frame);
+                        self.status.clear();
+                    }
                     Response::Repository(text, revision, paths) => {
+                        self.checkout_page = match sent {
+                            Some(Op::Repository(Repo::Browse(query, offset))) => {
+                                serde_json::from_str(&text)
+                                    .ok()
+                                    .map(|page| (query, offset, page))
+                            }
+                            _ => None,
+                        };
                         self.result = Some(text);
                         self.trees = paths;
                         self.target.revision = revision;
@@ -792,6 +885,7 @@ impl Machines {
                         self.status = msg;
                         if matches!(sent, Some(Op::Repository(_))) {
                             self.target.revision.clear();
+                            self.checkout_page = None;
                             self.result = None;
                         }
                         let submitted = match sent {
@@ -822,11 +916,45 @@ impl Machines {
         if !self.keyboard.is_focused(w) || !self.online || !self.state.terminal {
             return;
         }
-        if event.keystroke.key == "escape" && event.keystroke.modifiers.shift {
+        use crate::terminal::{clipboard, keys};
+        let key = &event.keystroke;
+        if key.key == "escape" && key.modifiers.shift {
             self.focus.focus(w, cx);
-        } else if let Some(bytes) =
-            crate::terminal::keys::key_to_bytes(&event.keystroke, self.state.app_cursor)
+        } else if keys::is_copy_shortcut(key) {
+            if let Some(text) = self.screen.copy_text() {
+                clipboard::copy(&text);
+            }
+        } else if let (Some((up, amount)), Some((offset, history, step, _))) =
+            (keys::keyboard_scroll_intent(key), self.screen.controls())
         {
+            let step = if amount == keys::ScrollAmount::All {
+                history
+            } else {
+                step
+            };
+            let target = if up {
+                offset.saturating_add(step).min(history)
+            } else {
+                offset.saturating_sub(step)
+            };
+            if target == 0 {
+                self.screen.live(self.state.terminal_frame.as_ref());
+            } else if target != offset && self.pending.is_none() {
+                if let Err(e) = self.send(Op::TerminalPage(target)) {
+                    self.status = e.to_string();
+                }
+            }
+        } else if let Some(bytes) = if keys::is_paste_shortcut(key) {
+            clipboard::paste().map(|s| clipboard::bracketed_paste(&s))
+        } else {
+            keys::key_to_bytes(key, self.state.app_cursor)
+        } {
+            if bytes.len() > 16384 {
+                self.status = "Terminal input exceeds 16 KiB".into();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if matches!(self.pending, Some(Op::Input(_))) {
                 if self.buffer.len() + bytes.len() <= 16384 {
                     self.buffer.extend(bytes)
@@ -840,6 +968,30 @@ impl Machines {
         cx.stop_propagation();
         cx.notify()
     }
+    pub(crate) fn snippet_enabled(&self, target: &Target) -> bool {
+        self.matches_session(target) && self.state.parity && self.access == Access::Development
+    }
+
+    pub(crate) fn review_snippet(
+        &mut self,
+        target: &Target,
+        op: Op,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            self.snippet_enabled(target) && self.pending.is_none() && self.confirm.is_none(),
+            "Session changed or busy"
+        );
+        ensure!(
+            matches!(&op,Op::Snippet{checkout,..} if checkout==&target.checkout),
+            "Checkout changed"
+        );
+        self.action(Ui::Call(op), w, cx)?;
+        cx.notify();
+        Ok(())
+    }
+
     pub(crate) fn sending_attachments(&self, id: gpui::EntityId) -> bool {
         self.draft
             .as_ref()
@@ -911,11 +1063,19 @@ impl Machines {
     }
     fn send_to(&mut self, target: &Target, op: Op) -> Result<()> {
         self.enqueue(target, op.clone(), random())?;
+        if matches!(op, Op::Input(_) | Op::Resize(..)) {
+            self.screen.live(self.state.terminal_frame.as_ref());
+        }
         if !matches!(op, Op::Inspect) {
             self.pending = Some(op);
             self.status = "Waiting for host…".into();
         }
         Ok(())
+    }
+    pub(crate) fn suggest(&self, target: &Target, query: String) -> bool {
+        self.supports_development()
+            && self.matches_session(target)
+            && self.enqueue(target, Op::Suggest(query), random()).is_ok()
     }
     fn enqueue(&self, target: &Target, op: Op, id: String) -> Result<()> {
         ensure!(
@@ -1050,7 +1210,6 @@ impl Machines {
             Ui::SideChat => {
                 self.files_open = false;
                 self.checkout_open = false;
-                self.artifacts = Default::default();
                 self.side_chat_open = !self.side_chat_open;
             }
             Ui::Files => {
@@ -1061,11 +1220,15 @@ impl Machines {
                 if self.files_open {
                     self.files_open = false;
                 } else {
-                    self.send(Op::Repository(Repo::Files(String::new())))?;
+                    self.send(Op::Repository(if self.state.parity {
+                        Repo::Browse(Browse::Directory(String::new()), 0)
+                    } else {
+                        Repo::Files(String::new())
+                    }))?;
                     self.argument.update(cx, |i, cx| i.set_value("", w, cx));
                     self.side_chat_open = false;
                     self.checkout_open = false;
-                    self.artifacts = Default::default();
+                    self.checkout_page = None;
                     self.result = None;
                     self.files_open = true;
                 }
@@ -1114,7 +1277,26 @@ impl Machines {
                 cx.notify();
                 Ok(())
             })?,
+            Ui::SnippetDestination(value) => {
+                ensure!(
+                    self.state
+                        .checkouts
+                        .get(&self.target.project)
+                        .is_some_and(|rows| rows.iter().any(|(p, _)| p == &value)),
+                    "Checkout changed"
+                );
+                if let Some(Op::Snippet { checkout, .. }) = &mut self.confirm {
+                    *checkout = value;
+                }
+            }
+            Ui::CopyTerminal => {
+                if let Some(text) = self.screen.copy_text() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            Ui::LiveTerminal => self.screen.live(self.state.terminal_frame.as_ref()),
             Ui::Keyboard => {
+                self.screen.live(self.state.terminal_frame.as_ref());
                 self.keyboard.focus(w, cx);
             }
             Ui::Back if self.key.is_empty() && self.page != Page::Hub => {
@@ -1276,16 +1458,19 @@ impl Machines {
                 self.status.clear();
                 self.side_chat_open = false;
                 self.checkout_open = false;
+                self.archive = None;
                 self.artifacts = Default::default();
                 self.files_open = false;
                 self.target = target;
                 self.restore(w, cx);
+                self.checkout_page = None;
                 self.result = None;
                 self.confirm = None;
                 self.state.text.clear();
                 self.state.approval = None;
                 self.state.question = None;
                 self.state.terminal = false;
+                self.screen = Default::default();
                 self.send(Op::Inspect)?;
             }
             Ui::Call(op) => {
@@ -1297,7 +1482,9 @@ impl Machines {
                             | Repo::Worktrees
                             | Repo::Files(_)
                             | Repo::Read(_)
-                    ) | Op::Input(_)
+                            | Repo::Browse(..)
+                    ) | Op::TerminalPage(_)
+                        | Op::Input(_)
                         | Op::Resize(..)
                         | Op::Prompt(_)
                 ) {

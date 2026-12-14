@@ -295,6 +295,16 @@ pub struct GroveTerm {
     cols: u16,
 }
 
+fn display_cell(cell: &ACell) -> Cell {
+    Cell {
+        c: cell_char(cell),
+        fg: map_color(cell.fg),
+        bg: map_color(cell.bg),
+        bold: cell.flags.contains(Flags::BOLD),
+        inverse: cell.flags.contains(Flags::INVERSE),
+    }
+}
+
 impl GroveTerm {
     pub fn new(rows: u16, cols: u16) -> Self {
         let rows = rows.max(1);
@@ -358,6 +368,28 @@ impl GroveTerm {
         (self.rows, self.cols)
     }
 
+    /// A second viewer can inspect history without disturbing the terminal's
+    /// own scroll offset, cached rows, selection or damage tracking.
+    pub fn viewport(&self, offset: usize) -> Snapshot {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let rows = grid.screen_lines();
+        let cols = grid.columns();
+        let offset = offset.min(grid.history_size()) as i32;
+        let mut cells = Vec::with_capacity(rows * cols);
+        for r in 0..rows {
+            let row = &grid[Line(r as i32 - offset)];
+            for c in 0..cols {
+                cells.push(display_cell(&row[Column(c)]));
+            }
+        }
+        Snapshot {
+            rows: rows as u16,
+            cols: cols as u16,
+            cells,
+        }
+    }
+
     /// Italic, underline, dim and strikethrough are deliberately dropped — Grove never drew them; don't "fix" this without changing the spec.
     pub fn snapshot(&self) -> Snapshot {
         let term = self.term.lock();
@@ -386,13 +418,7 @@ impl GroveTerm {
             let row = &grid[Line(r as i32 - offset)];
             for c in 0..cols {
                 let cell = &row[Column(c)];
-                snapshot.cells[r * cols + c] = Cell {
-                    c: cell_char(cell),
-                    fg: map_color(cell.fg),
-                    bg: map_color(cell.bg),
-                    bold: cell.flags.contains(Flags::BOLD),
-                    inverse: cell.flags.contains(Flags::INVERSE),
-                };
+                snapshot.cells[r * cols + c] = display_cell(cell);
             }
             dirty[r] = false;
         }

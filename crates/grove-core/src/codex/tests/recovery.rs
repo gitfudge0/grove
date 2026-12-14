@@ -1584,6 +1584,7 @@ fn rewind_durable_recovery_ownership_survives_archiving_and_allows_only_owner_re
     let mut session = saved();
     session.key = "durable-owner".into();
     session.pending_edit = Some(PendingEdit {
+        remote_rewind: false,
         target: 0,
         turn_id: "turn".into(),
         text: "prompt".into(),

@@ -365,6 +365,15 @@ impl CodexView {
                                     if current.session_status() == "Review"
                                         && current.review_completion() == Some(work_period)
                                     {
+                                        if this.remote.is_some() {
+                                            this.session_command(
+                                                crate::remote::SessionCommand::MarkReviewed(
+                                                    work_period,
+                                                ),
+                                                cx,
+                                            );
+                                            return;
+                                        }
                                         this.session.update(cx, |session, cx| {
                                             session.send(Action::MarkReviewed { work_period }, cx);
                                         });
@@ -537,6 +546,10 @@ impl CodexView {
                     .debug_selector(|| "codex-reconnect".into())
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.session.read(cx).state.status == codex::Status::Disconnected {
+                            if this.remote.is_some() {
+                                this.session_command(crate::remote::SessionCommand::Reconnect, cx);
+                                return;
+                            }
                             this.session
                                 .update(cx, |session, cx| session.send(Action::Reconnect, cx));
                         }

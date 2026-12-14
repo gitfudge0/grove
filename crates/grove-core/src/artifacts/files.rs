@@ -162,6 +162,7 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
             modified(&path),
             content,
             Target::File {
+                item: item["id"].as_str().map(str::to_owned),
                 path,
                 roots: roots.clone(),
             },

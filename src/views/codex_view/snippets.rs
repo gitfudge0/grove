@@ -207,6 +207,7 @@ impl CodexView {
     fn ensure_snippet(&mut self, key: &str, source: &str, cwd: &str, cx: &App) -> &mut Snippet {
         // Split field borrows so the expensive source lookup belongs exclusively
         // to insertion; unchanged controls do not revisit the response text.
+        let remote = self.remote.is_some();
         let sources = &self.snippet_sources;
         let state = &self.session.read(cx).state;
         self.snippets
@@ -215,7 +216,7 @@ impl CodexView {
                 source: source.to_owned(),
                 source_signature: sources.borrow_mut().signature(state, key),
                 cwd: cwd.to_owned(),
-                cwd_available: std::path::Path::new(cwd).is_dir(),
+                cwd_available: !remote && std::path::Path::new(cwd).is_dir(),
                 custom_directory: false,
                 run_focus: cx.focus_handle(),
                 directory_focus: cx.focus_handle(),
@@ -247,7 +248,9 @@ impl CodexView {
         };
         let mut controls = Vec::new();
         if snippet.can_run_original(cx) {
-            controls.push((snippet.directory_focus.clone(), SnippetControl::Directory));
+            if self.remote.is_none() {
+                controls.push((snippet.directory_focus.clone(), SnippetControl::Directory));
+            }
             controls.push((snippet.run_focus.clone(), SnippetControl::Run));
         }
         controls
@@ -270,7 +273,10 @@ impl CodexView {
                     self.request_snippet_run(key, false, window, cx);
                 }
             }
-            SnippetControl::Directory => self.choose_snippet_directory(key.to_owned(), window, cx),
+            SnippetControl::Directory if self.remote.is_none() => {
+                self.choose_snippet_directory(key.to_owned(), window, cx)
+            }
+            SnippetControl::Directory => (),
         }
     }
 
@@ -284,8 +290,25 @@ impl CodexView {
     ) -> (AnyElement, AnyElement) {
         use crate::views::components::dense_disclosure_action;
 
-        if self.remote.is_some() {
-            return (div().into_any_element(), div().into_any_element());
+        if let Some(panel) = &self.remote {
+            let enabled = panel
+                .upgrade()
+                .zip(self.remote_target.as_ref())
+                .is_some_and(|(panel, target)| panel.read(cx).snippet_enabled(target));
+            if !enabled {
+                return (div().into_any_element(), div().into_any_element());
+            }
+            let run_focus = self.ensure_snippet(key, code, "", cx).run_focus.clone();
+            let run_key = key.to_owned();
+            let run = bound_action(
+                transcript_action("codex-run-code", "Run on host", false, window, cx)
+                    .with_focus_handle(run_focus)
+                    .icon(action_icon("play")),
+                true,
+                cx,
+                move |this, window, cx| this.request_snippet_run(&run_key, false, window, cx),
+            );
+            return (div().into_any_element(), run.into_any_element());
         }
         let snippet = self.ensure_snippet(key, code, cwd, cx);
         let can_run = snippet.can_run_original(cx);
@@ -327,6 +350,55 @@ impl CodexView {
         (directory.into_any_element(), run.into_any_element())
     }
 
+    fn request_remote_snippet(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let request = || -> anyhow::Result<_> {
+            use anyhow::Context as _;
+            let panel = self
+                .remote
+                .as_ref()
+                .and_then(|p| p.upgrade())
+                .context("Computer unavailable")?;
+            let target = self.remote_target.as_ref().context("Session unavailable")?;
+            let snippet = self.snippets.get(key).context("Snippet unavailable")?;
+            let state = &self.session.read(cx).state;
+            let id = key
+                .rsplit_once(":code:")
+                .and_then(|(owner, _)| {
+                    owner
+                        .strip_prefix(state.saved.thread_id.as_deref()?)?
+                        .strip_prefix(':')
+                })
+                .context("Message unavailable")?;
+            let item = state
+                .saved
+                .items
+                .iter()
+                .find(|i| i["id"].as_str() == Some(id))
+                .context("Message unavailable")?;
+            let text = item["text"].as_str().context("Message unavailable")?;
+            anyhow::ensure!(
+                snippet.source_signature == Some(source_digest(text)),
+                "Message changed"
+            );
+            let op = crate::remote::Op::Snippet {
+                command: snippet.source.clone(),
+                checkout: target.checkout.clone(),
+                source_id: id.to_string(),
+                source_digest: crate::remote::prompt_digest(text),
+            };
+            Ok((panel, target.clone(), op))
+        };
+        let result = request().and_then(|(panel, target, op)| {
+            panel.update(cx, |p, cx| p.review_snippet(&target, op, window, cx))
+        });
+        if let Err(error) = result {
+            self.session.update(cx, |s, cx| {
+                s.state.error = Some(error.to_string());
+                cx.notify();
+            });
+        }
+    }
+
     fn request_snippet_run(
         &mut self,
         key: &str,
@@ -335,6 +407,10 @@ impl CodexView {
         cx: &mut Context<Self>,
     ) {
         if self.transcript_only() {
+            return;
+        }
+        if self.remote.is_some() {
+            self.request_remote_snippet(key, window, cx);
             return;
         }
         let signature = self.snippet_source_signature(key, cx);
@@ -642,6 +718,9 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.remote.is_some() {
+            return div().into_any_element();
+        }
         let reference_enabled = self.can_reference_snippet_output(cx);
         let current_reference = self
             .reference

@@ -10,8 +10,9 @@ use git_confirmation::prepare_resolution_draft;
 mod agents;
 mod artifacts;
 #[cfg(test)]
-use agents::{checkout_agent_groups, checkout_agents};
-pub(super) use agents::{checkout_agent_presentation, checkout_agent_row};
+use agents::checkout_agent_groups;
+pub(super) use agents::checkout_agent_presentation;
+pub(in crate::views) use agents::{checkout_agent_row, checkout_agents};
 mod panel_layout;
 
 mod pull_request;

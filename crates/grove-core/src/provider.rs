@@ -1047,6 +1047,50 @@ impl Snapshot {
             .ok_or("No workspace checkpoint is available for this message.")?;
         Ok(checkpoint)
     }
+    /// A process-local opaque token. A controller must not be able to guess the
+    /// content of another peer's queue from an unkeyed hash.
+    pub fn queue_revision(&self) -> u64 {
+        use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+        static KEY: std::sync::OnceLock<RandomState> = std::sync::OnceLock::new();
+        let mut key = KEY.get_or_init(RandomState::new).build_hasher();
+        self.saved.key.hash(&mut key);
+        self.turn_id.hash(&mut key);
+        self.queue_sending.hash(&mut key);
+        self.queue_steering.hash(&mut key);
+        self.queue_uncertain.hash(&mut key);
+        self.queue_edit.hash(&mut key);
+        for item in &self.queued_prompts {
+            item.id.hash(&mut key);
+            item.text.hash(&mut key);
+            item.images.hash(&mut key);
+        }
+        key.finish()
+    }
+
+    pub(crate) fn check_queue_action(
+        &mut self,
+        revision: u64,
+        action: Action,
+    ) -> Result<Action, String> {
+        if revision != self.queue_revision() || self.queue_edit.is_some() {
+            return Err("Queue changed on the host. Check the latest messages.".into());
+        }
+        match &action {
+            Action::SaveQueuedEdit { id, text, images } => {
+                validate_prompt(text, images)?;
+                // Acquire and consume the hold within a single actor invocation.
+                // A disconnected controller must never leave the queue paused.
+                self.begin_queue_edit(*id)?;
+            }
+            Action::SteerQueued(_)
+            | Action::RemoveQueued(_)
+            | Action::ResumeQueue
+            | Action::DismissUncertainQueued(_) => {}
+            _ => return Err("Not a queue action".into()),
+        }
+        Ok(action)
+    }
+
     pub fn queue_editable(&self, id: u64) -> bool {
         self.queued_prompts.iter().any(|p| p.id == id)
             && !self.saved.rich_plans.is_delivery(id)

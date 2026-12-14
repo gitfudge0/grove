@@ -1,6 +1,7 @@
 //! Conversation-owned outputs. Saved session keys bind the checkout list and workspace catalog
 //! to the same records. Inventory and file reads belong on a background executor.
 mod documents;
+pub use documents::current_change;
 mod downloaded;
 mod files;
 pub mod legacy;
@@ -50,6 +51,7 @@ enum Target {
         html: Arc<str>,
     },
     File {
+        item: Option<String>,
         path: PathBuf,
         roots: Arc<Vec<PathBuf>>,
     },
@@ -83,6 +85,26 @@ pub fn artifact_groups<'a>(rows: impl IntoIterator<Item = &'a Artifact>) -> Vec<
 }
 
 impl Artifact {
+    pub fn published_reference(&self) -> Option<&visuals::Reference> {
+        if let Target::Visual(reference) = &self.target {
+            Some(reference)
+        } else {
+            None
+        }
+    }
+
+    /// The originating transcript item, without opening the publication or
+    /// triggering migration of a saved workflow document.
+    pub fn transcript_item(&self) -> Option<&str> {
+        match &self.target {
+            Target::Visual(reference) => Some(&reference.item_id),
+            Target::SavedPlan { revision, .. } => Some(&revision.message_id),
+            Target::Change { anchor, .. } => Some(anchor),
+            Target::HistoricalReport { item, .. } => Some(item),
+            Target::File { item, .. } => item.as_deref(),
+        }
+    }
+
     /// Stable across revisions, scoped to this conversation even for inherited publications.
     pub fn group_id(&self) -> &str {
         self.series.as_deref().unwrap_or(&self.id)
@@ -99,7 +121,7 @@ impl Artifact {
     /// visual inputs. Do not reopen a path received from a remote peer.
     pub fn read_linked_file(&self, limit: usize) -> Result<Vec<u8>, String> {
         match &self.target {
-            Target::File { path, roots } => {
+            Target::File { path, roots, .. } => {
                 let path = files::validated_file(path, roots)?;
                 visuals::read_local(&path, roots, limit)
             }
@@ -109,7 +131,7 @@ impl Artifact {
 
     pub fn local_file(&self) -> Result<PathBuf, String> {
         match &self.target {
-            Target::File { path, roots } => files::validated_file(path, roots),
+            Target::File { path, roots, .. } => files::validated_file(path, roots),
             _ => Err("Artifact is not a local file".into()),
         }
     }

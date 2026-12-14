@@ -50,6 +50,7 @@ impl Artifact {
             updated_at: 0,
             content: Arc::from(""),
             target: Target::File {
+                item: None,
                 path,
                 roots: Arc::new(vec![dir.path().to_owned()]),
             },

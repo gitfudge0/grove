@@ -661,7 +661,10 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             Op::Input(b"printf paired > pairing-check.txt\r".to_vec()),
         );
         for _ in 0..30 {
-            if out.join("project/pairing-check.txt").exists() {
+            // The shell creates the file before printf writes its contents.
+            if std::fs::read(out.join("project/pairing-check.txt"))
+                .is_ok_and(|data| data == b"paired")
+            {
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -734,6 +737,7 @@ fn add_artifact_fixtures(runtime: &Entity<Runtime>, cx: &mut gpui::App) {
             )
             .unwrap();
             series = Some(reference.visual_id.clone());
+            saved.items.push(serde_json::json!({"id":reference.item_id,"type":"mcpToolCall","server":"grove_visuals","tool":"render_html","arguments":{"title":"fixture"},"status":"completed"}));
             saved.visuals.push(reference);
         }
         let file = format!("qa-{id}.txt");
@@ -802,6 +806,45 @@ fn exercise_artifacts(
             assert_eq!(rows.len(), if full { 3 } else { 2 });
             let publications: Vec<_> = rows.iter().filter(|row| row.extension.is_none()).collect();
             assert_eq!(publications.len(), 2);
+            let mut history = Vec::new();
+            loop {
+                let Response::History(encoded, more) = call(
+                    target,
+                    Op::History {
+                        base: 0,
+                        offset: history.len(),
+                    },
+                ) else {
+                    panic!("missing history page")
+                };
+                history.extend(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(encoded)
+                        .unwrap(),
+                );
+                if !more {
+                    break;
+                }
+            }
+            let history: serde_json::Value = serde_json::from_slice(&history).unwrap();
+            for row in &publications {
+                let item = history["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| {
+                        item["id"].as_str().is_some_and(|id| {
+                            Some(crate::remote::artifacts::anchor(id)) == row.anchor
+                        })
+                    })
+                    .expect("publication without transcript row");
+                if access == Access::View {
+                    assert_eq!(item["type"], "remotePublication");
+                }
+                if !full {
+                    assert!(item.get("arguments").is_none());
+                }
+            }
             assert_eq!(publications[0].group, publications[1].group);
             let mut expected = vec![
                 (publications[0], qa_html(session, 2)),
@@ -834,6 +877,7 @@ fn exercise_artifacts(
                         data,
                         total,
                         sha256,
+                        ..
                     }) = call(
                         target,
                         Op::Artifacts(Request::Read {

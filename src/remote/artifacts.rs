@@ -1,5 +1,6 @@
 //! The controller chooses an opaque row, never a host path. Every request
 //! reaches this worker only after re-checking the grant and selected session.
+pub(crate) mod plan;
 use super::{Access, Connection, Grant, Response};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
 use grove_core::{
@@ -32,6 +33,9 @@ impl Request {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Row {
+    /// Opaque anchor for the transcript. Older hosts only exposed the panel.
+    #[serde(default)]
+    pub anchor: Option<String>,
     pub id: String,
     pub group: String,
     pub title: String,
@@ -47,6 +51,8 @@ pub enum Reply {
         next: Option<usize>,
     },
     Chunk {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<plan::Plan>,
         id: String,
         offset: usize,
         data: String,
@@ -86,6 +92,7 @@ impl Scope {
 }
 
 struct Download {
+    plan: Option<plan::Plan>,
     id: String,
     bytes: Vec<u8>,
     sha256: [u8; 32],
@@ -108,7 +115,11 @@ fn id(a: &Artifact) -> String {
     B64.encode(digest.finalize())
 }
 
-fn row(a: &Artifact) -> Option<Row> {
+pub fn anchor(item: &str) -> String {
+    B64.encode(Sha256::digest(item.as_bytes()))
+}
+
+fn row(a: &Artifact, saved: &SavedSession) -> Option<Row> {
     let extension = if a.file_opening().is_some() {
         Some(
             a.local_file()
@@ -121,6 +132,21 @@ fn row(a: &Artifact) -> Option<Row> {
         None
     };
     Some(Row {
+        // Plans have a synthetic publication item distinct from the message
+        // which introduced that revision.
+        anchor: a
+            .published_reference()
+            .and_then(|reference| {
+                saved
+                    .rich_plans
+                    .revisions
+                    .iter()
+                    .find(|plan| plan.publication.as_ref() == Some(reference))
+                    .map(|plan| plan.message_id.as_str())
+            })
+            .or_else(|| a.transcript_item())
+            .filter(|s| !s.is_empty())
+            .map(anchor),
         id: id(a),
         group: B64.encode(Sha256::digest(a.group_id().as_bytes())),
         title: a
@@ -155,11 +181,12 @@ impl Transfer {
         match request {
             Request::List { offset } => {
                 if offset == 0 {
-                    let entries = remote_artifacts(snapshot.ok_or(STALE)?, full);
+                    let saved = snapshot.ok_or(STALE)?;
+                    let entries = remote_artifacts(saved, full);
                     let rows: Vec<_> = artifact_groups(&entries)
                         .into_iter()
                         .flatten()
-                        .filter_map(|i| row(&entries[i]))
+                        .filter_map(|i| row(&entries[i], saved))
                         .collect();
                     self.list = Some((0, rows.into_iter()));
                 }
@@ -181,11 +208,27 @@ impl Transfer {
             } => {
                 if offset == 0 {
                     self.download = None;
-                    let entry = remote_artifacts(snapshot.ok_or(STALE)?, full)
+                    let saved = snapshot.ok_or(STALE)?;
+                    let entry = remote_artifacts(saved, full)
                         .into_iter()
                         .find(|a| id(a) == selected)
                         .ok_or(STALE)?;
-                    let bytes = match entry.open_document().map_err(|_| STALE)? {
+                    let mut plan = None;
+                    let document = if let Some(reference) = entry.published_reference() {
+                        let (html, workflow) = grove_core::visuals::read_with_provenance(reference)
+                            .map_err(|_| STALE)?;
+                        if workflow {
+                            plan = plan::metadata(
+                                saved,
+                                reference,
+                                self.scope.as_ref().ok_or(STALE)?.access,
+                            );
+                        }
+                        OpenDocument::Html(html)
+                    } else {
+                        entry.open_document().map_err(|_| STALE)?
+                    };
+                    let bytes = match document {
                         OpenDocument::Html(html) => html.into_bytes(),
                         OpenDocument::Local(path) if full => {
                             if path.metadata().map_err(|_| STALE)?.len() > MAX_BYTES as u64 {
@@ -199,6 +242,7 @@ impl Transfer {
                         return Err(TOO_LARGE);
                     }
                     self.download = Some(Download {
+                        plan,
                         id: selected.clone(),
                         sha256: Sha256::digest(&bytes).into(),
                         bytes,
@@ -212,6 +256,11 @@ impl Transfer {
                 let total = download.bytes.len();
                 download.next = (offset + CHUNK).min(total);
                 let reply = Reply::Chunk {
+                    plan: if download.next == total {
+                        download.plan.take()
+                    } else {
+                        None
+                    },
                     id: selected,
                     offset,
                     data: B64.encode(&download.bytes[offset..download.next]),
@@ -301,6 +350,12 @@ mod tests {
                 panic!()
             };
             assert_eq!(rows.len(), PAGE);
+            assert!(rows
+                .iter()
+                .all(|row| row.anchor == Some(anchor("private-item"))));
+            let mut old = serde_json::to_value(&rows[0]).unwrap();
+            old.as_object_mut().unwrap().remove("anchor");
+            assert!(serde_json::from_value::<Row>(old).unwrap().anchor.is_none());
             assert!(!serde_json::to_string(&rows).unwrap().contains("private"));
             assert_eq!(rows[0].title, format!("Version {PAGE}"));
             assert!(page(1).is_err());
@@ -345,6 +400,7 @@ mod tests {
             panic!()
         };
         assert_eq!(rows[0].extension.as_deref(), Some("txt"));
+        assert_eq!(rows[0].anchor, Some(anchor("msg")));
         let mut read = |access, offset| {
             transfer.respond(
                 scope(&saved, access),

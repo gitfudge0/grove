@@ -35,6 +35,65 @@ pub(super) struct ComposerPlacement {
 }
 
 impl CodexView {
+    fn remote_attachments(
+        &self,
+        rows: &[crate::remote::artifacts::Row],
+        loading: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        use gpui_component::Disableable;
+        rows.iter()
+            .map(|row| {
+                let id = row.id.clone();
+                use grove_core::artifacts::{Artifact, FileOpening};
+                let action = match row
+                    .extension
+                    .as_deref()
+                    .and_then(Artifact::download_opening)
+                {
+                    Some(FileOpening::External) => "Open in app",
+                    Some(FileOpening::Browser) => "Open in browser",
+                    _ => "Open artifact",
+                };
+                let open =
+                    super::transcript_action("html-publication-open", action, false, window, cx)
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path("icons/zen.svg")
+                                .size(rpx(ICON_SM)),
+                        )
+                        .debug_selector(|| "html-publication-open".into())
+                        .disabled(loading)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let view = cx.entity_id();
+                            if let Some(remote) = &this.remote {
+                                let _ = remote.update(cx, |panel, cx| {
+                                    panel.open_transcript_artifact(view, id.clone(), cx)
+                                });
+                            }
+                        }));
+                div()
+                    .id(format!("remote-publication-{}", row.id))
+                    .w_full()
+                    .max_w(rpx(CHAT_MAX_W))
+                    .child(crate::views::inline_html::attachment(
+                        row.title.clone(),
+                        if row.extension.is_some() {
+                            &row.kind
+                        } else {
+                            "HTML artifact"
+                        },
+                        loading,
+                        None,
+                        open,
+                        None,
+                    ))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     pub(super) fn render_transcript(
         &mut self,
         transcript: &Rc<TranscriptRenderCache>,
@@ -48,6 +107,21 @@ impl CodexView {
             elapsed,
         } = follow;
         let state = &transcript.state;
+        // Remote publication bytes stay on the host until the reader opens a row.
+        // The metadata index is swapped atomically after its last page arrives.
+        let view = cx.entity_id();
+        let (remote_rows, loading) = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.upgrade())
+            .map(|remote| remote.read(cx).transcript_artifacts(view))
+            .unwrap_or_default();
+        let publications = |item: &serde_json::Value| {
+            if remote_rows.is_empty() {
+                return None;
+            }
+            remote_rows.get(&crate::remote::artifacts::anchor(item["id"].as_str()?))
+        };
         let history_start = {
             let following = near_bottom
                 && !self.composer_collapsed
@@ -258,6 +332,7 @@ impl CodexView {
             }
             // Keep completed commentary with the work it describes; the answer stays inline.
             if transcript.commentary[index]
+                && publications(item).is_none()
                 && !self
                     .expanded
                     .contains(WorkIndex::key(&transcript.prepared, index))
@@ -295,6 +370,7 @@ impl CodexView {
                     item["id"]
                         .as_str()
                         .is_some_and(|id| transcript.visual_items.contains(id))
+                        || publications(item).is_some()
                 })
             };
             if tool && has_visual(index) {
@@ -306,8 +382,15 @@ impl CodexView {
                     .max_w(rpx(CHAT_MAX_W))
                     .flex()
                     .flex_col()
-                    .gap(rpx(SPACE_LG))
-                    .child(self.render_tool_row(index, state, false, &focus, window, cx));
+                    .gap(rpx(SPACE_LG));
+                if kind != "remotePublication" {
+                    publication = publication
+                        .child(self.render_tool_row(index, state, false, &focus, window, cx));
+                }
+                if let Some(rows) = publications(item) {
+                    publication =
+                        publication.children(self.remote_attachments(rows, loading, window, cx));
+                }
                 for reference in state
                     .saved
                     .visuals
@@ -339,6 +422,7 @@ impl CodexView {
                         item["id"]
                             .as_str()
                             .is_some_and(|id| transcript.visual_items.contains(id))
+                            || publications(item).is_some()
                             || !is_tool_item(item)
                             || (item["type"] == "reasoning") != (kind == "reasoning")
                     })
@@ -601,6 +685,10 @@ impl CodexView {
                     .when(kind == "agentMessage", |anchor| anchor.mb(rpx(-SPACE_LG)))
                     .child(row),
             );
+            if let Some(rows) = publications(item) {
+                messages = messages.children(self.remote_attachments(rows, loading, window, cx));
+                message_child += rows.len();
+            }
         }
         if let Some(index) = self.pending_history_jump.take() {
             let child = item_children

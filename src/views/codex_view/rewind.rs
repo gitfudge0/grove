@@ -13,6 +13,30 @@ use gpui::prelude::{
 use gpui::{div, App, Context, Focusable, Window};
 
 impl CodexView {
+    pub(crate) fn remote_message_draft(
+        item: &serde_json::Value,
+    ) -> grove_core::provider::SavedComposerDraft {
+        grove_core::provider::SavedComposerDraft {
+            id: crate::remote::random(),
+            text: codex::item_text(item),
+            images: item["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|part| {
+                    part["url"]
+                        .as_str()
+                        .filter(|u| u.starts_with("data:image/"))
+                        .map(str::to_owned)
+                })
+                .collect(),
+            reference: None,
+        }
+    }
+    pub(crate) fn cancel_remote_rewind(&mut self) {
+        self.remote_rewind = None;
+    }
+
     pub(in crate::views) fn edit_confirmation_open(&self) -> bool {
         self.edit_confirmation.is_some()
     }
@@ -56,8 +80,57 @@ impl CodexView {
         cx.notify();
     }
 
+    pub(super) fn apply_remote_rewind(
+        &mut self,
+        draft: grove_core::provider::SavedComposerDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = grove_core::provider::SavedComposerDraft {
+            id: crate::remote::random(),
+            text: self.input.read(cx).value().to_string(),
+            images: self.images.clone(),
+            reference: self.reference.clone(),
+        };
+        self.session.update(cx, |s, cx| {
+            s.state.saved.rewind_drafts.retain(|d| d.id != draft.id);
+            if !previous.text.is_empty()
+                || !previous.images.is_empty()
+                || previous.reference.is_some()
+            {
+                s.state.saved.rewind_drafts.push(previous);
+            }
+            s.state.saved.draft = draft.text;
+            s.state.saved.draft_images = draft.images;
+            s.state.saved.draft_reference = draft.reference;
+            cx.notify();
+        });
+        let state = self.session.read(cx).state.shared();
+        self.load_restored_composer(&state, window, cx);
+    }
+    pub(super) fn edit_available(&self, index: usize, cx: &App) -> Result<bool, String> {
+        let state = &self.session.read(cx).state;
+        if let Some(remote) = &self.remote {
+            let id = state
+                .saved
+                .items
+                .get(index)
+                .and_then(|i| i["id"].as_str())
+                .unwrap_or_default();
+            return remote
+                .upgrade()
+                .zip(self.remote_target.as_ref())
+                .and_then(|(p, t)| p.read(cx).checkpoint(t, id))
+                .ok_or_else(|| "This turn has no available host checkpoint.".into());
+        }
+        state.rewind_target(index).map(|c| c.files.is_some())
+    }
     fn rewind_files_unavailable(&self, index: usize, cx: &App) -> Option<String> {
         let state = &self.session.read(cx).state;
+        if self.remote.is_some() {
+            return (!self.edit_available(index, cx).unwrap_or(false))
+                .then(|| "No authorized workspace checkpoint is available.".into());
+        }
         if let Some(reason) = state.rewind_files_unavailable(index) {
             return Some(reason);
         }
@@ -116,6 +189,24 @@ impl CodexView {
                 session.state.error = Some(error);
                 cx.notify();
             });
+            return;
+        }
+        if self.remote.is_some() {
+            let id = target.message_id.clone();
+            let item = &state.saved.items[target.index];
+            let draft = Self::remote_message_draft(item);
+            self.edit_confirmation = None;
+            self.remote_rewind = Some((id.clone(), draft));
+            self.session_command(
+                crate::remote::SessionCommand::Rewind {
+                    id,
+                    files: restore_files,
+                },
+                cx,
+            );
+            if self.session.read(cx).state.error.is_some() {
+                self.remote_rewind = None;
+            }
             return;
         }
         let reservation = if restore_files {
@@ -291,7 +382,7 @@ impl CodexView {
             return;
         }
         let state = &self.session.read(cx).state;
-        match state.rewind_target(index) {
+        match self.edit_available(index, cx) {
             Ok(_) => {
                 let id = state.saved.items[index]["id"]
                     .as_str()

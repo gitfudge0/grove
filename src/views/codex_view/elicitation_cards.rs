@@ -271,6 +271,17 @@ impl CodexView {
         }
         draft.submitting = true;
         let epoch = self.session.read(cx).state.interaction_epoch;
+        if self.remote.is_some() {
+            let reply = crate::remote::interactions::Reply::Form {
+                epoch,
+                id,
+                action: action.to_owned(),
+                content,
+                fingerprint: crate::remote::interactions::fingerprint(request),
+            };
+            self.dispatch_remote(crate::remote::Op::Respond(reply), cx);
+            return;
+        }
         self.session.update(cx, |session, cx| {
             session.send(
                 Action::Interaction {

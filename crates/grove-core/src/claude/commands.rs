@@ -34,7 +34,8 @@ impl Actor {
         }
         if matches!(
             &action,
-            Action::RewindMessage { .. }
+            Action::RemoteRewind { .. }
+                | Action::RewindMessage { .. }
                 | Action::RewindMessageReserved { .. }
                 | Action::RestoreRewindDraft { .. }
         ) {
@@ -154,6 +155,41 @@ impl Actor {
                 plan_id,
                 revision_id,
             } => self.send_plan_response(&plan_id, &revision_id, provider::persist)?,
+            Action::RemoteRewind {
+                index,
+                message_id,
+                reservation,
+            } => {
+                let restore_files = reservation.is_some();
+                if let Some(reservation) = reservation {
+                    let mut expected = self
+                        .state
+                        .rewind_target(index)?
+                        .files
+                        .ok_or("Missing workspace checkpoint")?
+                        .roots();
+                    let mut reserved = reservation.roots();
+                    expected.sort();
+                    reserved.sort();
+                    if reserved != expected {
+                        return Err("Workspace changed before rewind.".into());
+                    }
+                    self.restore_reservation = Some(reservation);
+                }
+                if let Err(error) = self.edit_message_with_options(
+                    index,
+                    message_id,
+                    None,
+                    restore_files,
+                    true,
+                    true,
+                ) {
+                    if self.state.saved.pending_edit.is_none() {
+                        self.restore_reservation = None;
+                    }
+                    return Err(error);
+                }
+            }
             Action::RewindMessageReserved {
                 index,
                 message_id,
@@ -173,7 +209,7 @@ impl Actor {
                 }
                 self.restore_reservation = Some(reservation);
                 if let Err(error) =
-                    self.edit_message_with_options(index, message_id, None, true, true)
+                    self.edit_message_with_options(index, message_id, None, true, true, false)
                 {
                     if self.state.saved.pending_edit.is_none() {
                         self.restore_reservation = None;
@@ -186,9 +222,14 @@ impl Actor {
                 message_id,
                 restore_files,
             } => {
-                if let Err(error) =
-                    self.edit_message_with_options(index, message_id, None, restore_files, true)
-                {
+                if let Err(error) = self.edit_message_with_options(
+                    index,
+                    message_id,
+                    None,
+                    restore_files,
+                    true,
+                    false,
+                ) {
                     if self.state.saved.pending_edit.is_none() {
                         self.restore_reservation = None;
                     }
@@ -341,6 +382,10 @@ impl Actor {
                     self.state.accept_submission(id);
                 }
             },
+            Action::CheckedQueue { revision, action } => {
+                let action = self.state.check_queue_action(revision, *action)?;
+                return self.action(action);
+            }
             Action::BeginQueuedEdit(id) => self.state.begin_queue_edit(id)?,
             Action::SaveQueuedEdit { id, text, images } => {
                 self.state.save_queue_edit(id, text, images)?;

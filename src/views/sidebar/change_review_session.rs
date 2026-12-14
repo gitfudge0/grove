@@ -117,18 +117,36 @@ impl Sidebar {
         _source: Option<FocusHandle>,
         cx: &mut Context<Self>,
     ) {
-        let source = match (Source {
+        if let Err(error) = self.begin_retained_review(path, scope, None, cx) {
+            self.review_error(error, cx);
+        }
+    }
+    pub(in crate::views::sidebar) fn begin_retained_review(
+        &mut self,
+        path: String,
+        scope: Scope,
+        remote: Option<(SessionId, SavedSession)>,
+        cx: &mut Context<Self>,
+    ) -> Result<SessionId, String> {
+        let background = remote.is_some();
+        let source = Source {
             checkout: path,
             scope,
-        })
-        .normalized()
-        {
-            Ok(s) => s,
-            Err(e) => {
-                self.review_error(e, cx);
-                return;
+        }
+        .normalized()?;
+        if let Some((id, _)) = &remote {
+            if let Some(target) = self.reviews.linked.get(id).cloned().filter(|t| {
+                t.path == source.checkout
+                    && self
+                        .reviews
+                        .entries
+                        .get(t)
+                        .is_some_and(|e| e.scope.as_ref() == Some(&source.scope))
+            }) {
+                self.run_review(&target, cx);
+                return Ok(*id);
             }
-        };
+        }
         if let Some((id, target)) = self.reviews.entries.iter().find_map(|(key, entry)| {
             let id = entry.session?;
             self.review_session(id, cx)?;
@@ -151,13 +169,23 @@ impl Sidebar {
             };
             same.then_some((id, key.clone()))
         }) {
-            self.open_review_session(id, target, cx);
-            return;
+            if background && target.path != source.checkout {
+                return Err("This source is already in use in another checkout.".into());
+            }
+            if !background {
+                self.open_review_session(id, target, cx);
+            }
+            return Ok(id);
         }
         let started = (|| -> Result<_, String> {
             let store = self.review_store()?;
-            let provider = self.checkout_commit_provider(cx)?;
-            let template = if self.dashboard_open {
+            let provider = match &remote {
+                Some((_, s)) => s.provider,
+                None => self.checkout_commit_provider(cx)?,
+            };
+            let template = if let Some((_, seed)) = remote {
+                Some(seed)
+            } else if self.dashboard_open {
                 self.dashboard
                     .as_ref()
                     .map(|d| d.session.read(cx).state.saved.clone())
@@ -182,29 +210,32 @@ impl Sidebar {
                 .update(cx, |runtime, cx| runtime.start_change_session(saved, cx))?;
             Ok((id, new_key, store))
         })();
-        let (id, session_key, store) = match started {
-            Ok(s) => s,
-            Err(e) => {
-                self.review_error(e, cx);
-                return;
-            }
-        };
-        self.dashboard_open = false;
-        self.snapshot = self.runtime.update(cx, |r, cx| r.snapshot(cx));
-        self.select(Selection::Session(id), cx);
-        let target = key(&self.selection, &source.checkout, &source.scope);
+        let (id, session_key, store) = started?;
+        if !background {
+            self.dashboard_open = false;
+            self.snapshot = self.runtime.update(cx, |r, cx| r.snapshot(cx));
+            self.select(Selection::Session(id), cx);
+        }
+        let target = key(
+            &Some(Selection::Session(id)),
+            &source.checkout,
+            &source.scope,
+        );
         let entry = self.reviews.entries.entry(target.clone()).or_default();
         entry.scope = Some(source.scope.clone());
         entry.session = Some(id);
         self.reviews.linked.insert(id, target.clone());
         self.reviews.hydrated.insert((id, session_key.clone()));
         let controller = self.review_controller(id, target.clone(), store, session_key, cx);
-        self.open_review_session(id, target, cx);
+        if !background {
+            self.open_review_session(id, target, cx);
+        }
         if let Some(controller) = controller {
             controller.update(cx, |c, cx| {
                 c.start(source.checkout, source.scope, String::new(), cx);
             });
         }
+        Ok(id)
     }
     pub(in crate::views::sidebar) fn run_review(&mut self, target: &Key, cx: &mut Context<Self>) {
         let Some(entry) = self.reviews.entries.get_mut(target) else {

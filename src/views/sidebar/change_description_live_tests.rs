@@ -238,9 +238,26 @@ fn describe_changes_live_native_session_pipeline() {
                     ensure(git(std::path::Path::new(&path), &["rev-parse", "HEAD"])? == initial_head, "Generation changed HEAD")?;
                     ensure(git(std::path::Path::new(&path), &["ls-files", "--stage"])? == initial_index, "Generation changed the index")?;
                     ensure(git(std::path::Path::new(&path), &["status", "--porcelain=v1"])? == initial_status, "Generation changed working files")?;
+                    // A saved result hands off to the HTML viewer and clears the transient reader.
+                    let deadline=Instant::now()+Duration::from_secs(10);
+                    let published=loop {
+                        if let Some(pair)=cx.update_window(window.into(),|_,_,cx|{
+                            let sidebar=sidebar.read(cx);
+                            let saved=&sidebar.runtime.read(cx).registry.read(cx).codex(new_id)?.read(cx).state.saved;
+                            let reference=crate::views::inline_html::expanded_publication(cx)?;
+                            saved.visuals.contains(&reference).then(||(saved.clone(),reference))
+                        }).map_err(|error|error.to_string())?{break pair}
+                        ensure(Instant::now()<deadline,"The generated artifact did not open in the retained session")?;
+                        cx.background_executor().timer(Duration::from_millis(100)).await;
+                    };
+                    let (saved,reference)=published;
+                    use crate::remote::{Access,artifacts::plan::metadata};
+                    ensure(metadata(&saved,&reference,Access::View).is_none() && metadata(&saved,&reference,Access::Agents).is_none(),"Unexpected change actions for a restricted grant")?;
+                    let controls=metadata(&saved,&reference,Access::Development).and_then(|m|m.token.and(m.change)).ok_or("Missing remote controls for a current result")?;
+                    ensure(controls.markdown==description.markdown() && controls.preview.is_none(),"Remote Markdown or PR availability differed from the local result")?;
                     cx.update_window(window.into(), |_, window, cx| {
-                        sidebar.update(cx, |sidebar, cx| sidebar.close_description(window, cx));
-                    }).map_err(|error| error.to_string())?;
+                        ensure(crate::views::inline_html::dismiss_expanded(window,cx),"Could not close the description artifact")
+                    }).map_err(|error| error.to_string())??;
                     cx.background_executor().timer(Duration::from_millis(300)).await;
                     cx.update_window(window.into(), |_, window, cx| {
                         let sidebar = sidebar.read(cx);
@@ -258,7 +275,7 @@ fn describe_changes_live_native_session_pipeline() {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
                     cx.update_window(window.into(), |_, _, cx| {
                         let sidebar = sidebar.read(cx);
-                        ensure(sidebar.description_is_open(cx) && sidebar.descriptions.open.as_ref() == Some(&target), "Right-panel keyboard action did not reopen the same reader")?;
+                        ensure(crate::views::inline_html::expanded_publication(cx).as_ref()==Some(&reference) && sidebar.selection==Some(Selection::Session(new_id)), "Right-panel keyboard action did not reopen the same publication")?;
                         ensure(source.read(cx).state.saved.draft == SOURCE_DRAFT, "Navigation changed the original draft")?;
                         Ok::<_, String>(())
                     }).map_err(|error| error.to_string())??;

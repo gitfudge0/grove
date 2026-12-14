@@ -108,7 +108,7 @@ pub(crate) fn open_remote(
     cx: &mut App,
 ) {
     let Some(extension) = extension else {
-        if let Err(error) = super::inline_html::open_remote_publication(title, bytes, cx) {
+        if let Err(error) = super::inline_html::open_remote_publication(title, bytes, None, cx) {
             toast.update(cx, |toast, cx| {
                 toast.set_error(format!("Couldn't open artifact: {error}"), cx)
             });

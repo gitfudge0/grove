@@ -1,0 +1,436 @@
+//! Per-connection history. A delta reuses only the unchanged prefix of the
+//! host's previous immutable snapshot. No controller supplies display data.
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use grove_core::provider::{self, Snapshot, TranscriptItems, WorkPeriod};
+use serde_json::{json, Value};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+const PAGE: usize = 512 * 1024;
+const LIMIT: usize = 128 * 1024 * 1024;
+
+pub(super) fn revision(s: &Snapshot, access: Access) -> u64 {
+    let mut h = DefaultHasher::new();
+    (access as u8).hash(&mut h);
+    s.saved.items.revision().hash(&mut h);
+    s.status.label().hash(&mut h);
+    s.cleared_conversations.hash(&mut h);
+    s.edit_supported.hash(&mut h);
+    s.rewind_attempts.hash(&mut h);
+    s.edited_messages.hash(&mut h);
+    s.saved.edit_checkpoints.len().hash(&mut h);
+    s.reconnecting.hash(&mut h);
+    s.compacting.hash(&mut h);
+    s.saved
+        .context_details
+        .as_ref()
+        .map(|d| d.measured_at)
+        .hash(&mut h);
+    s.account_usage.as_ref().map(|d| d.observed_at).hash(&mut h);
+    s.notice
+        .as_ref()
+        .map(|n| (&n.body, n.reset_at))
+        .hash(&mut h);
+    s.skills.len().hash(&mut h);
+    s.queued_prompts.is_empty().hash(&mut h);
+    s.saved.pending_edit.is_some().hash(&mut h);
+    s.saved
+        .session_review
+        .pending
+        .as_ref()
+        .map(|p| p.id)
+        .hash(&mut h);
+    for skill in &s.skills {
+        skill["name"].as_str().hash(&mut h);
+        skill["enabled"].as_bool().hash(&mut h);
+    }
+    s.saved.session_review.sequence.hash(&mut h);
+    s.saved.session_review.reviewed_through.hash(&mut h);
+    s.saved.visuals.len().hash(&mut h);
+    for p in &s.saved.work_periods {
+        p.end_item.hash(&mut h);
+        p.duration_ms.hash(&mut h);
+        for a in &p.subagents {
+            a.id.hash(&mut h);
+            a.name.hash(&mut h);
+            a.task.hash(&mut h);
+            a.role.hash(&mut h);
+            a.activity.hash(&mut h);
+            (a.status as u8).hash(&mut h);
+        }
+    }
+    for (key, child) in &s.subagent_activity {
+        key.hash(&mut h);
+        child.items.revision().hash(&mut h);
+        child.refresh_error.hash(&mut h);
+        child.truncated.hash(&mut h);
+    }
+    h.finish().max(1)
+}
+
+pub(super) fn project(item: &Value, access: Access, publication: bool) -> Value {
+    let mut out = json!({});
+    let kind = item["type"].as_str().unwrap_or_default();
+    let fields: &[&str] = match kind {
+        "userMessage" => {
+            let mut content = vec![];
+            let text = provider::item_text(item);
+            if !text.is_empty() {
+                content.push(json!({"type":"text","text":text}));
+            }
+            for part in item["content"].as_array().into_iter().flatten() {
+                if !matches!(
+                    part["type"].as_str(),
+                    Some("image" | "input_image" | "localImage")
+                ) {
+                    continue;
+                }
+                if let Some(url) = part["url"]
+                    .as_str()
+                    .or_else(|| part["image_url"].as_str())
+                    .filter(|u| u.starts_with("data:image/") && u.contains(";base64,"))
+                {
+                    content.push(json!({"type":"image","url":url}));
+                } else {
+                    content.push(json!({"type":"text","text":"[Attached image]"}));
+                }
+            }
+            out["content"] = Value::Array(content);
+            &[]
+        }
+        "agentMessage" => &["text", "phase", "groveCompleted"],
+        "providerNotice" => &["text", "severity", "title", "message"],
+        "plan" => &["plan", "explanation", "text"],
+        "contextCompaction" => &["status", "text"],
+        _ if publication && access == Access::View => {
+            return json!({"type":"remotePublication","id":item["id"],"turnId":item["turnId"]});
+        }
+        _ => return super::activity::project(item, access),
+    };
+    for &key in ["id", "type", "turnId", "groveReceivedAt", "status"]
+        .iter()
+        .chain(fields)
+    {
+        if let Some(v) = item.get(key) {
+            out[key] = v.clone();
+        }
+    }
+    out
+}
+
+#[derive(Serialize, Deserialize)]
+struct Delta {
+    revision: u64,
+    prefix: usize,
+    rows: Vec<Value>,
+    periods: Vec<WorkPeriod>,
+    activity: super::activity::Details,
+}
+
+#[derive(Default)]
+pub(super) struct Transfer {
+    scope: Option<artifacts::Scope>,
+    revision: u64,
+    source: TranscriptItems,
+    publications: usize,
+    bytes: Vec<u8>,
+    next: usize,
+}
+impl Transfer {
+    pub(super) fn serve(
+        &mut self,
+        scope: artifacts::Scope,
+        access: Access,
+        base: u64,
+        offset: usize,
+        snapshot: Option<&Snapshot>,
+    ) -> Result<Response> {
+        if self.scope.as_ref() != Some(&scope) {
+            *self = Self {
+                scope: Some(scope),
+                ..Default::default()
+            };
+        }
+        if offset == 0 {
+            let s = snapshot.context("Missing snapshot")?;
+            let items = &s.saved.items;
+            let prefix =
+                if base != 0 && base == self.revision && self.publications == s.saved.visuals.len()
+                {
+                    self.source
+                        .iter()
+                        .zip(items.iter())
+                        .take_while(|(a, b)| a == b)
+                        .count()
+                } else {
+                    0
+                };
+            let anchors = s
+                .saved
+                .visuals
+                .iter()
+                .map(|r| r.item_id.as_str())
+                .collect::<std::collections::HashSet<_>>();
+            let rows = items[prefix..]
+                .iter()
+                .map(|i| {
+                    project(
+                        i,
+                        access,
+                        i["id"].as_str().is_some_and(|id| anchors.contains(id)),
+                    )
+                })
+                .collect();
+            let mut periods = s.saved.work_periods.clone();
+            if access == Access::View {
+                for p in &mut periods {
+                    p.subagents.clear();
+                }
+            }
+            let delta = Delta {
+                revision: revision(s, access),
+                prefix,
+                rows,
+                periods,
+                activity: super::activity::Details::capture(s, access),
+            };
+            let bytes = serde_json::to_vec(&delta)?;
+            ensure!(
+                bytes.len() <= LIMIT,
+                "Conversation exceeds the history transfer limit"
+            );
+            self.source = items.clone();
+            self.revision = delta.revision;
+            self.publications = s.saved.visuals.len();
+            self.bytes = bytes;
+            self.next = 0;
+        }
+        ensure!(
+            offset == self.next && offset < self.bytes.len(),
+            "History expired"
+        );
+        self.next = (offset + PAGE).min(self.bytes.len());
+        let encoded = STANDARD.encode(&self.bytes[offset..self.next]);
+        let more = self.next < self.bytes.len();
+        if !more {
+            self.bytes = Vec::new();
+        }
+        Ok(Response::History(encoded, more))
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Display {
+    revision: u64,
+    items: TranscriptItems,
+    periods: Vec<WorkPeriod>,
+    activity: super::activity::Details,
+}
+impl PartialEq for Display {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision
+    }
+}
+impl Display {
+    pub(crate) fn checkpoint(&self, id: &str) -> Option<bool> {
+        self.activity.checkpoint(id)
+    }
+    pub(super) fn apply(&self, s: &mut Snapshot) {
+        s.saved.items = self.items.clone();
+        s.saved.work_periods.clone_from(&self.periods);
+        self.activity.apply(s);
+    }
+}
+#[derive(Default)]
+pub(super) struct Mirror {
+    session: u64,
+    generation: String,
+    rows: TranscriptItems,
+    display: Display,
+}
+impl Mirror {
+    pub(super) fn ready(&self, target: &Target) -> bool {
+        self.session == target.session
+            && self.generation == target.generation
+            && self.display.revision != 0
+    }
+    fn merge(&mut self, delta: Delta) -> Result<()> {
+        ensure!(delta.prefix <= self.rows.len(), "Invalid history prefix");
+        self.rows.truncate(delta.prefix);
+        self.rows.extend(delta.rows);
+        let mut indices = vec![];
+        let mut items = TranscriptItems::default();
+        for (index, item) in self.rows.iter().enumerate() {
+            if !item.is_null() {
+                indices.push(index);
+                items.push(item.clone());
+            }
+        }
+        let pos = |n| indices.partition_point(|&i| i < n);
+        let mut periods = delta.periods;
+        for p in &mut periods {
+            p.start_item = pos(p.start_item);
+            p.end_item = p.end_item.map(pos);
+        }
+        let mut activity = delta.activity;
+        activity.review.reviewed_through = pos(activity.review.reviewed_through);
+        self.display = Display {
+            revision: delta.revision,
+            items,
+            periods,
+            activity,
+        };
+        Ok(())
+    }
+    pub(super) fn sync(
+        &mut self,
+        client: &mut Client,
+        target: &Target,
+        data: &mut ConversationState,
+    ) -> Result<()> {
+        if self.session != target.session || self.generation != target.generation {
+            *self = Self {
+                session: target.session,
+                generation: target.generation.clone(),
+                ..Default::default()
+            };
+        }
+        if self.display.revision != data.revision {
+            let mut bytes = Vec::new();
+            loop {
+                let req = Request {
+                    target: target.clone(),
+                    id: String::new(),
+                    op: Op::History {
+                        base: self.display.revision,
+                        offset: bytes.len(),
+                    },
+                };
+                match client.call(&req)? {
+                    Response::History(chunk, more) => {
+                        let part = STANDARD.decode(chunk)?;
+                        ensure!(
+                            !part.is_empty() && bytes.len() + part.len() <= LIMIT,
+                            "Invalid history page"
+                        );
+                        bytes.extend(part);
+                        if !more {
+                            break;
+                        }
+                    }
+                    Response::Error(msg) => {
+                        if self.ready(target) {
+                            data.history = Some(self.display.clone());
+                        }
+                        data.error = Some(msg);
+                        return Ok(());
+                    }
+                    _ => bail!("History unavailable"),
+                }
+            }
+            self.merge(serde_json::from_slice(&bytes)?)?;
+        }
+        data.history = Some(self.display.clone());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use provider::{Provider, SavedSession};
+    fn sync(s: &Snapshot, access: Access, transfer: &mut Transfer, mirror: &mut Mirror) -> usize {
+        let mut bytes = vec![];
+        loop {
+            let scope = artifacts::Scope::new(
+                &Grant {
+                    workspace: 1,
+                    access,
+                },
+                7,
+                &s.saved,
+            );
+            let Response::History(part, more) = transfer
+                .serve(
+                    scope,
+                    access,
+                    mirror.display.revision,
+                    bytes.len(),
+                    bytes.is_empty().then_some(s),
+                )
+                .unwrap()
+            else {
+                panic!()
+            };
+            bytes.extend(STANDARD.decode(part).unwrap());
+            if !more {
+                break;
+            }
+        }
+        let delta: Delta = serde_json::from_slice(&bytes).unwrap();
+        let prefix = delta.prefix;
+        mirror.merge(delta).unwrap();
+        prefix
+    }
+    #[test]
+    fn history_pages_preserve_long_messages_and_reconcile_edits() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut s = Snapshot::new(SavedSession::empty(
+                "private".into(),
+                provider,
+                "test".into(),
+                "/host".into(),
+            ));
+            s.saved
+                .items
+                .push(json!({"type":"plan","plan":[{"step":"Read","status":"completed"}]}));
+            s.saved
+                .items
+                .push(json!({"type":"reasoning","content":["private"]}));
+            for id in 0..210 {
+                s.saved
+                    .items
+                    .push(json!({"type":"agentMessage","id":id,"text":"hello"}));
+            }
+            s.saved
+                .items
+                .push(json!({"type":"agentMessage","text":"世".repeat(200000)}));
+            s.saved.items.push(json!({"type":"userMessage","content":[{"type":"image","url":"data:image/png;base64,AAAA"}]}));
+            s.saved.work_periods.push(WorkPeriod {
+                start_item: 2,
+                end_item: Some(214),
+                duration_ms: Some(1),
+                subagents: vec![],
+            });
+            let mut transfer = Transfer::default();
+            let mut mirror = Mirror::default();
+            assert_eq!(sync(&s, Access::Development, &mut transfer, &mut mirror), 0);
+            assert_eq!(mirror.display.items.len(), 213);
+            assert_eq!(mirror.display.items[0]["type"], "plan");
+            assert_eq!(mirror.display.items[211]["text"], "世".repeat(200000));
+            assert_eq!(
+                mirror.display.items[212]["content"][0]["url"],
+                "data:image/png;base64,AAAA"
+            );
+            assert_eq!(mirror.display.periods[0].start_item, 1);
+            assert_eq!(mirror.display.periods[0].end_item, Some(213));
+            s.saved.items[212]["text"] = json!("replacement");
+            assert_eq!(
+                sync(&s, Access::Development, &mut transfer, &mut mirror),
+                212
+            );
+            assert_eq!(mirror.display.items[211]["text"], "replacement");
+            s.saved.items.truncate(4);
+            assert_eq!(sync(&s, Access::View, &mut transfer, &mut mirror), 0);
+            assert_eq!(mirror.display.items.len(), 3);
+        }
+    }
+    #[test]
+    fn view_publications_have_anchors_without_arguments() {
+        let item = json!({"type":"mcpToolCall","id":"a","arguments":{"private":true}});
+        assert!(project(&item, Access::View, false).is_null());
+        let row = project(&item, Access::View, true);
+        assert_eq!(row["id"], "a");
+        assert!(row.get("arguments").is_none());
+    }
+}

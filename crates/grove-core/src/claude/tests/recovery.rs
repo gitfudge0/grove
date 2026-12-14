@@ -133,6 +133,7 @@ fn edit_journal_recovers_files_and_only_commits_truncation_after_success() {
         json!({"id":"next-human","type":"userMessage","content":[{"type":"text","text":"a subsequent turn"}],"claudeHumanUuid":"next-human","claudePreviousAssistantUuid":"later-assistant"}),
     ].into();
     actor.state.saved.pending_edit = Some(PendingEdit {
+        remote_rewind: false,
         target: 1,
         turn_id: "human".into(),
         text: "original prompt".into(),
@@ -166,6 +167,7 @@ fn edit_journal_recovers_files_and_only_commits_truncation_after_success() {
     assert_eq!(actor.state.saved.thread_id.as_deref(), Some("original"));
     assert!(actor.state.saved.pending_edit.is_none());
     actor.state.saved.pending_edit = Some(PendingEdit {
+        remote_rewind: false,
         target: 1,
         turn_id: "human".into(),
         text: "original prompt".into(),
@@ -202,6 +204,7 @@ fn edit_journal_recovers_files_and_only_commits_truncation_after_success() {
     // the persisted original, never from the not-yet-created fork.
     actor.state.saved.items.push(json!({"id":"earlier-human","type":"userMessage","claudePreviousAssistantUuid":"older-assistant"}));
     actor.state.saved.pending_edit = Some(PendingEdit {
+        remote_rewind: false,
         target: 1,
         turn_id: "older-human".into(),
         text: "older".into(),
@@ -268,6 +271,7 @@ fn rewind_keep_files_handoff_and_recovery_preserve_claude_history_and_drafts() {
         .unwrap()
         .join(format!("{}.json", actor.state.saved.key));
     let pending = PendingEdit {
+        remote_rewind: false,
         target: 1,
         turn_id: "human-uuid".into(),
         text: "original prompt".into(),
@@ -635,4 +639,43 @@ fn mcp_init_inventory_and_recovery_do_not_repeat_old_failures() {
         .as_str()
         .unwrap()
         .contains("new failure"));
+}
+
+#[test]
+fn remote_queue_edit_is_atomic_and_stale_actions_do_not_override_local_changes() {
+    let mut actor = actor();
+    actor
+        .state
+        .queued_prompts
+        .push(crate::provider::QueuedPrompt {
+            id: 61,
+            text: "before".into(),
+            images: Vec::new(),
+        });
+    let revision = actor.state.queue_revision();
+    let edit = |text: &str| Action::CheckedQueue {
+        revision,
+        action: Box::new(Action::SaveQueuedEdit {
+            id: 61,
+            text: text.into(),
+            images: vec![],
+        }),
+    };
+    assert!(actor.action(edit("")).is_err());
+    assert_eq!(actor.state.queue_edit, None);
+    actor.action(edit("after")).unwrap();
+    assert_eq!(actor.state.queue_edit, None);
+    assert_eq!(actor.state.queued_prompts[0].text, "after");
+    assert!(actor.action(edit("stale")).is_err());
+    assert_eq!(actor.state.queued_prompts[0].text, "after");
+    let current = actor.state.queue_revision();
+    actor.action(Action::BeginQueuedEdit(61)).unwrap();
+    assert!(actor
+        .action(Action::CheckedQueue {
+            revision: current,
+            action: Box::new(Action::RemoveQueued(61))
+        })
+        .is_err());
+    assert_eq!(actor.state.queue_edit, Some(61));
+    assert_eq!(actor.state.queued_prompts[0].text, "after");
 }

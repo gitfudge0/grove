@@ -814,7 +814,7 @@ impl Actor {
         message_id: String,
         composer_draft: Option<(String, Vec<String>)>,
     ) -> Result<(), String> {
-        self.edit_message_with_options(index, message_id, composer_draft, true, false)
+        self.edit_message_with_options(index, message_id, composer_draft, true, false, false)
     }
     fn edit_message_with_options(
         &mut self,
@@ -823,6 +823,7 @@ impl Actor {
         composer_draft: Option<(String, Vec<String>)>,
         restore_files: bool,
         rewind: bool,
+        remote_rewind: bool,
     ) -> Result<(), String> {
         let record = self.state.rewind_target(index)?;
         if restore_files && record.files.is_none() {
@@ -884,6 +885,7 @@ impl Actor {
             images,
             recovery,
             rewind,
+            remote_rewind,
             composer_draft,
             claude_fork_id: None,
         });
@@ -969,7 +971,9 @@ impl Actor {
             saved.session_review.reviewed_through.min(edit.target);
         saved.session_review.summary.clear();
         saved.rich_plans.retain_messages(&saved.items);
-        if edit.rewind {
+        if edit.remote_rewind {
+            // Leave the host composer untouched while the controller restores its own draft.
+        } else if edit.rewind {
             saved.finish_rewind_draft(edit.text, edit.images);
         } else {
             let (text, images) = edit.composer_draft.unwrap_or((edit.text, edit.images));

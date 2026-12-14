@@ -84,7 +84,15 @@ impl CodexView {
             self.edit_request_pending = false;
             self.rewind_attempt = None;
             self.edit_confirmation = None;
-            self.load_restored_composer(&state, window, cx);
+            if self.remote.is_none() {
+                self.load_restored_composer(&state, window, cx);
+            } else if let Some((_, draft)) = self
+                .remote_rewind
+                .take()
+                .filter(|(id, _)| !state.saved.items.iter().any(|i| i["id"] == *id))
+            {
+                self.apply_remote_rewind(draft, window, cx);
+            }
             self.bubble_entrances.clear();
             self.animating_bubbles.clear();
             self.stream_text.clear();

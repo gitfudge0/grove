@@ -356,6 +356,7 @@ struct Entry {
     session: u64,
     operation: String,
     preview: Option<String>,
+    file_suffix: String,
     draft: Option<[u8; 32]>,
     submission: u64,
 }
@@ -416,6 +417,7 @@ impl Submissions {
             session,
             operation: operation.into(),
             preview,
+            file_suffix: String::new(),
             submission,
             draft,
         });
@@ -423,6 +425,138 @@ impl Submissions {
             ids.pop_front();
         }
     }
+    pub fn remember_files(&self, operation: &str, suffix: String) {
+        let mut ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = ids.back_mut().filter(|e| e.operation == operation) {
+            entry.file_suffix = suffix;
+        }
+    }
+    pub fn queue_state(
+        &self,
+        peer: &str,
+        session: u64,
+        snap: &grove_core::provider::Snapshot,
+        rows: &mut [(u64, String)],
+    ) -> interactions::Queue {
+        let mut state = interactions::Queue::default();
+        if rows.is_empty() {
+            return state;
+        }
+        state.revision = snap.queue_revision();
+        state.resume = rows.len() == snap.queued_prompts.len() && snap.queue_edit.is_none();
+        let ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut remaining = 48 * 1024;
+        for (id, label) in rows {
+            let Some(entry) = ids.iter().rev().find(|e| {
+                e.peer == peer && e.session == session && e.submission == *id && e.preview.is_some()
+            }) else {
+                continue;
+            };
+            let Some(item) = snap.queued_prompts.iter().find(|q| q.id == *id) else {
+                continue;
+            };
+            if snap.queue_sending.contains(id) {
+                state.sending.push(*id);
+            }
+            if snap.queue_steering.contains(id) {
+                state.steering.push(*id);
+            }
+            if snap.queue_uncertain.contains(id) {
+                state.uncertain.push(*id);
+            }
+            if snap.queue_edit == Some(*id) {
+                state.held = Some(*id);
+            }
+            let Some(text) = item.text.strip_suffix(&entry.file_suffix) else {
+                continue;
+            };
+            let text = if entry.file_suffix.is_empty() {
+                text
+            } else {
+                text.strip_suffix('\n').unwrap_or(text)
+            };
+            let Ok(encoded) = serde_json::to_vec(text) else {
+                continue;
+            };
+            if encoded.len() > remaining {
+                continue;
+            }
+            remaining -= encoded.len();
+            *label = text.to_owned();
+            if !entry.file_suffix.is_empty() || !item.images.is_empty() {
+                state.attached.push(*id);
+            }
+            if snap.queue_edit.is_none() && snap.queue_editable(*id) {
+                state.editable.push(*id);
+            }
+        }
+        state
+    }
+
+    pub fn queue_action(
+        &self,
+        peer: &str,
+        session: u64,
+        snap: &grove_core::provider::Snapshot,
+        revision: u64,
+        command: interactions::QueueAction,
+    ) -> Result<grove_core::provider::Action> {
+        use grove_core::provider::Action;
+        use interactions::QueueAction;
+        let mut rows = self.queued(peer, session, snap);
+        let state = self.queue_state(peer, session, snap, &mut rows);
+        ensure!(
+            !rows.is_empty() && state.revision == revision && snap.queue_edit.is_none(),
+            "Queue changed. Check the host."
+        );
+        let action = match command {
+            QueueAction::Edit(id, mut text) if state.editable.contains(&id) => {
+                let ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+                let entry = ids
+                    .iter()
+                    .rev()
+                    .find(|e| {
+                        e.peer == peer
+                            && e.session == session
+                            && e.submission == id
+                            && e.preview.is_some()
+                    })
+                    .context("Queue changed")?;
+                if !entry.file_suffix.is_empty() {
+                    if !text.is_empty() {
+                        text.push('\n')
+                    }
+                    text.push_str(&entry.file_suffix);
+                }
+                let images = snap
+                    .queued_prompts
+                    .iter()
+                    .find(|p| p.id == id)
+                    .context("Queue changed")?
+                    .images
+                    .clone();
+                grove_core::provider::validate_prompt(&text, &images)
+                    .map_err(anyhow::Error::msg)?;
+                Action::SaveQueuedEdit { id, text, images }
+            }
+            QueueAction::Remove(id) if state.editable.contains(&id) => Action::RemoveQueued(id),
+            QueueAction::Steer(id)
+                if state.editable.contains(&id) && snap.can_redirect_active_turn() =>
+            {
+                Action::SteerQueued(id)
+            }
+            QueueAction::Dismiss(id) if state.uncertain.contains(&id) => {
+                Action::DismissUncertainQueued(id)
+            }
+            QueueAction::Resume if state.resume => Action::ResumeQueue,
+            _ => bail!("This queue action is unavailable. Refresh or use the host."),
+        };
+        Ok(Action::CheckedQueue {
+            revision,
+            action: Box::new(action),
+        })
+    }
+
     pub fn queued(
         &self,
         peer: &str,
@@ -487,6 +621,7 @@ mod tests {
             let mut link = Link::handshake(listener.accept()?.0, &host, None)?;
             let base = tempfile::tempdir()?;
             let mut conn = Connection {
+                history: Default::default(),
                 artifacts: Default::default(),
                 id: random(),
                 peer: link.peer.clone(),
@@ -561,6 +696,71 @@ mod tests {
         .is_err());
         assert_eq!(Op::Upload(1, [0; 32]).access(), Access::Agents);
         Ok(())
+    }
+
+    #[test]
+    fn remote_queue_controls_are_peer_scoped_and_reject_stale_edits() {
+        use grove_core::provider::{Action, Provider, QueuedPrompt, SavedSession, Snapshot};
+        use interactions::QueueAction;
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut snap = Snapshot::new(SavedSession::empty(
+                random(),
+                provider,
+                "repo".into(),
+                "/repo".into(),
+            ));
+            let ids = Submissions::default();
+            ids.record("alice", 7, "a", 1, Some("old [Attachment]".into()), None);
+            ids.remember_files("a", "@/private-file".into());
+            ids.record("bob", 7, "b", 2, Some("private".into()), None);
+            snap.queued_prompts = vec![
+                QueuedPrompt {
+                    id: 1,
+                    text: "old\n@/private-file".into(),
+                    images: vec![],
+                },
+                QueuedPrompt {
+                    id: 2,
+                    text: "private".into(),
+                    images: vec![],
+                },
+            ];
+            let revision = snap.queue_revision();
+            let mut rows = ids.queued("alice", 7, &snap);
+            let queue = ids.queue_state("alice", 7, &snap, &mut rows);
+            assert_eq!(rows, vec![(1, "old".into())]);
+            assert!(!queue.resume);
+            assert_eq!(queue.attached, vec![1]);
+            let apply = |snap: &Snapshot, cmd| ids.queue_action("alice", 7, snap, revision, cmd);
+            assert!(apply(&snap, QueueAction::Remove(2)).is_err());
+            assert!(apply(&snap, QueueAction::Remove(1)).is_ok());
+            assert!(apply(&snap, QueueAction::Resume).is_err());
+            let Action::CheckedQueue { action, .. } =
+                apply(&snap, QueueAction::Edit(1, "new".into())).unwrap()
+            else {
+                panic!()
+            };
+            assert!(
+                matches!(*action,Action::SaveQueuedEdit{id:1,text,..} if text=="new\n@/private-file")
+            );
+            snap.queued_prompts[0].text = "changed".into();
+            assert!(apply(&snap, QueueAction::Remove(1)).is_err());
+            snap.queued_prompts.remove(1);
+            let revision = snap.queue_revision();
+            assert!(ids
+                .queue_action("alice", 7, &snap, revision, QueueAction::Resume)
+                .is_ok());
+            snap.queue_edit = Some(1);
+            assert!(ids
+                .queue_action(
+                    "alice",
+                    7,
+                    &snap,
+                    snap.queue_revision(),
+                    QueueAction::Resume
+                )
+                .is_err());
+        }
     }
 
     #[test]

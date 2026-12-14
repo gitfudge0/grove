@@ -1161,8 +1161,7 @@ impl CodexView {
             }
             actions = actions.child(self.fork_control(index, Some(id.clone()), true, window, cx));
             let source_index = self.source_item_index(&id, cx);
-            let unavailable = source_index
-                .and_then(|index| self.session.read(cx).state.rewind_target(index).err());
+            let unavailable = source_index.and_then(|index| self.edit_available(index, cx).err());
             if !self.transcript_only() && approval.is_none() && source_index.is_some() {
                 let edit_id = id.clone();
                 let click_id = id.clone();

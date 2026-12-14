@@ -74,7 +74,7 @@ fn slot(index: usize, value: Option<u8>) -> Div {
 pub(super) fn display(code: &str) -> Div {
     row().children(visible_digits(code).enumerate().map(|(index, byte)| {
         slot(index, Some(byte))
-            .bg(c::SEL_TINT_SOFT())
+            .bg(c::SURFACE_RAISED())
             .border_color(c::alpha(c::MAGENTA(), 0.28))
             .text_color(c::FG().blend(c::alpha(c::MAGENTA(), 0.32)))
     }))

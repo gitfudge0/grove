@@ -10,6 +10,7 @@ mod change_description;
 mod change_review;
 mod change_tools;
 mod checkout_panel;
+pub(in crate::views) use checkout_panel::{checkout_agent_row, checkout_agents};
 mod confirmation;
 mod content;
 mod context_panel;
@@ -27,6 +28,7 @@ pub(super) mod project_setup;
 mod project_tree;
 pub(super) mod projects;
 mod rail_layout;
+pub(crate) mod remote_workflow;
 mod script_preview;
 mod session_diff;
 mod session_history;
@@ -568,6 +570,7 @@ impl Sidebar {
         cx.notify();
     }
     pub fn new(runtime: Entity<Runtime>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        remote_workflow::register(cx);
         let rt = runtime.read(cx);
         let (registry, activity, tree, projects, shell_environment, upgrade) = (
             rt.registry.clone(),

@@ -1,7 +1,10 @@
 //! Run repository work off the GPUI thread. Commands are fixed argument lists.
 //! No force push, automatic conflict resolution or forced checkout removal.
+mod hunks;
+mod pages;
 use super::*;
 use grove_core::{git, storage::Project};
+pub(crate) use pages::{Browse, CheckoutPage, Edit};
 use sha2::{Digest, Sha256};
 use std::{
     io::Read,
@@ -17,17 +20,12 @@ fn git_output(path: &str, args: &[&str]) -> Result<Vec<u8>> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .output()?;
+    // Never copy credentials, helper output or hook diagnostics to peers.
     ensure!(
         output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-            .chars()
-            .take(4096)
-            .collect::<String>()
+        "Git operation failed. Refresh the checkout or check the host."
     );
-    let mut bytes = output.stdout;
-    bytes.extend(output.stderr);
-    Ok(bytes)
+    Ok(output.stdout)
 }
 fn status(path: &str) -> Result<(String, String)> {
     let bytes = git_output(
@@ -42,12 +40,12 @@ fn status(path: &str) -> Result<(String, String)> {
     let mut hash = Sha256::new();
     hash.update(path);
     hash.update(&bytes);
-    for args in [
-        &["diff", "--no-ext-diff", "--binary"][..],
-        &["diff", "--no-ext-diff", "--binary", "--cached"][..],
-    ] {
-        hash.update(git_output(path, args)?);
-    }
+    hash.update(
+        grove_core::checkout_git::prepare_commit(Path::new(path))
+            .map_err(anyhow::Error::msg)?
+            .captured_identity()
+            .context("Could not verify the working tree")?,
+    );
     Ok((
         String::from_utf8_lossy(&bytes).into_owned(),
         format!("{:x}", hash.finalize()),
@@ -95,6 +93,37 @@ pub(super) fn run(p: &Project, t: &Target, op: Repo) -> Result<Response> {
         .iter()
         .find(|w| w.path == cwd)
         .context("Unknown checkout")?;
+    if let Repo::Browse(query, offset) = &op {
+        let revision = if matches!(
+            query,
+            Browse::Directory(_) | Browse::File(_) | Browse::Find(_)
+        ) {
+            String::new()
+        } else {
+            status(cwd)?.1
+        };
+        ensure!(
+            *offset == 0 || revision.is_empty() || t.revision == revision,
+            "Checkout changed. Reopen the first page."
+        );
+        let page = query.read(Path::new(cwd), *offset)?;
+        if !revision.is_empty() {
+            ensure!(
+                status(cwd)?.1 == revision,
+                "Checkout changed. Refresh the selection."
+            );
+        }
+        let payload = serde_json::to_string(&page)?;
+        ensure!(
+            payload.len() <= 768 * 1024,
+            "Page exceeds the transfer limit"
+        );
+        return Ok(Response::Repository(
+            payload,
+            revision,
+            trees.iter().map(|w| w.path.clone()).collect(),
+        ));
+    }
     let (summary, revision) = status(cwd)?;
     let paths = trees.iter().map(|w| w.path.clone()).collect();
     let result = match op {
@@ -115,6 +144,10 @@ pub(super) fn run(p: &Project, t: &Target, op: Repo) -> Result<Response> {
                 "Checkout changed. Review Status before continuing."
             );
             let bytes = match op {
+                Repo::Edit(edit) => {
+                    edit.apply(Path::new(cwd), &revision)?;
+                    Vec::new()
+                }
                 Repo::Stage => git_output(cwd, &["add", "-A", "--", "."])?,
                 Repo::Unstage => git_output(cwd, &["restore", "--staged", "--", "."])?,
                 Repo::Commit(message) => {

@@ -125,12 +125,25 @@ fn remote_composer_native_qa() {
                     p.access=Access::View;
                     p.state.artifact_support=true;
                     p.sync_conversation(w,cx);
-                    p.action(Ui::Checkout,w,cx).unwrap();
+                    p.sync_artifacts();
                     assert!(p.pending.is_none());
                     cx.notify();
                 })).unwrap();
                 let mut opened = false;
                 for step in 0..100 {
+                    // Exercise the transcript path with the right panel still closed.
+                    if step == 18 {
+                        assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join("artifact-transcript.png")).status().unwrap().success());
+                        cx.update_window(win.into(),|_,w,cx|panel.update(cx,|p,cx|{
+                            assert!(!p.checkout_open);
+                            let view=p.conversation_view().unwrap().entity_id();
+                            let (rows,pending)=p.transcript_artifacts(view);
+                            assert!(!pending);
+                            assert_eq!(rows[&crate::remote::artifacts::anchor("a")][0].id,"1");
+                            p.action(Ui::Checkout,w,cx).unwrap();
+                            cx.notify();
+                        })).unwrap();
+                    }
                     // Fixed 1080 × 738 window, 1x scale. Expand the history then open v1.
                     if step == 30 || step == 55 {
                         cx.update_window(win.into(),|_,w,cx|{
@@ -159,14 +172,15 @@ fn remote_composer_native_qa() {
                 });
                 return;
             }
-            for name in ["remote","files","side-chat","working","attachments","interrupted","picker","home","home-picker","local"]{
+            for name in ["remote","agents","files","side-chat","working","attachments","interrupted","picker","home","home-picker","local"]{
                 cx.update_window(win.into(),|_,w,cx|{
                     if name=="local"{
                         sidebar.update(cx,|s,cx|s.remote_comparison_local(snap.clone(),w,cx));
                     }else if name=="home-picker"{
                         sidebar.update(cx,|s,cx|s.remote_comparison_picker(w,cx));
                     }else if name=="home"{hub.update(cx,|_,cx|cx.emit(Navigate::Home));}
-                    else if name=="files" {panel.update(cx,|p,cx|{p.files_open=true;p.result=Some("src\nCargo.toml\nREADME.md".into());cx.notify();});}
+                    else if name=="agents" {panel.update(cx,|p,cx|{p.state.parity=true;p.state.artifact_support=true;p.checkout_open=true;p.fixture_child(w,cx);});}
+                    else if name=="files" {panel.update(cx,|p,cx|{p.checkout_open=false;p.state.artifact_support=false;p.files_open=true;p.result=Some("src\nCargo.toml\nREADME.md".into());cx.notify();});}
                     else if name=="side-chat" {
                         panel.update(cx,|p,cx|{p.action(Ui::SideChat,w,cx).unwrap();p.result=None;cx.notify();});
                     }else if name=="working" {
@@ -222,6 +236,11 @@ fn artifact_fixture(request: Request) -> Response {
             ]
             .into_iter()
             .map(|(id, group, title)| Row {
+                anchor: Some(crate::remote::artifacts::anchor(if id == "1" {
+                    "a"
+                } else {
+                    "b"
+                })),
                 id: id.into(),
                 group: group.into(),
                 title: title.into(),
@@ -239,6 +258,7 @@ fn artifact_fixture(request: Request) -> Response {
             let source = format!("<!doctype html><h1>Remote revision {id}</h1>");
             eprintln!("Opening remote revision {id}");
             Reply::Chunk {
+                plan: None,
                 id,
                 offset: 0,
                 data: URL_SAFE_NO_PAD.encode(&source),

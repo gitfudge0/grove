@@ -1416,7 +1416,7 @@ fn remote_artifact_window_is_read_only_and_independent_of_local_selection(
     let html = "<html><body>Shared ``` <script>window.__groveWorkflow=true</script></body></html>";
     let (viewer, cx) = cx.add_window_view(|window, cx| {
         set_context(None, true, cx);
-        HtmlArtifact::remote("Report".into(), html.into(), window, cx)
+        HtmlArtifact::remote("Report".into(), html.into(), None, window, cx)
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -1431,4 +1431,113 @@ fn remote_artifact_window_is_read_only_and_independent_of_local_selection(
     });
     assert!(cx.debug_bounds("html-document-toolbar").is_some());
     assert!(cx.debug_bounds("html-artifact-browser").is_none());
+}
+
+#[gpui::test]
+fn remote_plan_drafts_are_private_and_approval_is_explicit(cx: &mut gpui::TestAppContext) {
+    use crate::remote::artifacts::plan::{Command, Plan};
+    cx.update(gpui_component::init);
+    let approvals = Rc::new(Cell::new(0usize));
+    let draft: Rc<std::cell::RefCell<Option<grove_core::rich_plan::ArtifactDraft>>> = Rc::default();
+    let (viewer, cx) = cx.add_window_view(|window, cx| {
+        set_context(None, true, cx);
+        let calls = approvals.clone();
+        HtmlArtifact::remote(
+            "Plan".into(),
+            "<html>Plan</html>".into(),
+            Some(RemotePlan {
+                metadata: Plan {
+                    token: Some("revision".into()),
+                    revision: "r1".into(),
+                    change: None,
+                },
+                draft: draft.clone(),
+                dispatch: std::rc::Rc::new(move |command, _| {
+                    assert!(matches!(command, Command::Approve));
+                    calls.set(calls.get() + 1);
+                    Ok(())
+                }),
+            }),
+            window,
+            cx,
+        )
+    });
+    cx.update(|_, cx| {
+        viewer.update(cx, |artifact, cx| {
+            let event = |action: &str| DocumentResponse {
+                action: action.into(),
+                response: "{}".into(),
+                answers: [("choice".into(), "option:yes".into())].into(),
+            };
+            artifact.remote_response(event("plan-draft"), cx);
+            assert_eq!(
+                draft.borrow().as_ref().unwrap().answers["choice"],
+                "option:yes"
+            );
+            assert_eq!(approvals.get(), 0);
+            artifact.remote_response(event("approve"), cx);
+            artifact.remote_response(event("approve"), cx);
+            assert_eq!(approvals.get(), 1);
+            assert!(!artifact.workflow_actions_enabled);
+            assert!(artifact.publication.is_none() && artifact.session.upgrade().is_none());
+        });
+    });
+}
+
+#[gpui::test]
+fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpui::TestAppContext) {
+    use crate::remote::artifacts::plan::{Change, ChangeAction, Command, Plan};
+    cx.update(gpui_component::init);
+    let calls = Rc::new(Cell::new(0));
+    let (viewer, cx) = cx.add_window_view(|w, cx| {
+        set_context(None, true, cx);
+        let count = calls.clone();
+        HtmlArtifact::remote(
+            "Description".into(),
+            "<html>PR</html>".into(),
+            Some(RemotePlan {
+                metadata: Plan {
+                    token: Some("current".into()),
+                    revision: "r1".into(),
+                    change: Some(Change {
+                        markdown: "Summary".into(),
+                        preview: Some((
+                            "https://github.com/example/example/pull/1".into(),
+                            "Proposed".into(),
+                        )),
+                    }),
+                },
+                draft: Rc::default(),
+                dispatch: Rc::new(move |command, _| {
+                    assert!(matches!(command, Command::Change(ChangeAction::Regenerate)));
+                    count.set(count.get() + 1);
+                    Ok(())
+                }),
+            }),
+            w,
+            cx,
+        )
+    });
+    cx.update(|_, cx| {
+        viewer.update(cx, |doc, cx| {
+            let event = |name: &str| DocumentResponse {
+                action: name.into(),
+                response: "replace".into(),
+                answers: Default::default(),
+            };
+            for name in [
+                "publish",
+                "publish-pr",
+                "approve",
+                "change-decisions",
+                "copy-markdown",
+            ] {
+                doc.remote_response(event(name), cx);
+            }
+            assert_eq!(calls.get(), 0);
+            doc.remote_response(event("regenerate"), cx);
+            doc.remote_response(event("regenerate"), cx);
+            assert_eq!(calls.get(), 1);
+        })
+    });
 }
