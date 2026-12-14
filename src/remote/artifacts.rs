@@ -1,0 +1,378 @@
+//! The controller chooses an opaque row, never a host path. Every request
+//! reaches this worker only after re-checking the grant and selected session.
+use super::{Access, Connection, Grant, Response};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
+use grove_core::{
+    artifacts::{
+        artifact_groups, conversation_artifact_key, remote_artifacts, Artifact, OpenDocument,
+    },
+    provider::{SavedSession, Snapshot},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+// Encoded responses must fit in the existing 2 MiB encrypted message limit.
+const CHUNK: usize = 512 * 1024;
+const PAGE: usize = 128;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Request {
+    List { offset: usize },
+    Read { id: String, offset: usize },
+}
+impl Request {
+    pub(super) fn starts(&self) -> bool {
+        matches!(
+            self,
+            Self::List { offset: 0 } | Self::Read { offset: 0, .. }
+        )
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    pub id: String,
+    pub group: String,
+    pub title: String,
+    pub kind: String,
+    pub updated_at: u64,
+    pub extension: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Reply {
+    List {
+        rows: Vec<Row>,
+        next: Option<usize>,
+    },
+    Chunk {
+        id: String,
+        offset: usize,
+        data: String,
+        total: usize,
+        sha256: [u8; 32],
+    },
+}
+
+pub(super) fn revision(snap: &Snapshot) -> u64 {
+    let mut hash = DefaultHasher::new();
+    conversation_artifact_key(&snap.saved).hash(&mut hash);
+    // Tool output can add many items per turn. Only refresh linked files
+    // when a response settles. Structured publications still refresh live.
+    if snap.status != grove_core::provider::Status::Working {
+        snap.saved.items.len().hash(&mut hash);
+    }
+    snap.status.label().hash(&mut hash);
+    hash.finish()
+}
+
+#[derive(PartialEq)]
+pub(super) struct Scope {
+    workspace: u64,
+    access: Access,
+    session: u64,
+    key: String,
+}
+impl Scope {
+    pub(super) fn new(grant: &Grant, session: u64, saved: &SavedSession) -> Self {
+        Self {
+            workspace: grant.workspace,
+            access: grant.access,
+            session,
+            key: saved.key.clone(),
+        }
+    }
+}
+
+struct Download {
+    id: String,
+    bytes: Vec<u8>,
+    sha256: [u8; 32],
+    next: usize,
+}
+
+// Only one inventory and one immutable download can be outstanding on
+// this authenticated stream. Discard both when the grant or owner changes.
+#[derive(Default)]
+pub(super) struct Transfer {
+    scope: Option<Scope>,
+    list: Option<(usize, std::vec::IntoIter<Row>)>,
+    download: Option<Download>,
+}
+
+fn id(a: &Artifact) -> String {
+    let mut digest = Sha256::new();
+    digest.update(a.updated_at.to_be_bytes());
+    digest.update(a.id.as_bytes());
+    B64.encode(digest.finalize())
+}
+
+fn row(a: &Artifact) -> Option<Row> {
+    let extension = if a.file_opening().is_some() {
+        Some(
+            a.local_file()
+                .ok()?
+                .extension()?
+                .to_str()?
+                .to_ascii_lowercase(),
+        )
+    } else {
+        None
+    };
+    Some(Row {
+        id: id(a),
+        group: B64.encode(Sha256::digest(a.group_id().as_bytes())),
+        title: a
+            .title
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(256)
+            .collect(),
+        kind: a.kind.to_owned(),
+        updated_at: a.updated_at,
+        extension,
+    })
+}
+
+const STALE: &str = "Artifact unavailable or changed. Refresh the list.";
+const TOO_LARGE: &str = "Artifact exceeds the 64 MiB transfer limit.";
+
+impl Transfer {
+    fn respond(
+        &mut self,
+        scope: Scope,
+        request: Request,
+        snapshot: Option<&SavedSession>,
+    ) -> Result<Reply, &'static str> {
+        let full = scope.access == Access::Development;
+        if self.scope.as_ref() != Some(&scope) {
+            *self = Self {
+                scope: Some(scope),
+                ..Default::default()
+            };
+        }
+        match request {
+            Request::List { offset } => {
+                if offset == 0 {
+                    let entries = remote_artifacts(snapshot.ok_or(STALE)?, full);
+                    let rows: Vec<_> = artifact_groups(&entries)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|i| row(&entries[i]))
+                        .collect();
+                    self.list = Some((0, rows.into_iter()));
+                }
+                let (cursor, pending) = self.list.as_mut().ok_or(STALE)?;
+                if offset != *cursor {
+                    return Err(STALE);
+                }
+                let rows: Vec<_> = pending.by_ref().take(PAGE).collect();
+                *cursor += rows.len();
+                let next = (pending.len() != 0).then_some(*cursor);
+                if next.is_none() {
+                    self.list = None;
+                }
+                Ok(Reply::List { rows, next })
+            }
+            Request::Read {
+                id: selected,
+                offset,
+            } => {
+                if offset == 0 {
+                    self.download = None;
+                    let entry = remote_artifacts(snapshot.ok_or(STALE)?, full)
+                        .into_iter()
+                        .find(|a| id(a) == selected)
+                        .ok_or(STALE)?;
+                    let bytes = match entry.open_document().map_err(|_| STALE)? {
+                        OpenDocument::Html(html) => html.into_bytes(),
+                        OpenDocument::Local(path) if full => {
+                            if path.metadata().map_err(|_| STALE)?.len() > MAX_BYTES as u64 {
+                                return Err(TOO_LARGE);
+                            }
+                            entry.read_linked_file(MAX_BYTES).map_err(|_| STALE)?
+                        }
+                        OpenDocument::Local(_) => return Err(STALE),
+                    };
+                    if bytes.len() > MAX_BYTES {
+                        return Err(TOO_LARGE);
+                    }
+                    self.download = Some(Download {
+                        id: selected.clone(),
+                        sha256: Sha256::digest(&bytes).into(),
+                        bytes,
+                        next: 0,
+                    });
+                }
+                let download = self.download.as_mut().ok_or(STALE)?;
+                if download.id != selected || download.next != offset {
+                    return Err(STALE);
+                }
+                let total = download.bytes.len();
+                download.next = (offset + CHUNK).min(total);
+                let reply = Reply::Chunk {
+                    id: selected,
+                    offset,
+                    data: B64.encode(&download.bytes[offset..download.next]),
+                    total,
+                    sha256: download.sha256,
+                };
+                if download.next == total {
+                    self.download = None;
+                }
+                Ok(reply)
+            }
+        }
+    }
+}
+
+pub(super) fn serve(
+    connection: &Connection,
+    scope: Scope,
+    request: Request,
+    snapshot: Option<&SavedSession>,
+) -> Response {
+    if !connection.active() {
+        return Response::Denied;
+    }
+    let Ok(mut transfer) = connection.artifacts.lock() else {
+        return Response::Error(STALE.into());
+    };
+    match transfer.respond(scope, request, snapshot) {
+        _ if !connection.active() => Response::Denied,
+        Ok(reply) => Response::Artifacts(reply),
+        Err(message) => Response::Error(message.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grove_core::provider::Provider;
+    use serde_json::json;
+
+    fn scope(saved: &SavedSession, access: Access) -> Scope {
+        Scope::new(
+            &Grant {
+                workspace: 1,
+                access,
+            },
+            2,
+            saved,
+        )
+    }
+
+    #[test]
+    fn page_history_is_stable_and_omits_private_host_data() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut saved = SavedSession::empty(
+                "private-key".into(),
+                provider,
+                "private-project".into(),
+                "/private-path".into(),
+            );
+            for version in 0..=PAGE {
+                saved.visuals.push(
+                    serde_json::from_value(json!({
+                        "scope":"private-scope","visual_id":"private-series",
+                        "revision_id":version.to_string(),"publication_id":version.to_string(),
+                        "source_digest":"private-digest","item_id":"private-item","turn_id":"turn",
+                        "title": format!("Version {version}")
+                    }))
+                    .unwrap(),
+                );
+            }
+            let mut imported = saved.visuals[0].clone();
+            imported.publication_id = "legacy".into();
+            imported.turn_id =
+                grove_core::artifacts::legacy_reports::link_revision("/private-path/old.html");
+            imported.title = "private linked document".into();
+            saved.visuals.push(imported);
+            let mut transfer = Transfer::default();
+            let mut page = |offset| {
+                transfer.respond(
+                    scope(&saved, Access::View),
+                    Request::List { offset },
+                    (offset == 0).then_some(&saved),
+                )
+            };
+            let Reply::List { rows, next } = page(0).unwrap() else {
+                panic!()
+            };
+            assert_eq!(rows.len(), PAGE);
+            assert!(!serde_json::to_string(&rows).unwrap().contains("private"));
+            assert_eq!(rows[0].title, format!("Version {PAGE}"));
+            assert!(page(1).is_err());
+            let Reply::List {
+                rows: last,
+                next: None,
+            } = page(next.unwrap()).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(last.len(), 1);
+            assert_eq!(last[0].title, "Version 0");
+            assert_eq!(last[0].group, rows[0].group);
+            assert_ne!(last[0].id, rows[0].id);
+            assert!(page(PAGE).is_err());
+        }
+    }
+
+    #[test]
+    fn file_reads_recheck_grant_and_freeze_bytes_across_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.txt");
+        let mut saved = SavedSession::empty(
+            "owner".into(),
+            Provider::Claude,
+            "Project".into(),
+            dir.path().display().to_string(),
+        );
+        saved.items.push(json!({"id":"msg","type":"agentMessage","text":"<grove-review-summary>Done\nDeliverable: [Sample](sample.txt)</grove-review-summary>"}));
+        let bytes = vec![42; CHUNK + 13];
+        std::fs::write(&path, &bytes).unwrap();
+        let mut transfer = Transfer::default();
+        let full = Access::Development;
+        let Reply::List { rows, .. } = transfer
+            .respond(
+                scope(&saved, full),
+                Request::List { offset: 0 },
+                Some(&saved),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(rows[0].extension.as_deref(), Some("txt"));
+        let mut read = |access, offset| {
+            transfer.respond(
+                scope(&saved, access),
+                Request::Read {
+                    id: rows[0].id.clone(),
+                    offset,
+                },
+                (offset == 0).then_some(&saved),
+            )
+        };
+        for access in [Access::View, Access::Agents] {
+            assert!(read(full, 0).is_ok());
+            assert!(read(access, CHUNK).is_err());
+            assert!(read(full, CHUNK).is_err());
+            assert!(read(access, 0).is_err());
+        }
+        let Reply::Chunk { sha256, total, .. } = read(full, 0).unwrap() else {
+            panic!()
+        };
+        assert_eq!(total, bytes.len());
+        assert_eq!(sha256, <[u8; 32]>::from(Sha256::digest(&bytes)));
+        std::fs::remove_file(&path).unwrap();
+        assert!(read(full, usize::MAX).is_err());
+        let Reply::Chunk { data, .. } = read(full, CHUNK).unwrap() else {
+            panic!()
+        };
+        assert_eq!(B64.decode(data).unwrap(), bytes[CHUNK..]);
+        assert!(read(full, CHUNK).is_err());
+        assert!(read(full, 0).is_err());
+    }
+}

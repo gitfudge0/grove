@@ -10,13 +10,27 @@ pub(crate) fn open_file(
     toast: Entity<ToastState>,
     cx: &mut App,
 ) {
+    open_while_active(artifact, opening, None, toast, cx);
+}
+
+fn open_while_active(
+    artifact: Artifact,
+    opening: FileOpening,
+    origin: Option<std::rc::Weak<()>>,
+    toast: Entity<ToastState>,
+    cx: &mut App,
+) {
     let target = cx.background_spawn(async move {
         let path = artifact.local_file()?;
         Ok::<_, String>((path, artifact))
     });
     cx.spawn(async move |cx| {
         let result = async {
-            let (path, artifact) = target.await?;
+            let target = target.await;
+            if origin.is_some_and(|panel| panel.upgrade().is_none()) {
+                return Ok(());
+            }
+            let (path, artifact) = target?;
             if opening == FileOpening::Preview {
                 return cx.update(|cx| {
                     cx.open_window(
@@ -78,6 +92,51 @@ pub(crate) fn open_file(
             toast.update(cx, |toast, cx| {
                 toast.set_error(format!("Couldn't open artifact: {error}"), cx);
             });
+        }
+    })
+    .detach();
+}
+
+/// Publications remain in-memory and have no association with local sessions.
+/// Linked deliverables use the same file-opening rules as the local catalog.
+pub(crate) fn open_remote(
+    title: String,
+    extension: Option<String>,
+    bytes: Vec<u8>,
+    origin: std::rc::Weak<()>,
+    toast: Entity<ToastState>,
+    cx: &mut App,
+) {
+    let Some(extension) = extension else {
+        if let Err(error) = super::inline_html::open_remote_publication(title, bytes, cx) {
+            toast.update(cx, |toast, cx| {
+                toast.set_error(format!("Couldn't open artifact: {error}"), cx)
+            });
+        }
+        return;
+    };
+    let download =
+        cx.background_spawn(async move { Artifact::downloaded(title, &extension, &bytes) });
+    cx.spawn(async move |cx| {
+        let result = download.await;
+        if origin.upgrade().is_none() {
+            return;
+        }
+        match result {
+            Ok((item, opening, dir)) => cx.update(|cx| {
+                // System viewers can read the file asynchronously after handoff.
+                // Keep the private copy until application shutdown.
+                let mut retained = Some(dir);
+                cx.on_app_quit(move |cx| {
+                    let directory = retained.take();
+                    cx.background_spawn(async move { drop(directory) })
+                })
+                .detach();
+                open_while_active(item, opening, Some(origin), toast, cx);
+            }),
+            Err(error) => toast.update(cx, |toast, cx| {
+                toast.set_error(format!("Couldn't open artifact: {error}"), cx);
+            }),
         }
     })
     .detach();

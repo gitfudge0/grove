@@ -39,6 +39,14 @@ The approved scope covers two ways to reach a running Grove desktop and full dev
 4. The main window returns to Home with the paired computer selected. Check the **computer**, **project** and **worktree** under the prompt. Pick the agent and model inside the composer. Use the paperclip to add images, files or folders to a launch or follow-up. Check the destination before sending. Grove follows **After starting a session**. If you stay on Home, choose the session in the sidebar. Ctrl+Enter on Linux and Windows or Cmd+Enter on macOS opens the conversation for this launch.
 5. With full access, open **Checkout** for Git actions or **Terminal** to start a terminal in this checkout. Select the original session in the sidebar to return to your follow-up. Use **Type in terminal** for direct keyboard input and Shift+Escape to release it. **Send line** adds a carriage return. Review checkout **Status** before making changes. After a lost connection, inspect the session before repeating a command.
 
+### Remote artifacts
+
+Open a shared Codex or Claude session and choose **Show right panel**. Under **Artifacts**, select a title to open the latest version on this computer, or expand the version count to choose an earlier revision. Both computers need a version of Grove that supports remote artifacts. Choose **Status** explicitly to inspect Git when the panel includes checkout tools.
+
+View only, Agents and Full access can read published artifacts in shared sessions, including publications made before pairing. This also applies to existing grants. Published documents open in Grove’s offline viewer without browser export, plan submissions or review actions. Sharing a session can reveal content beyond the recent conversation.
+
+Full access also includes supported linked deliverables. Text and images open in Grove. Linked HTML opens in the browser and documents such as PDFs use the associated application. Grove retrieves only the selected file over the authenticated connection, verifies its contents and keeps the private temporary copy until normal app exit. Save edits elsewhere to keep them. Individual transfers are limited to 64 MiB. Closing the panel cancels an unfinished open. If the connection drops, reconnect and select the item again.
+
 ### Remote attachments
 
 Each message can carry up to 20 MiB of attachments and 256 file or folder entries. Folder traversal skips hidden children and symbolic links. Images go to the host provider. Files and folders are copied to a private directory under `received-files` in the host configuration and referenced by their host paths. Accepted files remain there for follow-ups. Remove them on the host when they are no longer needed.

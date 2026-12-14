@@ -135,11 +135,12 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         let Some((kind, _)) = format(&path) else {
             continue;
         };
-        let content = if matches!(kind, "HTML" | "Markdown" | "Text")
-            || matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("csv" | "tsv")
-            ) {
+        let content = if out.search_content
+            && (matches!(kind, "HTML" | "Markdown" | "Text")
+                || matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("csv" | "tsv")
+                )) {
             crate::visuals::read_local(&path, &roots, crate::visuals::DOCUMENT_LIMIT)
                 .ok()
                 .and_then(|bytes| String::from_utf8(bytes).ok())

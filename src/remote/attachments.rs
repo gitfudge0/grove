@@ -487,6 +487,7 @@ mod tests {
             let mut link = Link::handshake(listener.accept()?.0, &host, None)?;
             let base = tempfile::tempdir()?;
             let mut conn = Connection {
+                artifacts: Default::default(),
                 id: random(),
                 peer: link.peer.clone(),
                 upload: None,

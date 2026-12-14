@@ -30,19 +30,19 @@ fn route_name(route: &str) -> &'static str {
 fn row() -> Div {
     form_actions()
 }
-fn note(text: impl Into<String>) -> Div {
+pub(super) fn note(text: impl Into<String>) -> Div {
     div()
         .text_size(rpx(TEXT_BODY))
         .text_color(c::FG_DIM())
         .child(text.into())
 }
-fn heading(text: impl Into<String>) -> Div {
+pub(super) fn heading(text: impl Into<String>) -> Div {
     div()
         .text_size(rpx(TEXT_TITLE))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.into())
 }
-fn panel() -> Div {
+pub(super) fn panel() -> Div {
     div()
         .flex()
         .flex_col()
@@ -75,10 +75,10 @@ fn access_choices(selected: Access, cx: &Context<Machines>) -> Div {
         .gap(rpx(SPACE_SM))
         .child(choices)
         .child(note(match selected {
-            Access::View => "Read shared sessions without making changes.",
-            Access::Agents => "Start and control agents that can edit files and run commands.",
+            Access::View => "Read shared sessions and published artifacts.",
+            Access::Agents => "Read published artifacts and control agents that can edit files and run commands.",
             Access::Development => {
-                "Allows file edits, commands, Git and terminal access with your permissions."
+                "Open published artifacts and linked files, edit files, run commands and use Git and terminals."
             }
         }))
 }
@@ -165,6 +165,10 @@ impl Render for Machines {
             .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
             .mx_auto();
         let mut checkout = div().flex().flex_col().gap(rpx(SPACE_LG));
+        let show_artifacts = native && self.checkout_open && self.state.artifact_support;
+        if show_artifacts {
+            checkout = checkout.child(self.render_artifacts(w, cx));
+        }
         let mut page = div()
             .w_full()
             .max_w(rpx(MODAL_W_LG * 1.5))
@@ -335,7 +339,7 @@ impl Render for Machines {
                 let request = service.pending_request();
                 if let Some(r) = request.filter(|r| r.generation.is_some()) {
                     let access = self.invite_access;
-                    let warning="Only approve if you entered the code on your other computer. Decline unexpected requests.";
+                    let warning="Only approve if you entered the code on your other computer. All viewers can open published artifacts. Full access also includes linked files.";
                     let title = format!("Allow access to {}?", ws.name(ws.active));
                     sharing = sharing
                         .child(summary(
@@ -364,7 +368,7 @@ impl Render for Machines {
                     let n = &r.number;
                     sharing = sharing.child(heading(format!("{} wants to connect",r.name)))
                         .child(heading(n.clone()))
-                        .child(note("Only allow access if both numbers match. Agents can edit files and run commands. Full access adds terminals and Git."))
+                        .child(note("Only allow access if both numbers match. All viewers can open published artifacts. Agents can edit files and run commands. Full access adds linked files, terminals and Git."))
                         .child(row().child(b!("close","Decline",Ui::Allow(n.clone(),None)))
                             .child(b!("shield","View only",Ui::Allow(n.clone(),Some(Access::View))))
                             .child(b!("message-circle","Allow agents",Ui::Allow(n.clone(),Some(Access::Agents))))
@@ -951,7 +955,11 @@ impl Render for Machines {
                         ),
                 );
             }
-            if let Some(result) = &self.result {
+            if let Some(result) = self
+                .result
+                .as_ref()
+                .filter(|_| self.access == Access::Development)
+            {
                 checkout = checkout.child(
                     panel()
                         .child(row().child(b!("close", "Close result", Ui::CloseResult)))
@@ -1115,8 +1123,9 @@ impl Render for Machines {
                     })
                     .when(
                         !local
-                            && self.access == Access::Development
-                            && (!session || self.checkout_open || self.files_open),
+                            && (show_artifacts
+                                || (self.access == Access::Development
+                                    && (!session || self.checkout_open || self.files_open))),
                         |d| {
                             d.child(
                                 div()

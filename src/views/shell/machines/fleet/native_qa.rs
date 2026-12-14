@@ -80,6 +80,47 @@ fn remote_composer_native_qa() {
         }).unwrap();
         let (panel,mut snap,hub,sidebar)=retained.unwrap();
         cx.spawn(async move|cx|{
+            if std::env::var_os("GROVE_REMOTE_ARTIFACT_QA").is_some() {
+                let (tx, rx) = mpsc::sync_channel(2);
+                cx.update_window(win.into(),|_,w,cx|panel.update(cx,|p,cx|{
+                    p.worker=Some(tx);
+                    p.access=Access::View;
+                    p.state.artifact_support=true;
+                    p.sync_conversation(w,cx);
+                    p.action(Ui::Checkout,w,cx).unwrap();
+                    assert!(p.pending.is_none());
+                    cx.notify();
+                })).unwrap();
+                let mut opened = false;
+                for step in 0..100 {
+                    // Fixed 1080 × 738 window, 1x scale. Expand the history then open v1.
+                    if step == 30 || step == 55 {
+                        cx.update_window(win.into(),|_,w,cx|{
+                            if step == 30 { artifact_click(w,cx,1043.,118.); }
+                            else { artifact_click(w,cx,876.,230.); }
+                        }).unwrap();
+                    }
+                    cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                    if let Ok((_,request))=rx.try_recv() {
+                        if let Op::Artifacts(crate::remote::artifacts::Request::Read { id,.. }) = &request.op {
+                            assert_eq!(id,"1");
+                            opened = true;
+                        }
+                        let id=request.id.clone();
+                        let response=artifact_fixture(request);
+                        cx.update_window(win.into(),|_,w,cx|panel.update(cx,|p,cx|{
+                            p.receive(Update::Artifact(id,response),w,cx);
+                            cx.notify();
+                        })).unwrap();
+                    }
+                }
+                assert!(opened, "expected the older revision to open");
+                cx.update(|cx|{
+                    assert!(cx.windows().len() >= 2, "expected a separate viewer");
+                    cx.quit()
+                });
+                return;
+            }
             for name in ["remote","files","side-chat","working","attachments","interrupted","picker","home","home-picker","local"]{
                 cx.update_window(win.into(),|_,w,cx|{
                     if name=="local"{
@@ -123,4 +164,83 @@ fn remote_composer_native_qa() {
             cx.update(|cx|cx.quit());
         }).detach();
     });
+}
+
+// Exercise the real controller and native panel with deterministic wire replies.
+// Separate network QA covers host inventory and authorization.
+fn artifact_fixture(request: Request) -> Response {
+    use crate::remote::artifacts::{Reply, Request as Read, Row};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use sha2::{Digest, Sha256};
+    let Op::Artifacts(read) = request.op else {
+        panic!("unexpected command from view-only panel")
+    };
+    let reply = match read {
+        Read::List { offset: 0 } => {
+            let rows = [
+                ("2", "report", "Migration audit"),
+                ("1", "report", "Initial audit"),
+                ("3", "plan", "Restore unsent messages across all workspaces"),
+            ]
+            .into_iter()
+            .map(|(id, group, title)| Row {
+                id: id.into(),
+                group: group.into(),
+                title: title.into(),
+                kind: "HTML".into(),
+                extension: None,
+                updated_at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64,
+            })
+            .collect();
+            Reply::List { rows, next: None }
+        }
+        Read::Read { id, offset: 0 } => {
+            let source = format!("<!doctype html><h1>Remote revision {id}</h1>");
+            eprintln!("Opening remote revision {id}");
+            Reply::Chunk {
+                id,
+                offset: 0,
+                data: URL_SAFE_NO_PAD.encode(&source),
+                total: source.len(),
+                sha256: Sha256::digest(source.as_bytes()).into(),
+            }
+        }
+        _ => panic!("unexpected page"),
+    };
+    Response::Artifacts(reply)
+}
+
+fn artifact_click(w: &mut Window, cx: &mut App, x: f32, y: f32) {
+    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    let position = gpui::point(gpui::px(x), gpui::px(y));
+    w.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: Default::default(),
+        }),
+        cx,
+    );
+    w.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+            modifiers: Default::default(),
+        }),
+        cx,
+    );
+    w.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 1,
+            modifiers: Default::default(),
+        }),
+        cx,
+    );
 }

@@ -1,5 +1,6 @@
 //! Host-owned desktop sessions. Only typed, explicitly authorized requests
 //! cross from network workers to the GPUI thread.
+pub(crate) mod artifacts;
 pub mod attachments;
 mod catalog;
 pub use catalog::{ModelCatalog, ModelSettings};
@@ -106,6 +107,7 @@ impl Book {
 pub enum Op {
     Receipt(String),
     Inspect,
+    Artifacts(artifacts::Request),
     Launch(String),
     Configure {
         model: Option<String>,
@@ -169,7 +171,7 @@ pub enum Repo {
 impl Op {
     pub fn access(&self) -> Access {
         match self {
-            Self::Inspect | Self::Receipt(_) => Access::View,
+            Self::Inspect | Self::Receipt(_) | Self::Artifacts(_) => Access::View,
             Self::Launch(name) if name == "Codex" || name == "Claude" => Access::Agents,
             Self::Configure { settings, .. } | Self::Start { settings, .. }
                 if settings.needs_development() =>
@@ -227,6 +229,8 @@ pub struct State {
     pub conversation: Option<Box<ConversationState>>,
     pub session_cards: BTreeMap<u64, SessionCard>,
     pub attachment_support: bool,
+    pub artifact_support: bool,
+    pub artifact_revision: u64,
     pub prompt_receipts: BTreeMap<String, bool>,
     pub first_prompt: Option<[u8; 32]>,
     pub computer: String,
@@ -251,6 +255,7 @@ pub struct State {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Response {
+    Artifacts(artifacts::Reply),
     Catalog(Box<ModelCatalog>),
     Started(String, u64, String),
     State(Box<State>),
@@ -263,6 +268,7 @@ pub enum Response {
 // checkout worker is still producing an answer.
 #[derive(Clone)]
 pub struct Connection {
+    artifacts: Arc<std::sync::Mutex<artifacts::Transfer>>,
     peer: String,
     upload: Option<Arc<attachments::Staged>>,
     id: String,
@@ -345,6 +351,7 @@ fn serve(
     }
     let (reply, rx) = mpsc::channel();
     let connection = Connection {
+        artifacts: Default::default(),
         peer: link.peer.clone(),
         upload: None,
         id: random(),
@@ -460,6 +467,7 @@ impl Op {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Inspect => "Refresh",
+            Self::Artifacts(_) => "Read artifacts",
             Self::RefreshModels | Self::Catalog { .. } => "List models",
             Self::Configure { .. } => "Configure model",
             Self::Receipt(_) => "Check receipt",
@@ -595,8 +603,11 @@ impl Host {
             req.target.generation == self.generation,
             "Host restarted. Refresh before acting."
         );
-        if matches!(req.op, Op::Catalog { detailed: true, .. }) {
-            // Metadata discovery is read-only and must not take the control lease.
+        if matches!(
+            req.op,
+            Op::Artifacts(_) | Op::Catalog { detailed: true, .. }
+        ) {
+            // Artifact retrieval and metadata discovery are read-only and must not take the control lease.
             return Ok(grant);
         }
         if let Some((_, owner, last)) = &self.controller {
@@ -648,6 +659,36 @@ mod tests {
             launches: Default::default(),
             controller: None,
         }
+    }
+    #[test]
+    fn artifact_reads_check_generation_without_claiming_control() {
+        let mut h = host();
+        h.book.grants.insert(
+            "reader".into(),
+            Grant {
+                workspace: 1,
+                access: Access::View,
+            },
+        );
+        let mut req = Request {
+            op: Op::Artifacts(artifacts::Request::List { offset: 0 }),
+            target: Target::default(),
+            id: String::new(),
+        };
+        assert!(h.authorize("reader", "link", &req).is_err());
+        req.target.generation = h.generation.clone();
+        h.authorize("reader", "link", &req).unwrap();
+        assert!(h.controller.is_none());
+        h.controller = Some(("other".into(), "another".into(), Instant::now()));
+        req.op = Op::Artifacts(artifacts::Request::Read {
+            id: random(),
+            offset: 0,
+        });
+        h.authorize("reader", "link", &req).unwrap();
+        assert_eq!(h.controller.as_ref().unwrap().1, "another");
+        assert!(h.receipts.is_empty());
+        h.book.grants.clear();
+        assert!(h.authorize("reader", "link", &req).is_err());
     }
     #[test]
     fn authorization_is_bound_to_grant_generation_and_operation() {

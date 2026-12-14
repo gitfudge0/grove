@@ -79,7 +79,11 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
             .as_deref()
             .and_then(|dir| visuals::publication_path(dir, reference).ok())
             .map_or(0, |path| modified(&path));
-        let content = visuals::read(reference).map_or_default(|html| readable_html(&html));
+        let content = if out.search_content {
+            visuals::read(reference).map_or_default(|html| readable_html(&html))
+        } else {
+            String::new()
+        };
         let row = out.insert(
             format!("visual:{}", reference.publication_id),
             reference.title.clone(),

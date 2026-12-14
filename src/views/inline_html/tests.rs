@@ -745,6 +745,7 @@ fn native_html_surface_lease_survives_arena_clear_and_retires_when_omitted(
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().when(self.mounted, |root| {
                 root.child(NativeElement {
+                    standalone: false,
                     artifact: cx.entity_id(),
                     surface: self.surface.clone(),
                     paused: Rc::new(Cell::new(false)),
@@ -1405,4 +1406,29 @@ fn oversized_recovery_native_snapshots() {
         c::sync_component_theme(cx);
         gpui_component::Theme::global_mut(cx).font_size = previous_font;
     });
+}
+
+#[gpui::test]
+fn remote_artifact_window_is_read_only_and_independent_of_local_selection(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let html = "<html><body>Shared ``` <script>window.__groveWorkflow=true</script></body></html>";
+    let (viewer, cx) = cx.add_window_view(|window, cx| {
+        set_context(None, true, cx);
+        HtmlArtifact::remote("Report".into(), html.into(), window, cx)
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let item = viewer.read(cx);
+        assert_eq!(item.version.active, html);
+        assert!(item.version.markdown.starts_with("````html"));
+        assert!(!item.workflow && !item.workflow_actions_enabled);
+        assert!(item.publication.is_none() && item.path.is_none());
+        assert!(item.session.upgrade().is_none());
+        assert!(cx.global::<HtmlUi>().expanded.is_none());
+    });
+    assert!(cx.debug_bounds("html-document-toolbar").is_some());
+    assert!(cx.debug_bounds("html-artifact-browser").is_none());
 }

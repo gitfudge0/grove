@@ -116,6 +116,8 @@ impl Sidebar {
         self.mode = ViewMode::List;
         self.last_mode = self.mode;
         self.dashboard_open = false;
+        let sidebar = cx.entity();
+        panel.update(cx, |p, cx| p.watch_artifact_navigation(&sidebar, cx));
         self.connected = Some(panel);
         cx.notify();
     }

@@ -212,6 +212,7 @@ impl Machines {
                         self.access >= Access::Agents && self.state.side_chat.is_some()
                     } else {
                         self.access == Access::Development
+                            || (matches!(action, Ui::Checkout) && self.state.artifact_support)
                     };
                     if !available {
                         continue;

@@ -622,7 +622,36 @@ impl Drop for SurfaceLease {
     }
 }
 
+/// Remote HTML is display-only. Never recreate a host publication reference
+/// or attach the document to the selected local conversation.
+pub(super) fn open_remote_publication(
+    title: String,
+    bytes: Vec<u8>,
+    cx: &mut App,
+) -> Result<(), String> {
+    if bytes.is_empty() || bytes.len() > grove_core::visuals::BUNDLE_LIMIT {
+        return Err("Remote artifact is empty or exceeds the publication limit".into());
+    }
+    let source = String::from_utf8(bytes).map_err(|_| "Remote artifact isn't UTF-8")?;
+    cx.open_window(
+        gpui::WindowOptions {
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some(title.clone().into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        move |window, cx| {
+            let viewer = cx.new(|cx| HtmlArtifact::remote(title, source, window, cx));
+            cx.new(|cx| gpui_component::Root::new(viewer, window, cx).bordered(false))
+        },
+    )
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
 struct HtmlArtifact {
+    remote_title: Option<String>,
     publication: Option<grove_core::visuals::Reference>,
     publication_failed: bool,
     workflow: bool,
@@ -659,6 +688,39 @@ struct HtmlArtifact {
     report_theme: String,
 }
 impl HtmlArtifact {
+    fn remote(title: String, source: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let scroll = ScrollHandle::new();
+        // Only a weak pointer survives construction. No local session owns the viewer.
+        let owner = cx.new(|_| HtmlSession::new(PathBuf::new(), scroll.clone()));
+        let mut artifact = Self::new(
+            String::new(),
+            String::new(),
+            None,
+            owner.downgrade(),
+            Rc::default(),
+            scroll,
+            cx,
+        );
+        artifact.remote_title = Some(title);
+        artifact.workflow_actions_enabled = false;
+        artifact.workflow_status = "Remote · Read only".into();
+        // A backtick sequence in untrusted source must not end its code block.
+        let fence = "`".repeat(
+            source
+                .split(|c| c != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or_default()
+                .max(2)
+                + 1,
+        );
+        artifact.version.markdown = format!("{fence}html\n{source}\n{fence}");
+        artifact.version.active = source;
+        artifact.load(cx);
+        artifact.expanded_focus.focus(window, cx);
+        artifact
+    }
+
     fn new(
         source: String,
         markdown: String,
@@ -670,6 +732,7 @@ impl HtmlArtifact {
     ) -> Self {
         let anchor = gpui::ScrollAnchor::for_handle(scroll.clone());
         let mut artifact = Self {
+            remote_title: None,
             publication: None,
             publication_failed: false,
             workflow: false,
@@ -796,7 +859,8 @@ impl HtmlArtifact {
             .version
             .active
             .contains("<meta name=\"grove-document-layout\" content=\"shared\">");
-        self.report = !self.workflow && !shared_report && self.publication.is_some();
+        let published = self.publication.is_some() || self.remote_title.is_some();
+        self.report = !self.workflow && !shared_report && published;
         if self.path.is_some()
             && self.publication.is_none()
             && integrated_report(&self.version.active)
@@ -810,7 +874,7 @@ impl HtmlArtifact {
         self.last_status = None;
         self.started = None;
         if self.version.active.len()
-            > if self.publication.is_some() {
+            > if published {
                 grove_core::visuals::BUNDLE_LIMIT
             } else {
                 MAX_HTML_BYTES
@@ -924,6 +988,10 @@ impl HtmlArtifact {
         }));
     }
     fn toggle_expand(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.remote_title.is_some() {
+            window.remove_window();
+            return;
+        }
         if !cx.has_global::<HtmlUi>() {
             cx.set_global(HtmlUi::default());
         }

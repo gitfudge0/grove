@@ -104,7 +104,10 @@ impl Host {
                     )));
                     return;
                 }
-                let id = if matches!(req.op, Op::Inspect | Op::Catalog { detailed: true, .. }) {
+                let id = if matches!(
+                    req.op,
+                    Op::Inspect | Op::Artifacts(_) | Op::Catalog { detailed: true, .. }
+                ) {
                     String::new()
                 } else {
                     req.id.clone()
@@ -209,6 +212,7 @@ impl Host {
         let project = projects.iter().find(|p| p.path == t.project).copied();
         if matches!(req.op, Op::Inspect) {
             let mut s = State {
+                artifact_support: true,
                 attachment_support: grant.access >= Access::Agents,
                 generation: self.generation.clone(),
                 workspace: workspace.name.clone(),
@@ -368,6 +372,7 @@ impl Host {
                     s.side_chat = Some(self.side_chats.borrow().snapshot(&key));
                     s.prompt_receipts = self.submissions.observe(&connection.peer, t.session, snap);
                 }
+                s.artifact_revision = artifacts::revision(snap);
                 s.turn = snap.turn_id.clone();
                 let mut conversation = ConversationState::capture(snap, grant.access);
                 if grant.access >= Access::Agents {
@@ -468,6 +473,27 @@ impl Host {
             return Ok(Some(Response::State(Box::new(s))));
         }
         match req.op {
+            Op::Artifacts(request) => {
+                let session = native.context("Session unavailable")?.read(cx);
+                ensure!(
+                    !session.awaiting_restore()
+                        && owner_of(&t.checkout).is_some_and(|p| p.path == t.project)
+                        && session.state.saved.cwd == t.checkout,
+                    "Session unavailable"
+                );
+                let saved = &session.state.saved;
+                let scope = artifacts::Scope::new(grant, t.session, saved);
+                // Only the first request of each operation needs a session snapshot.
+                let snapshot = request.starts().then(|| saved.clone());
+                cx.background_executor()
+                    .spawn(async move {
+                        let result =
+                            artifacts::serve(&connection, scope, request, snapshot.as_ref());
+                        let _ = reply.send(result);
+                    })
+                    .detach();
+                return Ok(None);
+            }
             Op::Repository(op) => {
                 let p = project.context("Select a host project")?.clone();
                 if matches!(op, Repo::Remove) {

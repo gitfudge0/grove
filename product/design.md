@@ -159,6 +159,8 @@ Workspace Artifacts uses the stacked-gallery icon and opens a full-width workspa
 
 Workspace and Checkout group revisions by saved identity within the owning conversation. Titles can change between versions. Histories expand independently and show numbered versions newest first, each opening the exact saved revision. Mark the newest version Latest. Single versions have no disclosure or version label.
 
+For a connected agent session, the right panel lists artifacts from that session on the sharing computer. Every grant can open published documents in a separate, read-only Grove window. Only Full access includes supported linked files and checkout controls. Opening the panel does not request control. Revision disclosure follows the local list. Show loading, empty, offline and retry states in the section. Closing the panel or leaving the session cancels pending opens.
+
 Both artifact lists open Grove publications, including retained reports and workflow documents, in the Grove artifact viewer. A deliverable link to the HTML file used for a publication shares the publication’s row. For linked local files, the default depends on the format:
 
 | Local artifact | Default action | Alternative |

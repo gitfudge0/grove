@@ -1,5 +1,6 @@
 //! Machine picker, sharing, and isolated remote views. Never put the remote
 //! runtime in Shell's local shortcut path.
+mod artifact_panel;
 mod conversation;
 pub(crate) mod fleet;
 mod side_chat;
@@ -16,6 +17,7 @@ use std::{collections::HashMap, sync::mpsc, time::Instant};
 pub(super) struct Back;
 impl EventEmitter<Back> for Machines {}
 struct Service {
+    toast: Entity<crate::entities::toast::ToastState>,
     host: Host,
     beacon: Option<nearby::Beacon>,
     code: Option<pair_code::Window>,
@@ -25,6 +27,7 @@ struct Service {
 }
 impl Service {
     fn new(host: Host, runtime: Entity<Runtime>, cx: &mut Context<Self>) -> Self {
+        let toast = runtime.read(cx).toast.clone();
         let (tx, mut rx) = channel::channel(12);
         cx.spawn(async move |this, cx| {
             while let Some(event) = rx.next().await {
@@ -46,7 +49,7 @@ impl Service {
                         }
                         return None;
                     }
-                    let changed = !matches!(&event, Event::Call(_, _, req, _) if matches!(req.op, Op::Inspect));
+                    let changed = !matches!(&event, Event::Call(_, _, req, _) if matches!(req.op, Op::Inspect | Op::Artifacts(_)));
                     this.host.handle(&runtime, event, cx);
                     if changed {
                         cx.notify();
@@ -68,6 +71,7 @@ impl Service {
             }
         }).detach();
         Self {
+            toast,
             host,
             tx,
             beacon: None,
@@ -175,6 +179,8 @@ pub(crate) struct Machines {
     conversations: HashMap<(String, u64), conversation::Conversation>,
     pub(crate) header_insets: Option<(f32, f32)>,
     side_chat_open: bool,
+    artifact_navigation: Option<gpui::Subscription>,
+    artifacts: artifact_panel::Panel,
     checkout_open: bool,
     files_open: bool,
     draft: Option<HomeDraft>,
@@ -305,6 +311,8 @@ impl Machines {
             conversations: HashMap::new(),
             header_insets: None,
             side_chat_open: false,
+            artifact_navigation: None,
+            artifacts: Default::default(),
             checkout_open: false,
             files_open: false,
             service,
@@ -409,6 +417,7 @@ impl Machines {
         self.remember(cx);
         self.buffer.clear();
         self.worker = None;
+        self.artifacts = Default::default();
         self.conversations.clear();
         self.draft = None;
         self.epoch += 1;
@@ -443,7 +452,7 @@ impl Machines {
         self.restore(w, cx);
         let epoch = self.epoch;
         let identity = self.service.read(cx).host.identity.clone();
-        let (tx, rx) = mpsc::sync_channel(1);
+        let (tx, rx) = mpsc::sync_channel(2);
         self.worker = Some(tx);
         let (send, mut events) = channel::channel(2);
         self.status = "Connecting…".into();
@@ -478,11 +487,21 @@ impl Machines {
     }
     fn receive(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Update::Artifact(id, reply) => self.artifact_reply(id, reply, cx),
             Update::Connected(route, access, connection) => {
+                self.artifacts = Default::default();
+                self.online = false;
                 self.connection = connection;
                 self.route = route;
                 self.diagnostic = None;
                 self.show_diagnostic = false;
+                if self.access != access {
+                    self.result = None;
+                    self.trees.clear();
+                    self.target.revision.clear();
+                    self.files_open = false;
+                    self.confirm = None;
+                }
                 self.access = access;
                 self.status = "Synchronizing…".into();
                 if self.managed {
@@ -514,6 +533,7 @@ impl Machines {
                 }
             }
             Update::Offline(msg) => {
+                self.artifacts = Default::default();
                 self.buffer.clear();
                 self.pending = None;
                 self.online = false;
@@ -659,6 +679,7 @@ impl Machines {
                 }
                 self.state = *s;
                 self.sync_conversation(w, cx);
+                self.sync_artifacts();
                 if initial {
                     let _ = self.send(Op::Inspect);
                 }
@@ -691,6 +712,7 @@ impl Machines {
                             self.remember(cx);
                             self.side_chat_open = false;
                             self.checkout_open = false;
+                            self.artifacts = Default::default();
                             self.files_open = false;
                             self.result = None;
                             self.trees.clear();
@@ -1012,6 +1034,7 @@ impl Machines {
             Ui::SideChat => {
                 self.files_open = false;
                 self.checkout_open = false;
+                self.artifacts = Default::default();
                 self.side_chat_open = !self.side_chat_open;
             }
             Ui::Files => {
@@ -1026,6 +1049,7 @@ impl Machines {
                     self.argument.update(cx, |i, cx| i.set_value("", w, cx));
                     self.side_chat_open = false;
                     self.checkout_open = false;
+                    self.artifacts = Default::default();
                     self.result = None;
                     self.files_open = true;
                 }
@@ -1034,9 +1058,17 @@ impl Machines {
                 self.files_open = false;
                 self.side_chat_open = false;
                 self.checkout_open = !self.checkout_open;
-                if self.checkout_open && self.pending.is_none() {
+                // Artifact-only browsing must not acquire the host control lease.
+                // On capable hosts Status remains an explicit checkout action.
+                if self.checkout_open
+                    && !self.state.artifact_support
+                    && self.pending.is_none()
+                    && self.access == Access::Development
+                    && self.online
+                {
                     self.send(Op::Repository(Repo::Status))?;
                 }
+                self.sync_artifacts();
             }
             Ui::CopyLink => {
                 let service = self.service.read(cx);
@@ -1228,6 +1260,7 @@ impl Machines {
                 self.status.clear();
                 self.side_chat_open = false;
                 self.checkout_open = false;
+                self.artifacts = Default::default();
                 self.files_open = false;
                 self.target = target;
                 self.restore(w, cx);

@@ -50,7 +50,13 @@ fn document_action(
 
 impl Render for HtmlArtifact {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let expanded = expanded(&cx.entity(), cx);
+        let standalone = self.remote_title.is_some();
+        if standalone {
+            if let Some(zoom) = cx.try_global::<crate::zoom::ZoomState>() {
+                window.set_rem_size(gpui::px(zoom.rem_size()));
+            }
+        }
+        let expanded = standalone || expanded(&cx.entity(), cx);
         if self.error.is_none() && (self.publication.is_none() || expanded) {
             if let Some(surface) = &self.surface {
                 if let Err(error) = surface.native.prepare(window) {
@@ -176,6 +182,7 @@ impl Render for HtmlArtifact {
             .publication
             .as_ref()
             .map(|r| r.title.as_str())
+            .or(self.remote_title.as_deref())
             .or_else(|| {
                 self.path
                     .as_ref()
@@ -190,7 +197,11 @@ impl Render for HtmlArtifact {
                 header.child(
                     super::super::components::back_action(
                         "html-expand",
-                        "Back to conversation",
+                        if standalone {
+                            "Back to artifacts"
+                        } else {
+                            "Back to conversation"
+                        },
                         window,
                         cx,
                     )
@@ -627,6 +638,7 @@ impl Render for HtmlArtifact {
                 );
             }
             body = body.child(NativeElement {
+                standalone,
                 artifact: cx.entity_id(),
                 surface: surface.clone(),
                 paused: self.paused.clone(),
@@ -659,14 +671,17 @@ impl Render for HtmlArtifact {
                     .when_some(version_notice, gpui::ParentElement::child)
             })
             .child(body)
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .p(rpx(SPACE_SM))
-                    .gap(rpx(SPACE_SM))
-                    .child(browser_action),
-            )
+            // A remote publication stays inside the offline viewer.
+            .when(!standalone, |card| {
+                card.child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .p(rpx(SPACE_SM))
+                        .gap(rpx(SPACE_SM))
+                        .child(browser_action),
+                )
+            })
             .when(expanded, |card| {
                 card.track_focus(&self.expanded_focus)
                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -703,6 +718,7 @@ pub(super) fn surface_is_selected(artifact: EntityId, expanded: Option<EntityId>
 }
 
 pub(super) struct NativeElement {
+    pub(super) standalone: bool,
     pub(super) artifact: EntityId,
     pub(super) surface: Rc<Surface>,
     pub(super) paused: Rc<Cell<bool>>,
@@ -752,14 +768,15 @@ impl gpui::Element for NativeElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let selected = cx
-            .try_global::<HtmlUi>()
+        // A standalone document has its own window and no shell overlays.
+        let shell = cx.try_global::<HtmlUi>().filter(|_| !self.standalone);
+        let selected = shell
             .and_then(|ui| ui.expanded.as_ref())
             .map(|entity| entity.entity_id());
         let blocked = super::super::mermaid::is_expanded(window, cx)
             || !surface_is_selected(self.artifact, selected)
             || self.paused.get()
-            || cx.try_global::<HtmlUi>().is_some_and(|ui| ui.blocked)
+            || shell.is_some_and(|ui| ui.blocked)
             || gpui_component::Root::try_read(window, cx)
                 .is_some_and(|root| root.native_surface_blocked(cx));
         if blocked
@@ -779,7 +796,7 @@ impl gpui::Element for NativeElement {
                 false,
             );
         }
-        let panel = cx.try_global::<HtmlUi>().and_then(|ui| ui.exclusion);
+        let panel = shell.and_then(|ui| ui.exclusion);
         let tooltip = gpui_component::Root::try_read(window, cx)
             .and_then(|root| root.native_surface_exclusion(cx));
         self.surface.native.exclude(

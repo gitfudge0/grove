@@ -6,6 +6,7 @@ use futures::{executor::block_on, SinkExt};
 pub enum Update {
     Connected(String, Access, u64),
     Reply(Response),
+    Artifact(String, Response),
     Offline(String),
 }
 pub fn monitor(
@@ -140,12 +141,30 @@ pub fn monitor(
                         if generation != connection {
                             // A late UI command can race the disconnect notification.
                             // It was authorized on a different link, so never transmit it.
-                            if !matches!(call.op, Op::Inspect) {
+                            if !matches!(call.op, Op::Inspect | Op::Artifacts(_)) {
                                 let _ = block_on(events.send(Update::Reply(Response::Error(
                                     "Connection changed. Action not sent.".into(),
                                 ))));
                             }
                             continue;
+                        }
+                        // Artifact reads are independent of mutation acknowledgements and
+                        // must never change the session being monitored or trigger receipts.
+                        if matches!(call.op, Op::Artifacts(_)) {
+                            match client.call(&call) {
+                                Ok(response) => {
+                                    if block_on(events.send(Update::Artifact(call.id, response)))
+                                        .is_err()
+                                    {
+                                        return;
+                                    }
+                                    continue;
+                                }
+                                Err(error) => {
+                                    last = error.to_string();
+                                    break;
+                                }
+                            }
                         }
                         target = call.target.clone();
                         if matches!(call.op, Op::Inspect) {
@@ -172,7 +191,7 @@ pub fn monitor(
             }
             // Fence the old connection before considering any alternative.
             while let Ok((_, req)) = rx.try_recv() {
-                if !matches!(req.op, Op::Inspect) {
+                if !matches!(req.op, Op::Inspect | Op::Artifacts(_)) {
                     uncertain = Some(req.id);
                 }
             }
@@ -185,7 +204,7 @@ pub fn monitor(
         match rx.recv_timeout(Duration::from_secs(backoff)) {
             Err(mpsc::RecvTimeoutError::Timeout) => backoff = (backoff * 2).min(30),
             Ok((_, req)) => {
-                if !matches!(req.op, Op::Inspect) {
+                if !matches!(req.op, Op::Inspect | Op::Artifacts(_)) {
                     uncertain = Some(req.id);
                 }
             }

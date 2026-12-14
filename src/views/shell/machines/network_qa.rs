@@ -92,14 +92,15 @@ fn computers_network_qa() {
                     |w, cx| {
                         w.set_window_title(&title);
                         let runtime = cx.new(Runtime::new);
-                        let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+                        let service =
+                            cx.new(|cx| Service::new(Host::load().unwrap(), runtime.clone(), cx));
                         let panel = cx.new(|cx| Machines::new(service, true, w, cx));
-                        retained = Some(panel.clone());
+                        retained = Some((panel.clone(), runtime));
                         cx.new(|cx| gpui_component::Root::new(panel, w, cx))
                     },
                 )
                 .unwrap();
-            let panel = retained.unwrap();
+            let (panel, runtime) = retained.unwrap();
             cx.spawn(async move |cx| {
                 for page in [
                     Page::Hub,
@@ -254,6 +255,25 @@ fn computers_network_qa() {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
                         std::fs::write(out.join("done"), "ok").unwrap();
                         break;
+                    }
+                    if mode == "code-providers" && role == "host" {
+                        for access in [Access::Development, Access::Agents, Access::View] {
+                            let marker = out.join(format!("grant-{access:?}"));
+                            let ack = marker.with_extension("ready");
+                            if marker.exists() && !ack.exists() {
+                                cx.update(|cx| {
+                                    if access == Access::Development {
+                                        add_artifact_fixtures(&runtime, cx);
+                                    }
+                                    panel.read(cx).service.clone().update(cx, |service, _| {
+                                        let grants = &mut service.host.book.grants;
+                                        assert_eq!(grants.len(), 1);
+                                        grants.values_mut().next().unwrap().access = access;
+                                    });
+                                });
+                                std::fs::write(ack, "ok").unwrap();
+                            }
+                        }
                     }
                     if code && role == "host" {
                         let request = cx.update(|cx| {
@@ -418,10 +438,16 @@ fn computers_network_qa() {
 
 // Use a second authenticated connection, without the original one-time code.
 fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool) {
-    let mut client = Client::connect(&route, &id, &pin, "").unwrap();
+    // Pair normally, then exercise the same pinned host through the isolated SSH alias.
+    let route = if std::env::var_os("GROVE_TEST_SSH_CONFIG").is_some() {
+        "ssh:grove-local-qa"
+    } else {
+        &route
+    };
+    let mut client = Client::connect(route, &id, &pin, "").unwrap();
     assert_eq!(client.grant.access, Access::Development);
     let mut call = |target: &Target, op| {
-        let catalog = matches!(&op, Op::Catalog { .. });
+        let allow_error = matches!(&op, Op::Catalog { .. } | Op::Artifacts(_));
         let op = if matches!(op, Op::Start { .. } | Op::Continue(..) | Op::Prompt(_)) {
             let name = if matches!(op, Op::Start { .. }) {
                 "launch.txt"
@@ -448,7 +474,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             })
             .unwrap()
         {
-            Response::Error(reason) if catalog => Response::Error(reason),
+            response @ (Response::Error(_) | Response::Denied) if allow_error => response,
             Response::Error(reason) => panic!("remote request failed: {reason}"),
             Response::Denied => panic!("request unexpectedly denied"),
             response => response,
@@ -466,6 +492,8 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
         ..Default::default()
     };
     if agents {
+        assert!(state.artifact_support);
+        let mut sessions = vec![];
         for name in ["Codex", "Claude"] {
             target.session = 0;
             assert!(state.detailed_catalogs);
@@ -589,7 +617,9 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
                 "unconfirmed attachment submission in {name} session"
             );
             target.turn = None;
+            sessions.push(target.clone());
         }
+        exercise_artifacts(&out, &sessions, &mut call);
     } else {
         let Response::Started(_, session, _) = call(&target, Op::Launch("Terminal".into())) else {
             panic!("missing terminal")
@@ -632,5 +662,158 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
         }),
         Ok(Response::State(_))
     ));
-    assert!(Client::connect(&route, &id, &pin, "").is_err());
+    assert!(Client::connect(route, &id, &pin, "").is_err());
+}
+
+// The disposable network has no provider credentials or Internet route. After both
+// native launches, add known publications and deliverables to the host sessions.
+// This checks the real network and grant boundary, not signed-in model generation.
+fn add_artifact_fixtures(runtime: &Entity<Runtime>, cx: &mut gpui::App) {
+    use grove_core::visuals;
+    let registry = runtime.read(cx).registry.clone();
+    let sessions: Vec<_> = registry.read(cx).all().iter().map(|m| m.id).collect();
+    assert_eq!(sessions.len(), 2);
+    for session_id in sessions {
+        // Freeze the paired session snapshot so late provider updates cannot
+        // replace our test data between list and read.
+        let id = session_id.raw();
+        let mut saved = registry
+            .read(cx)
+            .codex(session_id)
+            .unwrap()
+            .read(cx)
+            .state
+            .saved
+            .clone();
+        let mut series = None;
+        for version in 1..=2 {
+            let html = qa_html(id, version);
+            let input: visuals::Input = serde_json::from_value(serde_json::json!({
+                "title": format!("Report {version}"),
+                "visual_id": series,
+                "html": html
+            }))
+            .unwrap();
+            let reference = visuals::publish(
+                &visuals::directory().unwrap(),
+                &saved.key,
+                &format!("qa-{version}"),
+                "fixture",
+                &input,
+                html,
+            )
+            .unwrap();
+            series = Some(reference.visual_id.clone());
+            saved.visuals.push(reference);
+        }
+        let file = format!("qa-{id}.txt");
+        std::fs::write(PathBuf::from(&saved.cwd).join(&file), qa_file(id)).unwrap();
+        let text = format!(
+            "<grove-review-summary>\nDeliverable: [Results]({file})\n</grove-review-summary>"
+        );
+        saved.items.push(serde_json::json!({
+            "type": "agentMessage", "id": "fixture-file", "text": text
+        }));
+        let session =
+            cx.new(|cx| crate::entities::codex_session::CodexSession::draft_pending(saved, cx));
+        let handle = session.read(cx).handle.clone();
+        registry.update(cx, |registry, _| {
+            registry.attach_codex(session_id, session, handle)
+        });
+    }
+}
+
+fn qa_html(session: u64, version: u8) -> String {
+    format!("<!doctype html><html><body>Session {session} revision {version}</body></html>")
+}
+
+fn qa_file(session: u64) -> String {
+    format!("Session {session}\n{}", "0123456789".repeat(225_000))
+}
+
+fn exercise_artifacts(
+    out: &std::path::Path,
+    sessions: &[Target],
+    call: &mut impl FnMut(&Target, Op) -> Response,
+) {
+    use crate::remote::artifacts::{Reply, Request};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use sha2::{Digest, Sha256};
+    let mut files = HashMap::new();
+    for access in [Access::Development, Access::Agents, Access::View] {
+        let marker = out.join(format!("grant-{access:?}"));
+        std::fs::write(&marker, "ok").unwrap();
+        let ack = marker.with_extension("ready");
+        for _ in 0..60 {
+            if ack.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(ack.exists());
+        for target in sessions {
+            let session = target.session;
+            let Response::Artifacts(Reply::List { rows, next: None }) =
+                call(target, Op::Artifacts(Request::List { offset: 0 }))
+            else {
+                panic!("missing artifact inventory for {access:?}");
+            };
+            let full = access == Access::Development;
+            assert_eq!(rows.len(), if full { 3 } else { 2 });
+            let publications: Vec<_> = rows.iter().filter(|row| row.extension.is_none()).collect();
+            assert_eq!(publications.len(), 2);
+            assert_eq!(publications[0].group, publications[1].group);
+            let mut expected = vec![
+                (publications[0], qa_html(session, 2)),
+                (publications[1], qa_html(session, 1)),
+            ];
+            if full {
+                let row = rows
+                    .iter()
+                    .find(|r| r.extension.as_deref() == Some("txt"))
+                    .unwrap();
+                files.insert(session, row.id.clone());
+                expected.push((row, qa_file(session)));
+            } else {
+                let denied = call(
+                    target,
+                    Op::Artifacts(Request::Read {
+                        id: files[&session].clone(),
+                        offset: 0,
+                    }),
+                );
+                assert!(matches!(denied, Response::Error(_) | Response::Denied));
+            }
+            for (row, source) in expected {
+                let mut bytes = Vec::new();
+                let hash: [u8; 32] = Sha256::digest(source.as_bytes()).into();
+                while bytes.len() < source.len() {
+                    let Response::Artifacts(Reply::Chunk {
+                        id,
+                        offset,
+                        data,
+                        total,
+                        sha256,
+                    }) = call(
+                        target,
+                        Op::Artifacts(Request::Read {
+                            id: row.id.clone(),
+                            offset: bytes.len(),
+                        }),
+                    )
+                    else {
+                        panic!("missing chunk for {access:?} {}", row.title);
+                    };
+                    assert_eq!(id, row.id);
+                    assert_eq!(offset, bytes.len());
+                    assert_eq!(total, source.len());
+                    assert_eq!(sha256, hash);
+                    assert!(!data.is_empty());
+                    bytes.extend(URL_SAFE_NO_PAD.decode(data).unwrap());
+                }
+                assert!(bytes == source.as_bytes());
+            }
+            eprintln!("Session {session}: {access:?} verified publication revisions and linked-file access");
+        }
+    }
 }

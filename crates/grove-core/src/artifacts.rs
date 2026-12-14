@@ -1,6 +1,7 @@
 //! Conversation-owned outputs. Saved session keys bind the checkout list and workspace catalog
 //! to the same records. Inventory and file reads belong on a background executor.
 mod documents;
+mod downloaded;
 mod files;
 pub mod legacy;
 pub mod legacy_reports;
@@ -92,6 +93,18 @@ impl Artifact {
             return None;
         };
         files::format(path).map(|(_, opening)| opening)
+    }
+
+    /// Read a linked deliverable through the same root and handle checks used for
+    /// visual inputs. Do not reopen a path received from a remote peer.
+    pub fn read_linked_file(&self, limit: usize) -> Result<Vec<u8>, String> {
+        match &self.target {
+            Target::File { path, roots } => {
+                let path = files::validated_file(path, roots)?;
+                visuals::read_local(&path, roots, limit)
+            }
+            _ => Err("Artifact is not a linked file".into()),
+        }
     }
 
     pub fn local_file(&self) -> Result<PathBuf, String> {
@@ -186,6 +199,7 @@ fn modified(path: &Path) -> u64 {
 
 struct Inventory<'a> {
     saved: &'a SavedSession,
+    search_content: bool,
     rows: HashMap<String, Artifact>,
 }
 impl Inventory<'_> {
@@ -223,13 +237,32 @@ impl Inventory<'_> {
     }
 }
 pub fn conversation_artifacts(saved: &SavedSession) -> Vec<Artifact> {
+    collect(saved, true, true)
+}
+
+/// Remote lists need only metadata. Never inspect deliverable links for a
+/// publication-only grant or upgrade unpublished historical content on its behalf.
+pub fn remote_artifacts(saved: &SavedSession, allow_files: bool) -> Vec<Artifact> {
+    collect(saved, false, allow_files)
+}
+
+fn collect(saved: &SavedSession, search_content: bool, allow_files: bool) -> Vec<Artifact> {
     let mut inventory = Inventory {
         saved,
+        search_content,
         rows: HashMap::new(),
     };
     documents::collect(&mut inventory);
-    legacy::collect(&mut inventory);
-    files::collect(&mut inventory);
+    if allow_files {
+        legacy::collect(&mut inventory);
+        files::collect(&mut inventory);
+    } else {
+        // Legacy HTML links were automatically imported into bundles. They
+        // remain file deliveries, even when no longer read from a live path.
+        inventory.rows.retain(|_, a| {
+            matches!(&a.target, Target::Visual(reference) if !legacy_reports::is_link(reference))
+        });
+    }
     let mut rows: Vec<_> = inventory.rows.into_values().collect();
     order(&mut rows);
     rows

@@ -15,6 +15,23 @@ dispatch or queue acceptance. Signed-in response completion, live Side chat,
 interactive approvals and questions, remote image interpretation, SSH and
 native macOS and Windows rendering remain unverified.
 
+### Remote artifact coverage
+
+Paired Linux processes exercised direct, relay and SSH reads for Codex and Claude.
+Both CLIs accepted launch and follow-up submissions in disposable profiles.
+The network fixture then supplied two published HTML revisions and a 2.25 MB
+linked file per session. It checked exact bytes, hashes and denial of linked
+file reads for View only and Agents, including previously known file IDs.
+
+With a private X11 display, set `GROVE_REMOTE_ARTIFACT_QA=1` for
+`remote_composer_native_qa` to exercise disclosure, older revision selection
+and a separate viewer window. The Linux test binary substitutes a test HTML
+surface. An isolated optimized build separately exercised a remote publication
+and JavaScript interaction in WebKitGTK.
+
+Signed-in Codex and Claude artifact generation, native macOS and Windows
+viewing, and external application handoffs remain unverified.
+
 ## Conversation workflow HTML artifacts
 
 Live Codex and Claude sessions exercised plans, change descriptions, code reviews,
