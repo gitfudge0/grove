@@ -3044,6 +3044,15 @@ composer geometry expectations. Native pixel comparison against the approved
 workflow board remains open because the X11 display was unavailable. Live
 Codex and Claude transport, macOS, and Windows were outside this local run.
 
+## Plan approval receipts
+
+Linux GPUI fixtures for Codex and Claude cover local and remote receipts, the
+sent-message menu and opening the local approved revision. Remote history tests
+check journal matching and artifact identity. The live Codex plan smoke covered
+approval and persistence. Live Claude approval remains unverified because the
+CLI was signed out. Opening the receipt across two connected desktops still
+needs a live check.
+
 ## Summary-first shell approvals
 
 Linux GPUI fixtures exercised the collapsed and expanded command request,

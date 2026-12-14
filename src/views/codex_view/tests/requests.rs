@@ -32,12 +32,16 @@ fn plan_approval_receipt_discloses_payload_and_opens_exact_revision(cx: &mut gpu
             cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
             Some(payload)
         );
-        let toggle = cx.debug_bounds("plan-approval-details-toggle-0").unwrap();
+        let toggle = cx.debug_bounds("plan-approval-more-0").unwrap();
         cx.simulate_click(toggle.center(), gpui::Modifiers::default());
         draw(cx);
+        cx.simulate_keystrokes("down enter");
+        draw(cx);
         assert!(cx.debug_bounds("plan-approval-details-0").is_some());
-        let toggle = cx.debug_bounds("plan-approval-details-toggle-0").unwrap();
+        let toggle = cx.debug_bounds("plan-approval-more-0").unwrap();
         cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        draw(cx);
+        cx.simulate_keystrokes("down enter");
         draw(cx);
         assert!(cx.debug_bounds("plan-approval-details-0").is_none());
         let open = cx.debug_bounds("plan-approval-open-0").unwrap();
@@ -48,6 +52,44 @@ fn plan_approval_receipt_discloses_payload_and_opens_exact_revision(cx: &mut gpu
         cx.update(|window, cx| {
             crate::views::inline_html::dismiss_expanded(window, cx);
         });
+    }
+}
+
+#[gpui::test]
+fn remote_plan_approval_receipt_uses_host_provenance_without_local_plan_state(
+    cx: &mut gpui::TestAppContext,
+) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, _actions, _updates) = fixture(cx);
+        let host = approval_receipt_snapshot(provider);
+        let data = crate::remote::ConversationState::capture(&host, crate::remote::Access::View);
+        let mut client = snapshot();
+        data.apply(&mut client, None);
+        assert!(client.saved.rich_plans.revisions.is_empty());
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            view.update(cx, |view, cx| {
+                view.remote_target = Some(crate::remote::Target::default());
+                view.session.update(cx, |session, cx| {
+                    session.state = client.into();
+                    cx.notify();
+                });
+            });
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("plan-approval-receipt-0").is_some());
+        assert!(cx.debug_bounds("codex-message-body-0").is_none());
+        assert!(cx.debug_bounds("plan-approval-open-0").is_none());
+        assert!(cx.debug_bounds("codex-edit-message-0").is_none());
+        let row = cx.debug_bounds("codex-message-row-0").unwrap();
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+        draw(cx);
+        let more = cx.debug_bounds("plan-approval-more-0").unwrap();
+        cx.simulate_click(more.center(), gpui::Modifiers::default());
+        draw(cx);
+        cx.simulate_keystrokes("down enter");
+        draw(cx);
+        assert!(cx.debug_bounds("plan-approval-details-0").is_some());
     }
 }
 
@@ -1089,7 +1131,7 @@ fn command_approval_linux_capture() {
         codex::Provider::Codex
     };
     let mode = std::env::var("GROVE_APPROVAL_STATE").unwrap_or_default();
-    let (width, rem) = if mode == "inspect" {
+    let (width, rem) = if matches!(mode.as_str(), "inspect" | "receipt-narrow") {
         (600., 20.)
     } else {
         (840., 16.)
@@ -1100,7 +1142,7 @@ fn command_approval_linux_capture() {
         cx.set_global(crate::settings::SettingsState::new(grove_core::storage::Store::default()));
         cx.set_global(crate::zoom::CurrentPtyDims::default());
         cx.set_reduce_motion(true);
-        grove_core::theme::set_by_name(if mode == "inspect" { "grove-light" } else { "grove-dark" });
+        grove_core::theme::set_by_name(if matches!(mode.as_str(), "inspect" | "receipt-narrow") { "grove-light" } else { "grove-dark" });
         c::sync_component_theme(cx);
         let (handle, actions) = Handle::channel();
         let (updates, receive) = mpsc::channel();
@@ -1112,6 +1154,10 @@ fn command_approval_linux_capture() {
         let approval = long_command_approval(provider);
         let key = CodexView::approval_key(&approval, state.interaction_epoch);
         state.approvals.push(approval);
+        if mode.starts_with("receipt") {
+            state = approval_receipt_snapshot(provider);
+            grove_core::rich_plan::publish_missing(&mut state.saved);
+        }
         let mut chat = None;
         let window = cx.open_window(gpui::WindowOptions {
             app_id: Some("dev.grove.approval-qa".into()),

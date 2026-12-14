@@ -9,6 +9,24 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 const PAGE: usize = 512 * 1024;
 const LIMIT: usize = 128 * 1024 * 1024;
 
+// Approval provenance and publication can arrive after the transcript item.
+// A changed projection must invalidate both the poll and delta prefix.
+fn projection_key(s: &Snapshot) -> u64 {
+    let mut h = DefaultHasher::new();
+    s.saved.visuals.len().hash(&mut h);
+    for plan in &s.saved.rich_plans.revisions {
+        plan.approval_digest.hash(&mut h);
+        if plan.approval_digest.is_none() {
+            std::mem::discriminant(&plan.review.approval).hash(&mut h);
+        }
+        plan.publication
+            .as_ref()
+            .map(|r| &r.publication_id)
+            .hash(&mut h);
+    }
+    h.finish()
+}
+
 pub(super) fn revision(s: &Snapshot, access: Access) -> u64 {
     let mut h = DefaultHasher::new();
     (access as u8).hash(&mut h);
@@ -46,7 +64,7 @@ pub(super) fn revision(s: &Snapshot, access: Access) -> u64 {
     }
     s.saved.session_review.sequence.hash(&mut h);
     s.saved.session_review.reviewed_through.hash(&mut h);
-    s.saved.visuals.len().hash(&mut h);
+    projection_key(s).hash(&mut h);
     for p in &s.saved.work_periods {
         p.end_item.hash(&mut h);
         p.duration_ms.hash(&mut h);
@@ -132,7 +150,7 @@ pub(super) struct Transfer {
     scope: Option<artifacts::Scope>,
     revision: u64,
     source: TranscriptItems,
-    publications: usize,
+    projection: u64,
     bytes: Vec<u8>,
     next: usize,
 }
@@ -154,17 +172,16 @@ impl Transfer {
         if offset == 0 {
             let s = snapshot.context("Missing snapshot")?;
             let items = &s.saved.items;
-            let prefix =
-                if base != 0 && base == self.revision && self.publications == s.saved.visuals.len()
-                {
-                    self.source
-                        .iter()
-                        .zip(items.iter())
-                        .take_while(|(a, b)| a == b)
-                        .count()
-                } else {
-                    0
-                };
+            let projection = projection_key(s);
+            let prefix = if base != 0 && base == self.revision && self.projection == projection {
+                self.source
+                    .iter()
+                    .zip(items.iter())
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            } else {
+                0
+            };
             let anchors = s
                 .saved
                 .visuals
@@ -174,11 +191,18 @@ impl Transfer {
             let rows = items[prefix..]
                 .iter()
                 .map(|i| {
-                    project(
+                    let mut row = project(
                         i,
                         access,
                         i["id"].as_str().is_some_and(|id| anchors.contains(id)),
-                    )
+                    );
+                    if let Some(receipt) = row["content"][0]["text"]
+                        .as_str()
+                        .and_then(|text| artifacts::approval(&s.saved, i, text))
+                    {
+                        row["groveApproval"] = receipt;
+                    }
+                    row
                 })
                 .collect();
             let mut periods = s.saved.work_periods.clone();
@@ -201,7 +225,7 @@ impl Transfer {
             );
             self.source = items.clone();
             self.revision = delta.revision;
-            self.publications = s.saved.visuals.len();
+            self.projection = projection;
             self.bytes = bytes;
             self.next = 0;
         }
@@ -434,6 +458,75 @@ mod tests {
             assert_eq!(mirror.display.items.len(), 3);
         }
     }
+    #[test]
+    fn plan_approval_receipt_requires_exact_journaled_text_in_recent_and_paged_history() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut s = Snapshot::new(SavedSession::empty(
+                "private".into(),
+                provider,
+                "test".into(),
+                "/host".into(),
+            ));
+            // Exceed the ordinary recent-message truncation threshold.
+            s.saved.rich_plans.revisions.push(
+                serde_json::from_value(json!({
+                    "message_id":"answer", "source":"plan","assets":[],
+                    "document":{"schema_version":1,"plan_id":"task","revision_id":"r1",
+                        "title":"Test plan","markdown":"x".repeat(33000)}
+                }))
+                .unwrap(),
+            );
+            let text = s.saved.rich_plans.revisions[0].approval_text().unwrap();
+            for (id, value) in [("exact", text.clone()), ("edited", format!("{text}!"))] {
+                s.saved.items.push(json!({
+                    "id":id,"type":"userMessage","groveApproval":{"title":"forged"},
+                    "content":[{"type":"text","text":value}]
+                }));
+            }
+            let mut transfer = Transfer::default();
+            let mut mirror = Mirror::default();
+            sync(&s, Access::View, &mut transfer, &mut mirror);
+            assert!(mirror.display.items[0].get("groveApproval").is_none());
+            let (id, sent) = s
+                .saved
+                .rich_plans
+                .prepare_approval("task", "r1")
+                .unwrap()
+                .unwrap();
+            assert_eq!(sent, text);
+            s.saved.rich_plans.confirm_delivery(id);
+            assert_ne!(revision(&s, Access::View), mirror.display.revision);
+            assert_eq!(sync(&s, Access::View, &mut transfer, &mut mirror), 0);
+            let recent = ConversationState::capture(&s, Access::View);
+            for (exact, edited) in [
+                (&recent.items[0], &recent.items[1]),
+                (
+                    mirror.display.items[0].as_ref(),
+                    mirror.display.items[1].as_ref(),
+                ),
+            ] {
+                assert_eq!(provider::item_text(exact), text);
+                assert_eq!(
+                    exact["groveApproval"],
+                    json!({"title":"Test plan","revision":"r1"})
+                );
+                assert!(edited.get("groveApproval").is_none());
+            }
+            s.saved.rich_plans.revisions[0].publication = Some(
+                serde_json::from_value(json!({
+                    "scope":"private", "publication_id":"immutable", "visual_id":"series",
+                    "revision_id":"r1","source_digest":"digest","item_id":"plan",
+                    "turn_id":"turn","title":"Test plan"
+                }))
+                .unwrap(),
+            );
+            assert_ne!(revision(&s, Access::View), mirror.display.revision);
+            assert_eq!(sync(&s, Access::View, &mut transfer, &mut mirror), 0);
+            assert!(mirror.display.items[0]["groveApproval"]["artifact"].is_string());
+            assert_eq!(sync(&s, Access::View, &mut transfer, &mut mirror), 2);
+        }
+    }
+
     #[test]
     fn view_publications_have_anchors_without_arguments() {
         let item = json!({"type":"mcpToolCall","id":"a","arguments":{"private":true}});

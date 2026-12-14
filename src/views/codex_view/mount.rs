@@ -412,6 +412,7 @@ impl CodexView {
             motion_frame_pending: Rc::default(),
             stream_text: HashMap::new(),
             message_hover: HashSet::new(),
+            receipt_menu: None,
             message_focus: rustc_hash::FxHashMap::default(),
             copied_message: None,
             copied_code_blocks: HashMap::new(),

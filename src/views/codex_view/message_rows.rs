@@ -13,7 +13,7 @@ use super::{
 };
 use crate::views::tokens::{
     CHROME_CONTROL_H, ICON_MD, ICON_SM, MOTION_SLOW_MS, RADIUS_CONTROL, RADIUS_PANEL, SPACE_2XL,
-    SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_SMALL, TEXT_TITLE,
+    SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_SMALL,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -318,9 +318,7 @@ impl CodexView {
         } else {
             data.text.clone()
         };
-        let approval = (kind == "userMessage")
-            .then(|| state.saved.rich_plans.approval_for_payload(&text))
-            .flatten();
+        let approval = self.plan_receipt(state, item, &text);
         let question_pairs = (kind == "userMessage")
             .then(|| codex::echoed_question_pairs(&data.text, &item["groveAnswerLayout"]))
             .flatten();
@@ -349,6 +347,9 @@ impl CodexView {
                 row.p(rpx(SPACE_2XL))
                     .rounded(rpx(RADIUS_PANEL))
                     .bg(c::BG_RAIL())
+                    .when(approval.is_some(), |card| {
+                        card.border_1().border_color(c::BORDER_SOFT())
+                    })
                     .when(question_pairs.is_some(), |card| {
                         card.px(rpx(SPACE_3XL))
                             .rounded(rpx(crate::views::tokens::RADIUS_GROUP))
@@ -357,7 +358,7 @@ impl CodexView {
                     })
             });
         let text = if tool { data.detail() } else { text };
-        let text = if kind == "userMessage" {
+        let text = if kind == "userMessage" && approval.is_none() {
             frame
                 .review_display
                 .borrow_mut()
@@ -368,12 +369,12 @@ impl CodexView {
         } else {
             text
         };
-        let copy = if kind == "userMessage" {
+        let copy = if kind == "userMessage" && approval.is_none() {
             gpui::SharedString::from(reference_prompt_copy(&text))
         } else {
             text.clone()
         };
-        let text = if kind == "userMessage" {
+        let text = if kind == "userMessage" && approval.is_none() {
             gpui::SharedString::from(reference_prompt_markdown(&text))
         } else {
             text
@@ -468,7 +469,7 @@ impl CodexView {
                     .text_color(c::FG_DIM())
                     .child(super::question_cards::answer_count(pairs.len())),
             );
-        } else if kind != "agentMessage" {
+        } else if kind != "agentMessage" && approval.is_none() {
             row = row.child(
                 div()
                     .flex()
@@ -548,86 +549,15 @@ impl CodexView {
             let html_extensions = self
                 .html
                 .update(cx, |html, cx| html.extensions(&html_message, cx));
-            if let Some(approval) = approval {
-                let mut receipt = div()
-                    .debug_selector(move || format!("plan-approval-receipt-{index}"))
-                    .flex()
-                    .flex_col()
-                    .gap(rpx(SPACE_LG))
-                    .child(
-                        div()
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .child(format!(
-                                "Plan approved · Revision {}",
-                                approval.document.revision_id
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(rpx(TEXT_TITLE))
-                            .child(approval.document.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(rpx(TEXT_BODY))
-                            .child("Implementation authorized with your selected decisions."),
-                    );
-                let mut actions = div().flex().flex_wrap().gap(rpx(SPACE_LG));
-                if let Some(reference) = approval.publication.clone() {
-                    let html = self.html.clone();
-                    actions = actions.child(
-                        transcript_action(
-                            "approval-view-plan",
-                            "View approved plan",
-                            false,
-                            window,
-                            cx,
-                        )
-                        .icon(
-                            gpui_component::Icon::default()
-                                .path("icons/zen.svg")
-                                .size(rpx(ICON_SM)),
-                        )
-                        .debug_selector(move || format!("plan-approval-open-{index}"))
-                        .on_click(move |_, window, cx| {
-                            html.update(cx, |html, cx| html.open_published(&reference, window, cx));
-                        }),
-                    );
-                }
-                let detail_id = format!("approval-details-{id}");
-                let details_open = self.expanded.contains(&detail_id);
-                actions = actions.child(
-                    transcript_action(
-                        "approval-view-details",
-                        if details_open {
-                            "Hide approval details"
-                        } else {
-                            "View approval details"
-                        },
-                        false,
-                        window,
-                        cx,
-                    )
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path(if details_open {
-                                "icons/chev-down.svg"
-                            } else {
-                                "icons/chev-right.svg"
-                            })
-                            .size(rpx(ICON_SM)),
-                    )
-                    .debug_selector(move || format!("plan-approval-details-toggle-{index}"))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle_expansion(&detail_id, cx)),
-                    ),
-                );
-                receipt = receipt.child(actions);
-                if details_open {
-                    receipt = receipt.child(
+            if let Some(receipt) = &approval {
+                row = row.child(self.render_plan_receipt(receipt, index, cx));
+                if self.expanded.contains(&format!("approval-details-{id}")) {
+                    row = row.child(
                         div()
                             .debug_selector(move || format!("plan-approval-details-{index}"))
+                            .pt(rpx(SPACE_LG))
+                            .border_t_1()
+                            .border_color(c::BORDER_SOFT())
                             .child(
                                 TextView::markdown(("approval-payload", index), text.clone())
                                     .style(markdown_style(window))
@@ -635,7 +565,6 @@ impl CodexView {
                             ),
                     );
                 }
-                row = row.child(receipt);
             } else {
                 row = row.child(
                     div()
@@ -1203,6 +1132,9 @@ impl CodexView {
                         })),
                 );
             }
+            let overflow = approval
+                .as_ref()
+                .map(|_| self.receipt_overflow(index, &id, &key, window, cx));
             let copy_focus = self.ensure_control_focus(&format!("{key}:copy"), window, cx);
             let keyboard_key = key.clone();
             let keyboard_text = copy.clone();
@@ -1242,12 +1174,15 @@ impl CodexView {
                 );
             }
             actions = actions.child(copy_button);
+            actions = actions.children(overflow);
             // Keep the footer geometry and keyboard targets mounted while hidden.
-            row = row.child(if visible || copied {
-                super::super::motion::fast(actions, ("message-actions-show", index), cx)
-            } else {
-                actions.opacity(0.0).into_any_element()
-            });
+            row = row.child(
+                if visible || copied || self.receipt_menu.as_ref().is_some_and(|m| m.id == id) {
+                    super::super::motion::fast(actions, ("message-actions-show", index), cx)
+                } else {
+                    actions.opacity(0.0).into_any_element()
+                },
+            );
         }
         if kind == "agentMessage" {
             for reference in state.saved.visuals.iter().filter(|r| {

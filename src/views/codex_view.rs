@@ -53,6 +53,7 @@ mod history;
 mod measured_slot;
 mod measured_tool;
 mod message_rows;
+mod plan_receipt;
 mod question_cards;
 mod queued_prompts;
 mod request_anchor;
@@ -883,6 +884,7 @@ pub struct CodexView {
     motion_frame_pending: Rc<Cell<bool>>,
     stream_text: HashMap<String, (String, usize)>,
     message_hover: HashSet<String>,
+    receipt_menu: Option<plan_receipt::ReceiptMenu>,
     message_focus: rustc_hash::FxHashMap<String, FocusHandle>,
     copied_message: Option<(String, u64)>,
     copied_code_blocks: HashMap<String, u64>,

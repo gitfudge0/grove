@@ -8,6 +8,8 @@ use grove_core::{
         artifact_groups, conversation_artifact_key, remote_artifacts, Artifact, OpenDocument,
     },
     provider::{SavedSession, Snapshot},
+    rich_plan::PlanRevision,
+    visuals::Reference,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -108,11 +110,62 @@ pub(super) struct Transfer {
     download: Option<Download>,
 }
 
-fn id(a: &Artifact) -> String {
+// A published plan is immutable. Both the receipt and the inventory can
+// address its exact revision without scanning the filesystem on each poll.
+fn plan_id(reference: &Reference) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"plan-row\0");
+    digest.update(reference.scope.as_bytes());
+    digest.update(reference.publication_id.as_bytes());
+    B64.encode(digest.finalize())
+}
+
+fn published_plan<'a>(a: &Artifact, saved: &'a SavedSession) -> Option<&'a PlanRevision> {
+    let reference = a.published_reference()?;
+    saved
+        .rich_plans
+        .revisions
+        .iter()
+        .find(|plan| plan.publication.as_ref() == Some(reference))
+}
+
+fn id(a: &Artifact, plan: Option<&PlanRevision>) -> String {
+    if let Some(reference) = plan.and_then(|plan| plan.publication.as_ref()) {
+        return plan_id(reference);
+    }
     let mut digest = Sha256::new();
     digest.update(a.updated_at.to_be_bytes());
     digest.update(a.id.as_bytes());
     B64.encode(digest.finalize())
+}
+
+/// Only a journaled approval can decorate a user message. Never forward
+/// provider-supplied receipt fields or conceal attachments behind a receipt.
+pub(super) fn approval(
+    saved: &SavedSession,
+    item: &serde_json::Value,
+    text: &str,
+) -> Option<serde_json::Value> {
+    if item["type"] != "userMessage"
+        || !text.starts_with("# Explicit plan approval: ")
+        || item["content"].as_array()?.iter().any(|part| {
+            matches!(
+                part["type"].as_str(),
+                Some("image" | "input_image" | "localImage")
+            )
+        })
+    {
+        return None;
+    }
+    let plan = saved.rich_plans.approval_for_payload(text)?;
+    let mut receipt = serde_json::json!({
+        "title": plan.document.title,
+        "revision": plan.document.revision_id,
+    });
+    if let Some(reference) = &plan.publication {
+        receipt["artifact"] = plan_id(reference).into();
+    }
+    Some(receipt)
 }
 
 pub fn anchor(item: &str) -> String {
@@ -131,23 +184,16 @@ fn row(a: &Artifact, saved: &SavedSession) -> Option<Row> {
     } else {
         None
     };
+    let plan = published_plan(a, saved);
     Some(Row {
         // Plans have a synthetic publication item distinct from the message
         // which introduced that revision.
-        anchor: a
-            .published_reference()
-            .and_then(|reference| {
-                saved
-                    .rich_plans
-                    .revisions
-                    .iter()
-                    .find(|plan| plan.publication.as_ref() == Some(reference))
-                    .map(|plan| plan.message_id.as_str())
-            })
+        anchor: plan
+            .map(|plan| plan.message_id.as_str())
             .or_else(|| a.transcript_item())
             .filter(|s| !s.is_empty())
             .map(anchor),
-        id: id(a),
+        id: id(a, plan),
         group: B64.encode(Sha256::digest(a.group_id().as_bytes())),
         title: a
             .title
@@ -211,7 +257,7 @@ impl Transfer {
                     let saved = snapshot.ok_or(STALE)?;
                     let entry = remote_artifacts(saved, full)
                         .into_iter()
-                        .find(|a| id(a) == selected)
+                        .find(|a| id(a, published_plan(a, saved)) == selected)
                         .ok_or(STALE)?;
                     let mut plan = None;
                     let document = if let Some(reference) = entry.published_reference() {

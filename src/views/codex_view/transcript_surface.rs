@@ -628,10 +628,8 @@ impl CodexView {
                     &item["groveAnswerLayout"],
                 )
                 .is_some()
-                    || state
-                        .saved
-                        .rich_plans
-                        .approval_for_payload(&codex::item_text(item))
+                    || self
+                        .plan_receipt(state, item, &message_frame.prepared.item_data[index].text)
                         .is_some());
             if !tool && !receipt {
                 rendered_selection_keys.insert(owner_key.clone());

@@ -212,6 +212,17 @@ mod tests {
             let inventory = grove_core::artifacts::remote_artifacts(&saved, false);
             let row = super::super::row(&inventory[0], &saved).unwrap();
             assert_eq!(row.anchor, Some(anchor("answer")));
+            let mut approved = saved.clone();
+            let (_, payload) = approved
+                .rich_plans
+                .prepare_approval("test", "r1")
+                .unwrap()
+                .unwrap();
+            let message = json!({"type":"userMessage","content":[{"type":"text","text":payload}]});
+            let receipt = super::super::approval(&approved, &message, &payload).unwrap();
+            assert_eq!(receipt["artifact"], row.id);
+            let attached = json!({"type":"userMessage","content":[{"type":"text","text":payload},{"type":"image"}]});
+            assert!(super::super::approval(&approved, &attached, &payload).is_none());
             assert!(metadata(&saved, &reference, Access::View)
                 .unwrap()
                 .token

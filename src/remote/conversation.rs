@@ -47,7 +47,14 @@ impl ConversationState {
             let mut v = match item["type"].as_str() {
                 Some("userMessage" | "agentMessage") => {
                     let text = grove_core::provider::item_text(item);
-                    let mut text = text.chars().take(32000).collect::<String>();
+                    let approval = super::artifacts::approval(&s.saved, item, &text);
+                    // A receipt must always disclose the exact payload. Larger
+                    // messages still obey the total recent-history byte budget.
+                    let mut text = if approval.is_some() {
+                        text
+                    } else {
+                        text.chars().take(32000).collect::<String>()
+                    };
                     if item["type"] == "userMessage" {
                         let count = item["content"]
                             .as_array()
@@ -74,7 +81,11 @@ impl ConversationState {
                     if text.is_empty() {
                         Value::Null
                     } else if item["type"] == "userMessage" {
-                        json!({"type":"userMessage","id":item["id"],"content":[{"type":"text","text":text}]})
+                        let mut row = json!({"type":"userMessage","id":item["id"],"content":[{"type":"text","text":text}]});
+                        if let Some(receipt) = approval {
+                            row["groveApproval"] = receipt;
+                        }
+                        row
                     } else {
                         json!({"type":"agentMessage","id":item["id"],"text":text})
                     }
