@@ -129,9 +129,10 @@ pub fn monitor(
                             && state.selected == target.session
                             && state.generation == target.generation
                         {
-                            // Show the tail immediately while older display records arrive.
-                            if !history.ready(&target)
-                                && state.conversation.is_some()
+                            // Publish the preview once per selection. Replaying it before
+                            // each retry would clear the previous history error.
+                            if !history.matches(&target)
+                                && state.conversation.as_ref().is_some_and(|c| c.revision != 0)
                                 && block_on(
                                     events.send(Update::Reply(Response::State(state.clone()))),
                                 )

@@ -782,6 +782,8 @@ fn add_artifact_fixtures(runtime: &Entity<Runtime>, cx: &mut gpui::App) {
             .state
             .saved
             .clone();
+        // Use a separate recovery key so the old actor cannot overwrite the fixture.
+        saved.key = format!("remote-qa-{id}");
         let mut series = None;
         for version in 1..=2 {
             let html = qa_html(id, version);
@@ -812,8 +814,17 @@ fn add_artifact_fixtures(runtime: &Entity<Runtime>, cx: &mut gpui::App) {
         saved.items.push(serde_json::json!({
             "type": "agentMessage", "id": "fixture-file", "text": text
         }));
-        let session =
-            cx.new(|cx| crate::entities::codex_session::CodexSession::draft_pending(saved, cx));
+        saved.persist_recovery().unwrap();
+        saved.items.clear();
+        saved.visuals.clear();
+        let session = cx.new(|cx| {
+            crate::entities::codex_session::CodexSession::restored_checked(
+                saved,
+                vec![],
+                std::sync::Arc::new(|| panic!("remote browsing launched a provider")),
+                cx,
+            )
+        });
         let handle = session.read(cx).handle.clone();
         registry.update(cx, |registry, _| {
             registry.attach_codex(session_id, session, handle)
@@ -851,6 +862,21 @@ fn exercise_artifacts(
         assert!(ack.exists());
         for target in sessions {
             let session = target.session;
+            if access == Access::Development {
+                for attempt in 0..60 {
+                    let Response::State(view) = call(target, Op::Inspect) else {
+                        panic!("missing session")
+                    };
+                    let data = view.conversation.unwrap();
+                    if data.revision != 0 {
+                        assert!(attempt > 0);
+                        eprintln!("{:?} restored dormant remote transcript", data.provider);
+                        break;
+                    }
+                    assert_eq!(data.status, grove_core::provider::Status::Starting);
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
             if access == Access::View {
                 let Response::State(view) = call(target, Op::Inspect) else {
                     panic!("missing inventory")

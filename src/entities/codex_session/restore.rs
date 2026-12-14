@@ -80,6 +80,9 @@ impl CodexSession {
             validation,
             args,
             loading: false,
+            activate: false,
+            history_ready: false,
+            retry_history_at: None,
             draft_changed: false,
         });
         session.updates_task = cx.spawn(async move |this, cx| {
@@ -96,7 +99,40 @@ impl CodexSession {
         self.restored.is_some()
     }
 
+    pub(crate) fn history_ready(&self) -> bool {
+        self.restored.as_ref().is_none_or(|r| r.history_ready)
+    }
+
+    /// Browsing history must not start a provider. A concurrent command or
+    /// local selection upgrades the in-flight read to a normal activation.
+    pub(crate) fn load_remote_history(&mut self, cx: &mut Context<Self>) {
+        if let Some(r) = &self.restored {
+            if !r.activate
+                && !r.history_ready
+                && r.retry_history_at
+                    .is_none_or(|t| t <= std::time::Instant::now())
+            {
+                self.load_restored(cx);
+            }
+        }
+    }
+
+    pub(crate) fn history_failed(&self) -> bool {
+        self.restored
+            .as_ref()
+            .is_some_and(|r| r.retry_history_at.is_some() || (r.activate && !r.loading))
+    }
+
     pub fn ensure_connected(&mut self, cx: &mut Context<Self>) {
+        if let Some(r) = &mut self.restored {
+            r.activate = true;
+            r.retry_history_at = None;
+            self.state.status = codex::Status::Starting;
+            self.load_restored(cx);
+        }
+    }
+
+    fn load_restored(&mut self, cx: &mut Context<Self>) {
         let Some(restore) = self.restored.as_mut() else {
             return;
         };
@@ -104,22 +140,26 @@ impl CodexSession {
             return;
         }
         restore.loading = true;
-        self.state.status = codex::Status::Starting;
         let key = self.state.saved.key.clone();
         let load = cx.background_spawn(async move { codex::load_active_session(&key) });
         self.restore_load = Some(cx.spawn(async move |this, cx| {
             let loaded = load.await;
             let _ = this.update(cx, |this, cx| {
+                let Some(pending) = this.restored.as_mut() else {
+                    return;
+                };
                 match loaded {
-                    Ok(mut saved) => {
-                        let Some(restore) = this.restored.take() else {
-                            return;
-                        };
+                    Ok(mut saved)
+                        if pending.activate
+                            || (saved.cwd == this.state.saved.cwd
+                                && saved.key == this.state.saved.key
+                                && saved.provider == this.state.saved.provider) =>
+                    {
                         // Startup migration may have repaired ownership after the
                         // persisted head was written; retain the current mapping.
                         saved.project.clone_from(&this.state.saved.project);
                         saved.roots.clone_from(&this.state.saved.roots);
-                        if restore.draft_changed {
+                        if pending.draft_changed {
                             saved.draft.clone_from(&this.state.saved.draft);
                             saved
                                 .draft_images
@@ -128,6 +168,17 @@ impl CodexSession {
                                 .draft_reference
                                 .clone_from(&this.state.saved.draft_reference);
                         }
+                        if !pending.activate {
+                            let mut snapshot = Snapshot::new(saved);
+                            snapshot.status = codex::Status::Idle;
+                            this.state = snapshot.into();
+                            pending.loading = false;
+                            pending.history_ready = true;
+                            pending.retry_history_at = None;
+                            cx.notify();
+                            return;
+                        }
+                        let restore = this.restored.take().unwrap();
                         let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                         let validated = ready.clone();
                         let validation = std::sync::Arc::new(move || {
@@ -149,7 +200,12 @@ impl CodexSession {
                         this.skill_startup_ready = Some(ready);
                         this.start_skill_watch(restore.args, cx);
                     }
-                    Err(error) => this.restore_failed(error),
+                    Err(error) if pending.activate => this.restore_failed(error),
+                    _ => {
+                        pending.loading = false;
+                        pending.retry_history_at =
+                            Some(std::time::Instant::now() + Duration::from_secs(5));
+                    }
                 }
                 cx.notify();
             });

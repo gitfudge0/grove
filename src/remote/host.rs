@@ -385,7 +385,13 @@ impl Host {
                     .collect();
             }
             if let Some(native) = native {
-                let snap = &native.read(cx).state;
+                let history_allowed = owner_of(&t.checkout).is_some_and(|p| p.path == t.project)
+                    && native.read(cx).state.saved.cwd == t.checkout;
+                if history_allowed && !native.read(cx).history_ready() {
+                    native.update(cx, |session, cx| session.load_remote_history(cx));
+                }
+                let session = native.read(cx);
+                let snap = &session.state;
                 if grant.access >= Access::Agents {
                     let key =
                         side_chat::Key::new(&connection.peer, grant.workspace, &t, &snap.saved);
@@ -409,6 +415,21 @@ impl Host {
                         snap,
                         &mut conversation.queued,
                     );
+                }
+                if !history_allowed || !session.history_ready() {
+                    // Zero is reserved for snapshots with no fetchable history.
+                    conversation.revision = 0;
+                    s.artifact_support = false;
+                    if !history_allowed {
+                        conversation.status = provider::Status::Failed;
+                        conversation.error = Some("Session unavailable".into());
+                    } else if session.history_failed() {
+                        conversation.status = provider::Status::Failed;
+                        conversation.error =
+                            Some("Could not load saved history on the host.".into());
+                    } else {
+                        conversation.status = provider::Status::Starting;
+                    }
                 }
                 s.conversation = Some(Box::new(conversation));
                 s.first_prompt = snap
@@ -520,7 +541,7 @@ impl Host {
             Op::History { base, offset } => {
                 let session = native.context("Session unavailable")?.read(cx);
                 ensure!(
-                    !session.awaiting_restore()
+                    session.history_ready()
                         && owner_of(&t.checkout).is_some_and(|p| p.path == t.project)
                         && session.state.saved.cwd == t.checkout,
                     "Session unavailable"
@@ -837,7 +858,7 @@ impl Host {
             Op::Artifacts(request) => {
                 let session = native.context("Session unavailable")?.read(cx);
                 ensure!(
-                    !session.awaiting_restore()
+                    session.history_ready()
                         && owner_of(&t.checkout).is_some_and(|p| p.path == t.project)
                         && session.state.saved.cwd == t.checkout,
                     "Session unavailable"

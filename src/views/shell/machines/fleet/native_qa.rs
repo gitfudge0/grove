@@ -231,6 +231,32 @@ fn remote_composer_native_qa() {
                 });
                 return;
             }
+            if std::env::var_os("GROVE_REMOTE_HISTORY_QA").is_some() {
+                let ready = cx.update(|cx| panel.read(cx).state.clone());
+                for name in ["loading", "failed", "retry", "recovered"] {
+                    let mut state = ready.clone();
+                    if name != "recovered" {
+                        let data = state.conversation.as_mut().unwrap();
+                        data.items.clear();
+                        data.periods.clear();
+                        data.revision = 0;
+                        data.status = Status::Starting;
+                        if name != "loading" {
+                            data.status = Status::Failed;
+                            data.error = Some("Could not load saved history on the host.".into());
+                        }
+                    }
+                    cx.update_window(win.into(), |_, w, cx| {
+                        panel.update(cx, |p, cx| p.receive(Update::Reply(Response::State(Box::new(state))), w, cx));
+                        w.refresh();
+                    }).unwrap();
+                    cx.background_executor().timer(std::time::Duration::from_millis(750)).await;
+                    assert!(std::process::Command::new("import").arg("-window").arg(title)
+                        .arg(out.join(format!("{name}.png"))).status().unwrap().success());
+                }
+                cx.update(|cx| cx.quit());
+                return;
+            }
             for name in ["remote","agents","files","side-chat","working","attachments","interrupted","picker","home","home-picker","local"]{
                 cx.update_window(win.into(),|_,w,cx|{
                     if name=="local"{

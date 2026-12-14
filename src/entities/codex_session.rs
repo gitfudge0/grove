@@ -65,6 +65,9 @@ struct DormantRestore {
     validation: codex::StartupValidation,
     args: Vec<String>,
     loading: bool,
+    activate: bool,
+    history_ready: bool,
+    retry_history_at: Option<std::time::Instant>,
     draft_changed: bool,
 }
 

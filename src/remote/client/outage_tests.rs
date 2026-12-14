@@ -117,3 +117,115 @@ fn retry_during_backoff_retains_monitor() {
     ));
     worker.join().unwrap();
 }
+
+#[test]
+fn remote_history_pending_errors_and_recovery_publish_once_per_poll() {
+    use grove_core::provider::{Provider, SavedSession, Snapshot, Status};
+    let host = Identity::generate().unwrap();
+    let key = host.public.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let route = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = mpsc::sync_channel(8);
+    let (events, mut updates) = channel::channel(16);
+    let target = Target {
+        session: 7,
+        generation: "host".into(),
+        ..Default::default()
+    };
+    for _ in 0..5 {
+        tx.send((
+            1,
+            Job::Command(Request {
+                target: target.clone(),
+                id: random(),
+                op: Op::Inspect,
+            }),
+        ))
+        .unwrap();
+    }
+    let worker = thread::spawn(move || {
+        monitor(
+            vec![route],
+            Identity::generate().unwrap(),
+            key,
+            String::new(),
+            rx,
+            events,
+            Arc::default(),
+        )
+    });
+    let mut link = accept(&listener, &host);
+    link.put(&Response::State(Box::default())).unwrap();
+    let access = Access::Development;
+    let mut snapshot = Snapshot::new(SavedSession::empty(
+        "saved".into(),
+        Provider::Codex,
+        "test".into(),
+        "/host".into(),
+    ));
+    snapshot
+        .saved
+        .items
+        .push(serde_json::json!({"type":"agentMessage","text":"Recovered"}));
+    for index in 0..5 {
+        assert_eq!(link.get::<Request>().unwrap().target.session, 7);
+        let mut conversation = ConversationState::capture(&snapshot, access);
+        if index == 0 {
+            conversation.revision = 0;
+            conversation.status = Status::Starting;
+            conversation.items.clear();
+        }
+        link.put(&Response::State(Box::new(State {
+            parity: true,
+            selected: 7,
+            generation: "host".into(),
+            conversation: Some(Box::new(conversation)),
+            ..Default::default()
+        })))
+        .unwrap();
+        if index == 0 {
+            continue;
+        }
+        assert!(matches!(
+            link.get::<Request>().unwrap().op,
+            Op::History { base: 0, offset: 0 }
+        ));
+        let response = if index < 4 {
+            Response::Error("Session unavailable".into())
+        } else {
+            history::Transfer::default()
+                .serve(
+                    artifacts::Scope::new(
+                        &Grant {
+                            workspace: 1,
+                            access,
+                        },
+                        7,
+                        &snapshot.saved,
+                    ),
+                    access,
+                    0,
+                    0,
+                    Some(&snapshot),
+                )
+                .unwrap()
+        };
+        link.put(&response).unwrap();
+    }
+    drop(tx);
+    worker.join().unwrap();
+    let mut states = vec![];
+    while let Some(update) = block_on(updates.next()) {
+        if let Update::Reply(Response::State(s)) = update {
+            if let Some(c) = s.conversation {
+                states.push(c);
+            }
+        }
+    }
+    assert_eq!(states.len(), 5);
+    assert_eq!(states[0].status, Status::Starting);
+    for state in &states[1..4] {
+        assert_eq!(state.error.as_deref(), Some("Session unavailable"));
+    }
+    assert!(states[4].error.is_none() && states[4].history.is_some());
+}

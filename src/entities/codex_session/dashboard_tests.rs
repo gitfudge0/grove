@@ -957,3 +957,44 @@ fn deferred_composer_preserves_provider_options_and_rejects_stale_checkout(
         }
     });
 }
+
+#[gpui::test]
+fn remote_history_retries_without_waking_codex_or_claude(cx: &mut gpui::TestAppContext) {
+    let _config = crate::settings::lock_test_config();
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let mut record = saved(provider);
+        record.key = format!("remote-read-{}-{provider:?}", std::process::id());
+        let session =
+            cx.update(|cx| cx.new(|cx| CodexSession::restored(record.clone(), vec![], cx)));
+        session.update(cx, CodexSession::load_remote_history);
+        cx.run_until_parked();
+        record
+            .items
+            .push(serde_json::json!({"type":"agentMessage","text":"Recovered"}));
+        record.persist_recovery().unwrap();
+        session.update(cx, |s, cx| {
+            assert!(s.history_failed());
+            s.load_remote_history(cx);
+            assert!(!s.restored.as_ref().unwrap().loading);
+            s.restored.as_mut().unwrap().retry_history_at = Some(std::time::Instant::now());
+            s.load_remote_history(cx);
+            s.load_remote_history(cx);
+            assert!(s.history_failed() && !s.history_ready());
+        });
+        cx.run_until_parked();
+        let handle = session.read_with(cx, |s, _| {
+            assert!(s.history_ready() && !s.history_failed());
+            assert!(!s.has_transport() && s.skill_watch.is_none());
+            assert_eq!(s.state.saved.items, record.items);
+            s.handle.clone()
+        });
+        let (done, outcome) = handle.stop_archiving();
+        cx.update(|_| drop(session));
+        done.recv_timeout(Duration::from_secs(10)).unwrap();
+        outcome
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        codex::finish_history_reopen(&record.key).unwrap();
+    }
+}

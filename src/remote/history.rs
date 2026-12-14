@@ -249,10 +249,11 @@ pub(super) struct Mirror {
     display: Display,
 }
 impl Mirror {
+    pub(super) fn matches(&self, target: &Target) -> bool {
+        self.session == target.session && self.generation == target.generation
+    }
     pub(super) fn ready(&self, target: &Target) -> bool {
-        self.session == target.session
-            && self.generation == target.generation
-            && self.display.revision != 0
+        self.matches(target) && self.display.revision != 0
     }
     fn merge(&mut self, delta: Delta) -> Result<()> {
         ensure!(delta.prefix <= self.rows.len(), "Invalid history prefix");
@@ -288,12 +289,20 @@ impl Mirror {
         target: &Target,
         data: &mut ConversationState,
     ) -> Result<()> {
-        if self.session != target.session || self.generation != target.generation {
+        if !self.matches(target) {
             *self = Self {
                 session: target.session,
                 generation: target.generation.clone(),
                 ..Default::default()
             };
+        }
+        // The host has only metadata until the saved transcript is readable.
+        // Keep any previous display and let the normal poll observe recovery.
+        if data.revision == 0 {
+            if self.ready(target) {
+                data.history = Some(self.display.clone());
+            }
+            return Ok(());
         }
         if self.display.revision != data.revision {
             let mut bytes = Vec::new();
