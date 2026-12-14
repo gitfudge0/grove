@@ -389,6 +389,23 @@ mod tests {
         cx.simulate_click(toggle.center(), gpui::Modifiers::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("checkout-artifact-version").is_none());
+        session.update(cx, |session, cx| {
+            let revision = session.state.saved.rich_plans.revisions.last_mut().unwrap();
+            revision.publication = Some(
+                serde_json::from_value(serde_json::json!({
+                    "scope":"test","publication_id":"layout-4","visual_id":"layout",
+                    "revision_id":"r4","source_digest":"fixture","item_id":"layout-4",
+                    "turn_id":"test","title":"Browse and open remote session artifacts locally"
+                }))
+                .unwrap(),
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let plan = cx.debug_bounds("checkout-plan").unwrap();
+        let title = cx.debug_bounds("checkout-plan-title").unwrap();
+        assert!(title.left() > plan.left() && title.right() < plan.right());
+        assert!(title.size.width > gpui::px(0.));
         sidebar.update(cx, |view, cx| {
             view.select(Selection::Session(quiet.unwrap()), cx);
         });

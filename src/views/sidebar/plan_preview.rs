@@ -65,6 +65,20 @@ impl Sidebar {
                     cx,
                 )
                 .debug_selector(|| "checkout-plan-row".into())
+                .icon_only()
+                .w_full()
+                .min_w_0()
+                .px(rpx(SPACE_2XL))
+                .child(icon("file", ICON_MD, c::FG_DIM()).flex_shrink_0())
+                .child(
+                    div()
+                        .id("plan-title")
+                        .debug_selector(|| "checkout-plan-title".into())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(reference.title.clone()),
+                )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this.selection == Some(Selection::Session(id)) {
                         if let Some(view) = this.codex_views.get(&id) {
