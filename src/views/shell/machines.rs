@@ -628,6 +628,10 @@ impl Machines {
                     self.restore(w, cx);
                     self.confirm = None;
                     self.status = "Session closed on the host.".into();
+                    if self.managed {
+                        fleet::session_closed(cx.entity(), cx);
+                    }
+                    let _ = self.send(Op::Inspect);
                 }
                 self.target.turn = s.turn.clone();
                 if !s.computer.is_empty()
@@ -686,6 +690,15 @@ impl Machines {
             }
             Update::Reply(response) => {
                 let sent = self.pending.take();
+                if matches!(sent, Some(Op::FinishSession)) {
+                    if let Response::Error(e) = response {
+                        fleet::finish_error(&self.key, &e, cx);
+                        self.status = e;
+                    } else {
+                        self.status.clear();
+                    }
+                    return;
+                }
                 if matches!(&sent, Some(Op::SideQuestion(_) | Op::StopSideChat(_))) {
                     self.side_chat_reply(response, cx);
                     return;
@@ -874,7 +887,7 @@ impl Machines {
         } else {
             Op::Outgoing(Box::new(op.clone()), draft.selection.clone())
         };
-        self.enqueue(outgoing, operation.clone())?;
+        self.enqueue(&self.target, outgoing, operation.clone())?;
         self.pending = Some(op);
         self.status = if draft.selection.empty() {
             "Waiting for host…"
@@ -894,14 +907,17 @@ impl Machines {
         Ok(())
     }
     pub(crate) fn send(&mut self, op: Op) -> Result<()> {
-        self.enqueue(op.clone(), random())?;
+        self.send_to(&self.target.clone(), op)
+    }
+    fn send_to(&mut self, target: &Target, op: Op) -> Result<()> {
+        self.enqueue(target, op.clone(), random())?;
         if !matches!(op, Op::Inspect) {
             self.pending = Some(op);
             self.status = "Waiting for host…".into();
         }
         Ok(())
     }
-    fn enqueue(&self, op: Op, id: String) -> Result<()> {
+    fn enqueue(&self, target: &Target, op: Op, id: String) -> Result<()> {
         ensure!(
             self.online && self.pending.is_none(),
             "Wait for the current action"
@@ -912,7 +928,7 @@ impl Machines {
             .try_send((
                 self.connection,
                 Request {
-                    target: self.target.clone(),
+                    target: target.clone(),
                     id,
                     op,
                 },

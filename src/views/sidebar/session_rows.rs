@@ -36,6 +36,19 @@ struct ListCard {
     close: Option<AnyElement>,
 }
 
+fn done_button(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    button
+        .w_auto()
+        .px(rpx(SPACE_MD))
+        .gap(rpx(SPACE_SM))
+        .text_size(rpx(TEXT_MICRO))
+        .opacity(0.0)
+        .group_hover("session-row", |button| button.opacity(1.0))
+        .focus_visible(|button| button.opacity(1.0))
+        .child(icon("check", ICON_XS, c::FG_DIM()))
+        .child("Done")
+}
+
 impl ListCard {
     fn render(
         self,
@@ -215,6 +228,7 @@ impl Sidebar {
     ) -> AnyElement {
         let crate::views::shell::machines::fleet::RemoteRow {
             destination,
+            can_finish,
             computer,
             card,
             selected,
@@ -227,6 +241,18 @@ impl Sidebar {
         );
         let task_suffix = card.tasks.map_or_else(String::new, |(done, total)| {
             format!(" · {done} of {total} tasks done")
+        });
+        let destination = std::rc::Rc::new(destination);
+        let close = can_finish.then(|| {
+            let selector = format!("close-session-{key}");
+            done_button(self.control(
+                gpui::SharedString::from(selector.clone()),
+                format!("Done: close {} on {}", card.title, computer),
+                Action::FinishRemote(destination.clone()),
+                cx,
+            ))
+            .debug_selector(move || selector.clone())
+            .into_any_element()
         });
         let row = self
             .row(
@@ -241,7 +267,7 @@ impl Sidebar {
                     computer
                 ),
                 selected,
-                Action::RemoteSession(std::rc::Rc::new(destination), online),
+                Action::RemoteSession(destination, online),
                 cx,
             )
             .aria_selected(selected);
@@ -283,7 +309,7 @@ impl Sidebar {
             tasks: card
                 .tasks
                 .map(|(done, total)| task_glance::count_progress(id, done, total)),
-            close: None,
+            close,
         }
         .render(row, [device.into_any_element()], cx);
         div()
@@ -469,44 +495,36 @@ impl Sidebar {
                 Action::Select(Selection::Session(id)),
                 cx,
             );
-            let close = self
-                .control(
+            let close = done_button(
+                self.control(
                     ("close-session", id.raw()),
                     format!("Done: close {} in {}", meta.label, meta.project),
                     Action::FinishSession(id),
                     cx,
                 )
-                .debug_selector(move || format!("close-session-{}", id.raw()))
-                .w_auto()
-                .px(rpx(SPACE_MD))
-                .gap(rpx(SPACE_SM))
-                .text_size(rpx(TEXT_MICRO))
-                .when_some(
-                    self.session_close_focus.get(&id),
-                    gpui::InteractiveElement::track_focus,
-                )
-                .opacity(0.0)
-                .group_hover("session-row", |button| button.opacity(1.0))
-                .focus_visible(|button| button.opacity(1.0))
-                .when(
-                    self.session_close_focus
-                        .get(&id)
-                        .is_some_and(|focus| focus.is_focused(window)),
-                    |button| button.opacity(1.0),
-                )
-                .when_some(
-                    self.session_close_bounds.get(&id).cloned(),
-                    |button, bounds| {
-                        button.child(
-                            gpui::canvas(move |rect, _, _| bounds.set(rect), |_, (), _, _| {})
-                                .absolute()
-                                .inset_0(),
-                        )
-                    },
-                )
-                .relative()
-                .child(icon("check", ICON_XS, c::FG_DIM()))
-                .child("Done");
+                .debug_selector(move || format!("close-session-{}", id.raw())),
+            )
+            .when_some(
+                self.session_close_focus.get(&id),
+                gpui::InteractiveElement::track_focus,
+            )
+            .when(
+                self.session_close_focus
+                    .get(&id)
+                    .is_some_and(|focus| focus.is_focused(window)),
+                |button| button.opacity(1.0),
+            )
+            .when_some(
+                self.session_close_bounds.get(&id).cloned(),
+                |button, bounds| {
+                    button.child(
+                        gpui::canvas(move |rect, _, _| bounds.set(rect), |_, (), _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                },
+            )
+            .relative();
             ListCard {
                 id: id.raw(),
                 key: id.raw().to_string(),

@@ -115,7 +115,25 @@ pub(super) fn open_started(panel: Entity<Machines>, key: &str, cx: &mut App) {
         });
     }
 }
+pub(super) fn session_closed(panel: Entity<Machines>, cx: &mut App) {
+    if let Some(hub) = fleet(cx) {
+        hub.update(cx, |_, cx| cx.emit(Navigate::Closed(panel)));
+    }
+}
+
+pub(super) fn finish_error(key: &str, error: &str, cx: &mut App) {
+    if let Some(hub) = fleet(cx) {
+        hub.update(cx, |f, cx| {
+            cx.emit(Attention(format!(
+                "{} · Could not close session: {error}",
+                f.name(key, cx)
+            )));
+        });
+    }
+}
+
 enum Navigate {
+    Closed(Entity<Machines>),
     Launched(Entity<Machines>),
     Open(Entity<Machines>),
     Home,
@@ -194,6 +212,17 @@ impl Shell {
         });
         cx.subscribe_in(&fleet, window, |this, _, event: &Navigate, w, cx| {
             match event {
+                Navigate::Closed(panel) => {
+                    if this.sidebar.read(cx).connected.as_ref() == Some(panel)
+                        && panel.read(cx).target.session == 0
+                    {
+                        this.sidebar.update(cx, |s, cx| {
+                            s.connected = None;
+                            s.open_landing_page(w, cx);
+                            cx.notify();
+                        });
+                    }
+                }
                 Navigate::Local => (),
                 Navigate::Manage => this.open_machines(w, cx),
                 Navigate::Launched(_) if !this.sidebar.read(cx).dashboard_visible() => return,
@@ -671,6 +700,27 @@ pub(crate) struct RemoteTarget {
 }
 
 impl RemoteTarget {
+    pub fn finish(&self, cx: &mut App) {
+        let Some(hub) = fleet(cx) else { return };
+        let Some(panel) = hub.read(cx).clients.get(&self.key).cloned() else {
+            return;
+        };
+        let result = panel.update(cx, |p, cx| -> Result<()> {
+            ensure!(
+                p.key == self.key
+                    && p.state.generation == self.target.generation
+                    && p.can_finish(self.target.session),
+                "Session unavailable"
+            );
+            p.send_to(&self.target, Op::FinishSession)?;
+            cx.notify();
+            Ok(())
+        });
+        if let Err(e) = result {
+            finish_error(&self.key, &e.to_string(), cx);
+        }
+    }
+
     pub fn open(&self, window: &mut Window, cx: &mut App) {
         let Some(hub) = fleet(cx) else { return };
         let Some(panel) = hub.read(cx).clients.get(&self.key).cloned() else {
@@ -680,7 +730,17 @@ impl RemoteTarget {
     }
 }
 
+impl Machines {
+    fn can_finish(&self, id: u64) -> bool {
+        self.online
+            && self.access >= Access::Agents
+            && self.pending.is_none()
+            && self.state.finishable_sessions.contains(&id)
+    }
+}
+
 pub(crate) struct RemoteRow {
+    pub can_finish: bool,
     pub destination: RemoteTarget,
     pub computer: String,
     pub card: SessionCard,
@@ -739,6 +799,7 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
                 card.status = "Disconnected".into();
             }
             rows.push(RemoteRow {
+                can_finish: client.can_finish(*sid),
                 destination: RemoteTarget {
                     key: key.clone(),
                     target: Target {

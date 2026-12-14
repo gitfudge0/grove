@@ -935,6 +935,7 @@ mod tests {
 
     fn remote_row(key: &str, status: &str) -> RemoteRow {
         RemoteRow {
+            can_finish: true,
             destination: fleet::RemoteTarget {
                 key: key.into(),
                 target: crate::remote::Target {
@@ -1007,6 +1008,11 @@ mod tests {
                 .debug_bounds("session-list-status-remote-office-launch-1")
                 .unwrap();
             let computer = cx.debug_bounds("session-list-computer").unwrap();
+            let done = cx
+                .debug_bounds("close-session-remote-office-launch-1")
+                .unwrap();
+            assert!(done.right() <= card.right());
+            assert!(done.left() >= status.right());
             assert!(computer.top() >= status.bottom());
             assert_eq!(computer.left(), status.left());
             assert!(computer.bottom() <= card.bottom());

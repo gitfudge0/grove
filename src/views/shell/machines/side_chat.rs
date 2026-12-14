@@ -117,7 +117,7 @@ impl Machines {
             _ => return,
         };
         let id = random();
-        match self.enqueue(op.clone(), id.clone()) {
+        match self.enqueue(&self.target, op.clone(), id.clone()) {
             Ok(()) => {
                 self.pending = Some(op);
                 if let Some(chat) = self.side_chat_mut() {

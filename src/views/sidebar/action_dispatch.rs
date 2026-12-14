@@ -14,6 +14,7 @@ use gpui::{Context, Focusable, Window};
 pub(super) enum Action {
     Destination(global_navigation::Destination),
     Select(Selection),
+    FinishRemote(std::rc::Rc<crate::views::shell::machines::fleet::RemoteTarget>),
     RemoteSession(
         std::rc::Rc<crate::views::shell::machines::fleet::RemoteTarget>,
         bool,
@@ -182,6 +183,7 @@ impl Sidebar {
                 &action,
                 Action::Close(_)
                     | Action::FinishSession(_)
+                    | Action::FinishRemote(_)
                     | Action::ConfirmClose(_)
                     | Action::Cancel
             )
@@ -348,6 +350,7 @@ impl Sidebar {
                 }
                 self.open_project_panel(projects::Page::Move(path), window, cx);
             }
+            Action::FinishRemote(destination) => destination.finish(cx),
             Action::RemoteSession(destination, online) => {
                 if online && self.close_settings_for_session_navigation(window, cx) {
                     destination.open(window, cx);

@@ -62,6 +62,7 @@ fn remote_composer_native_qa() {
                 p.key=key.clone();p.managed=true;p.online=true;p.access=Access::Development;p.target=target.clone();
                 p.state=State{detailed_catalogs:true,attachment_support:true,side_chat:Some(Default::default()),selected:1,computer:"Office Mac".into(),generation:"g".into(),projects:vec![target.project.clone()],agents:vec!["Codex".into(),"Claude".into()],checkouts:[(target.project.clone(),vec![(target.checkout.clone(),"drafts".into())])].into(),conversation:Some(Box::new(ConversationState::capture(&snap,p.access))),..Default::default()};
                 for (id,title,agent,branch) in [(1,"Restore unsent messages",Agent::Codex,"drafts"),(2,"Filter archived sessions",Agent::Claude,"search")]{
+                    p.state.finishable_sessions.push(id);
                     p.state.sessions.push((id,title.into(),format!("/Grove/{branch}"),target.project.clone()));
                     p.state.session_cards.insert(id,SessionCard{project:"Grove".into(),title:title.into(),branch:branch.into(),agent,status:"Done".into(),identity:grove_core::storage::identity::ProjectIdentity::for_path("/Grove"),tasks:None});
                 }
@@ -80,6 +81,43 @@ fn remote_composer_native_qa() {
         }).unwrap();
         let (panel,mut snap,hub,sidebar)=retained.unwrap();
         cx.spawn(async move|cx|{
+            if std::env::var_os("GROVE_REMOTE_DONE_QA").is_some() {
+                // Fixed fixture sidebar at 1x scale. Hover the background Claude card.
+                let (tx,rx)=mpsc::sync_channel(2);
+                cx.background_executor().timer(std::time::Duration::from_millis(750)).await;
+                cx.update_window(win.into(),|_,w,cx|{
+                    panel.update(cx,|p,_|p.worker=Some(tx));
+                    w.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: gpui::point(gpui::px(207.), gpui::px(464.)),
+                        pressed_button: None, modifiers: Default::default(),
+                    }),cx);
+                    w.refresh();
+                }).unwrap();
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join("done.png")).status().unwrap().success());
+                cx.update_window(win.into(),|_,w,cx|{
+                    fixture_click(w,cx,207.,464.);
+                    let (_,request)=rx.try_recv().expect("Done must dispatch");
+                    assert!(matches!(request.op,Op::FinishSession));
+                    assert_eq!(request.target.session,2);
+                    assert_eq!(request.target.checkout,"/Grove/search");
+                    assert_eq!(panel.read(cx).target.session,1);
+                    panel.update(cx,|p,cx|{
+                        assert!(!p.can_finish(2));
+                        p.receive(Update::Reply(Response::Done("Dispatched".into())),w,cx);
+                        assert_eq!(p.state.sessions.len(),2);
+                        let mut state=p.state.clone();
+                        state.sessions.retain(|row|row.0!=2);
+                        state.finishable_sessions.retain(|id|*id!=2);
+                        state.session_cards.remove(&2);
+                        p.receive(Update::Reply(Response::State(Box::new(state))),w,cx);
+                        assert_eq!(p.target.session,1);
+                        assert_eq!(p.state.sessions.len(),1);
+                    });
+                }).unwrap();
+                cx.update(|cx|cx.quit());
+                return;
+            }
             if std::env::var_os("GROVE_REMOTE_ARTIFACT_QA").is_some() {
                 let (tx, rx) = mpsc::sync_channel(2);
                 cx.update_window(win.into(),|_,w,cx|panel.update(cx,|p,cx|{
@@ -96,8 +134,8 @@ fn remote_composer_native_qa() {
                     // Fixed 1080 × 738 window, 1x scale. Expand the history then open v1.
                     if step == 30 || step == 55 {
                         cx.update_window(win.into(),|_,w,cx|{
-                            if step == 30 { artifact_click(w,cx,1043.,118.); }
-                            else { artifact_click(w,cx,876.,230.); }
+                            if step == 30 { fixture_click(w,cx,1043.,118.); }
+                            else { fixture_click(w,cx,876.,230.); }
                         }).unwrap();
                     }
                     cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
@@ -213,7 +251,7 @@ fn artifact_fixture(request: Request) -> Response {
     Response::Artifacts(reply)
 }
 
-fn artifact_click(w: &mut Window, cx: &mut App, x: f32, y: f32) {
+fn fixture_click(w: &mut Window, cx: &mut App, x: f32, y: f32) {
     use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
     let position = gpui::point(gpui::px(x), gpui::px(y));
     w.dispatch_event(
