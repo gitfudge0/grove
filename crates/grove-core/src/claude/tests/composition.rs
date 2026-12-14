@@ -39,6 +39,7 @@ fn grove_workflow_guidance_preserves_custom_prompts_on_start_and_resume() {
             assert!(!appended[0][1].contains(crate::tasks::CODEX_GUIDANCE));
             assert!(!appended[0][1].contains("<!-- grove:integrated-report -->"));
             assert!(appended[0][1].contains(crate::reports::REPORT_GUIDANCE));
+            assert!(appended[0][1].contains("Preview is optional for all artifacts"));
             assert!(appended[0][1].contains(crate::describe_skill::SKILL));
             assert!(appended[0][1].contains(crate::review_skill::SKILL));
             assert!(appended[0][1].ends_with(crate::rich_plan::GUIDANCE));

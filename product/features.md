@@ -107,7 +107,9 @@ external dependencies and network/file loading are unsupported. Direct host read
 require positively acknowledged effective bypass permissions; otherwise pass
 inline HTML with data assets. An MCP registration never broadens provider access.
 
-`preview_html` accepts the same inputs and returns a PNG image, source digest,
+Codex and Claude can publish any artifact directly, including delegated artifacts.
+Native preview is optional for every presentation unless the user requests it.
+When available, `preview_html` accepts the same inputs and returns a PNG image, source digest,
 viewport/content dimensions, actual raster dimensions and bounded available
 console diagnostics. It publishes nothing. Capture uses isolated nonactivating
 native webviews with the same offline preparation, fonts, theme and motion policy

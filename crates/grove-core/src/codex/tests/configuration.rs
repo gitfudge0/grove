@@ -284,6 +284,7 @@ fn grove_workflow_guidance_preserves_config_in_start_and_resume_requests() {
             assert!(guidance.contains(crate::tasks::CODEX_GUIDANCE));
             assert!(!guidance.contains(crate::tasks::CLAUDE_GUIDANCE));
             assert!(guidance.contains(crate::reports::REPORT_GUIDANCE));
+            assert!(guidance.contains("Preview is optional for all artifacts"));
             assert!(guidance.contains(crate::describe_skill::SKILL));
             assert!(guidance.contains(crate::review_skill::SKILL));
             assert!(guidance.ends_with(crate::rich_plan::GUIDANCE));
