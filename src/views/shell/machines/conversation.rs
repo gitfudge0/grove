@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     entities::codex_session::CodexSession,
-    views::{components, status, CodexView},
+    views::{codex_view::CodexView, components, status},
 };
 use grove_core::provider::SavedSession;
 
