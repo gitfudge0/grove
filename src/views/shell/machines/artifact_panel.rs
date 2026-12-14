@@ -103,10 +103,10 @@ impl Machines {
             op: Op::Artifacts(read.clone()),
         };
         if self.artifacts_available()
-            && self
-                .worker
-                .as_ref()
-                .is_some_and(|tx| tx.try_send((self.connection, request)).is_ok())
+            && self.worker.as_ref().is_some_and(|tx| {
+                tx.try_send((self.connection, client::Job::Command(request)))
+                    .is_ok()
+            })
         {
             self.artifacts.pending = Some((id, read));
             self.artifacts.error = None;

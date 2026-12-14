@@ -23,10 +23,25 @@ fn remote_composer_native_qa() {
         config.as_os_str()
     );
     assert!(!config.exists());
+    let home_qa = std::env::var_os("GROVE_REMOTE_HOME_QA").is_some();
+    let mut store = grove_core::storage::Store::default();
+    if home_qa {
+        let path = out.join("Grove");
+        assert!(std::process::Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        std::fs::write(path.join("local-only.txt"), "local").unwrap();
+        store
+            .projects
+            .push(serde_json::from_value(json!({"name":"Grove","path":path})).unwrap());
+    }
     let title = "Grove session comparison QA";
     gpui_platform::application().with_assets(crate::assets::Assets).run(move |cx|{
         gpui_component::init(cx);
-        cx.set_global(SettingsState::new(Default::default()));
+        cx.set_global(SettingsState::new(store));
         cx.set_global(ZoomState::new(1.0));
         cx.set_global(crate::zoom::CurrentPtyDims::default());
         cx.set_global(ThemeState::new(false,DEFAULT_DARK_THEME.into(),DEFAULT_LIGHT_THEME.into()));
@@ -36,7 +51,7 @@ fn remote_composer_native_qa() {
         let mut retained=None;
         let win=cx.open_window(gpui::WindowOptions{
             app_id:Some("dev.grove.remote-qa".into()),kind:gpui::WindowKind::PopUp,
-            window_bounds:Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(1080.),gpui::px(738.))))),..Default::default()
+            window_bounds:Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(if home_qa {1440.} else {1080.}),gpui::px(738.))))),..Default::default()
         },|w,cx|{
             w.set_window_title(title);
             let shell=cx.new(|cx|Shell::new(w,cx));
@@ -81,6 +96,50 @@ fn remote_composer_native_qa() {
         }).unwrap();
         let (panel,mut snap,hub,sidebar)=retained.unwrap();
         cx.spawn(async move|cx|{
+            if home_qa {
+                let (tx,rx)=mpsc::sync_channel(3);
+                cx.update_window(win.into(),|_,_,cx|{
+                    panel.update(cx,|p,_|{
+                        p.worker=Some(tx);
+                        p.state.parity=true;
+                        p.state.checkouts.get_mut("/Grove").unwrap().push(("/Grove/search".into(),"search".into()));
+                    });
+                    hub.update(cx,|f,cx|{f.selected=None;cx.emit(Navigate::Home);cx.notify()});
+                }).unwrap();
+                let mut stale=None;
+                for name in ["local-home","drafts","search","restricted","offline","back-local"] {
+                    cx.update_window(win.into(),|_,w,cx|{
+                        hub.update(cx,|f,cx|{
+                            match name {
+                                "drafts"=>f.selected=Some("qa".into()),
+                                "search"=>f.choices.get_mut("qa").unwrap().target.checkout="/Grove/search".into(),
+                                "restricted"=>panel.update(cx,|p,_|p.access=Access::Agents),
+                                "offline"=>panel.update(cx,|p,_|p.online=false),
+                                "back-local"=>f.selected=None,
+                                _=>(),
+                            }
+                            cx.notify();
+                        });
+                        w.refresh();
+                    }).unwrap();
+                    cx.background_executor().timer(std::time::Duration::from_millis(850)).await;
+                    if matches!(name,"drafts"|"search") {
+                        let (_,client::Job::HomeChanges(target,reply))=rx.try_recv().expect("Home checkout read") else {panic!("Expected checkout read")};
+                        assert_eq!(target.checkout,format!("/Grove/{name}"));
+                        if name=="drafts" {
+                            stale=Some(reply);
+                            continue;
+                        }
+                        assert!(stale.take().unwrap().is_canceled());
+                        assert!(reply.send(CheckoutPage{rows:vec![("remote-only.rs".into(),"changed".into())],..Default::default()}).is_ok());
+                        cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                    }
+                    assert!(rx.try_recv().is_err());
+                    assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{name}.png"))).status().unwrap().success());
+                }
+                cx.update(|cx|cx.quit());
+                return;
+            }
             if std::env::var_os("GROVE_REMOTE_DONE_QA").is_some() {
                 // Fixed fixture sidebar at 1x scale. Hover the background Claude card.
                 let (tx,rx)=mpsc::sync_channel(2);
@@ -97,7 +156,7 @@ fn remote_composer_native_qa() {
                 assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join("done.png")).status().unwrap().success());
                 cx.update_window(win.into(),|_,w,cx|{
                     fixture_click(w,cx,207.,464.);
-                    let (_,request)=rx.try_recv().expect("Done must dispatch");
+                    let (_,client::Job::Command(request))=rx.try_recv().expect("Done must dispatch") else { panic!("Expected command") };
                     assert!(matches!(request.op,Op::FinishSession));
                     assert_eq!(request.target.session,2);
                     assert_eq!(request.target.checkout,"/Grove/search");
@@ -152,7 +211,7 @@ fn remote_composer_native_qa() {
                         }).unwrap();
                     }
                     cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
-                    if let Ok((_,request))=rx.try_recv() {
+                    if let Ok((_,client::Job::Command(request)))=rx.try_recv() {
                         if let Op::Artifacts(crate::remote::artifacts::Request::Read { id,.. }) = &request.op {
                             assert_eq!(id,"1");
                             opened = true;

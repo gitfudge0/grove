@@ -1,6 +1,8 @@
 //! Checkout actions live beside the selected canvas, outside its scroll region.
 
 mod git_operations;
+mod remote_home;
+use crate::views::shell::machines::fleet;
 #[cfg(test)]
 use git_operations::commit_provider;
 mod git_confirmation;
@@ -81,6 +83,8 @@ fn script_tooltip_content(text: SharedString, window: &Window) -> gpui_component
 
 #[derive(Default)]
 pub(super) struct CheckoutPanel {
+    remote_home: bool,
+    remote_changes: Option<remote_home::Changes>,
     artifacts: artifacts::ConversationArtifacts,
     pub(super) change_tools: super::change_tools::ChangeTools,
     pub(super) feedback: super::action_feedback::Feedbacks,
@@ -278,6 +282,9 @@ impl Sidebar {
 
     pub(super) fn checkout_targets(&self, cx: &App) -> Vec<(usize, String)> {
         if self.dashboard_open {
+            if fleet::remote(cx) {
+                return Vec::new();
+            }
             return self
                 .dashboard_checkout(cx)
                 .or_else(|| Some((usize::MAX, crate::entities::session_registry::home_dir())))
@@ -454,7 +461,21 @@ impl Sidebar {
         } else {
             self.selection.clone()
         };
-        if self.checkout_panel.root_owner != owner {
+        let remote_home = self.dashboard_open && fleet::remote(cx);
+        let computer_changed = self.checkout_panel.remote_home != remote_home;
+        if computer_changed {
+            self.checkout_panel.remote_home = remote_home;
+            self.checkout_panel.remote_changes = None;
+            self.checkout_panel.change_tools.dismiss();
+            self.files_active = false;
+            self.history = None;
+            self.history_observer = None;
+            self.history_selection = None;
+            self.history_return_focus = None;
+            self.history_hover = super::branch_history::HistoryHover::default();
+        }
+        if computer_changed || self.checkout_panel.root_owner != owner {
+            self.checkout_panel.root_owner = owner;
             self.checkout_panel.peek = None;
             self.checkout_panel.peek_task = None;
             self.checkout_panel.peek_hover_target = None;
@@ -463,7 +484,6 @@ impl Sidebar {
             self.checkout_panel.focus_confirmation = false;
             self.checkout_panel.restore_focus = false;
             self.checkout_panel.return_focus = None;
-            self.checkout_panel.root_owner = owner;
             if self.dashboard_open {
                 self.checkout_panel.script_peek = None;
                 self.checkout_panel.script_peek_task = None;
@@ -476,6 +496,9 @@ impl Sidebar {
             self.checkout_panel.popup = None;
             self.checkout_panel.popup_subscription = None;
             self.checkout_panel.generation = self.checkout_panel.generation.wrapping_add(1);
+        }
+        if remote_home && self.checkout_panel.hidden {
+            self.checkout_panel.remote_changes = None;
         }
         let has_agents = !self.dashboard_open && self.selected_session_has_agents(cx);
         let has_plan = !self.dashboard_open && !self.selected_plan_artifacts(cx).is_empty();
@@ -1417,13 +1440,16 @@ impl Sidebar {
                 );
             }
         }
+        if remote_home {
+            card = card.child(self.render_remote_home(window, cx));
+        }
         let tools_path = self
             .checkout_panel
             .path
             .clone()
             .or_else(|| linked_description.as_ref().map(|key| key.path.clone()))
             .or_else(|| linked_review.as_ref().map(|key| key.path.clone()));
-        if let Some(path) = &tools_path {
+        if let Some(path) = tools_path.as_ref().filter(|_| !remote_home) {
             has_changes |= self.has_change_tools(path, true, cx);
             if pr_section.is_none() && self.has_change_tools(path, false, cx) {
                 pr_section = self.render_checkout_pr(path, None, window, cx);

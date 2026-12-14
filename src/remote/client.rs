@@ -9,6 +9,12 @@ mod dial;
 mod outage_tests;
 pub use control::{Control, Handle};
 
+pub enum Job {
+    Command(Request),
+    // Home reads must never retarget session polling or consume command replies.
+    HomeChanges(Target, futures::channel::oneshot::Sender<CheckoutPage>),
+}
+
 pub enum Update {
     Connected(String, Access, u64),
     Reply(Response),
@@ -21,7 +27,7 @@ pub fn monitor(
     identity: Identity,
     key: String,
     mut code: String,
-    rx: mpsc::Receiver<(u64, Request)>,
+    rx: mpsc::Receiver<(u64, Job)>,
     mut events: channel::Sender<Update>,
     control: Arc<Control>,
 ) {
@@ -222,7 +228,29 @@ pub fn monitor(
                         continue;
                     }
                     Err(_) => continue,
-                    Ok((generation, call)) => {
+                    Ok((generation, Job::HomeChanges(target, reply))) => {
+                        if generation != connection || reply.is_canceled() {
+                            continue;
+                        }
+                        let request = Request {
+                            target,
+                            id: random(),
+                            op: Op::Repository(Repo::Browse(Browse::Changes, 0)),
+                        };
+                        match client.call(&request) {
+                            Ok(Response::Repository(text, _, _)) => {
+                                if let Ok(page) = serde_json::from_str(&text) {
+                                    let _ = reply.send(page);
+                                }
+                            }
+                            Ok(_) => (),
+                            Err(error) => {
+                                last = error.to_string();
+                                break;
+                            }
+                        }
+                    }
+                    Ok((generation, Job::Command(call))) => {
                         if generation != connection {
                             // A late UI command can race the disconnect notification.
                             // It was authorized on a different link, so never transmit it.
@@ -301,7 +329,7 @@ pub fn monitor(
             // Only a transmitted request owns a receipt. A queued command
             // never reached the host, even if it has a locally allocated ID.
             while let Ok((_, job)) = rx.try_recv() {
-                if !job.op.passive() {
+                if matches!(job, Job::Command(ref req) if !req.op.passive()) {
                     last = "Connection changed. Action not sent.".into();
                 }
             }
@@ -332,7 +360,7 @@ pub fn monitor(
             }
             match rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                Ok((_, req)) if !req.op.passive() => {
+                Ok((_, Job::Command(req))) if !req.op.passive() => {
                     let _ = block_on(events.send(Update::Offline(
                         "Connection changed. Action not sent.".into(),
                     )));
@@ -347,6 +375,84 @@ pub fn monitor(
 mod tests {
     use super::*;
     use futures::StreamExt;
+    #[test]
+    fn home_changes_read_host_git_without_retargeting_session_polls() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().canonicalize().unwrap();
+        assert!(std::process::Command::new("git")
+            .current_dir(&path)
+            .args(["init", "-q", "-b", "remote-branch"])
+            .status()
+            .unwrap()
+            .success());
+        std::fs::write(path.join("remote-only.txt"), "remote").unwrap();
+        let project: grove_core::storage::Project =
+            serde_json::from_value(serde_json::json!({"name":"Grove","path":path})).unwrap();
+        let target = Target {
+            project: project.path.clone(),
+            checkout: project.path.clone(),
+            generation: "host".into(),
+            ..Default::default()
+        };
+        let host = Identity::generate().unwrap();
+        let key = host.public.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let route = listener.local_addr().unwrap().to_string();
+        let (tx, rx) = mpsc::sync_channel(2);
+        let (events, _updates) = channel::channel(8);
+        let (reply, page) = futures::channel::oneshot::channel();
+        tx.send((
+            1,
+            Job::Command(Request {
+                target: Target {
+                    session: 7,
+                    ..Default::default()
+                },
+                id: random(),
+                op: Op::Inspect,
+            }),
+        ))
+        .unwrap();
+        tx.send((1, Job::HomeChanges(target.clone(), reply)))
+            .unwrap();
+        let worker = thread::spawn(move || {
+            monitor(
+                vec![route],
+                Identity::generate().unwrap(),
+                key,
+                String::new(),
+                rx,
+                events,
+                Arc::default(),
+            )
+        });
+        let mut link = Link::handshake(listener.accept().unwrap().0, &host, None).unwrap();
+        let _: String = link.get().unwrap();
+        link.put(&Some(Grant {
+            workspace: 1,
+            access: Access::Development,
+        }))
+        .unwrap();
+        for session in [0, 7] {
+            assert_eq!(link.get::<Request>().unwrap().target.session, session);
+            link.put(&Response::State(Box::default())).unwrap();
+        }
+        let call: Request = link.get().unwrap();
+        assert!(call.target == target);
+        let Op::Repository(op @ Repo::Browse(Browse::Changes, 0)) = call.op else {
+            panic!("expected changes")
+        };
+        link.put(&checkout::run(&project, &target, op).unwrap())
+            .unwrap();
+        let poll: Request = link.get().unwrap();
+        assert_eq!(poll.target.session, 7);
+        link.put(&Response::Denied).unwrap();
+        worker.join().unwrap();
+        let page = block_on(page).unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].0, "remote-only.txt");
+    }
+
     // Lose the command reply after the server has read the mutation. A second
     // route must see a lookup for the exact operation, followed by a fresh view.
     #[test]
@@ -383,11 +489,11 @@ mod tests {
             queued
                 .send((
                     1,
-                    Request {
+                    Job::Command(Request {
                         id: random(),
                         target: Target::default(),
                         op: Op::Input(vec![66]),
-                    },
+                    }),
                 ))
                 .unwrap();
             drop(a);
@@ -411,11 +517,11 @@ mod tests {
         });
         tx.send((
             1,
-            Request {
+            Job::Command(Request {
                 id,
                 target: Target::default(),
                 op: Op::Input(vec![65]),
-            },
+            }),
         ))
         .unwrap();
         let mut seen = false;

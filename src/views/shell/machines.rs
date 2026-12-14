@@ -236,7 +236,7 @@ pub(crate) struct Machines {
     monitor: Option<client::Handle>,
     online: bool,
     status: String,
-    worker: Option<mpsc::SyncSender<(u64, Request)>>,
+    worker: Option<mpsc::SyncSender<(u64, client::Job)>>,
     epoch: u64,
     connection: u64,
     target: Target,
@@ -644,11 +644,11 @@ impl Machines {
                         if let Some(tx) = &self.worker {
                             let _ = tx.try_send((
                                 self.connection,
-                                Request {
+                                client::Job::Command(Request {
                                     target: self.target.clone(),
                                     op: Op::Inspect,
                                     id: String::new(),
-                                },
+                                }),
                             ));
                         }
                     }
@@ -1122,11 +1122,11 @@ impl Machines {
             .context("Offline")?
             .try_send((
                 self.connection,
-                Request {
+                client::Job::Command(Request {
                     target: target.clone(),
                     id,
                     op,
-                },
+                }),
             ))
             .map_err(|_| anyhow::anyhow!("Connection busy. Retry."))?;
         Ok(())

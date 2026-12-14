@@ -542,16 +542,7 @@ fn picker(
                                             }
                                             Pick::Checkout => {
                                                 if let Some(p) = this.clients.get(k) {
-                                                    let target = choice.target.clone();
-                                                    p.update(cx, |p, cx| {
-                                                        if let Err(e) =
-                                                            p.action(Ui::Select(target), w, cx)
-                                                        {
-                                                            p.status = e.to_string()
-                                                        }
-                                                        cx.notify()
-                                                    });
-                                                    cx.emit(Navigate::Open(p.clone()));
+                                                    open_checkout(p, &choice.target, w, cx);
                                                 }
                                             }
                                             _ => (),
@@ -875,3 +866,96 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod native_qa;
+
+/// The client entity pins the computer even when two hosts share identical paths.
+#[derive(Clone, PartialEq)]
+pub(crate) struct HomeCheckout {
+    panel: Entity<Machines>,
+    epoch: u64,
+    connection: u64,
+    target: Target,
+    pub branch: String,
+}
+
+pub(crate) fn home_checkout(cx: &App) -> Result<HomeCheckout, &'static str> {
+    let hub = fleet(cx).ok_or("Computer unavailable")?;
+    let f = hub.read(cx);
+    let key = f.selected.as_ref().ok_or("Choose a computer")?;
+    let panel = f.clients.get(key).ok_or("Computer unavailable")?;
+    let client = panel.read(cx);
+    if !client.online {
+        return Err("Computer offline");
+    }
+    if client.access != Access::Development {
+        return Err("Full access required to view changes");
+    }
+    if !client.state.parity {
+        return Err("Update Grove on the other computer to view changes");
+    }
+    let target = &f.choices.get(key).ok_or("Waiting for projects")?.target;
+    let state = &client.state;
+    if state.generation.is_empty()
+        || state.generation != target.generation
+        || !state.projects.contains(&target.project)
+    {
+        return Err("Choose a shared project");
+    }
+    let (_, branch) = state
+        .checkouts
+        .get(&target.project)
+        .and_then(|rows| rows.iter().find(|(path, _)| path == &target.checkout))
+        .ok_or("Choose an available worktree")?;
+    Ok(HomeCheckout {
+        panel: panel.clone(),
+        epoch: client.epoch,
+        connection: client.connection,
+        target: target.clone(),
+        branch: if branch.is_empty() {
+            crate::paths::path_basename(&target.checkout)
+        } else {
+            branch.clone()
+        },
+    })
+}
+
+impl HomeCheckout {
+    pub(crate) fn changes(&self, cx: &App) -> futures::channel::oneshot::Receiver<CheckoutPage> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        if let Some(worker) = &self.panel.read(cx).worker {
+            let _ = worker.try_send((
+                self.connection,
+                client::Job::HomeChanges(self.target.clone(), tx),
+            ));
+        }
+        rx
+    }
+
+    pub(crate) fn open(&self, w: &mut Window, cx: &mut App) {
+        if home_checkout(cx).as_ref() != Ok(self) {
+            return;
+        }
+        let Some(hub) = fleet(cx) else { return };
+        hub.update(cx, |_, cx| open_checkout(&self.panel, &self.target, w, cx));
+    }
+}
+
+fn open_checkout(
+    panel: &Entity<Machines>,
+    target: &Target,
+    w: &mut Window,
+    cx: &mut Context<Fleet>,
+) {
+    let result = panel.update(cx, |p, cx| {
+        ensure!(
+            p.pending.is_none() && p.draft.is_none(),
+            "Waiting for the computer"
+        );
+        p.action(Ui::Select(target.clone()), w, cx)?;
+        cx.notify();
+        Ok::<_, anyhow::Error>(())
+    });
+    match result {
+        Ok(()) => cx.emit(Navigate::Open(panel.clone())),
+        Err(error) => cx.emit(Attention(error.to_string())),
+    }
+}
