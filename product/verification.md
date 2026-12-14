@@ -1,5 +1,37 @@
 ## Connected computer sessions
 
+### Connection recovery
+
+Run `scripts/test-computer-connections.sh` with `lan-recovery` or
+`relay-recovery` and the Grove test binary on an isolated X11 display.
+Both modes drop inbound packets in the controller network namespace after
+the first workspace snapshot. They restore traffic after the UI reports the
+outage and check the pinned key, host generation and new connection number.
+The client log records detection and time from restoration to fresh state
+at 100 ms sampling resolution.
+
+| Linux isolated transport | Detection before | Detection after | Fresh state after restoration |
+| --- | ---: | ---: | ---: |
+| Direct LAN | 21.2 s | 4.7 s | 0.6 s |
+| Local TLS relay | 21.0 s | 4.6 s | 0.8 s |
+
+These are individual observations. The separate ignored `repeated_disconnects`
+test rotates through 101 loopback listeners sharing one authenticated identity,
+measuring 100 clean disconnects with an immediately available alternate route.
+It checks the monitor owner count, fresh state and connection sequence.
+The isolated Linux run measured 785 ms median, 799 ms p95 and 807 ms maximum.
+This measures a different failure mode from a packet black hole.
+
+On Linux, `code-providers` exercised Codex and Claude in disposable host
+configurations. After closing and reopening the controller link, both selected
+session IDs and both prompt receipts per session were recovered. The same
+exercise passed through OpenSSH with an isolated test forwarding server.
+Signed-in completion during an outage, physical suspend, roaming between
+real networks, in-flight relay promotion, native Home keyboard interaction
+and native macOS and Windows recovery remain unverified.
+
+### Session coverage
+
 Linux isolated native captures exercised Home, the host model picker, the named
 computer line, tasks, attachments, interrupted transfers and Side chat. The
 local and remote transcript and composer matched at 1080 × 738 with identical

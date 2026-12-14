@@ -2,8 +2,8 @@
 # Run as a normal user. Only change networking inside fresh user/network namespaces.
 set -euo pipefail
 if [[ ${1:-} != --isolated ]]; then
-  [[ $# == 2 && -x $2 && $1 =~ ^(lan|lan-udp|nearby|relay|code|code-(relay|udp|tcp|both|blocked|wrong|decline|cancel|direct|work|providers|offline))$ ]] || {
-    echo "Usage: $0 {lan|lan-udp|nearby|relay|code[-relay|-udp|-tcp|-both|-blocked|-wrong|-decline|-cancel|-direct|-work|-providers|-offline]} /path/to/grove-test-binary" >&2
+  [[ $# == 2 && -x $2 && $1 =~ ^(lan-recovery|relay-recovery|lan|lan-udp|nearby|relay|code|code-(relay|udp|tcp|both|blocked|wrong|decline|cancel|direct|work|providers|offline))$ ]] || {
+    echo "Usage: $0 {lan-recovery|relay-recovery|lan|lan-udp|nearby|relay|code[-relay|-udp|-tcp|-both|-blocked|-wrong|-decline|-cancel|-direct|-work|-providers|-offline]} /path/to/grove-test-binary" >&2
     exit 2
   }
   mkdir -p .grove-artifacts
@@ -34,7 +34,7 @@ ip addr add 10.52.1.1/24 brd + dev lan
 peer() { nsenter -t "$client" -n "$@"; }
 peer ip link set peer0 up
 peer ip link set lo up
-if [[ "$1" =~ ^(relay|code-(relay|tcp|udp|both|direct))$ ]]; then
+if [[ "$1" =~ ^(relay-recovery|relay|code-(relay|tcp|udp|both|direct))$ ]]; then
   unshare -n sleep 90 & host=$!
   sleep .2
   ip link add dev other type veth peer name peer1
@@ -52,7 +52,7 @@ if [[ "$1" =~ ^(relay|code-(relay|tcp|udp|both|direct))$ ]]; then
   GROVE_RELAY_KEY="$out/serverkey" GROVE_RELAY_CERT="$out/cert" node relay/server.mjs >"$out/node.log" 2>&1 & relay=$!
   hostcmd=(nsenter -t "$host" -n env GROVE_TEST_RELAY_ENDPOINT=10.52.2.1:8443)
   export GROVE_TEST_RELAY_ENDPOINT=10.52.1.1:8443
-  if [[ "$1" != relay && "$1" != code-relay ]]; then
+  if [[ "$1" != relay-recovery && "$1" != relay && "$1" != code-relay ]]; then
     # Host on the same LAN as the controller. Filter only this disposable namespace.
     hostcmd=()
   fi
@@ -76,9 +76,25 @@ if [[ "$1" == code-work || "$1" == code-providers ]]; then
     GPUI_X11_SCALE_FACTOR=1 XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR")
 fi
 args=("$bin" computers_network_qa --ignored --nocapture --test-threads=1)
-timeout 45 "${hostcmd[@]}" env GROVE_NETWORK_ROLE=host GROVE_CONFIG_DIR="$out/host" GROVE_TEST_CONFIG_DIR="$out/host" "${args[@]}" >"$out/host.log" 2>&1 & h=$!
+timeout 60 "${hostcmd[@]}" env GROVE_NETWORK_ROLE=host GROVE_CONFIG_DIR="$out/host" GROVE_TEST_CONFIG_DIR="$out/host" "${args[@]}" >"$out/host.log" 2>&1 & h=$!
 for i in {1..80}; do [[ -e "$out/link" ]] && break; sleep .1; done
-timeout 40 nsenter -t "$client" -n env GROVE_NETWORK_ROLE=client GROVE_CONFIG_DIR="$out/client" GROVE_TEST_CONFIG_DIR="$out/client" "${args[@]}" >"$out/client.log" 2>&1 || { tail -n 18 "$out/"*.log; exit 1; }
+if [[ "$1" == *-recovery ]]; then
+  (
+    for _ in {1..150}; do [[ -f "$out/ready" ]] && break; sleep .1; done
+    test -f "$out/ready"
+    peer nft add table inet loss
+    peer nft 'add chain inet loss input { type filter hook input priority 0; policy accept; }'
+    peer nft add rule inet loss input iifname peer0 counter drop
+    touch "$out/dropped"
+    for _ in {1..120}; do [[ -f "$out/offline" ]] && break; sleep .1; done
+    peer nft list table inet loss >"$out/drop-rules"
+    peer nft delete table inet loss
+    touch "$out/restored"
+    grep -Eq 'counter packets [1-9]' "$out/drop-rules"
+  ) & fault=$!
+fi
+timeout 55 nsenter -t "$client" -n env GROVE_NETWORK_ROLE=client GROVE_CONFIG_DIR="$out/client" GROVE_TEST_CONFIG_DIR="$out/client" "${args[@]}" >"$out/client.log" 2>&1 || { tail -n 18 "$out/"*.log; exit 1; }
+if [[ -n ${fault:-} ]]; then wait "$fault"; fi
 wait "$h"
 unset h
 tail -n 8 "$out/"*.log

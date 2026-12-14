@@ -4,11 +4,88 @@ use anyhow::{bail, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
-    io::{Read, Write},
-    net::{TcpListener, TcpStream, ToSocketAddrs},
+    io::{self, Read, Write},
+    net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     process::{Child, Command, Stdio},
-    time::Duration,
+    sync::{Arc, Mutex, Weak},
+    time::{Duration, Instant},
 };
+
+const READ_TIMEOUT: Duration = Duration::from_secs(20);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// One token per route attempt. A weak reference lets a failed attempt release
+/// its socket even if the supervisor has yet to collect the result.
+#[derive(Clone, Default)]
+pub(super) struct Cancellation(Arc<Mutex<CancelState>>);
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: bool,
+    socket: Weak<TcpStream>,
+}
+
+impl Cancellation {
+    fn state(&self) -> std::sync::MutexGuard<'_, CancelState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub(super) fn cancel(&self) {
+        let mut state = self.state();
+        state.cancelled = true;
+        if let Some(socket) = state.socket.upgrade() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+    pub(super) fn cancelled(&self) -> bool {
+        self.state().cancelled
+    }
+    pub(super) fn attach(&self, tcp: TcpStream) -> Result<TimedSocket> {
+        let mut state = self.state();
+        ensure!(!state.cancelled, "Connection cancelled");
+        let tcp = Arc::new(tcp);
+        state.socket = Arc::downgrade(&tcp);
+        Ok(TimedSocket {
+            tcp,
+            deadline: None,
+        })
+    }
+}
+
+/// Enforce the same absolute deadline on every partial read and write, even
+/// inside a TLS record. Per-syscall timeouts alone restart on every byte.
+pub(super) struct TimedSocket {
+    tcp: Arc<TcpStream>,
+    deadline: Option<Instant>,
+}
+impl TimedSocket {
+    fn remaining(end: Instant, limit: Duration) -> io::Result<Duration> {
+        end.checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .map(|d| d.min(limit))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Connection deadline exceeded"))
+    }
+}
+impl Read for TimedSocket {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(end) = self.deadline {
+            self.tcp
+                .set_read_timeout(Some(Self::remaining(end, READ_TIMEOUT)?))?;
+        }
+        self.tcp.as_ref().read(buf)
+    }
+}
+impl Write for TimedSocket {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(end) = self.deadline {
+            self.tcp
+                .set_write_timeout(Some(Self::remaining(end, WRITE_TIMEOUT)?))?;
+        }
+        self.tcp.as_ref().write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.as_ref().flush()
+    }
+}
 
 fn builder() -> snow::Builder<'static> {
     snow::Builder::new(
@@ -49,6 +126,22 @@ pub(super) trait Stream: Read + Write + Send {
         false
     }
     fn tcp(&self) -> &TcpStream;
+    fn deadline(&mut self, _deadline: Option<Instant>) -> io::Result<()> {
+        Ok(()) // Raw accepted sockets are host-owned.
+    }
+}
+impl Stream for TimedSocket {
+    fn tcp(&self) -> &TcpStream {
+        &self.tcp
+    }
+    fn deadline(&mut self, deadline: Option<Instant>) -> io::Result<()> {
+        self.deadline = deadline;
+        if deadline.is_none() {
+            self.tcp.set_read_timeout(Some(READ_TIMEOUT))?;
+            self.tcp.set_write_timeout(Some(WRITE_TIMEOUT))?;
+        }
+        Ok(())
+    }
 }
 impl Stream for TcpStream {
     fn is_direct(&self) -> bool {
@@ -79,8 +172,17 @@ fn send(s: &mut impl Write, data: &[u8]) -> Result<()> {
 }
 impl Link {
     pub fn connect(route: &str, local: &Identity, host: &str) -> Result<Self> {
+        Self::connect_monitored(route, local, host, &Cancellation::default())
+    }
+    pub(super) fn connect_monitored(
+        route: &str,
+        local: &Identity,
+        host: &str,
+        cancel: &Cancellation,
+    ) -> Result<Self> {
+        ensure!(!cancel.cancelled(), "Connection cancelled");
         if let Some(key) = route.strip_prefix("relay:") {
-            let stream = super::relay::connect(key)?;
+            let stream = super::relay::connect(key, cancel)?;
             return Self::handshake(stream, local, Some(host));
         }
         let (socket, tunnel) = if let Some(alias) = route.strip_prefix("ssh:") {
@@ -117,11 +219,16 @@ impl Link {
                 .spawn()?,
             );
             let mut connected = None;
-            for _ in 0..100 {
+            let end = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < end {
+                ensure!(!cancel.cancelled(), "Connection cancelled");
                 if tunnel.0.try_wait()?.is_some() {
                     bail!("SSH failed. Verify your alias, known hosts and key agent.")
                 }
-                if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
+                if let Ok(s) = TcpStream::connect_timeout(
+                    &([127, 0, 0, 1], port).into(),
+                    Duration::from_millis(100),
+                ) {
                     connected = Some(s);
                     break;
                 }
@@ -132,7 +239,11 @@ impl Link {
                 Some(tunnel),
             )
         } else {
-            let mut addresses = route.to_socket_addrs()?.take(8);
+            let end = Instant::now() + Duration::from_secs(5);
+            let mut addresses = route
+                .to_socket_addrs()?
+                .take(8)
+                .take_while(|_| !cancel.cancelled());
             let socket = addresses
                 .find_map(|addr| {
                     let timeout = if addr.is_ipv4() && addr.port() == super::PORT {
@@ -140,14 +251,18 @@ impl Link {
                     } else {
                         Duration::from_secs(5)
                     };
-                    TcpStream::connect_timeout(&addr, timeout).ok()
+                    TcpStream::connect_timeout(
+                        &addr,
+                        timeout.min(end.saturating_duration_since(Instant::now())),
+                    )
+                    .ok()
                 })
                 .ok_or_else(|| {
                     anyhow::anyhow!("Computer unreachable. Check sharing and network access.")
                 })?;
             (socket, None)
         };
-        let mut link = Self::handshake(socket, local, Some(host))?;
+        let mut link = Self::handshake(cancel.attach(socket)?, local, Some(host))?;
         link._tunnel = tunnel;
         Ok(link)
     }
@@ -157,12 +272,11 @@ impl Link {
         host: Option<&str>,
     ) -> Result<Self> {
         socket.tcp().set_nodelay(true)?;
-        socket
-            .tcp()
-            .set_read_timeout(Some(Duration::from_secs(20)))?;
-        socket
-            .tcp()
-            .set_write_timeout(Some(Duration::from_secs(10)))?;
+        socket.tcp().set_read_timeout(Some(READ_TIMEOUT))?;
+        socket.tcp().set_write_timeout(Some(WRITE_TIMEOUT))?;
+        if host.is_some() {
+            socket.deadline(Some(Instant::now() + READ_TIMEOUT))?;
+        }
         let b = builder()
             .prologue(b"grove/machines/1")?
             .local_private_key(&local.secret)?;
@@ -181,6 +295,9 @@ impl Link {
             } else {
                 h.read_message(&receive(&mut socket)?, &mut buf)?;
             }
+        }
+        if host.is_some() {
+            socket.deadline(None)?;
         }
         let peer = B64.encode(
             h.get_remote_static()
@@ -240,6 +357,16 @@ impl Link {
             .set_read_timeout(Some(Duration::from_secs(95)))?;
         self.get()
     }
+    pub(super) fn exchange<T: DeserializeOwned>(
+        &mut self,
+        request: &impl Serialize,
+        budget: Duration,
+    ) -> Result<T> {
+        self.socket.deadline(Some(Instant::now() + budget))?;
+        let response = self.put(request).and_then(|()| self.get());
+        self.socket.deadline(None)?;
+        response
+    }
     pub fn put(&mut self, record: &impl Serialize) -> Result<()> {
         let body = serde_json::to_vec(record)?;
         ensure!(body.len() <= 2_097_152, "Response too large");
@@ -277,6 +404,65 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trickling_frame_cannot_extend_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let mut socket = Cancellation::default()
+            .attach(listener.accept().unwrap().0)
+            .unwrap();
+        peer.write_all(&[0, 100]).unwrap();
+        let feeder = std::thread::spawn(move || {
+            for _ in 0..100 {
+                if peer.write_all(&[0]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let start = Instant::now();
+        socket
+            .deadline(Some(start + Duration::from_millis(150)))
+            .unwrap();
+        let error = receive(&mut socket).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        ));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(socket);
+        feeder.join().unwrap();
+    }
+
+    #[test]
+    fn cancellation_interrupts_an_established_link() {
+        let host = Identity::generate().unwrap();
+        let pin = host.public.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cancel = Cancellation::default();
+        let other = cancel.clone();
+        let worker = std::thread::spawn(move || {
+            let mut server = Link::handshake(listener.accept().unwrap().0, &host, None).unwrap();
+            assert_eq!(server.get::<u8>().unwrap(), 7);
+            other.cancel();
+            assert!(server.get::<u8>().is_err());
+        });
+        let mut link = Link::connect_monitored(
+            &addr.to_string(),
+            &Identity::generate().unwrap(),
+            &pin,
+            &cancel,
+        )
+        .unwrap();
+        let start = Instant::now();
+        assert!(link.exchange::<u8>(&7u8, READ_TIMEOUT).is_err());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(cancel.cancelled());
+        worker.join().unwrap();
+    }
+
     #[test]
     fn authenticated_chunked_round_trip() {
         let host = Identity::generate().unwrap();
@@ -298,8 +484,19 @@ mod tests {
         assert_eq!(number.len(), 6);
         assert_eq!(link.get::<String>().unwrap(), number);
         let data = "x".repeat(119998);
-        link.put(&data).unwrap();
-        assert_eq!(link.get::<String>().unwrap(), data);
+        assert_eq!(
+            link.exchange::<String>(&data, Duration::from_secs(5))
+                .unwrap(),
+            data
+        );
+        assert_eq!(
+            link.socket.tcp().read_timeout().unwrap(),
+            Some(READ_TIMEOUT)
+        );
+        assert_eq!(
+            link.socket.tcp().write_timeout().unwrap(),
+            Some(WRITE_TIMEOUT)
+        );
         worker.join().unwrap();
     }
     #[test]

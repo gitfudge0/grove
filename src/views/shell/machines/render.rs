@@ -1129,7 +1129,7 @@ impl Render for Machines {
                 .child(note(if self.online {
                     self.state.computer.clone()
                 } else {
-                    format!("{} · Offline", self.state.computer)
+                    format!("{} · {}", self.state.computer, self.connection_label())
                 }));
             if self.access == Access::Development && self.online && self.draft.is_none() {
                 header = header
@@ -1156,10 +1156,8 @@ impl Render for Machines {
                     },
                     if self.online {
                         format!("Connected · {}", route_name(&self.route))
-                    } else if self.diagnostic.is_some() {
-                        "Offline".into()
                     } else {
-                        "Connecting".into()
+                        self.connection_label().into()
                     }
                 )));
         }

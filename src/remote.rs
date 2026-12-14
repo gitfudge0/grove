@@ -19,6 +19,7 @@ mod activity;
 pub mod invitation;
 pub mod nearby;
 pub mod pair_code;
+mod recovery;
 pub mod relay;
 mod side_chat;
 pub(crate) use side_chat::SideChatState;
@@ -516,10 +517,21 @@ pub struct Client {
     pub grant: Grant,
 }
 impl Client {
+    #[cfg(test)]
     pub fn connect(route: &str, identity: &Identity, key: &str, code: &str) -> Result<Self> {
-        let mut link = Link::connect(route, identity, key)?;
-        link.put(&code)?;
-        let grant = link.get::<Option<Grant>>()?.ok_or(AccessDenied)?;
+        Self::connect_monitored(route, identity, key, code, &wire::Cancellation::default())
+    }
+    fn connect_monitored(
+        route: &str,
+        identity: &Identity,
+        key: &str,
+        code: &str,
+        cancel: &wire::Cancellation,
+    ) -> Result<Self> {
+        let mut link = Link::connect_monitored(route, identity, key, cancel)?;
+        let grant = link
+            .exchange::<Option<Grant>>(&code, Duration::from_secs(10))?
+            .ok_or(AccessDenied)?;
         Ok(Self { link, grant })
     }
     pub fn call(&mut self, req: &Request) -> Result<Response> {
@@ -527,8 +539,13 @@ impl Client {
             ensure!(self.grant.access >= Access::Agents);
             return attachments::transmit(&mut self.link, req, op, selection);
         }
-        self.link.put(req)?;
-        self.link.get()
+        // The host allows 18s for a command. Keep a separate, shorter
+        // failure budget for idle polls and a full budget per history page.
+        let budget = match req.op {
+            Op::Inspect | Op::InspectDelta => Duration::from_secs(4),
+            _ => Duration::from_secs(30),
+        };
+        self.link.exchange(req, budget)
     }
 }
 #[derive(Serialize, Deserialize, Clone)]

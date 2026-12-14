@@ -141,9 +141,20 @@ enum Navigate {
     Manage,
 }
 impl EventEmitter<Navigate> for Fleet {}
-pub(super) fn use_computer(key: String, cx: &mut App) {
+pub(super) fn use_computer(key: String, w: &mut Window, cx: &mut App) {
     if let Some(hub) = fleet(cx) {
         hub.update(cx, |this, cx| {
+            // Explicit pairing may restore a revoked grant on identical routes.
+            if let Some(panel) = this.clients.get(&key) {
+                if panel.read(cx).phase == LinkPhase::Denied {
+                    let routes = this.service.read(cx).host.book.hosts.get(&key).cloned();
+                    if let Some(routes) = routes {
+                        panel.update(cx, |p, cx| {
+                            p.connect(key.clone(), routes, String::new(), w, cx)
+                        });
+                    }
+                }
+            }
             this.selected = Some(key);
             this.prepare_models(cx);
             this.note.clear();
@@ -251,14 +262,30 @@ impl Shell {
 impl Fleet {
     fn sync(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let hosts = self.service.read(cx).host.book.hosts.clone();
-        self.clients.retain(|key, _| hosts.contains_key(key));
+        self.clients.retain(|key, panel| {
+            if hosts.contains_key(key) {
+                return true;
+            }
+            panel.update(cx, |p, cx| {
+                p.disconnect(cx);
+                cx.notify();
+            });
+            false
+        });
         self.choices.retain(|key, _| hosts.contains_key(key));
         for (key, routes) in hosts {
             if let Some(panel) = self.clients.get(&key) {
                 let client = panel.read(cx);
-                if client.pending.is_none() && (client.key.is_empty() || client.routes != routes) {
+                if client.phase != LinkPhase::Denied
+                    && (client.key.is_empty() || client.routes != routes)
+                {
                     panel.update(cx, |p, cx| {
-                        p.connect(key, routes, String::new(), w, cx);
+                        if let Some(monitor) = &p.monitor {
+                            monitor.update_routes(routes.clone());
+                            p.routes = routes;
+                        } else {
+                            p.connect(key, routes, String::new(), w, cx);
+                        }
                         cx.notify()
                     });
                 }
@@ -504,25 +531,10 @@ fn picker(
                                                 choice.clear_catalogs()
                                             }
                                             Pick::Retry => {
-                                                if let (Some(p), Some(routes)) = (
-                                                    this.clients.get(k),
-                                                    this.service
-                                                        .read(cx)
-                                                        .host
-                                                        .book
-                                                        .hosts
-                                                        .get(k)
-                                                        .cloned(),
-                                                ) {
-                                                    p.update(cx, |p, cx| {
+                                                if let Some(panel) = this.clients.get(k) {
+                                                    panel.update(cx, |p, cx| {
                                                         if !p.online {
-                                                            p.connect(
-                                                                k.clone(),
-                                                                routes,
-                                                                String::new(),
-                                                                w,
-                                                                cx,
-                                                            );
+                                                            let _ = p.action(Ui::Retry, w, cx);
                                                             cx.notify()
                                                         }
                                                     });
@@ -568,15 +580,7 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     )];
     for (k, p) in &f.clients {
         pcs.push((
-            format!(
-                "{} · {}",
-                f.name(k, cx),
-                if p.read(cx).online {
-                    "Online"
-                } else {
-                    "Offline"
-                }
-            ),
+            format!("{} · {}", f.name(k, cx), p.read(cx).connection_label()),
             Pick::Computer(Some(k.clone())),
             key.as_ref() == Some(k),
         ));
@@ -584,7 +588,7 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     if key
         .as_ref()
         .and_then(|k| f.clients.get(k))
-        .is_some_and(|p| !p.read(cx).online)
+        .is_some_and(|p| !p.read(cx).online && p.read(cx).monitor.is_some())
     {
         pcs.push(("Reconnect now".into(), Pick::Retry, false))
     }
@@ -796,7 +800,7 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
                 .cloned()
                 .unwrap_or_else(|| legacy_card(s, *sid, title, wt, project));
             if !client.online {
-                card.status = "Disconnected".into();
+                card.status = client.connection_label().into();
             }
             rows.push(RemoteRow {
                 can_finish: client.can_finish(*sid),

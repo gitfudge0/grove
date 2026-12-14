@@ -3,6 +3,12 @@
 use super::*;
 use futures::{executor::block_on, SinkExt};
 
+mod control;
+mod dial;
+#[cfg(test)]
+mod outage_tests;
+pub use control::{Control, Handle};
+
 pub enum Update {
     Connected(String, Access, u64),
     Reply(Response),
@@ -11,35 +17,52 @@ pub enum Update {
     Offline(String),
 }
 pub fn monitor(
-    routes: Vec<String>,
+    mut routes: Vec<String>,
     identity: Identity,
     key: String,
     mut code: String,
     rx: mpsc::Receiver<(u64, Request)>,
     mut events: channel::Sender<Update>,
+    control: Arc<Control>,
 ) {
     let mut target = Target::default();
     let mut backoff = 1;
     let mut uncertain = None;
     let mut connection = 0u64;
+    let mut preferred = None;
+    let mut network = recovery::Network::new();
     loop {
+        if control.stopped() {
+            return;
+        }
+        if let Some(updated) = control.take_routes() {
+            routes = updated;
+            preferred = None;
+        }
         let mut last = String::new();
-        for route in &routes {
-            let mut client = match Client::connect(route, &identity, &key, &code) {
-                Ok(c) => c,
-                Err(e) if e.is::<AccessDenied>() => {
-                    // An authenticated refusal applies to this key on every transport.
-                    let _ = block_on(events.send(Update::Reply(Response::Denied)));
-                    return;
-                }
-                Err(e) => {
-                    last = e.to_string();
-                    continue;
-                }
-            };
+        let mut candidates = routes.clone();
+        if let Some(addr) = &preferred {
+            candidates.sort_by_key(|r| r != addr);
+        }
+        while !candidates.is_empty() {
+            let (route, mut client, mut socket) =
+                match dial::connect(&mut candidates, &identity, &key, &code, &control) {
+                    Ok(c) => c,
+                    Err(e) if e.is::<AccessDenied>() => {
+                        // An authenticated refusal applies to this key on every transport.
+                        let _ = block_on(events.send(Update::Reply(Response::Denied)));
+                        return;
+                    }
+                    Err(e) => {
+                        last = e.to_string();
+                        break;
+                    }
+                };
             code.clear();
             connection += 1;
-            backoff = 1;
+            let mut healthy_since = None;
+            let mut current_route = route.clone();
+            control.take_retry();
             if block_on(events.send(Update::Connected(
                 route.clone(),
                 client.grant.access,
@@ -52,8 +75,11 @@ pub fn monitor(
             let mut history = history::Mirror::default();
             let mut on_relay = route.starts_with("relay:");
             let mut next_probe = Instant::now() + Duration::from_secs(30);
-            let mut probe: Option<thread::JoinHandle<Option<(String, Client)>>> = None;
+            let mut probe: Option<thread::JoinHandle<Option<dial::Connected>>> = None;
             loop {
+                if control.stopped() {
+                    return;
+                }
                 if let Some(id) = uncertain.take() {
                     let lookup = Request {
                         op: Op::Receipt(id),
@@ -86,6 +112,12 @@ pub fn monitor(
                 };
                 match client.call(&request) {
                     Ok(Response::State(mut state)) => {
+                        if healthy_since.get_or_insert_with(Instant::now).elapsed()
+                            >= Duration::from_secs(5)
+                        {
+                            backoff = 1;
+                            preferred = Some(current_route.clone());
+                        }
                         if state.parity
                             && state.selected != 0
                             && state.selected == target.session
@@ -114,14 +146,32 @@ pub fn monitor(
                             return;
                         }
                     }
-                    Ok(_) => {
+                    Ok(Response::Denied) => {
                         let _ = block_on(events.send(Update::Reply(Response::Denied)));
                         return;
+                    }
+                    Ok(_) => {
+                        last = "Host state unavailable".into();
+                        break;
                     }
                     Err(e) => {
                         last = e.to_string();
                         break;
                     }
+                }
+                if let Some(updated) = control.take_routes() {
+                    routes = updated;
+                    candidates = routes
+                        .iter()
+                        .filter(|r| **r != current_route)
+                        .cloned()
+                        .collect();
+                    next_probe = Instant::now();
+                    control.take_retry();
+                }
+                if network.changed() {
+                    next_probe = Instant::now();
+                    preferred = None;
                 }
                 match rx.recv_timeout(Duration::from_millis(750)) {
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -129,9 +179,15 @@ pub fn monitor(
                         // Only switch between requests. An old, queued mutation is
                         // rejected by the generation check below, never replayed.
                         if probe.as_ref().is_some_and(|p| p.is_finished()) {
-                            if let Some((addr, direct)) =
-                                probe.take().unwrap().join().ok().flatten()
+                            if let Some((addr, direct, token)) =
+                                probe.take().and_then(|p| p.join().ok()).flatten()
                             {
+                                socket.cancel();
+                                socket = token;
+                                current_route = addr.clone();
+                                healthy_since = None;
+                                candidates.retain(|r| r != &addr);
+                                candidates.push(route.clone());
                                 client = direct;
                                 history = history::Mirror::default();
                                 on_relay = false;
@@ -150,19 +206,17 @@ pub fn monitor(
                             next_probe = Instant::now() + Duration::from_secs(30);
                             let (routes, identity, key) =
                                 (routes.clone(), identity.clone(), key.clone());
+                            let control = control.clone();
                             probe = Some(thread::spawn(move || {
-                                routes
+                                let mut direct = routes
                                     .into_iter()
                                     .filter(|r| {
                                         r.parse::<std::net::SocketAddrV4>()
                                             .is_ok_and(|a| a.ip().is_private() && a.port() == PORT)
                                     })
                                     .take(12)
-                                    .find_map(|addr| {
-                                        Client::connect(&addr, &identity, &key, "")
-                                            .ok()
-                                            .map(|c| (addr, c))
-                                    })
+                                    .collect();
+                                dial::connect(&mut direct, &identity, &key, "", &control).ok()
                             }));
                         }
                         continue;
@@ -243,30 +297,48 @@ pub fn monitor(
                     }
                 }
             }
-            // Never send a queued mutation on another route.
+            socket.cancel();
+            // Only a transmitted request owns a receipt. A queued command
+            // never reached the host, even if it has a locally allocated ID.
+            while let Ok((_, job)) = rx.try_recv() {
+                if !job.op.passive() {
+                    last = "Connection changed. Action not sent.".into();
+                }
+            }
             if block_on(events.send(Update::Offline(format!("Disconnected. {last}")))).is_err() {
                 return;
             }
-            // Fence the old connection before considering any alternative.
-            while let Ok((_, req)) = rx.try_recv() {
-                if !req.op.passive() {
-                    uncertain = Some(req.id);
-                }
-            }
         }
-        if block_on(events.send(Update::Offline(format!("{last} · retrying in {backoff}s"))))
+        let wait = recovery::delay(backoff);
+        let seconds = wait.as_millis().div_ceil(1000);
+        if block_on(events.send(Update::Offline(format!("{last} · retrying in {seconds}s"))))
             .is_err()
         {
             return;
         }
-        match rx.recv_timeout(Duration::from_secs(backoff)) {
-            Err(mpsc::RecvTimeoutError::Timeout) => backoff = (backoff * 2).min(30),
-            Ok((_, req)) => {
-                if !req.op.passive() {
-                    uncertain = Some(req.id);
-                }
+        let until = Instant::now() + wait;
+        // A slow dial is not evidence of suspend. Watch gaps during the wait.
+        network = recovery::Network::new();
+        while !control.take_retry() && !control.stopped() {
+            if network.changed() {
+                preferred = None;
+                backoff = 1;
+                break;
             }
-            Err(_) => return,
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                backoff = (backoff * 2).min(30);
+                break;
+            }
+            match rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Ok((_, req)) if !req.op.passive() => {
+                    let _ = block_on(events.send(Update::Offline(
+                        "Connection changed. Action not sent.".into(),
+                    )));
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -289,6 +361,8 @@ mod tests {
         ];
         let id = random();
         let expected = id.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let queued = tx.clone();
         let server = thread::spawn(move || {
             let attach = |listener: TcpListener| {
                 let mut link = Link::handshake(listener.accept().unwrap().0, &host, None).unwrap();
@@ -306,6 +380,16 @@ mod tests {
             let action: Request = a.get().unwrap();
             assert_eq!(action.id, expected);
             assert!(matches!(action.op, Op::Input(_)));
+            queued
+                .send((
+                    1,
+                    Request {
+                        id: random(),
+                        target: Target::default(),
+                        op: Op::Input(vec![66]),
+                    },
+                ))
+                .unwrap();
             drop(a);
             let mut b = attach(second);
             assert!(matches!(b.get::<Request>().unwrap().op,Op::Receipt(value) if value==expected));
@@ -313,7 +397,6 @@ mod tests {
             assert!(matches!(b.get::<Request>().unwrap().op, Op::Inspect));
             b.put(&Response::Denied).unwrap();
         });
-        let (tx, rx) = mpsc::sync_channel(1);
         let (events, mut updates) = channel::channel(8);
         let worker = thread::spawn(move || {
             monitor(
@@ -323,6 +406,7 @@ mod tests {
                 String::new(),
                 rx,
                 events,
+                Arc::default(),
             )
         });
         tx.send((

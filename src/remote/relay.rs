@@ -1,5 +1,6 @@
 //! Outbound TLS rendezvous. The relay signs no grants and terminates no Noise
 //! sessions. Only a trusted build can select the relay, never a pasted link.
+use super::wire::Stream as _;
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -9,10 +10,13 @@ use std::{
     net::{TcpStream, ToSocketAddrs},
 };
 
-type Socket = StreamOwned<ClientConnection, TcpStream>;
+type Socket = StreamOwned<ClientConnection, wire::TimedSocket>;
 impl wire::Stream for Socket {
     fn tcp(&self) -> &TcpStream {
-        &self.sock
+        self.sock.tcp()
+    }
+    fn deadline(&mut self, deadline: Option<Instant>) -> std::io::Result<()> {
+        self.sock.deadline(deadline)
     }
 }
 
@@ -43,7 +47,7 @@ pub fn key(identity: &Identity) -> String {
     B64.encode(signing_key(identity).public_key().as_ref())
 }
 
-fn open() -> Result<(Socket, [u8; 32])> {
+fn open(cancel: &wire::Cancellation) -> Result<(Socket, [u8; 32])> {
     let address = endpoint().context("Internet sharing unavailable in this build")?;
     let (host, _) = address.rsplit_once(':').context("Invalid relay address")?;
     let mut roots = RootCertStore::empty();
@@ -58,15 +62,22 @@ fn open() -> Result<(Socket, [u8; 32])> {
             .with_root_certificates(roots)
             .with_no_client_auth();
     let client = ClientConnection::new(Arc::new(config), host.to_owned().try_into()?)?;
+    let end = Instant::now() + Duration::from_secs(6);
     let tcp = address
         .to_socket_addrs()?
         .take(6)
-        .find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(4)).ok())
+        .take_while(|_| !cancel.cancelled())
+        .find_map(|a| {
+            TcpStream::connect_timeout(
+                &a,
+                Duration::from_secs(4).min(end.saturating_duration_since(Instant::now())),
+            )
+            .ok()
+        })
         .context("Cannot reach Grove relay")?;
     tcp.set_nodelay(true)?;
-    tcp.set_read_timeout(Some(Duration::from_secs(6)))?;
-    tcp.set_write_timeout(Some(Duration::from_secs(6)))?;
-    let mut stream = StreamOwned::new(client, tcp);
+    let mut stream = StreamOwned::new(client, cancel.attach(tcp)?);
+    stream.deadline(Some(Instant::now() + Duration::from_secs(6)))?;
     let mut challenge = [0; 32];
     stream.read_exact(&mut challenge)?;
     Ok((stream, challenge))
@@ -79,14 +90,14 @@ fn expect(stream: &mut Socket, marker: u8) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn connect(key: &str) -> Result<Socket> {
+pub(super) fn connect(key: &str, cancel: &wire::Cancellation) -> Result<Socket> {
     ensure!(
         key.len() == 43 && B64.decode(key).is_ok_and(|v| v.len() == 32),
         "Invalid relay address"
     );
     ensure!(configured(), "Internet sharing unavailable in this build");
     let (mut stream, _) =
-        open().context("Cannot reach Grove relay. Check your internet connection.")?;
+        open(cancel).context("Cannot reach Grove relay. Check your internet connection.")?;
     writeln!(stream, "C {key}")?;
     stream.flush()?;
     expect(&mut stream, b'P').context("Computer offline. Check that Grove is open and sharing.")?;
@@ -94,8 +105,8 @@ pub(super) fn connect(key: &str) -> Result<Socket> {
 }
 
 pub(super) fn lookup(bucket: u8) -> Result<Vec<(String, String)>> {
-    let (mut stream, _) =
-        open().context("Could not reach the relay. Check your network or use an invitation.")?;
+    let (mut stream, _) = open(&wire::Cancellation::default())
+        .context("Could not reach the relay. Check your network or use an invitation.")?;
     writeln!(stream, "F {}", char::from(bucket))?;
     stream.flush()?;
     let mut count = [0];
@@ -116,7 +127,7 @@ pub(super) fn lookup(bucket: u8) -> Result<Vec<(String, String)>> {
 }
 
 fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Socket> {
-    let (mut stream, challenge) = open()?;
+    let (mut stream, challenge) = open(&wire::Cancellation::default())?;
     let signer = signing_key(id);
     if let Some(bucket) = bucket {
         let hint = format!("{}{}", char::from(bucket), id.public);
@@ -138,7 +149,11 @@ fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Sock
     }
     stream.flush()?;
     expect(&mut stream, b'R')?;
-    stream.sock.set_read_timeout(Some(Duration::from_secs(1)))?;
+    stream.deadline(None)?;
+    stream
+        .tcp()
+        .set_read_timeout(Some(Duration::from_secs(1)))?;
+    let mut network = recovery::Network::new();
     let start = Instant::now();
     while live.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(65) {
         let mut marker = [0];
@@ -150,7 +165,10 @@ fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Sock
                     std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
                 ) =>
             {
-                continue
+                if network.changed() {
+                    break;
+                }
+                continue;
             }
             _ => break,
         }
@@ -189,6 +207,7 @@ fn run(
                 thread::sleep(Duration::from_millis(250));
                 continue;
             }
+            let before = recovery::generation();
             let started = Instant::now();
             match register(&id, &live, code.as_ref().map(|c| c.0)) {
                 Ok(stream) => {
@@ -205,9 +224,21 @@ fn run(
                         }
                     }));
                 }
-                Err(_) if started.elapsed() >= Duration::from_secs(50) => delay = 1,
+                Err(_)
+                    if recovery::generation() != before
+                        || started.elapsed() >= Duration::from_secs(50) =>
+                {
+                    delay = 1
+                }
                 Err(_) => {
-                    thread::sleep(Duration::from_secs(delay));
+                    let mut network = recovery::Network::new();
+                    let until = Instant::now() + recovery::delay(delay);
+                    while live.load(Ordering::Acquire)
+                        && Instant::now() < until
+                        && !network.changed()
+                    {
+                        thread::sleep(Duration::from_millis(250));
+                    }
                     delay = (delay * 2).min(30);
                 }
             }

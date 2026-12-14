@@ -241,7 +241,10 @@ fn computers_network_qa() {
                         .unwrap();
                     }
                 }
-                for _ in 0..300 {
+                let mut original = None;
+                let mut dropped = None;
+                let mut restored = None;
+                for _ in 0..if work { 500 } else { 300 } {
                     cx.background_executor()
                         .timer(Duration::from_millis(100))
                         .await;
@@ -373,6 +376,43 @@ fn computers_network_qa() {
                             assert!(!p.state.workspace.is_empty());
                             true
                         });
+                        if mode.ends_with("-recovery") {
+                            let (key, generation, connection, label) = cx.update(|cx| {
+                                let p = panel.read(cx);
+                                (
+                                    p.key.clone(),
+                                    p.state.generation.clone(),
+                                    p.connection,
+                                    p.connection_label(),
+                                )
+                            });
+                            if original.is_none() && done {
+                                original = Some((key.clone(), generation.clone(), connection));
+                                std::fs::write(out.join("ready"), "ok").unwrap();
+                            }
+                            if out.join("dropped").exists() {
+                                let since = dropped.get_or_insert_with(Instant::now);
+                                if label == "Reconnecting" && !out.join("offline").exists() {
+                                    eprintln!("Loss detected in {:?}", since.elapsed());
+                                    snapshot("reconnecting");
+                                    std::fs::write(out.join("offline"), "ok").unwrap();
+                                }
+                            }
+                            if !out.join("restored").exists() {
+                                continue;
+                            }
+                            let since = restored.get_or_insert_with(Instant::now);
+                            if done {
+                                let (old_key, old_generation, old_connection) =
+                                    original.as_ref().unwrap();
+                                assert_eq!(&key, old_key);
+                                assert_eq!(&generation, old_generation);
+                                assert!(connection > *old_connection);
+                                assert!(out.join("offline").exists());
+                                eprintln!("Fresh state after restoration in {:?}", since.elapsed());
+                                snapshot("recovered");
+                            }
+                        }
                         if done {
                             if work {
                                 let (id, pin, route) = cx.update(|cx| {
@@ -444,9 +484,17 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
     } else {
         &route
     };
-    let mut client = Client::connect(route, &id, &pin, "").unwrap();
+    let client = Client::connect(route, &id, &pin, "").unwrap();
     assert_eq!(client.grant.access, Access::Development);
+    let mut client = Some(client);
+    let reconnect = std::cell::Cell::new(false);
     let mut call = |target: &Target, op| {
+        if reconnect.replace(false) {
+            drop(client.take());
+            client = Some(Client::connect(route, &id, &pin, "").unwrap());
+            assert_eq!(client.as_ref().unwrap().grant.access, Access::Development);
+        }
+        let client = client.as_mut().unwrap();
         let allow_error = matches!(
             &op,
             Op::Catalog { .. } | Op::Artifacts(_) | Op::FinishSession
@@ -622,6 +670,22 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             target.turn = None;
             sessions.push(target.clone());
         }
+        // Cut the controller stream while both real host sessions still exist.
+        reconnect.set(true);
+        for session in &sessions {
+            let Response::State(state) = call(session, Op::Inspect) else {
+                panic!("missing restored session");
+            };
+            assert_eq!(state.generation, session.generation);
+            assert_eq!(state.selected, session.session);
+            assert!(state.prompt_receipts.values().filter(|v| **v).count() >= 2);
+            eprintln!(
+                "{:?}: restored selected session and both prompt receipts after reconnect",
+                state.session_cards[&session.session].agent
+            );
+        }
+        // A replacement connection must respect the old control lease.
+        std::thread::sleep(Duration::from_secs(5));
         exercise_artifacts(&out, &sessions, &mut call);
         for (index, closing) in sessions.iter().enumerate() {
             let Response::State(before) = call(closing, Op::Inspect) else {
@@ -688,7 +752,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
     }
     assert!(out.join("revoked").exists());
     assert!(!matches!(
-        client.call(&Request {
+        client.as_mut().unwrap().call(&Request {
             target,
             op: Op::Inspect,
             id: random()

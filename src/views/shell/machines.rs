@@ -186,6 +186,14 @@ struct HomeDraft {
     open: bool,
     since: Instant,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkPhase {
+    Connecting,
+    Syncing,
+    Recovering,
+    Denied,
+}
+
 pub(crate) struct Machines {
     fork_draft: Option<(String, u64, grove_core::provider::SavedComposerDraft)>,
     conversations: HashMap<(String, u64), conversation::Conversation>,
@@ -224,6 +232,8 @@ pub(crate) struct Machines {
     route: String,
     routes: Vec<String>,
     access: Access,
+    phase: LinkPhase,
+    monitor: Option<client::Handle>,
     online: bool,
     status: String,
     worker: Option<mpsc::SyncSender<(u64, Request)>>,
@@ -361,6 +371,8 @@ impl Machines {
             route: String::new(),
             routes: vec![],
             access: Access::View,
+            phase: LinkPhase::Connecting,
+            monitor: None,
             online: false,
             status: String::new(),
             worker: None,
@@ -432,9 +444,23 @@ impl Machines {
             .unwrap_or_default();
         self.input.update(cx, |i, cx| i.set_value(draft, w, cx));
     }
+    fn connection_label(&self) -> &'static str {
+        if self.online {
+            return "Online";
+        }
+        match self.phase {
+            LinkPhase::Connecting => "Connecting",
+            LinkPhase::Syncing => "Synchronizing",
+            LinkPhase::Recovering => "Reconnecting",
+            LinkPhase::Denied => "Access removed",
+        }
+    }
+
     fn disconnect(&mut self, cx: &App) {
         self.remember(cx);
         self.buffer.clear();
+        self.monitor = None;
+        self.phase = LinkPhase::Connecting;
         self.worker = None;
         self.archive = None;
         self.artifacts = Default::default();
@@ -478,7 +504,9 @@ impl Machines {
         self.worker = Some(tx);
         let (send, mut events) = channel::channel(2);
         self.status = "Connecting…".into();
-        std::thread::spawn(move || client::monitor(routes, identity, key, code, rx, send));
+        let control = std::sync::Arc::new(client::Control::default());
+        self.monitor = Some(client::Handle(control.clone()));
+        std::thread::spawn(move || client::monitor(routes, identity, key, code, rx, send, control));
         cx.spawn_in(w, async move |this, cx| {
             while let Some(update) = events.next().await {
                 if !this
@@ -521,6 +549,7 @@ impl Machines {
                 self.archive = None;
                 self.artifacts = Default::default();
                 self.online = false;
+                self.phase = LinkPhase::Syncing;
                 self.connection = connection;
                 self.route = route;
                 self.diagnostic = None;
@@ -561,7 +590,7 @@ impl Machines {
                     let key = self.key.clone();
                     self.disconnect(cx);
                     self.page = Page::Hub;
-                    fleet::use_computer(key, cx);
+                    fleet::use_computer(key, w, cx);
                 }
             }
             Update::Offline(msg) => {
@@ -571,18 +600,20 @@ impl Machines {
                 self.pending = None;
                 self.online = false;
                 self.confirm = None;
-                self.status = if msg.starts_with("Previous action") {
-                    msg.clone()
-                } else if msg.contains("relay") || msg.contains("Relay") {
-                    "Internet connection unavailable. Retrying…".into()
+                self.phase = LinkPhase::Recovering;
+                self.status = if msg.contains("Action not sent") {
+                    "Connection changed. Action not sent.".into()
+                } else if let Some((_, delay)) = msg.rsplit_once(" · retrying in ") {
+                    format!("Connection lost. Retrying in {delay}.")
                 } else {
-                    "Computer offline. Retrying…".into()
+                    "Reconnecting…".into()
                 };
                 self.conversation_error(self.status.clone(), cx);
                 self.diagnostic = Some(msg);
             }
             Update::Reply(Response::Denied) => {
                 self.disconnect(cx);
+                self.phase = LinkPhase::Denied;
                 self.status =
                     "Access removed or invitation expired. Pair again on the host.".into();
             }
@@ -604,7 +635,11 @@ impl Machines {
                 if initial && !self.status.starts_with("Previous action") {
                     self.status.clear();
                 }
-                if self.target.generation == s.generation && self.target.session != s.selected {
+                if self.target.generation == s.generation
+                    && self.target.session != s.selected
+                    && (self.target.session == 0
+                        || s.sessions.iter().any(|row| row.0 == self.target.session))
+                {
                     if initial {
                         if let Some(tx) = &self.worker {
                             let _ = tx.try_send((
@@ -1192,18 +1227,11 @@ impl Machines {
             Ui::Retry => {
                 // Wake the existing worker so a pending invite or operation receipt survives.
                 ensure!(!self.online, "Already connected");
-                self.worker
+                self.monitor
                     .as_ref()
                     .context("Reconnect from Computers")?
-                    .try_send((
-                        self.connection,
-                        Request {
-                            target: self.target.clone(),
-                            id: random(),
-                            op: Op::Inspect,
-                        },
-                    ))
-                    .map_err(|_| anyhow::anyhow!("Already reconnecting…"))?;
+                    .retry();
+                self.phase = LinkPhase::Recovering;
                 self.status = "Reconnecting…".into();
                 self.diagnostic = None;
             }
