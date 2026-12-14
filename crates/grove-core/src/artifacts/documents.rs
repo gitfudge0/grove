@@ -61,8 +61,16 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         })
         .collect();
     let directory = visuals::directory().ok();
-    let mut latest = std::collections::HashMap::new();
-    for reference in &saved.visuals {
+    let plan_publications: std::collections::HashSet<_> = saved
+        .rich_plans
+        .revisions
+        .iter()
+        .filter_map(|revision| revision.publication.as_ref().map(|r| &r.publication_id))
+        .collect();
+    for (index, reference) in saved.visuals.iter().enumerate() {
+        if plan_publications.contains(&reference.publication_id) {
+            continue;
+        }
         let (position, received) = indices
             .get(reference.item_id.as_str())
             .copied()
@@ -71,29 +79,24 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
             .as_deref()
             .and_then(|dir| visuals::publication_path(dir, reference).ok())
             .map_or(0, |path| modified(&path));
-        let rank = (position, modified_time);
-        let existing = latest.entry(reference.visual_id.as_str()).or_insert((
-            rank,
-            reference,
-            received.max(modified_time),
-        ));
-        if rank >= existing.0 {
-            *existing = (rank, reference, received.max(modified_time));
-        }
-    }
-    for (_, reference, time) in latest.into_values() {
         let content = visuals::read(reference).map_or_default(|html| readable_html(&html));
-        out.insert(
-            format!("visual:{}", reference.visual_id),
+        let row = out.insert(
+            format!("visual:{}", reference.publication_id),
             reference.title.clone(),
             "HTML",
-            time,
+            if received != 0 {
+                received
+            } else {
+                modified_time
+            },
             content,
             Target::Visual(reference.clone()),
         );
+        row.series = Some(format!("{}:visual:{}", saved.key, reference.visual_id));
+        row.sequence = (position, index);
     }
     let roots = crate::rich_plan::plan_roots(saved);
-    for revision in &saved.rich_plans.revisions {
+    for (index, revision) in saved.rich_plans.revisions.iter().enumerate() {
         let plan = &revision.document;
         let text = plan.markdown_body();
         let received = indices
@@ -106,8 +109,14 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
                 .ok()
                 .map_or(0, |path| modified(&path))
         };
-        out.insert(
-            format!("plan:{}", plan.plan_id),
+        let series = format!("{}:plan:{}", saved.key, plan.plan_id);
+        let row = out.insert(
+            format!(
+                "plan:{}:{}:{}",
+                plan.plan_id.len(),
+                plan.plan_id,
+                plan.revision_id
+            ),
             plan.title.clone(),
             "HTML",
             time,
@@ -120,6 +129,8 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
                 Target::Visual,
             ),
         );
+        row.series = Some(series);
+        row.sequence = (index, 0);
     }
     for (id, time, document) in [description(&saved.key), review(&saved.key)]
         .into_iter()

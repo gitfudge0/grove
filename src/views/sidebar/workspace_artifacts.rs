@@ -1,7 +1,7 @@
 //! Workspace-wide browsing of outputs from retained conversations.
 use super::*;
 use gpui_component::input::InputEvent;
-use grove_core::artifacts::Artifact;
+use grove_core::artifacts::{artifact_groups, Artifact};
 use std::collections::BTreeMap;
 
 mod loading;
@@ -22,7 +22,11 @@ pub(super) struct WorkspaceArtifacts {
     input: Entity<InputState>,
     _input_events: gpui::Subscription,
     rows: Vec<CatalogRow>,
-    results: Vec<ResultRow>,
+    results: Vec<Vec<ResultRow>>,
+    expanded: HashSet<String>,
+    // Search opens matching histories without changing the unfiltered view.
+    search_collapsed: HashSet<String>,
+    last_query: String,
     project: Option<String>,
     checkout: Option<String>,
     loading: bool,
@@ -37,8 +41,9 @@ pub(super) struct WorkspaceArtifacts {
 
 impl WorkspaceArtifacts {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Sidebar>) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search titles and content"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search titles and content across versions")
+        });
         let events = cx.subscribe(&input, |sidebar, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 sidebar.workspace_artifacts.filter(cx);
@@ -50,6 +55,9 @@ impl WorkspaceArtifacts {
             _input_events: events,
             rows: Vec::new(),
             results: Vec::new(),
+            expanded: HashSet::new(),
+            search_collapsed: HashSet::new(),
+            last_query: String::new(),
             project: None,
             checkout: None,
             loading: false,
@@ -68,6 +76,7 @@ impl WorkspaceArtifacts {
         self.refresh = None;
         self.rows.clear();
         self.results.clear();
+        self.expanded.clear();
         self.generation += 1;
         self.loading = false;
         self.error = None;
@@ -84,31 +93,76 @@ impl WorkspaceArtifacts {
 
     fn filter(&mut self, cx: &App) {
         let query = self.query(cx);
-        self.results = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, row)| {
+        if self.last_query != query {
+            self.search_collapsed.clear();
+            self.last_query.clone_from(&query);
+        }
+        self.results = artifact_groups(self.rows.iter().map(|row| &row.artifact))
+            .into_iter()
+            .filter_map(|indices| {
+                let latest = &self.rows[*indices.first()?];
                 if self
                     .project
                     .as_ref()
-                    .is_some_and(|p| p != &row.project_path)
+                    .is_some_and(|p| p != &latest.project_path)
                     || self
                         .checkout
                         .as_ref()
-                        .is_some_and(|p| p != &row.artifact.worktree)
+                        .is_some_and(|p| p != &latest.artifact.worktree)
                 {
                     return None;
                 }
-                let excerpt = row.search_text.excerpt(&query);
-                (query.is_empty()
-                    || excerpt.is_some()
-                    || row.artifact.title.to_lowercase().contains(&query))
-                .then_some(ResultRow { index, excerpt })
+                let mut matches = query.is_empty();
+                let versions = indices
+                    .into_iter()
+                    .map(|index| {
+                        let row = &self.rows[index];
+                        let excerpt = row.search_text.excerpt(&query);
+                        matches = matches
+                            || excerpt.is_some()
+                            || row.artifact.title.to_lowercase().contains(&query);
+                        ResultRow { index, excerpt }
+                    })
+                    .collect();
+                matches.then_some(versions)
             })
             .collect();
         self.scroll
             .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+    }
+
+    fn is_expanded(&self, key: &str) -> bool {
+        if self.last_query.is_empty() {
+            self.expanded.contains(key)
+        } else {
+            !self.search_collapsed.contains(key)
+        }
+    }
+
+    fn versioned_ids(&self) -> impl Iterator<Item = &str> {
+        self.results
+            .iter()
+            .filter(|versions| versions.len() > 1)
+            .map(|versions| self.rows[versions[0].index].artifact.group_id())
+    }
+
+    pub(super) fn set_expanded(&mut self, group: Option<String>, expanded: bool) {
+        let keys = match group {
+            Some(key) => vec![key],
+            None => self.versioned_ids().map(str::to_owned).collect(),
+        };
+        let (set, insert) = if self.last_query.is_empty() {
+            (&mut self.expanded, expanded)
+        } else {
+            (&mut self.search_collapsed, !expanded)
+        };
+        for key in keys {
+            if insert {
+                set.insert(key);
+            } else {
+                set.remove(&key);
+            }
+        }
     }
 
     fn select_filter(&mut self, project: bool, key: Option<String>, cx: &App) {

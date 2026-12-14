@@ -139,12 +139,17 @@ fn latest_plan_revision_opens_saved_body_even_after_source_file_disappears() {
         })).unwrap());
     }
     let rows = conversation_artifacts(&saved);
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].content.as_ref(), "Changed revision");
-    let OpenDocument::Html(html) = rows[0].open_document().unwrap() else {
-        panic!("expected plan HTML")
-    };
-    assert!(html.contains("Changed revision"));
+    assert_eq!(rows.len(), 2);
+    let groups = artifact_groups(&rows);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].len(), 2);
+    for (&index, expected) in groups[0].iter().zip(["Changed revision", "First revision"]) {
+        assert_eq!(rows[index].content.as_ref(), expected);
+        let OpenDocument::Html(html) = rows[index].open_document().unwrap() else {
+            panic!("expected plan HTML")
+        };
+        assert!(html.contains(expected));
+    }
 }
 
 #[cfg(unix)]
@@ -178,4 +183,50 @@ fn historical_fences_are_artifacts_only_under_legacy_transcript_policy() {
     let rows = conversation_artifacts(&saved);
     assert_eq!(rows[0].title, "Previous report");
     assert_eq!(rows[0].content.as_ref(), "Some text");
+}
+
+#[test]
+fn visual_history_uses_transcript_order_and_scopes_lineage_to_the_owner() {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let mut saved = SavedSession::empty("owner".into(), provider, "App".into(), String::new());
+        for (id, time) in [("first", 42), ("other", 41), ("last", 42)] {
+            saved
+                .items
+                .push(serde_json::json!({"id":id,"groveReceivedAt":time}));
+        }
+        // Recovery can append an older receipt after the newer one.
+        for (id, visual, title) in [
+            ("last", "board", "Renamed"),
+            ("other", "unrelated", "Renamed"),
+            ("first", "board", "Original"),
+        ] {
+            saved.visuals.push(
+                serde_json::from_value(serde_json::json!({
+                    "scope":"scope","visual_id":visual,"revision_id":id,"publication_id":id,
+                    "source_digest":"digest","item_id":id,"turn_id":"turn","title":title
+                }))
+                .unwrap(),
+            );
+        }
+        let mut rows = conversation_artifacts(&saved);
+        let groups = artifact_groups(&rows);
+        assert_eq!(groups.len(), 2);
+        let history = &groups[0];
+        assert_eq!(history.len(), 2);
+        assert_eq!(rows[history[0]].title, "Renamed");
+        assert_eq!(rows[history[1]].title, "Original");
+        assert_ne!(rows[history[0]].id, rows[history[1]].id);
+        assert_eq!(
+            rows[history[1]]
+                .publication()
+                .unwrap()
+                .unwrap()
+                .publication_id,
+            "first"
+        );
+
+        saved.key = "fork".into();
+        rows.extend(conversation_artifacts(&saved));
+        assert_eq!(artifact_groups(&rows).len(), 4);
+    }
 }

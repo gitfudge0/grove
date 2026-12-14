@@ -14,15 +14,30 @@ fn conversation_and_workspace_artifact_capture() {
         std::env::var_os("GROVE_CONFIG_DIR").as_deref(),
         Some(config.as_os_str())
     );
-    let snapshot: SavedSession =
-        serde_json::from_slice(&fs_err::read(config.join("smoke-snapshot.json")).unwrap()).unwrap();
-    let expected = snapshot
-        .visuals
-        .first()
-        .expect("published HTML artifact")
-        .title
-        .clone();
-    let output = config.parent().unwrap();
+    let qa = std::env::var_os("GROVE_VERSION_QA").map(std::path::PathBuf::from);
+    let snapshot: SavedSession = if qa.is_some() {
+        let mut saved = SavedSession::empty(
+            "version-qa".into(),
+            grove_core::provider::Provider::Codex,
+            "Grove".into(),
+            config.to_string_lossy().into_owned(),
+        );
+        add_version_fixture(&mut saved);
+        saved
+    } else {
+        serde_json::from_slice(&fs_err::read(config.join("smoke-snapshot.json")).unwrap()).unwrap()
+    };
+    let expected = if qa.is_some() {
+        "Checkout redesign".to_string()
+    } else {
+        snapshot
+            .visuals
+            .first()
+            .expect("published HTML artifact")
+            .title
+            .clone()
+    };
+    let output = qa.as_deref().unwrap_or_else(|| config.parent().unwrap());
     let mut cx = gpui::HeadlessAppContext::with_platform(
         crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
@@ -93,10 +108,30 @@ fn conversation_and_workspace_artifact_capture() {
         })
         .unwrap();
     let (sidebar, session) = handles.unwrap();
-    for state in ["empty", "published", "workspace"] {
+    for state in [
+        "empty",
+        "published",
+        "expanded",
+        "workspace",
+        "workspace-expanded",
+    ] {
+        if qa.is_none() && state.ends_with("expanded") {
+            continue;
+        }
         cx.update_window(window.into(), |_, window, cx| match state {
             "published" => session.update(cx, |session, cx| {
                 session.state.saved = snapshot.clone();
+                cx.notify();
+            }),
+            "expanded" => sidebar.update(cx, |view, cx| {
+                let state = &mut view.checkout_panel.artifacts;
+                state
+                    .expanded
+                    .extend(state.rows.iter().map(|item| item.group_id().to_owned()));
+                cx.notify();
+            }),
+            "workspace-expanded" => sidebar.update(cx, |view, cx| {
+                view.workspace_artifacts.set_expanded(None, true);
                 cx.notify();
             }),
             "workspace" => sidebar.update(cx, |view, cx| {
@@ -116,7 +151,7 @@ fn conversation_and_workspace_artifact_capture() {
             let view = sidebar.read(cx);
             match state {
                 "empty" => assert!(view.checkout_panel.artifacts.rows.is_empty()),
-                "published" => assert!(view
+                "published" | "expanded" => assert!(view
                     .checkout_panel
                     .artifacts
                     .rows

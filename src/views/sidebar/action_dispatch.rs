@@ -83,6 +83,7 @@ pub(super) enum Action {
     ClearHistoryFilters,
     ClearHistorySearch,
     OpenWorkspaceArtifact(String),
+    ExpandWorkspaceArtifacts(Option<String>, bool),
     ClearWorkspaceArtifactFilters,
     RefreshWorkspaceArtifacts,
     PreviewSessionHistory(String),
@@ -227,6 +228,10 @@ impl Sidebar {
             }
             Action::HistoryFilterMenu(project) => self.open_history_filter(project, window, cx),
             Action::OpenWorkspaceArtifact(id) => self.open_workspace_artifact(&id, window, cx),
+            Action::ExpandWorkspaceArtifacts(group, expanded) => {
+                self.workspace_artifacts.set_expanded(group, expanded);
+                cx.notify();
+            }
             Action::ClearWorkspaceArtifactFilters => {
                 self.workspace_artifacts.clear_filters(window, cx);
                 cx.notify();

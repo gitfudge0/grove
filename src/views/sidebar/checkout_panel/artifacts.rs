@@ -1,6 +1,8 @@
 //! The selected conversation's saved outputs in the Checkout card.
 use super::*;
-use grove_core::artifacts::{conversation_artifact_key, conversation_artifacts, Artifact};
+use grove_core::artifacts::{
+    artifact_groups, conversation_artifact_key, conversation_artifacts, Artifact,
+};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,6 +17,8 @@ struct Source {
 pub(super) struct ConversationArtifacts {
     source: Option<Source>,
     rows: Vec<Arc<Artifact>>,
+    groups: Vec<Vec<usize>>,
+    expanded: std::collections::HashSet<String>,
     loading: Option<gpui::Task<()>>,
     observer: Option<gpui::Subscription>,
 }
@@ -46,6 +50,8 @@ impl Sidebar {
                 .is_none_or(|previous| previous.session != source.session)
             {
                 state.rows.clear();
+                state.groups.clear();
+                state.expanded.clear();
                 state.observer = Some(cx.observe(&session, |this, session, cx| {
                     if this.checkout_panel.artifacts.source.is_some_and(|source| {
                         source.session == session.entity_id()
@@ -58,18 +64,21 @@ impl Sidebar {
             }
             state.source = Some(source);
             state.loading = Some(cx.spawn(async move |this, cx| {
-                let rows = cx
+                let (rows, groups) = cx
                     .background_spawn(async move {
-                        conversation_artifacts(&saved)
+                        let rows = conversation_artifacts(&saved)
                             .into_iter()
                             .map(Arc::new)
-                            .collect()
+                            .collect::<Vec<_>>();
+                        let groups = artifact_groups(rows.iter().map(Arc::as_ref));
+                        (rows, groups)
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     let state = &mut this.checkout_panel.artifacts;
                     if state.source == Some(source) {
                         state.rows = rows;
+                        state.groups = groups;
                         cx.notify();
                     }
                 });
@@ -99,11 +108,17 @@ impl Sidebar {
                     .child(icon("gallery", ICON_MD, c::FG_DIM()))
                     .child("Artifacts"),
             );
-        for artifact in &state.rows {
+        for (position, group) in state.groups.iter().enumerate() {
+            let artifact = &state.rows[group[0]];
+            let count = group.len();
             let item = artifact.clone();
             let primary = checkout_action(
                 format!("checkout-artifact-{}", item.id),
-                item.title.clone(),
+                if count > 1 {
+                    format!("Open latest version of {}", item.title)
+                } else {
+                    item.title.clone()
+                },
                 false,
                 window,
                 cx,
@@ -130,9 +145,146 @@ impl Sidebar {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_catalog_document((*item).clone(), window, cx);
             }));
-            section = section.child(div().w_full().flex().items_center().child(primary));
+            let row = div().w_full().flex().items_center().child(primary);
+            if count == 1 {
+                section = section.child(row);
+                continue;
+            }
+            let key = artifact.group_id().to_owned();
+            let expanded = state.expanded.contains(&key);
+            let verb = if expanded { "Collapse" } else { "Expand" };
+            let toggle = checkout_action(
+                format!("checkout-versions-{key}"),
+                format!("{verb} {count} versions of {}", artifact.title),
+                false,
+                window,
+                cx,
+            )
+            .debug_selector(move || format!("checkout-artifact-toggle-{position}"))
+            .icon_only()
+            .flex_shrink_0()
+            .h(rpx(ROW_H))
+            .px(rpx(SPACE_LG))
+            .gap(rpx(SPACE_SM))
+            .child(div().text_size(rpx(TEXT_SMALL)).child(format!("v{count}")))
+            .child(icon(
+                if expanded { "chev-down" } else { "chev-right" },
+                ICON_SM,
+                c::FG_DIM(),
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let open = &mut this.checkout_panel.artifacts.expanded;
+                if !open.remove(&key) {
+                    open.insert(key.clone());
+                }
+                cx.notify();
+            }));
+            section = section.child(row.child(toggle));
+            if expanded {
+                for (offset, &index) in group.iter().enumerate() {
+                    section = section.child(version_row(
+                        state.rows[index].clone(),
+                        count - offset,
+                        offset == 0,
+                        window,
+                        cx,
+                    ));
+                }
+            }
         }
         Some(section.into_any_element())
+    }
+}
+
+fn version_row(
+    item: Arc<Artifact>,
+    number: usize,
+    latest: bool,
+    window: &Window,
+    cx: &mut Context<Sidebar>,
+) -> gpui_component::button::Button {
+    let metadata = if latest {
+        "Latest".to_string()
+    } else if item.updated_at > 0 {
+        crate::views::codex_view::relative_message_time(item.updated_at)
+    } else {
+        String::new()
+    };
+    let color = if latest { c::BLUE() } else { c::FG_DIM() };
+    let marker = div()
+        .size(rpx(DOT_MD))
+        .rounded_full()
+        .border_1()
+        .border_color(color)
+        .bg(if latest { color } else { c::FIELD_FILL() });
+    let rail = div()
+        .h_full()
+        .w(rpx(STATUS_DOT_COL_W))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .absolute()
+                .h_full()
+                .w(gpui::px(1.))
+                .bg(c::BORDER_SOFT()),
+        )
+        .child(marker);
+    checkout_action(
+        format!("checkout-version-{}", item.id),
+        format!("{} v{number} {metadata}", item.title),
+        false,
+        window,
+        cx,
+    )
+    .debug_selector(|| "checkout-artifact-version".into())
+    .icon_only()
+    .h(rpx(MENU_ROW_H))
+    .w_full()
+    .min_w_0()
+    .pl(rpx(SPACE_2XL + (CONTROL_H - STATUS_DOT_COL_W) / 2.))
+    .pr(rpx(SPACE_2XL))
+    .gap(rpx(SPACE_MD))
+    .text_size(rpx(TEXT_SMALL))
+    .child(rail)
+    .child(div().flex_shrink_0().child(format!("v{number}")))
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(c::FG())
+            .child(item.title.clone()),
+    )
+    .child(div().flex_shrink_0().text_color(color).child(metadata))
+    .on_click(cx.listener(move |this, _, window, cx| {
+        this.open_catalog_document((*item).clone(), window, cx);
+    }))
+}
+
+#[cfg(test)]
+fn add_version_fixture(saved: &mut grove_core::provider::SavedSession) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for (plan, version, title, minutes) in [
+        ("audit", 1, "Accessibility audit", 180u64),
+        ("test", 1, "Basic navigation", 160),
+        ("test", 2, "Checkout test plan", 30),
+        ("layout", 1, "Initial layout", 120),
+        ("layout", 2, "Side-by-side comparison", 90),
+        ("layout", 3, "Grouped changes by status", 41),
+        ("layout", 4, "Checkout redesign", 4),
+    ] {
+        let id = format!("{plan}-{version}");
+        saved.items.push(serde_json::json!({"id":id,"type":"agentMessage","groveReceivedAt":now-minutes*60_000u64}));
+        saved.rich_plans.revisions.push(serde_json::from_value(serde_json::json!({
+            "message_id":id,"source":"fixture.grove-plan.json","assets":[],
+            "document":{"schema_version":1,"plan_id":plan,"revision_id":format!("r{version}"),"title":title,"markdown":"Sample plan"}
+        })).unwrap());
     }
 }
 
@@ -221,6 +373,22 @@ mod tests {
         cx.run_until_parked();
         let url = gpui::http_client::Url::from_file_path(report.canonicalize().unwrap()).unwrap();
         assert_eq!(cx.opened_url().as_deref(), Some(url.as_str()));
+        assert!(cx.debug_bounds("checkout-artifact-toggle-0").is_none());
+        session.update(cx, |session, cx| {
+            add_version_fixture(&mut session.state.saved);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("checkout-artifact-version").is_none());
+        // The newly created PDF is newer than every fixture revision.
+        assert!(cx.debug_bounds("checkout-artifact-toggle-0").is_none());
+        let toggle = cx.debug_bounds("checkout-artifact-toggle-1").unwrap();
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("checkout-artifact-version").is_some());
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("checkout-artifact-version").is_none());
         sidebar.update(cx, |view, cx| {
             view.select(Selection::Session(quiet.unwrap()), cx);
         });

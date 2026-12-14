@@ -50,9 +50,13 @@ Rules run in array order, before built-in conventions; the first match wins. Pat
 Files are limited to 64 KiB and 256 rules. A missing mapping uses built-ins. An unreadable or invalid mapping logs a warning and falls back to built-ins as a whole; it never removes changed files from the summary or diff. Overrides are read as data and execute no commands. Commit the mapping to share it with teammates and future worktrees.
 
 
+## Artifact versions
+
+Workspace Artifacts and the conversation’s Checkout panel collect revisions of the same visual or plan under a single title. Grove uses the saved visual or plan identifier within that conversation. Separate publications with the same title stay separate. Opening the title shows the latest version. Expand the history to open an earlier version, or search Workspace Artifacts for a phrase from that revision. Each original transcript link still opens its own saved version.
+
 ## Plan artifacts
 
-A Codex or Claude conversation can publish a versioned implementation plan as an offline HTML artifact. Grove consumes a single `grove-plan` fenced JSON object in the completed assistant response, validates its structure and registered-root asset paths, then renders it with the bundled shared document runtime. Short prose plans can remain in the conversation. Each published revision has an Artifact row and an immutable saved document. The Checkout plan entry and approval receipts open that same document.
+A Codex or Claude conversation can publish a versioned implementation plan as an offline HTML artifact. Grove consumes a single `grove-plan` fenced JSON object in the completed assistant response, validates its structure and registered-root asset paths, then renders it with the bundled shared document runtime. Short prose plans can remain in the conversation. Each published revision has a transcript Artifact row and an immutable saved document. Its Checkout history entry and any approval receipt open that same document.
 
 Use a stable `plan_id`, a distinct `revision_id`, a title, and either Markdown implementation detail or a tree of observable behavior claims. Presentation fields carry the requested outcome, risks, verification criteria, scope and revision changes. Claim exhibits may include code, diagrams, tables, local images and saved HTML attachments. Referenced assets use file paths relative to the checkout root. Decisions can carry suggested options and accept custom answers. The author cannot preselect a reader's answer.
 

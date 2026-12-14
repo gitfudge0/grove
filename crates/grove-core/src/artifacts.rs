@@ -28,6 +28,8 @@ pub struct Artifact {
     pub updated_at: u64,
     pub content: Arc<str>,
     target: Target,
+    series: Option<String>,
+    sequence: (usize, usize),
 }
 #[derive(Clone, Debug)]
 enum Target {
@@ -63,7 +65,28 @@ pub enum FileOpening {
     External,
 }
 
+/// Index the supplied catalog without copying document bodies or changing revision targets.
+/// Transcript order wins over file timestamps within each history, including restored bundles.
+pub fn artifact_groups<'a>(rows: impl IntoIterator<Item = &'a Artifact>) -> Vec<Vec<usize>> {
+    let rows: Vec<_> = rows.into_iter().collect();
+    let mut by_id: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        by_id.entry(row.group_id()).or_default().push(index);
+    }
+    let mut groups: Vec<_> = by_id.into_values().collect();
+    for group in &mut groups {
+        group.sort_by_key(|&index| std::cmp::Reverse(rows[index].sequence));
+    }
+    groups.sort_by(|a, b| recent_first(rows[a[0]], rows[b[0]]));
+    groups
+}
+
 impl Artifact {
+    /// Stable across revisions, scoped to this conversation even for inherited publications.
+    pub fn group_id(&self) -> &str {
+        self.series.as_deref().unwrap_or(&self.id)
+    }
+
     pub fn file_opening(&self) -> Option<FileOpening> {
         let Target::File { path, .. } = &self.target else {
             return None;
@@ -174,16 +197,18 @@ impl Inventory<'_> {
         updated_at: u64,
         content: String,
         target: Target,
-    ) {
-        self.rows.insert(
-            id.clone(),
-            Artifact {
+    ) -> &mut Artifact {
+        self.rows
+            .entry(id.clone())
+            .insert_entry(Artifact {
                 id: format!("{}:{id}", self.saved.key),
                 title,
                 kind,
                 updated_at,
                 content: content.into(),
                 target,
+                series: None,
+                sequence: (0, 0),
                 project: self.saved.project.clone(),
                 worktree: self.saved.cwd.clone(),
                 session_key: self.saved.key.clone(),
@@ -193,8 +218,8 @@ impl Inventory<'_> {
                     .clone()
                     .filter(|title| !title.is_empty())
                     .unwrap_or_else(|| self.saved.label.clone()),
-            },
-        );
+            })
+            .into_mut()
     }
 }
 pub fn conversation_artifacts(saved: &SavedSession) -> Vec<Artifact> {
@@ -210,12 +235,14 @@ pub fn conversation_artifacts(saved: &SavedSession) -> Vec<Artifact> {
     rows
 }
 fn order(rows: &mut [Artifact]) {
-    rows.sort_by(|a, b| {
-        b.updated_at
-            .cmp(&a.updated_at)
-            .then_with(|| a.title.cmp(&b.title))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    rows.sort_by(recent_first);
+}
+
+fn recent_first(a: &Artifact, b: &Artifact) -> std::cmp::Ordering {
+    b.updated_at
+        .cmp(&a.updated_at)
+        .then_with(|| a.title.cmp(&b.title))
+        .then_with(|| a.id.cmp(&b.id))
 }
 
 /// Prefer live snapshots during persistence, and hydrate retained records only after applying
