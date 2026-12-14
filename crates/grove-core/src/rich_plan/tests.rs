@@ -229,8 +229,9 @@ fn injected_authoring_example_imports_with_complete_v1_shapes() {
     import(&mut store, dir.path()).unwrap();
     let doc = &store.revisions[0].document;
     assert_eq!(doc.claims, [] as [crate::rich_plan::Claim; 0]);
-    assert!(doc.markdown_body().starts_with("# Outcome"));
-    assert!(doc.markdown_body().contains("verification"));
+    assert!(doc.implementation.is_some());
+    assert!(doc.markdown_body().starts_with("# Preserve drafts"));
+    assert!(doc.markdown_body().contains("Hello survives a round trip."));
     assert!(store.errors.is_empty());
 }
 #[test]
@@ -244,6 +245,10 @@ fn markdown_plans_preserve_exact_body_and_immutable_revision() {
     let mut store = PlanStore::default();
     import(&mut store, dir.path()).unwrap();
     assert_eq!(store.revisions[0].document.markdown_body(), body);
+    let html = store.revisions[0].artifact_html();
+    assert!(html.contains("<h2>Implementation</h2>"));
+    assert!(html.contains("<td>50 ms</td>"));
+    assert!(html.contains("fn main() {}"));
     assert!(store.revisions[0]
         .approval_text()
         .unwrap()
@@ -1429,4 +1434,114 @@ fn workflow_plan_input_is_anchored_and_feedback_is_bound_to_publication_and_revi
         .record_artifact_feedback(&reference, &answers, "stale")
         .is_err());
     assert!(saved.rich_plans.prepare_approval("plan", "r1").is_err());
+}
+
+#[test]
+fn chapter_artifact_requires_a_new_revision_after_answering_in_place() {
+    use crate::provider::Provider;
+    const ISOLATED: &str = "GROVE_CHAPTER_PUBLICATION_TEST";
+    if std::env::var_os(ISOLATED).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["rich_plan::tests::chapter_artifact_requires_a_new_revision_after_answering_in_place", "--exact"])
+            .env("GROVE_CONFIG_DIR", root.path()).env(ISOLATED, "1").output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        return;
+    }
+    for provider in [Provider::Codex, Provider::Claude] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut saved = SavedSession::empty(
+            crate::identity::random_id().unwrap(),
+            provider,
+            "test".into(),
+            dir.path().display().to_string(),
+        );
+        let raw = include_str!("chapters.json");
+        saved.items.push(serde_json::json!({"id":"draft","type":"agentMessage","text":format!("```grove-plan\n{raw}\n```")}));
+        import_completed(&mut saved);
+        let store = &mut saved.rich_plans;
+        assert!(store.errors.is_empty(), "{:?}", store.errors);
+        let draft = store.revisions[0].publication.clone().unwrap();
+        let html = crate::visuals::read(&draft).unwrap();
+        let main = html
+            .split_once("<main>")
+            .unwrap()
+            .1
+            .split_once("</main>")
+            .unwrap()
+            .0;
+        assert_eq!(main.matches("<doc-ask").count(), 3);
+        assert!(!main.contains("data-grove-action=\"approve\""));
+        assert!(main.contains("<doc-flow"));
+        assert!(main.contains("<h3>b. Decision</h3><p>None</p>"));
+        let mut rest = main;
+        for title in [
+            "Merge active statuses",
+            "Retire the nightly job",
+            "Select open cases",
+            "Expose the queue flag",
+        ] {
+            rest = rest.split_once(&format!("<h2>{title}</h2>")).unwrap().1;
+            for part in [
+                "a. What changes",
+                "b. Decision",
+                "c. How it works",
+                "d. Code",
+                "e. Checks",
+            ] {
+                rest = rest.split_once(&format!("<h3>{part}</h3>")).unwrap().1;
+            }
+        }
+        assert!(rest.contains("<h2>Delivery</h2>"));
+        assert!(store.prepare_approval("intake", "r1").is_err());
+        let answers = [
+            (decision_key("history"), "option:keep".to_owned()),
+            (decision_key("sort"), "option:old".to_owned()),
+            (decision_key("field"), "custom:queued_for_review".to_owned()),
+        ]
+        .into_iter()
+        .collect();
+        assert!(
+            store
+                .record_artifact_feedback(&draft, &answers, "")
+                .unwrap()
+                .2
+        );
+        assert!(store.prepare_approval("intake", "r1").is_err());
+        let (id, response) = store.prepare_delivery("intake", "r1").unwrap().unwrap();
+        assert!(response.contains("What happens to past retry dates?"));
+        store.confirm_delivery(id);
+        let mut doc: serde_json::Value = serde_json::from_str(raw).unwrap();
+        doc["revision_id"] = "r2".into();
+        doc["finalized_from"] = serde_json::json!({"revision_id":"r1","answers":{
+            "history":"Keep the audit log","sort":"Oldest first","field":"queued_for_review"
+        }});
+        let chapters = &mut doc["implementation"]["chapters"];
+        for chapter in chapters.as_array_mut().unwrap() {
+            chapter.as_object_mut().unwrap().remove("decisions");
+        }
+        let path = dir.path().join("plan.grove-plan.json");
+        fs_err::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        assert!(import(store, dir.path()).is_err());
+        let chapters = &mut doc["implementation"]["chapters"];
+        chapters[0]["files"][0]["note"] =
+            "Map active states to Open and keep the audit log.".into();
+        chapters[2]["files"][0]["note"] = "Share the filter and order by oldest first.".into();
+        chapters[3]["situations"][0]["planned"] = "Return queued_for_review=false.".into();
+        saved.items.push(serde_json::json!({"id":"final","type":"agentMessage","text":format!("```grove-plan\n{doc}\n```")}));
+        import_completed(&mut saved);
+        let store = &mut saved.rich_plans;
+        assert_eq!(store.revisions.len(), 2, "{:?}", store.errors);
+        let html = crate::visuals::read(store.revisions[1].publication.as_ref().unwrap()).unwrap();
+        assert!(html.contains("data-grove-action=\"approve\">Approve &amp; implement"));
+        assert!(!html.contains("<doc-ask id="));
+        assert!(store.prepare_approval("intake", "r1").is_err());
+        let (id, payload) = store.prepare_approval("intake", "r2").unwrap().unwrap();
+        assert!(payload.contains("Return queued_for_review=false."));
+        store.validate_dispatch(id).unwrap();
+    }
 }

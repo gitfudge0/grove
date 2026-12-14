@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "plan_id": "intake",
+  "revision_id": "r1",
+  "title": "Route open cases without a nightly sweep",
+  "presentation": {
+    "outcome": "Support staff see open cases as soon as they arrive. The inbox, email digest and API use the same rule.",
+    "risks": ["Older clients may still filter on Retried. Monitor empty inbox reports after rollout."],
+    "success_criteria": ["A retried case appears once.", "Answered cases stay out of the queue."]
+  },
+  "implementation": {
+    "slices": [
+      {"pr":"Now","chapters":["stages","sweep"]},
+      {"pr":"Part 2","chapters":["routing","api"],"depends_on":["Now"]}
+    ],
+    "flow": {
+      "nodes": [
+        {"id":"mail","label":"Email","shape":"actor"},
+        {"id":"portal","label":"Portal","shape":"actor"},
+        {"id":"state","label":"Case status","sublabel":"Open or Answered"},
+        {"id":"active","label":"Open?","shape":"diamond"},
+        {"id":"closed","label":"Archive","shape":"pill"},
+        {"id":"inbox","label":"Inbox"},
+        {"id":"digest","label":"Digest"},
+        {"id":"endpoint","label":"API"}
+      ],
+      "edges": [
+        {"from":"mail","to":"state"},
+        {"from":"portal","to":"state"},
+        {"from":"state","to":"active"},
+        {"from":"active","to":"closed","label":"No"},
+        {"from":"active","to":"inbox"},
+        {"from":"active","to":"digest","label":"Yes","dashed":true},
+        {"from":"active","to":"endpoint"}
+      ],
+      "groups":[{"label":"Readers","nodes":["inbox","digest","endpoint"]}],
+      "grid":[["mail",null,null,"inbox"],[null,"state","active","digest"],["portal",null,"closed","endpoint"]]
+    },
+    "chapters": [
+      {
+        "id":"stages","title":"Merge active statuses","who":"Support agents","criteria":["A retried case appears once."],"size":"M","pr":"Now",
+        "situations":[{"situation":"A courier retries a request","example":"Parcel 104 on 3 May","today":"Retried","planned":"Open"}],
+        "decisions":[{"id":"history","prompt":"What happens to past retry dates?","options":[
+          {"id":"keep","label":"Keep the audit log","description":"Preserve original dates for support."},
+          {"id":"drop","label":"Keep only the last date","description":"Show the most recent retry."}
+        ]}],
+        "exhibits":[{"kind":"table","columns":["Stored","Displayed"],"rows":[["New","Open"],["Retried","Open"],["Answered","Answered"]]}],
+        "files":[{"path":"app/models/ticket.rb","note":"Map active states to Open on read."}],
+        "sketches":[{"language":"ruby","text":"def open?\n  %w[new retried].include?(status)\nend"}],
+        "checks":[{"covers":"Retries","file":"test/ticket_test.rb","proves":"Both active states read as Open."}]
+      },
+      {
+        "id":"sweep","title":"Retire the nightly job","who":"On-call engineers","criteria":["A retried case appears once."],"size":"S","pr":"Now",
+        "situations":[{"situation":"Midnight passes","example":"4 May at 00:00 UTC","today":"Requeue retries","planned":"No scheduled write"}],
+        "exhibits":[{"kind":"table","columns":["Trigger","Action"],"rows":[["Case received","Save once"],["Midnight","None"]]}],
+        "files":[{"path":"config/jobs.yml","note":"Remove the retry sweep schedule."}],
+        "checks":[{"covers":"Scheduling","file":"test/jobs_test.rb","proves":"No retry job runs overnight."}]
+      },
+      {
+        "id":"routing","title":"Select open cases","who":"Inbox readers","criteria":["Answered cases stay out of the queue."],"size":"M","pr":"Part 2",
+        "situations":[{"situation":"A reply arrived yesterday","example":"Lena answered parcel 93 on 2 May","today":"Still shown for 24 hours","planned":"Hidden immediately"}],
+        "decisions":[{"id":"sort","prompt":"Which cases come first?","options":[
+          {"id":"old","label":"Oldest first","description":"Prioritize the longest wait."},
+          {"id":"new","label":"Newest first","description":"Prioritize incoming work."}
+        ]}],
+        "exhibits":[{"kind":"table","columns":["Status","In inbox"],"rows":[["Open","Yes"],["Answered","No"]]}],
+        "files":[{"path":"app/queries/inbox.rb","note":"Share the status filter with the digest."}],
+        "checks":[{"covers":"Answered cases","file":"test/inbox_test.rb","proves":"A reply removes the case from both views."}]
+      },
+      {
+        "id":"api","title":"Expose the queue flag","who":"Mobile clients","criteria":["Answered cases stay out of the queue."],"size":"S","pr":"Part 2",
+        "situations":[{"situation":"A client opens a case","example":"GET /cases/93","today":"Client infers eligibility","planned":"Server returns false"}],
+        "decisions":[{"id":"field","prompt":"What should clients call the flag?","options":[
+          {"id":"queued","label":"in_queue","description":"Describe membership."},
+          {"id":"eligible","label":"eligible","description":"Describe eligibility."}
+        ]}],
+        "exhibits":[{"kind":"table","columns":["Case","Flag"],"rows":[["104","true"],["93","false"]]}],
+        "files":[{"path":"app/api/cases.rb","note":"Return a boolean from the shared query."}],
+        "checks":[{"covers":"API parity","file":"test/api_test.rb","proves":"The flag matches inbox membership."}]
+      }
+    ],
+    "delivery": {
+      "commits":[
+        {"title":"Normalize statuses and stop the sweep","chapters":["stages","sweep"],"why":"Readers must recognize retries before scheduled writes stop."},
+        {"title":"Share the query and expose the flag","chapters":["routing","api"],"why":"The query depends on normalized statuses."}
+      ],
+      "release":["Deploy the server first.","Update mobile clients after the field ships."],
+      "production":["Drain pending retries.","Compare the inbox count with API results."]
+    },
+    "appendix":"### Out of scope\n\nClosed case retention stays unchanged."
+  }
+}

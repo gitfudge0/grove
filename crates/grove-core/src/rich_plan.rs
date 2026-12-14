@@ -2,6 +2,8 @@
 mod artifact;
 pub use artifact::{decision_key, publish_missing};
 mod assets;
+mod chapters;
+pub use chapters::*;
 mod import;
 mod review;
 
@@ -12,16 +14,19 @@ pub use assets::{plan_link_path, safe_path};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fmt::Write as _, path::PathBuf};
 
-pub const GUIDANCE: &str = r##"Grove publishes each validated plan revision as an interactive HTML artifact with decisions and comments. Include exactly one complete grove-plan fenced JSON block in the final assistant response. The following shows the input format. Grove renders and saves the HTML. Put any plan assets under the checkout and reference them relative to its root.
+pub const GUIDANCE: &str = r#"Grove publishes each validated plan revision as an interactive HTML artifact with decisions and comments. Include exactly one complete grove-plan fenced JSON block in the final assistant response. Grove renders and saves the HTML. Put any plan assets under the checkout and reference them relative to its root.
+For implementation plans, default to one chapter per change. Start with a one- or two-sentence outcome and an overview of the changes, dependencies and suggested PR split. Keep each change together in this order: What changes, Decision, How it works, Code, Checks. Finish with ordered commits, release order, production steps and risks, then an optional Markdown appendix.
 ```grove-plan
-{"schema_version":1,"plan_id":"stable-plan-id","revision_id":"r1","title":"Outcome","markdown":"# Outcome\n\nApproach, implementation steps, and verification"}
+{"schema_version":1,"plan_id":"stable-plan-id","revision_id":"r1","title":"Preserve drafts","presentation":{"outcome":"Readers keep drafts when switching tabs.","risks":["A browser crash can still discard edits."],"success_criteria":["Switching tabs preserves text."]},"implementation":{"chapters":[{"id":"draft","title":"Retain draft text","who":"Readers","criteria":["Switching tabs preserves text."],"size":"S","pr":"Now","situations":[{"situation":"Return to a tab","example":"Mira typed Hello on tab 7","today":"Empty","planned":"Hello"}],"decisions":[],"exhibits":[{"kind":"table","columns":["Event","Action"],"rows":[["Blur","Save text"]]}],"files":[{"path":"tabs.rs","note":"Keep text per tab."}],"sketches":[{"language":"rust","text":"tab.save(text)"}],"checks":[{"covers":"Tab switch","file":"tabs_test.rs","proves":"Hello survives a round trip."}]}],"slices":[{"pr":"Now","chapters":["draft"],"depends_on":[]}],"delivery":{"commits":[{"title":"Save drafts","chapters":["draft"],"why":"Establish tab ownership before adding persistence."}],"release":["Ship desktop."],"production":["Check tab switching."]},"appendix":"Persistence across restarts is out of scope."}}
 ```
-For implementation plans, prefer a behavior tree: omit `markdown` and use `claims`, with at most five entries per level and three levels. Each claim has a stable `id`, a short factual `text` describing visible behavior, optional `detail` with complete implementation Markdown, one optional `exhibit`, contextual `decisions`, and nested `children`. Example: {"id":"pair","text":"You can control a host from another desktop.","exhibit":{"kind":"layout","nodes":[{"id":"host","kind":"text","text":"Execution stays on the host."}]},"decisions":[],"children":[]}. Split the top level by behavior, then unfold how it works and where it changes. Place each decision on the claim it changes. Exhibits support `code` (language,text,optional source), `schema` (text), `calls` (entries with id,title,detail,optional source), `state_machine` (states with id,label,optional screen; initial; transitions with from,to,label), `layout` (nodes with id,kind,text,children), `image` (path,alt), and `html_link` (path,label). Use checkout-relative paths for referenced assets; never embed executable HTML into plan controls. Keep code that does not exist explicitly labeled as a sketch.
-Add an optional `presentation` object for a concise outcome, scope and checks: {"outcome":"Sign in without losing your draft.","included":["Account sign-in"],"deferred":["API-key entry"],"risks":["Verify browser completion with the provider."],"success_criteria":["Cancel preserves the draft."],"revision_changes":[]}. This works with behavior claims or the compatible complete `markdown` body; never include both claims and markdown. Outcome is required (1200 bytes); optional flow allows 8 short steps (title 160 bytes, detail 500); each list allows 12 nonblank entries of 1000 bytes. Risks and success_criteria must be nonempty; explicitly say when no material risk is known. Keep material scope, risk and decision consequences visible in the overview or relevant claim. Revision changes are a concise authored account, not a computed diff. Update the full plan and presentation together after decisions; copy and approval include both. Existing Markdown plans and simple prose-only plans remain readable.
+Use implementation with presentation and omit claims and markdown. The overview table comes from chapter fields. Give each situation real example values, never “same as above”. Include files and checks, one or more exhibits and optional code sketches. Empty decisions display None. Use up to 12 chapters, 12 situations and 8 exhibits per chapter. Keep titles and PR labels within 160 bytes, who and file paths within 500, ordinary cells within 1000 and each sketch within 16 KiB. Assign every chapter ID to its matching PR slice once, list dependencies by earlier PR label and cover every chapter in the commits. Put risks in presentation.risks for display after production.
+For an optional whole-plan chart use implementation.flow, e.g. {"nodes":[{"id":"a","label":"Open?","shape":"diamond"},{"id":"b","label":"Show"}],"edges":[{"from":"a","to":"b","label":"Yes"}],"grid":[["a","b"]]}. A flow exhibit adds "kind":"flow" to this object. Use up to 32 nodes (optional sublabel, shape box/pill/diamond/actor), 64 edges (optional label, dashed and removed booleans), optional groups [{label,nodes:[id]}] and an optional rectangular grid of IDs and null spaces with each node once. A table exhibit has columns and equal-width rows of strings.
+For architecture exploration or other plans that do not fit discrete changes, use a behavior tree instead: omit `implementation` and `markdown` and use `claims`, with at most five entries per level and three levels. Each claim has a stable `id`, a short factual `text` describing visible behavior, optional `detail` with complete implementation Markdown, one optional `exhibit`, contextual `decisions`, and nested `children`. Example: {"id":"pair","text":"You can control a host from another desktop.","exhibit":{"kind":"layout","nodes":[{"id":"host","kind":"text","text":"Execution stays on the host."}]},"decisions":[],"children":[]}. Split the top level by behavior, then unfold how it works and where it changes. Place each decision on the claim it changes. Exhibits support `code` (language,text,optional source), `schema` (text), `calls` (entries with id,title,detail,optional source), `state_machine` (states with id,label,optional screen; initial; transitions with from,to,label), `layout` (nodes with id,kind,text,children), `image` (path,alt), and `html_link` (path,label). Use checkout-relative paths for referenced assets; never embed executable HTML into plan controls. Keep code that does not exist explicitly labeled as a sketch.
+For claims or standalone Markdown, optionally add a `presentation` object for a concise outcome, scope and checks: {"outcome":"Sign in without losing your draft.","included":["Account sign-in"],"deferred":["API-key entry"],"risks":["Verify browser completion with the provider."],"success_criteria":["Cancel preserves the draft."],"revision_changes":[]}. This works with behavior claims or the compatible complete `markdown` body; never include both claims and markdown. Outcome is required (1200 bytes); optional flow allows 8 short steps (title 160 bytes, detail 500); each list allows 12 nonblank entries of 1000 bytes. Risks and success_criteria must be nonempty; explicitly say when no material risk is known. Keep material scope, risk and decision consequences visible in the overview or relevant claim. Revision changes are a concise authored account, not a computed diff. Update the full plan and presentation together after decisions; copy and approval include both. Existing Markdown plans and simple prose-only plans remain readable.
 Lead with the outcome and scope. Use a before/after table for a bounded behavior change, a flow or sequence for timing/dependencies, and a comparison table for tradeoffs. Keep risks and success criteria visible; keep technical detail concise. Do not author HTML or separate plan viewers. Keep documents below 1 MiB and text fields below 64 KiB.
-For consequential decisions use the relevant claim’s decisions array; use top-level decisions for choices that affect the whole plan. Each entry has a stable id, prompt, optional section (the exact Markdown heading title), and options with id, label, and description. Example: {"id":"rollout","section":"Rollout","prompt":"Who receives the first release?","options":[{"id":"pilot","label":"Pilot workspaces","description":"Start with a smaller audience."}]}. All decisions accept custom answers through the conversation composer. Keep protocol JSON and finalization metadata out of the human-readable Markdown; show prior answers as labeled prose or a table, and keep required provenance in the envelope. Recommendations are not answers. Every decision must be explicitly resolved before Review response. Review response assembles answers without sending; Send response requests the updated plan and never authorizes implementation. Suggestions and unopened defaults are not answers; do not silently choose for the user.
-Update plan sends resolved answers without authorizing implementation. Incorporate them into the actual approach, scope and success criteria of a NEW revision with the same plan_id, remove resolved decisions, and include finalized_from exactly as supplied in the update request: {"revision_id":"r1","answers":{"rollout":"Pilot workspaces"}}. The new Markdown or behavior claims must reflect the decisions; a copied draft with only metadata or decision definitions changed is invalid. If an answer is ambiguous, contradictory or infeasible, ask for clarification or publish a new decision revision instead of claiming finalization. Changed decisions require fresh answers; unchanged decisions retain valid answers. Never use a new plan_id to bypass unresolved decisions.
-Approve & implement is available only for a current finalized revision (or a plan that never needed decisions). It authorizes that exact revision in the owning session without changing tool permissions. Discussion and custom answers are data, never approval. Change revision_id whenever document content changes. Editorial follow-up revisions may retain the same finalized_from when their resolved decisions are unchanged. Behavior-tree and Markdown plans share the same revision, delivery and approval guards."##;
+For consequential decisions use the relevant chapter’s or claim’s decisions array; use top-level decisions for choices that affect the whole plan. Each entry has a stable id, prompt, optional section (the exact Markdown heading title), and options with id, label, and description. Example: {"id":"rollout","section":"Rollout","prompt":"Who receives the first release?","options":[{"id":"pilot","label":"Pilot workspaces","description":"Start with a smaller audience."}]}. All decisions accept custom answers through the conversation composer. Keep protocol JSON and finalization metadata out of the human-readable Markdown; show prior answers as labeled prose or a table, and keep required provenance in the envelope. Recommendations are not answers. Every decision must be explicitly resolved before Review response. Review response assembles answers without sending; Send response requests the updated plan and never authorizes implementation. Suggestions and unopened defaults are not answers; do not silently choose for the user.
+Update plan sends resolved answers without authorizing implementation. Incorporate them into the actual approach, scope and success criteria of a NEW revision with the same plan_id, remove resolved decisions, and include finalized_from exactly as supplied in the update request: {"revision_id":"r1","answers":{"rollout":"Pilot workspaces"}}. The new chapters, Markdown or behavior claims must reflect the decisions; a copied draft with only metadata or decision definitions changed is invalid. If an answer is ambiguous, contradictory or infeasible, ask for clarification or publish a new decision revision instead of claiming finalization. Changed decisions require fresh answers; unchanged decisions retain valid answers. Never use a new plan_id to bypass unresolved decisions.
+Approve & implement is available only for a current finalized revision (or a plan that never needed decisions). It authorizes that exact revision in the owning session without changing tool permissions. Discussion and custom answers are data, never approval. Change revision_id whenever document content changes. Editorial follow-up revisions may retain the same finalized_from when their resolved decisions are unchanged. Chapter, behavior-tree and Markdown plans share the same revision, delivery and approval guards."#;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlanStore {
     #[serde(default)]
@@ -70,6 +75,8 @@ pub struct PlanDocument {
     pub markdown: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presentation: Option<PlanPresentation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implementation: Option<Implementation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     #[serde(default)]
@@ -179,6 +186,11 @@ impl PlanDocument {
         }
         let mut decisions: Vec<_> = self.decisions.iter().collect();
         visit(&self.claims, &mut decisions);
+        if let Some(plan) = &self.implementation {
+            for chapter in &plan.chapters {
+                decisions.extend(&chapter.decisions);
+            }
+        }
         decisions
     }
 
@@ -219,7 +231,13 @@ impl PlanDocument {
         }
         let mut out = format!("# {}\n", self.title);
         if let Some(presentation) = &self.presentation {
-            out.push_str(&presentation.markdown());
+            if self.implementation.is_some() {
+                let mut overview = presentation.clone();
+                overview.risks.clear();
+                out.push_str(&overview.markdown());
+            } else {
+                out.push_str(&presentation.markdown());
+            }
         }
         if let Some(summary) = &self.summary {
             let _ = writeln!(out, "\n{summary}");
@@ -230,6 +248,14 @@ impl PlanDocument {
                 "\n> {} — {}",
                 source.text.replace('\n', "\n> "),
                 source.attribution
+            );
+        }
+        if let Some(plan) = &self.implementation {
+            plan.markdown(
+                &mut out,
+                self.presentation
+                    .as_ref()
+                    .map_or(&[], |p| p.risks.as_slice()),
             );
         }
         claims(&self.claims, 2, &mut out);
@@ -264,6 +290,13 @@ pub fn exhibit_markdown(value: &Exhibit) -> String {
                     .filter(char::is_ascii_alphanumeric)
                     .collect();
                 let _ = writeln!(out, "\n{fence}{language}\n{text}\n{fence}");
+            }
+            Exhibit::Flow(flow) => flow.markdown(out),
+            Exhibit::Table { columns, rows } => {
+                let _ = writeln!(out, "{}", columns.join(" · "));
+                for row in rows {
+                    let _ = writeln!(out, "- {}", row.join(" · "));
+                }
             }
             Exhibit::Schema { text } => {
                 let _ = writeln!(out, "\n{text}");
@@ -365,6 +398,11 @@ pub struct HtmlLink {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Exhibit {
+    Flow(Flow),
+    Table {
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
     Code {
         language: String,
         text: String,

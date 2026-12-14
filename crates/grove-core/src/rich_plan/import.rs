@@ -98,9 +98,14 @@ impl PlanStore {
             let (value, base) = document?;
             validate_strings(&value, 0)?;
             let doc: PlanDocument = serde_json::from_value(value).map_err(|e| e.to_string())?;
-            if doc.claims.is_empty() && doc.markdown.as_deref().is_none_or(|s| s.trim().is_empty())
+            if doc.presentation.is_none()
+                && doc.claims.is_empty()
+                && doc.markdown.as_deref().is_none_or(|s| s.trim().is_empty())
             {
-                return Err("Plan needs Markdown content or at least one behavior claim".into());
+                return Err(
+                    "Plan needs presentation, Markdown content or at least one behavior claim"
+                        .into(),
+                );
             }
             if let Some(markdown) = &doc.markdown {
                 if markdown.trim().is_empty() || !doc.claims.is_empty() {
@@ -128,6 +133,23 @@ impl PlanStore {
                 &base,
                 roots,
             )?;
+            if let Some(plan) = &doc.implementation {
+                if doc.markdown.is_some() || !doc.claims.is_empty() || doc.presentation.is_none() {
+                    return Err(
+                        "Use implementation with presentation and omit claims and markdown".into(),
+                    );
+                }
+                plan.validate()?;
+                for chapter in &plan.chapters {
+                    unique(&mut ids, &chapter.id)?;
+                    for decision in &chapter.decisions {
+                        validate_decision(decision, &mut ids)?;
+                    }
+                    for exhibit in &chapter.exhibits {
+                        validate_exhibit(exhibit, 0, &mut ids, &mut assets, &base, roots)?;
+                    }
+                }
+            }
             for decision in &doc.decisions {
                 validate_decision(decision, &mut ids)?;
             }
@@ -324,6 +346,8 @@ fn validate_exhibit(
         return Err("Exhibit depth exceeded".into());
     }
     match e {
+        Exhibit::Flow(flow) => flow.validate()?,
+        Exhibit::Table { columns, rows } => super::chapters::validate_table(columns, rows)?,
         Exhibit::Image { path, .. } => asset(path, false, assets, base, roots)?,
         Exhibit::HtmlLink { path, .. } => asset(path, true, assets, base, roots)?,
         Exhibit::Calls { entries } => {

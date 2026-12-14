@@ -989,15 +989,39 @@ function shapePath(shape, x, y, w, hh) {
 function fitFigure(frame, svgEl, W) {
   const btn = h('button', { class: 'fig-zoom', title: 'View full size', 'aria-label': 'View full size', onclick: (e) => { e.stopPropagation(); const big = svgEl.cloneNode(true); big.style.width = W + 'px'; big.querySelectorAll('[tabindex]').forEach((n) => n.removeAttribute('tabindex')); openSheet('Figure', h('div', { class: 'fig-frame', style: 'overflow:auto;max-height:70vh' }, big)); } }, '⤢');
   frame.style.position = 'relative'; frame.append(btn);
-  const fit = () => { const avail = frame.clientWidth - 28; const s = clamp(avail / W, 0.5, 1); frame.dataset.scale = s.toFixed(2); svgEl.style.width = (W * s) + 'px'; btn.hidden = s > 0.9; };
+  const minScale = frame.closest('doc-flow[data-plan-flow]') ? 0.9 : 0.5;
+  const fit = () => {
+    const s = clamp((frame.clientWidth - 28) / W, minScale, 1);
+    frame.dataset.scale = s.toFixed(2);
+    svgEl.style.width = (W * s) + 'px';
+    btn.hidden = s > 0.9;
+  };
   new ResizeObserver(fit).observe(frame); fit();
 }
 function arrowDefs() {
   const mk = (id) => svg('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, svg('path', { d: 'M0,0 L10,5 L0,10 z' }));
   return svg('defs', null, mk('nw-arr'), mk('nw-arr-new'), mk('nw-arr-gone'), mk('nw-arr-bold'));
 }
+// Grove's typed plan exhibits feed the same layout and figure controls as the DSL.
+// Use internal keys for every lookup, even for user ids such as "constructor".
+function planFlow({ nodes, edges, groups = [], grid = [] }) {
+  const ids = new Map(nodes.map((n, i) => [n.id, 'n' + i]));
+  const key = id => ids.get(id);
+  return {
+    dir: 'TB', errors: [], order: Array.from(ids.values()),
+    nodes: Object.fromEntries(nodes.map(n => [key(n.id), {
+      id: key(n.id), label: n.label, sub: n.sublabel || '', shape: n.shape, detail: []
+    }])),
+    edges: edges.map(e => ({
+      from: key(e.from), to: key(e.to), label: e.label || '', dash: e.dashed, mark: e.removed ? 'gone' : null
+    })),
+    groups: groups.map(g => ({ label: g.label, ids: g.nodes.map(key) })),
+    grid: grid.map(row => row.map(id => id == null ? null : key(id)))
+  };
+}
 define('doc-flow', (el) => {
-  const m = NW.parseFlow(srcOf(el)); errBox(el, m.errors, 'doc-flow');
+  const m = el.hasAttribute('data-plan-flow') ? planFlow(JSON.parse(el.dataset.planFlow)) : NW.parseFlow(srcOf(el));
+  errBox(el, m.errors, 'doc-flow');
   const lay = NW.layoutFlow(m);
   const root = svg('svg', { class: 'nw flow', xmlns: SVGNS, viewBox: `0 0 ${lay.W} ${lay.H}`, width: lay.W, height: lay.H, role: 'img' });
   root.append(arrowDefs());

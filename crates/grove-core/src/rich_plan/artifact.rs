@@ -4,6 +4,8 @@ use crate::workflow_document::{escape, publish, render};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::fmt::Write as _;
 
+mod chapters;
+
 pub fn decision_key(id: &str) -> String {
     format!("decision-{}", crate::visuals::digest(id.as_bytes()))
 }
@@ -49,6 +51,8 @@ fn markdown_html(source: &str) -> String {
 
 fn exhibit(body: &mut String, value: &Exhibit, assets: &[AssetSnapshot]) {
     match value {
+        Exhibit::Flow(flow) => chapters::flow(body, flow),
+        Exhibit::Table { columns, rows } => chapters::table(body, columns, rows),
         Exhibit::HtmlLink { path, label } => asset_button(body, path, label),
         Exhibit::Image { path, alt } => {
             if let Some(asset) = assets.iter().find(|a| {
@@ -213,7 +217,9 @@ impl PlanRevision {
             .filter(|text| !text.trim().is_empty())
             .or_else(|| doc.presentation.as_ref().map(|p| p.outcome.as_str()))
             .unwrap_or("");
-        if let Some(presentation) = &doc.presentation {
+        if let (Some(plan), Some(presentation)) = (&doc.implementation, &doc.presentation) {
+            chapters::render(&mut body, plan, presentation, introduction, &self.assets);
+        } else if let Some(presentation) = &doc.presentation {
             body.push_str("<section id=\"overview\"><h2>Overview</h2>");
             let overview = presentation.markdown();
             let text = if introduction == presentation.outcome {
