@@ -113,8 +113,8 @@ use work_activity::{
     tool_expansion_key, tool_failed, tool_is_running, tool_summary, work_duration_label,
 };
 
-#[cfg(test)]
 pub(crate) use composer_suggestions::file_choices;
+#[cfg(test)]
 use composer_suggestions::{completion_trigger, skill_choices, slash_choices};
 #[cfg(test)]
 use minimap::{message_minimap_entries, minimap_excerpt, MINIMAP_BUILDS};
