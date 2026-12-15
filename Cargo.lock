@@ -1666,6 +1666,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "data-encoding"
+version = "2.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+
+[[package]]
 name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3369,7 +3375,9 @@ dependencies = [
  "gpui_linux",
  "gpui_platform",
  "grove-core",
+ "grove-runtime",
  "grove-terminal",
+ "httparse",
  "if-addrs",
  "image",
  "libc",
@@ -3387,6 +3395,7 @@ dependencies = [
  "rustc-hash 2.1.2",
  "rustix",
  "rustls",
+ "rustls-pemfile",
  "rustybuzz",
  "semver",
  "serde",
@@ -3398,6 +3407,8 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "tungstenite",
+ "uds_windows",
  "ureq",
  "url",
  "webpki-roots",
@@ -3436,6 +3447,54 @@ dependencies = [
  "url",
  "wait-timeout",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "grove-runtime"
+version = "1.2.4-dev"
+dependencies = [
+ "anyhow",
+ "fs-err",
+ "grove-core",
+ "grove-terminal",
+ "portable-pty",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "grove-server"
+version = "1.2.4-dev"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "dirs 5.0.1",
+ "fs-err",
+ "futures",
+ "grove-core",
+ "grove-runtime",
+ "grove-terminal",
+ "httparse",
+ "if-addrs",
+ "image",
+ "libc",
+ "mdns-sd",
+ "portable-pty",
+ "ring",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "snow",
+ "spake2",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+ "tungstenite",
+ "uds_windows",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -6880,6 +6939,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustls-pemfile"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
 name = "rustls-pki-types"
 version = "1.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8794,6 +8862,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.24.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18e5b8366ee7a95b16d32197d0b2604b43a0be89dc5fac9f8e96ccafbaedda8a"
+dependencies = [
+ "byteorder",
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.8.7",
+ "sha1",
+ "thiserror 1.0.69",
+ "utf-8",
 ]
 
 [[package]]

@@ -1,0 +1,87 @@
+use super::*;
+
+pub(super) fn snapshot(id: &Identity) -> Result<local::Sharing> {
+    Ok(serde_json::from_str(&local::admin(
+        id,
+        vec!["sharing".into()],
+    )?)?)
+}
+
+impl Machines {
+    pub(super) fn apply_sharing(&mut self, mut state: local::Sharing, cx: &mut Context<Self>) {
+        self.service.update(cx, |service, cx| {
+            service.direct = state.direct;
+            service.host.book = std::mem::take(&mut state.book);
+            service.host.invitation = state.invitation.take().map(|(token, g, seconds)| {
+                (
+                    token,
+                    g,
+                    Instant::now() - std::time::Duration::from_secs(seconds),
+                )
+            });
+            service.server = state;
+            cx.notify()
+        });
+        cx.notify();
+    }
+
+    pub(super) fn server_control(&mut self, action: &Ui, cx: &mut Context<Self>) -> bool {
+        let level = |a: Access| match a {
+            Access::View => "view",
+            Access::Agents => "agents",
+            Access::Development => "full",
+        };
+        let args = match action {
+            Ui::ShowCode => vec!["pair"],
+            Ui::Share(true) => vec!["share"],
+            Ui::Share(false) => vec!["ssh-only"],
+            Ui::Disable => vec!["unshare"],
+            Ui::Invite => vec!["invite", level(self.invite_access)],
+            Ui::CopyInvite => vec!["copy-invite", level(self.invite_access)],
+            Ui::Advertise => vec!["nearby"],
+            Ui::Allow(number, Some(a)) => vec!["approve", number, level(*a)],
+            Ui::Allow(_, None) => vec!["deny"],
+            Ui::Change(key, a) => vec!["change", key, level(*a)],
+            Ui::Revoke(key) => vec!["revoke", key],
+            _ => return false,
+        }
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let invite = matches!(action, Ui::Invite | Ui::CopyInvite);
+        let nearby = matches!(action, Ui::Share(true));
+        let id = self.service.read(cx).host.identity.clone();
+        self.status = "Updating sharing…".into();
+        cx.spawn(async move |this, cx| {
+            let (result, status) = cx
+                .background_spawn(async move {
+                    let result = local::admin(&id, args).and_then(|msg| {
+                        if nearby {
+                            local::admin(&id, vec!["nearby".into()])
+                        } else {
+                            Ok(msg)
+                        }
+                    });
+                    (result, snapshot(&id))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(status) = status {
+                    this.apply_sharing(status, cx);
+                }
+                this.status = match result {
+                    Ok(link) if invite => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(link));
+                        "Invitation copied".into()
+                    }
+                    Ok(_) => String::new(),
+                    Err(e) => e.to_string(),
+                };
+                this.refresh_countdown(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+}

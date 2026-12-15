@@ -294,7 +294,7 @@ pub fn finish_history_reopen(key: &str) -> Result<(), String> {
     persistence::remove(&session_history_dir()?.join(format!("{key}.json")))
 }
 
-pub(crate) fn archive_closed_session(saved: &SavedSession) -> Result<(), String> {
+pub fn archive_closed_session(saved: &SavedSession) -> Result<(), String> {
     archive_closed_in_dirs(saved, &recovery_dir()?, &session_history_dir()?)
 }
 

@@ -1,0 +1,21 @@
+[package]
+name = "grove-runtime"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+grove-core = { path = "../grove-core" }
+grove-terminal = { path = "../grove-terminal" }
+portable-pty.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+fs-err.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

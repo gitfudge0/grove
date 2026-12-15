@@ -35,3 +35,5 @@ storage, not this directory. Record unresolved verification work in
 `verification.md` with its actual scope and limits.
 
 See the [remote machine decision log](remote-machines.md) for host ownership and connection design.
+
+See [server operation](server.md) for lifecycle, deployment and browser pairing.

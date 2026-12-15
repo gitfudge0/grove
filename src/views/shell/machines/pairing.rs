@@ -56,6 +56,9 @@ impl Service {
     }
 
     pub(super) fn discoverable(&self) -> bool {
+        if local::enabled() {
+            return self.server.nearby;
+        }
         self.direct
             && self.host.listener.is_some()
             && self.beacon.as_ref().is_some_and(nearby::Beacon::live)

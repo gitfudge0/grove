@@ -1,11 +1,18 @@
 //! Closed native sessions only. Opaque IDs are bound to a host generation,
 //! workspace and exact checkout. Reopen hydrates only the chosen transcript.
-use super::{Access, Connection, Grant, Response, Target};
+use super::Target;
+#[cfg(not(grove_server))]
+use super::{Access, Connection, Grant, Response};
+#[cfg(not(grove_server))]
 use crate::{runtime::Runtime, settings::SettingsState};
-use anyhow::{ensure, Context as _, Result};
+#[cfg(not(grove_server))]
+use anyhow::ensure;
+use anyhow::{Context as _, Result};
+#[cfg(not(grove_server))]
 use gpui::{App, Entity};
 use grove_core::provider::{self, SavedSession};
 use serde::{Deserialize, Serialize};
+#[cfg(not(grove_server))]
 use std::sync::mpsc;
 
 pub const PAGE: usize = 12;
@@ -28,7 +35,7 @@ pub struct Page {
     pub more: bool,
 }
 
-fn token(workspace: u64, target: &Target, key: &str) -> String {
+pub(super) fn token(workspace: u64, target: &Target, key: &str) -> String {
     grove_core::visuals::digest(
         format!(
             "{workspace}\0{}\0{}\0{}\0{key}",
@@ -38,19 +45,23 @@ fn token(workspace: u64, target: &Target, key: &str) -> String {
     )
 }
 
-fn permitted(saved: &SavedSession, target: &Target, allowed: impl Fn(&str) -> bool) -> bool {
+pub(super) fn permitted(
+    saved: &SavedSession,
+    target: &Target,
+    allowed: impl Fn(&str) -> bool,
+) -> bool {
     saved.cwd == target.checkout
         && !saved.project.is_empty()
         && allowed(&saved.cwd)
         && saved.roots.iter().all(|root| allowed(&root.wt_path))
 }
 
-enum Loaded {
+pub(super) enum Loaded {
     Inventory(Vec<SavedSession>, usize),
     Reopen(Box<SavedSession>),
 }
 
-fn load(request: Request, workspace: u64, target: &Target) -> Result<Loaded> {
+pub(super) fn load(request: Request, workspace: u64, target: &Target) -> Result<Loaded> {
     let metadata = provider::load_session_history_metadata()
         .map_err(|_| anyhow::anyhow!("Session history unavailable"))?;
     let mut matching = metadata
@@ -70,6 +81,7 @@ fn load(request: Request, workspace: u64, target: &Target) -> Result<Loaded> {
     }
 }
 
+#[cfg(not(grove_server))]
 fn finish(
     loaded: Loaded,
     target: &Target,
@@ -148,6 +160,7 @@ fn finish(
     }
 }
 
+#[cfg(not(grove_server))]
 pub(super) fn dispatch(
     runtime: &Entity<Runtime>,
     grant: &Grant,

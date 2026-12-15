@@ -222,7 +222,7 @@ impl Shell {
                 service,
                 clients: Default::default(),
                 choices: HashMap::new(),
-                selected: None,
+                selected: local::enabled().then(|| local::KEY.to_owned()),
                 note: String::new(),
             }
         });
@@ -309,7 +309,10 @@ impl Shell {
 }
 impl Fleet {
     fn sync(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let hosts = self.service.read(cx).host.book.hosts.clone();
+        let mut hosts = self.service.read(cx).host.book.hosts.clone();
+        if local::enabled() {
+            hosts.insert(local::KEY.into(), vec![local::ROUTE.into()]);
+        }
         self.clients.retain(|key, panel| {
             if hosts.contains_key(key) {
                 return true;
@@ -391,6 +394,9 @@ impl Fleet {
         cx.notify()
     }
     fn name(&self, key: &str, cx: &App) -> String {
+        if key == local::KEY {
+            return "This computer".into();
+        }
         let book = &self.service.read(cx).host.book;
         let label = book
             .names
@@ -665,11 +671,15 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     let f = hub.read(cx);
 
     let key = f.selected.clone();
-    let mut pcs = vec![(
-        format!("This computer · {}", computer_name()),
-        Pick::Computer(None),
-        key.is_none(),
-    )];
+    let mut pcs = if local::enabled() {
+        Vec::new()
+    } else {
+        vec![(
+            format!("This computer · {}", computer_name()),
+            Pick::Computer(None),
+            key.is_none(),
+        )]
+    };
     for (k, p) in &f.clients {
         pcs.push((
             format!("{} · {}", f.name(k, cx), p.read(cx).connection_label()),

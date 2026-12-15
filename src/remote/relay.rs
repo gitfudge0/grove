@@ -12,7 +12,7 @@ use std::{
 
 type Socket = StreamOwned<ClientConnection, wire::TimedSocket>;
 impl wire::Stream for Socket {
-    fn tcp(&self) -> &TcpStream {
+    fn tcp(&self) -> std::io::Result<&TcpStream> {
         self.sock.tcp()
     }
     fn deadline(&mut self, deadline: Option<Instant>) -> std::io::Result<()> {
@@ -151,7 +151,7 @@ fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Sock
     expect(&mut stream, b'R')?;
     stream.deadline(None)?;
     stream
-        .tcp()
+        .tcp()?
         .set_read_timeout(Some(Duration::from_secs(1)))?;
     let mut network = recovery::Network::new();
     let start = Instant::now();

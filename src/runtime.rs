@@ -292,6 +292,7 @@ impl Runtime {
             last_pty_dims: (dims.rows, dims.cols),
             pending_managed_launch: None,
             restoring_codex: !cfg!(test)
+                && !crate::remote::local::enabled()
                 && native_codex_enabled(&cx.global::<SettingsState>().store, None),
             native_title_observers: HashMap::new(),
             _observers: observers,

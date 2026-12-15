@@ -2,6 +2,7 @@
 mod version;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(grove_server)");
     version::emit();
     // Reference tooling compiles each validated generated document independently.
     // No generated document is interpreted or loaded by the production app.

@@ -1,3 +1,25 @@
+## Headless runtime verification
+
+The Linux desktop check launches a terminal through the GUI, sends a timed
+command through another client, closes the window and checks that the
+command finished while the GUI was absent. It compares the server PID,
+runtime generation and session ID after reopening. Browser QA covers access
+approval, workspace navigation, a PTY, reload, mobile layout, draft retention
+and revocation. The separate process tests cover control contention, grant
+levels, stale clients and explicit restart.
+
+An encrypted native client reconnected over loopback and lost access on
+revocation. Chromium also passed the web workflow over HTTPS and WSS with
+a pinned test certificate. Live Codex confirmed a first response and a
+follow-up after browser reload. Both replies were present after stopping
+and restarting the server.
+The available Claude CLI reported a signed-out account. Repeat the Claude
+check with an authorized existing session. Actor fixtures exercise both
+providers but cannot verify live Claude behavior. Outstanding checks include
+macOS and Windows lifecycle, real cross-machine TLS, SSH and relay routes,
+and end-to-end snapshot publication, approvals and questions with both
+providers. See [server QA](server.md#verification) for the commands.
+
 ## Connected computer sessions
 
 ### Connection recovery

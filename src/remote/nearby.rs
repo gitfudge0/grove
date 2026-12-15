@@ -6,7 +6,9 @@ mod tailscale;
 use super::*;
 use if_addrs::{IfAddr, Ifv4Addr};
 pub(super) use search::start as scan_code;
-pub use search::{watch, Update};
+#[cfg(not(grove_server))]
+pub use search::watch;
+pub use search::Update;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 const DISCOVERY: u16 = PORT + 1;
 const QUERY: &[u8] = b"grove-nearby/1";

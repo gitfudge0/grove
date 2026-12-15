@@ -50,6 +50,14 @@ If needed, remove quarantine from the downloaded Grove app only, then reopen it:
 xattr -dr com.apple.quarantine /Applications/Grove.app
 ```
 
+## Server and browser
+
+Grove includes the desktop, background server and web client in one executable.
+Closing the desktop leaves the server and its work running. Check with
+`grove server status` or explicitly end work with `grove server stop`.
+See [server setup and browser pairing](product/server.md) for private network
+access, permissions, upgrades and headless deployment.
+
 ## Develop
 
 Install [Rust](https://rustup.rs/) and Git. On macOS, install the command line tools with `xcode-select --install`. Linux needs the system packages listed in the [build workflow](.github/workflows/release.yml); Windows uses Rust’s MSVC toolchain and the C++ build tools.

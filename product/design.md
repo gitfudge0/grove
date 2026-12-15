@@ -6,6 +6,14 @@ Use the [project UI skill](../.agents/skills/grove-ui/SKILL.md) for implementati
 
 ## Connected computers
 
+This computer selects the local Grove server. Closing the desktop detaches the
+window and leaves the server active. Native sharing and browser access have
+independent lifetimes. Both clients identify the host and checkout, retain
+unsent drafts through interruptions and require explicit terminal keyboard
+capture. At narrow browser widths the session list opens as a drawer. The
+browser must leave inaccessible provider controls hidden and keep a visible
+connection state beside the active destination.
+
 - Nearby computers appear as they respond on local and private networks. Keep one row per identity in discovery order. Search again preserves recent results. Expire stale addresses after 15 seconds and remove the row when no address remains. Distinguish a search with no replies from unavailable discovery. Leave manual connection and invitation controls available. Stop searching when the user leaves nearby discovery or starts pairing.
 
 - Pairing uses the desktop illustration for sharing and the laptop for connecting. Align the six digits in two groups of three. Keep one accessible editor for typing, selection and paste. Show remaining time on the sharing computer and attach validation to the editor on the connecting computer.

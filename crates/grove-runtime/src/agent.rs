@@ -1,0 +1,178 @@
+//! Recovered sessions are dormant until an explicit user operation needs a provider.
+use anyhow::{Error, Result};
+use grove_core::{
+    claude, codex,
+    provider::{
+        Action, Connection, Handle, Provider, SavedSession, Snapshot, Status, SubmissionMode,
+    },
+};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+struct Pending {
+    id: u64,
+    action: Action,
+    expires: Instant,
+    authorized: Box<dyn Fn() -> bool + Send>,
+}
+
+pub struct Agent {
+    pub state: Snapshot,
+    transport: Option<Connection>,
+    pending: Option<Pending>,
+}
+
+impl Agent {
+    pub fn dormant(saved: SavedSession) -> Self {
+        let mut state = Snapshot::new(saved);
+        state.status = Status::Idle;
+        Self {
+            state,
+            pending: None,
+            transport: None,
+        }
+    }
+
+    pub fn activate(&mut self, args: Vec<String>) -> &Handle {
+        if self.transport.is_none() {
+            self.state.status = Status::Starting;
+        }
+        let saved = &self.state.saved;
+        let connection = self.transport.get_or_insert_with(|| match saved.provider {
+            Provider::Codex => codex::connect(saved.clone(), args),
+            Provider::Claude => claude::connect(saved.clone(), args),
+        });
+        &connection.handle
+    }
+
+    pub fn submit(
+        &mut self,
+        args: Vec<String>,
+        text: String,
+        images: Vec<String>,
+        mode: SubmissionMode,
+        authorized: impl Fn() -> bool + Send + 'static,
+    ) -> Result<u64> {
+        anyhow::ensure!(self.pending.is_none(), "Waiting for the first submission");
+        let starting = self.transport.is_none() || self.state.status == Status::Starting;
+        if !starting {
+            return self
+                .activate(args)
+                .submit_with_mode(text, images, mode)
+                .map_err(Error::msg);
+        }
+        anyhow::ensure!(
+            mode == SubmissionMode::Send,
+            "Wait for the provider to start"
+        );
+        let (id, action) = self.activate(args).prepare_submission(text, images);
+        self.pending = Some(Pending {
+            id,
+            action,
+            expires: Instant::now() + Duration::from_secs(60),
+            authorized: Box::new(authorized),
+        });
+        Ok(id)
+    }
+
+    pub fn poll(&mut self) -> bool {
+        let Some(connection) = &self.transport else {
+            return false;
+        };
+        let changed = match connection.updates.try_recv() {
+            Ok(snapshot) => {
+                self.state = snapshot;
+                true
+            }
+            Err(mpsc::TryRecvError::Empty) => false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.transport = None;
+                self.state.status = Status::Disconnected;
+                true
+            }
+        };
+        if let Some(p) = self.pending.as_ref() {
+            let active = (p.authorized)() && Instant::now() < p.expires;
+            if active && self.state.status == Status::Starting {
+                return changed;
+            }
+            let Some(pending) = self.pending.take() else {
+                return changed;
+            };
+            let dispatched = active
+                && self.state.status == Status::Idle
+                && self.state.turn_id.is_none()
+                && self
+                    .transport
+                    .as_ref()
+                    .is_some_and(|c| c.handle.send(pending.action).is_ok());
+            if !dispatched {
+                self.state.rejected_submission = Some(pending.id);
+                self.state.error.get_or_insert_with(|| {
+                    "Provider unavailable or access changed. Prompt was not sent.".into()
+                });
+            }
+            return true;
+        }
+        changed
+    }
+
+    pub fn archive(&mut self) -> Result<()> {
+        if let Some(connection) = self.transport.take() {
+            let (stopped, archived) = connection.handle.stop_archiving();
+            let timeout = std::time::Duration::from_secs(10);
+            stopped.recv_timeout(timeout)?;
+            archived.recv_timeout(timeout)?.map_err(Error::msg)
+        } else {
+            grove_core::provider::archive_closed_session(&self.state.saved).map_err(Error::msg)
+        }
+    }
+
+    pub fn stop(&mut self, archive: bool) -> Option<mpsc::Receiver<()>> {
+        self.transport
+            .take()
+            .map(|c| c.handle.stop_completion(archive))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn codex_and_claude_wait_for_idle_and_recheck_authority() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            for authorized in [true, false] {
+                let saved =
+                    SavedSession::empty("test".into(), provider, "test".into(), "/tmp".into());
+                let mut agent = Agent::dormant(saved);
+                let (handle, rx) = Handle::channel();
+                let (tx, updates) = grove_core::latest::channel();
+                agent.transport = Some(Connection { handle, updates });
+                agent.state.status = Status::Starting;
+                let id = agent
+                    .submit(
+                        vec![],
+                        "hello".into(),
+                        vec![],
+                        SubmissionMode::Send,
+                        move || authorized,
+                    )
+                    .unwrap();
+                assert!(rx.try_recv().is_err());
+                let mut state = agent.state.clone();
+                state.status = Status::Idle;
+                assert!(tx.send(state).is_ok());
+                assert!(agent.poll());
+                if authorized {
+                    assert!(matches!(rx.try_recv(),Ok(Action::Submit{id:actual,..}) if actual==id));
+                } else {
+                    assert_eq!(agent.state.rejected_submission, Some(id));
+                }
+                agent.poll();
+                assert!(rx.try_recv().is_err());
+            }
+        }
+    }
+}

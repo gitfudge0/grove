@@ -16,7 +16,9 @@ fn access_name(access: Access) -> &'static str {
     }
 }
 fn route_name(route: &str) -> &'static str {
-    if route.starts_with("relay:") {
+    if route == local::ROUTE {
+        "Local server"
+    } else if route.starts_with("relay:") {
         "Internet"
     } else if route.starts_with("ssh:") {
         "SSH"
@@ -397,7 +399,7 @@ impl Render for Machines {
                     .global::<crate::settings::SettingsState>()
                     .store
                     .workspaces;
-                let enabled = host.listener.is_some();
+                let enabled = host.listener.is_some() || service.server.enabled;
                 let ssh = enabled && !service.direct;
                 let scope = if ssh {
                     "SSH only"
@@ -408,7 +410,12 @@ impl Render for Machines {
                 };
                 let mut sharing = stack();
                 let mut trailing_controls = None;
-                let request = service.pending_request();
+                let native = service.pending_request().map(|r| local::Pending {
+                    name: r.name.clone(),
+                    number: r.number.clone(),
+                    generation: r.generation.clone(),
+                });
+                let request = service.server.request.as_ref().or(native.as_ref());
                 if let Some(r) = request.filter(|r| r.generation.is_some()) {
                     let access = self.invite_access;
                     let warning="Only approve if you entered the code on your other computer. All viewers can open published artifacts. Full access also includes linked files.";
@@ -446,12 +453,13 @@ impl Render for Machines {
                             .child(b!("message-circle","Allow agents",Ui::Allow(n.clone(),Some(Access::Agents))))
                             .child(b!("terminal","Full access",Ui::Allow(n.clone(),Some(Access::Development)))));
                 } else {
-                    let code = service.code.as_ref();
+                    let native = service.code.as_ref().map(local::Code::from);
+                    let code = service.server.code.as_ref().or(native.as_ref());
                     let other = self.alternatives || ssh || service.discoverable();
                     let workspace = ws.name(ws.active);
                     let stop = || b!("close", "Stop sharing", Ui::Disable);
                     if !other {
-                        let live = code.filter(|c| c.live() && !c.exhausted());
+                        let live = code.filter(|c| c.remaining > 0 && !c.exhausted);
                         let mut controls = footer().child(b!(
                             "chev-right",
                             "Other ways to share",
@@ -463,7 +471,7 @@ impl Render for Machines {
                                 .child(caption("wifi", scope))
                         };
                         if let Some(code) = live {
-                            let seconds = code.seconds();
+                            let seconds = code.remaining;
                             let instructions = "Enter this code on your other computer, then return here to approve access.";
                             let expiry = format!(
                                 "Expires in {}:{:02} · Single use",
@@ -476,7 +484,7 @@ impl Render for Machines {
                                     format!("Pair with {}", computer_name()),
                                     instructions,
                                 ))
-                                .child(digits::display(&code.display()))
+                                .child(digits::display(&code.digits))
                                 .child(center().child(caption("status-working", expiry)))
                                 .child(metadata())
                                 .when(!code.local, |d| {
@@ -485,7 +493,7 @@ impl Render for Machines {
                         } else {
                             let expired = code.is_some();
                             if expired {
-                                let title = if code.is_some_and(pair_code::Window::live) {
+                                let title = if code.is_some_and(|c| c.remaining > 0) {
                                     "Pairing code unavailable"
                                 } else {
                                     "Pairing code expired"

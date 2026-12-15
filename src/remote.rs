@@ -1,5 +1,5 @@
-//! Host-owned desktop sessions. Only typed, explicitly authorized requests
-//! cross from network workers to the GPUI thread.
+//! Host-owned sessions. Only typed, explicitly authorized requests cross
+//! from transport workers to the runtime owner.
 pub(crate) mod archive;
 pub(crate) mod artifacts;
 pub mod attachments;
@@ -8,12 +8,17 @@ pub use catalog::{ModelCatalog, ModelSettings};
 mod checkout;
 pub(crate) use checkout::{Browse, CheckoutPage, Edit};
 mod conversation;
+mod dispatch;
 pub(crate) use conversation::ConversationState;
 pub mod client;
 mod history;
+#[cfg(not(grove_server))]
 mod host;
 pub(crate) mod interactions;
+pub mod local;
+pub mod service;
 mod session;
+pub(crate) mod suggestions;
 pub(crate) use session::Command as SessionCommand;
 mod activity;
 pub mod invitation;
@@ -107,6 +112,10 @@ impl Book {
         Ok((book, id))
     }
     pub fn save(&self) -> Result<()> {
+        #[cfg(not(grove_server))]
+        if local::enabled() {
+            return local::save_routes(self);
+        }
         Ok(write_atomic_private(
             &config_dir()?.join("machines.json"),
             &serde_json::to_vec(self)?,
@@ -364,7 +373,7 @@ pub enum Event {
     Join(String, String, Connection, mpsc::Sender<Option<Grant>>),
     Call(String, Connection, Box<Request>, mpsc::Sender<Response>),
 }
-pub struct Listener(Arc<AtomicBool>);
+pub struct Listener(Arc<AtomicBool>, u16);
 impl Drop for Listener {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release)
@@ -372,7 +381,15 @@ impl Drop for Listener {
 }
 impl Listener {
     pub fn start(id: Identity, direct: bool, tx: channel::Sender<Event>) -> Result<Self> {
-        let listener = TcpListener::bind((if direct { "0.0.0.0" } else { "127.0.0.1" }, PORT))?;
+        Self::start_on(id, direct, tx, PORT)
+    }
+    fn start_on(id: Identity, direct: bool, tx: channel::Sender<Event>, port: u16) -> Result<Self> {
+        ensure!(
+            !direct || port == PORT,
+            "Direct discovery requires the standard port"
+        );
+        let listener = TcpListener::bind((if direct { "0.0.0.0" } else { "127.0.0.1" }, port))?;
+        let bound = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
         let running = Arc::new(AtomicBool::new(true));
         if direct && relay::configured() {
@@ -404,7 +421,7 @@ impl Listener {
                 thread::sleep(Duration::from_millis(75));
             }
         });
-        Ok(Self(running))
+        Ok(Self(running, bound))
     }
 }
 fn serve(
@@ -435,6 +452,15 @@ fn serve(
         .map_err(|_| anyhow::anyhow!("Busy"))?;
         return link.put(&rx.recv_timeout(Duration::from_secs(90)).unwrap_or(false));
     }
+    serve_authenticated(link, code, tx, live)
+}
+
+fn serve_authenticated(
+    mut link: Link,
+    code: String,
+    tx: &mut channel::Sender<Event>,
+    live: &Arc<AtomicBool>,
+) -> Result<()> {
     let (reply, rx) = mpsc::channel();
     let connection = Connection {
         history: Default::default(),
@@ -539,6 +565,9 @@ impl Client {
         code: &str,
         cancel: &wire::Cancellation,
     ) -> Result<Self> {
+        if route == local::ROUTE && key == local::KEY && code.is_empty() {
+            return local::connect(identity);
+        }
         let mut link = Link::connect_monitored(route, identity, key, cancel)?;
         let grant = link
             .exchange::<Option<Grant>>(&code, Duration::from_secs(10))?
@@ -721,6 +750,15 @@ impl Host {
     pub fn authorize(&mut self, peer: &str, connection: &str, req: &Request) -> Result<Grant> {
         ensure!(self.listener.is_some(), "Sharing off");
         let grant = self.book.grants.get(peer).context("Revoked")?.clone();
+        self.authorize_grant(peer, connection, req, grant)
+    }
+    fn authorize_grant(
+        &mut self,
+        peer: &str,
+        connection: &str,
+        req: &Request,
+        grant: Grant,
+    ) -> Result<Grant> {
         ensure!(grant.access >= req.op.access(), "Access denied");
         if matches!(req.op, Op::Inspect | Op::InspectDelta | Op::Receipt(_)) {
             // Passive Home monitors must never hold a control lease.
@@ -769,7 +807,7 @@ mod tests {
     use super::*;
     fn host() -> Host {
         Host {
-            listener: Some(Listener(Arc::new(AtomicBool::new(true)))),
+            listener: Some(Listener(Arc::new(AtomicBool::new(true)), PORT)),
             identity: Identity::generate().unwrap(),
             book: Book::default(),
             invitation: None,

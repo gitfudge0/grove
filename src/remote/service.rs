@@ -1,0 +1,655 @@
+use super::*;
+use grove_core::provider::{self, Action, Provider, SavedSession};
+use grove_runtime::{Ownership, Process, Runtime};
+
+pub fn run(args: Vec<String>) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|a| a != "serve" && !a.starts_with("--"))
+    {
+        return admin::client(args);
+    }
+    if args.iter().any(|a| a == "--version") {
+        println!("grove-server {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--help") {
+        println!("{}", admin::USAGE);
+        return Ok(());
+    }
+    let ssh_only = args.iter().any(|a| a == "--ssh-only");
+    ensure!(
+        !ssh_only || !args.iter().any(|a| a == "--share"),
+        "Choose one sharing mode"
+    );
+    let port = if let Some(index) = args.iter().position(|a| a == "--ssh-port") {
+        ensure!(ssh_only, "--ssh-port requires --ssh-only");
+        args.get(index + 1)
+            .context("Missing loopback port")?
+            .parse::<u16>()?
+    } else {
+        PORT
+    };
+    let _owner = Ownership::acquire(&config_dir()?)?;
+    let mut runtime = Runtime::recover()?;
+    let mut host = Host::load()?;
+    let (tx, mut rx) = channel::channel(64);
+    let live = Arc::new(AtomicBool::new(true));
+    let (controls, admin_rx) = mpsc::sync_channel(16);
+    local::listen(controls, host.identity.clone(), tx.clone(), live.clone())?;
+    let (network, mut native) = channel::channel(64);
+    let (web_tx, web_rx) = mpsc::sync_channel(32);
+    let mut gateway = if args.iter().any(|a| a == "--web") {
+        Some(web::Gateway::start(&args, web_tx.clone())?)
+    } else {
+        None
+    };
+    let mut control = admin::Control::default();
+    control.direct = args.iter().any(|a| a == "--share");
+    if args.iter().any(|a| a == "--share" || a == "--ssh-only") {
+        host.listener = Some(Listener::start_on(
+            host.identity.clone(),
+            args.iter().any(|a| a == "--share"),
+            network.clone(),
+            port,
+        )?);
+    }
+    let mut local = Grant {
+        workspace: runtime.store.workspaces.active,
+        access: Access::Development,
+    };
+    let mut jobs = Jobs::default();
+    while live.load(Ordering::Acquire) {
+        if let Ok((args, reply)) = admin_rx.try_recv() {
+            let result = match args.first().map(String::as_str) {
+                Some("web-start") if gateway.is_none() => {
+                    web::Gateway::start(&args, web_tx.clone()).map(|server| {
+                        gateway = Some(server);
+                        "Started".into()
+                    })
+                }
+                Some(command) if command.starts_with("web-") => {
+                    let result = gateway
+                        .as_ref()
+                        .context("Web access disabled")
+                        .and_then(|server| server.admin(&args, runtime.store.workspaces.active));
+                    if command == "web-stop" {
+                        gateway = None;
+                    }
+                    result
+                }
+                _ => control.run(&args, &mut host, &mut runtime, &network, &live),
+            };
+            let _ = reply.send(result.map_err(|e| e.to_string()));
+            if !live.load(Ordering::Acquire) {
+                break;
+            }
+        }
+        local.workspace = runtime.store.workspaces.active;
+        runtime.poll();
+        jobs.poll(&mut host, &mut runtime);
+        for (input, grant) in [(&mut rx, Some(&local)), (&mut native, None)] {
+            if let Ok(event) = input.try_recv() {
+                if grant.is_none() && control.pairing(&event, &host) {
+                    if let Event::Nearby(request) = event {
+                        control.pending = Some(request);
+                    }
+                    continue;
+                }
+                let changed = matches!(&event, Event::Finished(..))
+                    || matches!(&event,Event::Call(_,_,r,_) if !r.op.passive());
+                host.route(event, grant, |host, grant, connection, req, reply| {
+                    jobs.handle(host, &mut runtime, grant, connection, req, reply)
+                });
+                if changed {
+                    runtime.changed();
+                    journal(&host);
+                }
+            }
+        }
+        if let Ok(call) = web_rx.try_recv() {
+            if call.browser.active() {
+                let changed = matches!(&call.event,Event::Call(_,_,r,_) if !r.op.passive());
+                host.route(
+                    call.event,
+                    Some(&call.browser.grant),
+                    |host, g, c, r, reply| jobs.handle(host, &mut runtime, g, c, r, reply),
+                );
+                if changed {
+                    runtime.changed();
+                    journal(&host);
+                }
+            }
+        }
+        if let Some(web) = &gateway {
+            web.revision.store(runtime.revision(), Ordering::Release);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    host.listener = None;
+    let _ = fs_err::remove_file(local::path()?);
+    runtime.shutdown()
+}
+
+mod admin;
+mod changes;
+mod inspect;
+mod sessions;
+mod web;
+fn journal(host: &Host) {
+    if let Err(error) = Host::persist_activity(&host.receipts) {
+        tracing::error!(%error,"Unable to persist action outcomes");
+    }
+}
+
+#[derive(Default)]
+struct Jobs(Vec<Job>, Uploads, changes::Analyses);
+type Uploads = Vec<(u64, u64, Arc<attachments::Staged>)>;
+struct Job {
+    project: Option<String>,
+    receipt: Option<(String, String)>,
+    worker: thread::JoinHandle<Result<Response>>,
+    reply: mpsc::Sender<Response>,
+}
+
+impl Jobs {
+    fn poll(&mut self, host: &mut Host, rt: &mut Runtime) {
+        self.2.poll(rt);
+        self.1.retain(|(id, submission, upload)| {
+            let Some(Process::Agent(agent)) = rt.sessions.get(id).map(|s| &s.process) else {
+                return false;
+            };
+            match attachments::outcome(&agent.state, *submission) {
+                Some(true) => {
+                    upload.retain();
+                    false
+                }
+                Some(false) => false,
+                None => true,
+            }
+        });
+        while let Some(i) = self.0.iter().position(|job| job.worker.is_finished()) {
+            let job = self.0.swap_remove(i);
+            let result = job
+                .worker
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("Worker stopped")));
+            if let Some((peer, id)) = job.receipt {
+                host.finish(&peer, &id, result.is_ok());
+                rt.changed();
+                journal(host);
+            }
+            let _ = job
+                .reply
+                .send(result.unwrap_or_else(|e| Response::Error(e.to_string())));
+        }
+    }
+
+    fn handle(
+        &mut self,
+        host: &Host,
+        rt: &mut Runtime,
+        g: &Grant,
+        c: Connection,
+        mut req: Request,
+        reply: mpsc::Sender<Response>,
+    ) -> Result<Option<Response>> {
+        if matches!(req.op, Op::Inspect | Op::InspectDelta) {
+            return inspect::inspect(
+                host,
+                rt,
+                g,
+                &c,
+                &req.target,
+                matches!(req.op, Op::InspectDelta),
+            )
+            .map(Some);
+        }
+        if let Op::Catalog {
+            project, checkout, ..
+        } = &req.op
+        {
+            req.target.project.clone_from(project);
+            req.target.checkout.clone_from(checkout);
+        }
+        let t = &req.target;
+        let p = rt
+            .owner(g.workspace, &t.checkout)
+            .filter(|p| p.path == t.project && !p.archived)
+            .context("Checkout unavailable")?
+            .clone();
+
+        if let Some(response) = self.2.handle(host, rt, g, &c, &req)? {
+            return Ok(Some(response));
+        }
+        let receipt = (!req.op.passive()).then(|| (c.peer.clone(), req.id.clone()));
+        let busy = self
+            .0
+            .iter()
+            .any(|job| job.project.as_ref() == Some(&p.path));
+        let project = matches!(req.op, Op::Repository(_)).then(|| p.path.clone());
+        let worker = match req.op {
+            Op::Suggest(query) => {
+                ensure!(
+                    self.0.len() < 8 && query.len() <= 1024,
+                    "Suggestion unavailable"
+                );
+                ensure!(
+                    rt.sessions
+                        .get(&t.session)
+                        .is_some_and(|s| s.cwd == t.checkout
+                            && rt.visible(g.workspace, s)
+                            && matches!(s.process, Process::Agent(_))),
+                    "Session unavailable"
+                );
+                thread::Builder::new().spawn(move || {
+                    ensure!(c.active(), "Disconnected");
+                    let paths = suggestions::file_choices(&req.target.checkout, &query);
+                    Ok(Response::Suggestions(query, paths))
+                })?
+            }
+            Op::Catalog {
+                agent,
+                refresh,
+                detailed,
+                ..
+            } => {
+                ensure!(self.0.len() < 8, "Host is busy");
+                let saved = sessions::fresh(&agent, &p.name, &t.checkout)?;
+                let args = sessions::args(&rt.store, &saved)?;
+                thread::Builder::new().spawn(move || {
+                    ensure!(c.active(), "Disconnected");
+                    let snap = if refresh {
+                        grove_core::composer_catalog::retry(saved, args)
+                    } else {
+                        grove_core::composer_catalog::discover(saved, args)
+                    }
+                    .map_err(anyhow::Error::msg)?;
+                    if !detailed {
+                        return Ok(Response::Done("Models refreshed".into()));
+                    }
+                    let catalog = ModelCatalog::from_snapshot(&snap);
+                    ensure!(
+                        serde_json::to_vec(&catalog)?.len() < 1_048_576,
+                        "Catalog too large"
+                    );
+                    Ok(Response::Catalog(Box::new(catalog)))
+                })?
+            }
+            Op::Repository(op)
+                if !matches!(op, Repo::Create(_) | Repo::Remove | Repo::Worktrees) =>
+            {
+                ensure!(self.0.len() < 8 && !busy, "Checkout is busy");
+                thread::Builder::new().spawn(move || {
+                    ensure!(c.active(), "Disconnected");
+                    checkout::run(&p, &req.target, op)
+                })?
+            }
+            _ => {
+                ensure!(
+                    !busy || !matches!(req.op, Op::Repository(_)),
+                    "Checkout is busy"
+                );
+                return dispatch(host, rt, g, c, req, p, &mut self.1).map(Some);
+            }
+        };
+        self.0.push(Job {
+            project,
+            receipt,
+            worker,
+            reply,
+        });
+        Ok(None)
+    }
+}
+fn dispatch(
+    host: &Host,
+    rt: &mut Runtime,
+    g: &Grant,
+    c: Connection,
+    req: Request,
+    p: grove_core::storage::Project,
+    uploads: &mut Uploads,
+) -> Result<Response> {
+    let t = &req.target;
+    let started = |id| Response::Started(host.generation.clone(), id, req.id.clone());
+    let done = || Response::Done("Dispatched to host".into());
+    match req.op {
+        Op::Repository(op) => {
+            if matches!(op, Repo::Remove) {
+                ensure!(!rt.sessions.values().any(|s|s.cwd==t.checkout || matches!(&s.process,Process::Agent(a) if a.state.saved.roots.iter().any(|r|r.wt_path==t.checkout))),"Close sessions before removing this checkout");
+            }
+            let refresh = matches!(op, Repo::Create(_) | Repo::Remove | Repo::Worktrees);
+            let response = checkout::run(&p, t, op)?;
+            if refresh {
+                rt.refresh();
+            }
+            return Ok(response);
+        }
+        Op::Archive(request) => return sessions::archive(rt, g, t, request, req.id),
+        Op::Launch(ref name) if name == "Terminal" => {
+            return Ok(started(sessions::shell(rt, &t.checkout, None)?))
+        }
+        Op::Script(id) => {
+            let e = p
+                .scripts
+                .effective_entries()
+                .into_iter()
+                .find(|e| e.id == id)
+                .context("Unknown script")?;
+            let grove_core::storage::ProjectActionKind::Shell { command } = e.kind else {
+                bail!("Not a shell command")
+            };
+            return Ok(started(sessions::shell(rt, &t.checkout, Some(&command))?));
+        }
+        Op::Launch(_) | Op::Start { .. } => {
+            let (agent, model, settings, prompt) = match req.op {
+                Op::Start {
+                    agent,
+                    model,
+                    settings,
+                    prompt,
+                } => (agent, model, settings, Some(prompt)),
+                Op::Launch(agent) => (agent, None, ModelSettings::default(), None),
+                _ => unreachable!(),
+            };
+            let mut saved = sessions::fresh(&agent, &p.name, &t.checkout)?;
+            let args = sessions::args(&rt.store, &saved)?;
+            if model.is_some()
+                || settings.effort.is_some()
+                || settings.speed.is_some()
+                || settings.access.is_some()
+            {
+                let catalog = grove_core::composer_catalog::discover(saved.clone(), args.clone())
+                    .map_err(anyhow::Error::msg)?;
+                settings.actions(model.clone(), &catalog)?;
+                saved.composer.model = model;
+                saved.composer.effort = settings.effort;
+                saved.composer.speed = settings.speed;
+                saved.composer.access = settings.access;
+            }
+            ensure!(c.active(), "Disconnected");
+            let mut agent = grove_runtime::Agent::dormant(saved);
+            let upload = c.upload.clone().unwrap_or_default();
+            let permission = c.clone();
+            let submission = if let Some(text) = prompt {
+                let text = upload.prompt(text);
+                ensure!(
+                    !text.trim().is_empty() || !upload.images.is_empty(),
+                    "Empty prompt"
+                );
+                Some(agent.submit(
+                    args,
+                    text,
+                    upload.images.clone(),
+                    provider::SubmissionMode::Send,
+                    move || permission.active(),
+                )?)
+            } else {
+                agent.activate(args);
+                None
+            };
+            let id = rt.insert(t.checkout.clone(), Process::Agent(Box::new(agent)));
+            if let Some(submission) = submission {
+                host.submissions
+                    .record(&c.peer, id, &req.id, submission, None, None);
+                if c.upload.is_some() {
+                    uploads.push((id, submission, upload));
+                }
+            }
+            return Ok(started(id));
+        }
+        _ => {}
+    }
+    let session = rt
+        .sessions
+        .get(&t.session)
+        .filter(|s| s.cwd == t.checkout && rt.visible(g.workspace, s))
+        .context("Session unavailable")?;
+    if let Op::Snippet {
+        command,
+        checkout,
+        source_id,
+        source_digest,
+    } = &req.op
+    {
+        let Process::Agent(a) = &session.process else {
+            bail!("Session unavailable")
+        };
+        ensure!(
+            !command.trim().is_empty() && !command.contains('\0') && command.len() <= 128 * 1024,
+            "Invalid command"
+        );
+        ensure!(
+            a.state.turn_id == t.turn
+                && a.state.saved.items.iter().any(|item| item["id"].as_str()
+                    == Some(source_id.as_str())
+                    && item["type"] == "agentMessage"
+                    && (item["groveCompleted"] == true || item["status"] == "completed")
+                    && item["status"] != "inProgress"
+                    && item["text"]
+                        .as_str()
+                        .is_some_and(|s| prompt_digest(s) == *source_digest)),
+            "Message changed. Refresh the conversation."
+        );
+        ensure!(
+            rt.owner(g.workspace, checkout)
+                .is_some_and(|owner| owner.path == p.path),
+            "Checkout unavailable"
+        );
+        return Ok(started(sessions::shell(rt, checkout, Some(command))?));
+    }
+    if let Op::Session(SessionCommand::Rewind { id, files }) = &req.op {
+        let Process::Agent(a) = &session.process else {
+            bail!("Session unavailable")
+        };
+        let snap = &a.state;
+        ensure!(snap.turn_id == t.turn, "Conversation changed");
+        let index = session::position(snap, id)?;
+        let checkpoint = snap.rewind_target(index).map_err(anyhow::Error::msg)?;
+        let reservation = if *files {
+            if let Some(error) = snap.rewind_files_unavailable(index) {
+                bail!(error)
+            }
+            let roots = checkpoint.files.context("Checkpoint unavailable")?.roots();
+            for (&sid, other) in &rt.sessions {
+                if sid == t.session {
+                    continue;
+                }
+                let mut paths = vec![&other.cwd];
+                if let Process::Agent(agent) = &other.process {
+                    paths.extend(agent.state.saved.roots.iter().map(|r| &r.wt_path));
+                }
+                for path in paths {
+                    let path = fs_err::canonicalize(path).context("Cannot check other sessions")?;
+                    let paths =
+                        grove_core::checkpoint::repository_roots(std::slice::from_ref(&path))
+                            .unwrap_or_else(|_| vec![path]);
+                    ensure!(
+                        !roots
+                            .iter()
+                            .any(|r| paths.iter().any(|p| p.starts_with(r) || r.starts_with(p))),
+                        "Another session uses this checkout"
+                    );
+                }
+            }
+            Some(grove_core::checkpoint::acquire_restore(&roots).map_err(anyhow::Error::msg)?)
+        } else {
+            None
+        };
+        let args = sessions::args(&rt.store, &snap.saved)?;
+        let Process::Agent(agent) = &mut rt
+            .sessions
+            .get_mut(&t.session)
+            .context("Session closed")?
+            .process
+        else {
+            bail!("Session unavailable")
+        };
+        agent
+            .activate(args)
+            .send(Action::RemoteRewind {
+                index,
+                message_id: id.clone(),
+                reservation,
+            })
+            .map_err(anyhow::Error::msg)?;
+        return Ok(done());
+    }
+    if matches!(req.op, Op::FinishSession) {
+        ensure!(
+            g.access == Access::Development || matches!(session.process, Process::Agent(_)),
+            "Terminal requires full access"
+        );
+        if let Process::Agent(a) = &mut rt
+            .sessions
+            .get_mut(&t.session)
+            .context("Session closed")?
+            .process
+        {
+            ensure!(a.state.turn_id == t.turn, "Turn changed. Refresh first.");
+            a.archive()?;
+        }
+        rt.sessions.remove(&t.session);
+        return Ok(done());
+    }
+    let session = rt.sessions.get_mut(&t.session).context("Session closed")?;
+    match &mut session.process {
+        Process::Terminal(term) => {
+            ensure!(g.access == Access::Development);
+            match req.op {
+                Op::Resize(r, c) => term.resize(r, c)?,
+                Op::Input(bytes) => term.write(&bytes)?,
+                Op::TerminalPage(offset) => {
+                    return Ok(Response::TerminalPage(
+                        TerminalFrame::capture(&term.screen, offset)
+                            .context("Terminal unavailable")?,
+                    ))
+                }
+                _ => bail!("Not a terminal operation"),
+            }
+        }
+        Process::Agent(agent) => {
+            let snap = &agent.state;
+            let scope = artifacts::Scope::new(g, t.session, &snap.saved);
+            let side = side_chat::Key::new(&c.peer, g.workspace, t, &snap.saved);
+            match req.op {
+                Op::History { base, offset } => {
+                    return c
+                        .history
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .serve(scope, g.access, base, offset, Some(snap))
+                }
+                Op::Artifacts(request) => {
+                    return Ok(artifacts::serve(&c, scope, request, Some(&snap.saved)))
+                }
+                Op::OlderSide(before) => {
+                    return Ok(Response::SideHistory(
+                        side.identity(),
+                        before,
+                        host.side_chats.borrow().older(&side, before)?,
+                    ))
+                }
+                Op::SideQuestion(text) => {
+                    host.side_chats
+                        .borrow_mut()
+                        .ask(side, &snap.saved, req.id, text)?;
+                    return Ok(done());
+                }
+                Op::StopSideChat(id) => {
+                    host.side_chats.borrow().stop(&side, &id)?;
+                    return Ok(done());
+                }
+                _ => ensure!(snap.turn_id == t.turn, "Turn changed. Refresh first."),
+            }
+            let args = sessions::args(&rt.store, &snap.saved)?;
+            let actions = match req.op {
+                Op::Prompt(_) | Op::Continue(..) => {
+                    use grove_core::codex::SubmissionMode;
+                    let (text, mode) = match req.op {
+                        Op::Prompt(text) => (text, SubmissionMode::Send),
+                        Op::Continue(text, true) => (text, SubmissionMode::Steer),
+                        Op::Continue(text, false) => (text, SubmissionMode::Queue),
+                        _ => unreachable!(),
+                    };
+                    let upload = c.upload.clone().unwrap_or_default();
+                    let permission = c.clone();
+                    ensure!(
+                        mode != SubmissionMode::Send
+                            || host.submissions.may_send(&c.peer, t.session, snap),
+                        "Unsent draft on host"
+                    );
+                    let preview =
+                        (mode == SubmissionMode::Queue).then(|| text.chars().take(512).collect());
+                    let submission = agent.submit(
+                        args,
+                        upload.prompt(text),
+                        upload.images.clone(),
+                        mode,
+                        move || permission.active(),
+                    )?;
+                    if c.upload.is_some() {
+                        uploads.push((t.session, submission, upload.clone()));
+                    }
+                    host.submissions.record(
+                        &c.peer,
+                        t.session,
+                        &req.id,
+                        submission,
+                        preview,
+                        (mode == SubmissionMode::Send)
+                            .then(|| attachments::fingerprint(&agent.state.saved)),
+                    );
+                    host.submissions
+                        .remember_files(&req.id, upload.prompt(String::new()));
+                    return Ok(done());
+                }
+                Op::RefreshModels => {
+                    let mut saved = SavedSession::empty(
+                        random(),
+                        snap.saved.provider,
+                        snap.saved.project.clone(),
+                        snap.saved.cwd.clone(),
+                    );
+                    saved.config_args.clone_from(&snap.saved.config_args);
+                    saved.native_config_version = snap.saved.native_config_version;
+                    let models = grove_core::composer_catalog::retry(saved, args.clone())
+                        .map_err(anyhow::Error::msg)?
+                        .models
+                        .to_vec();
+                    ensure!(c.active(), "Disconnected");
+                    vec![Action::UpdateModels(models)]
+                }
+                Op::Configure { settings, model } => settings.actions(model, snap)?,
+                Op::Plan(token, command) => vec![command.action(&snap.saved, &token)?],
+                Op::Session(SessionCommand::Fork { id, restore }) => {
+                    let index = session::position(snap, &id)?;
+                    let saved = snap
+                        .saved
+                        .fork_at(index, restore)
+                        .map_err(anyhow::Error::msg)?;
+                    saved.persist_recovery().map_err(anyhow::Error::msg)?;
+                    return Ok(started(rt.restore(saved)));
+                }
+                Op::Session(SessionCommand::Clear) => {
+                    ensure!(!attachments::occupied(&snap.saved), "Unsent draft");
+                    vec![Action::ClearConversation]
+                }
+                Op::Session(SessionCommand::Compact) => vec![Action::Compact],
+                Op::Session(cmd) => vec![cmd.action(snap)?],
+                Op::Stop => vec![Action::Interrupt],
+                Op::Respond(reply) => vec![reply.action(snap, g.access)?],
+                Op::Queue(revision, command) => vec![host
+                    .submissions
+                    .queue_action(&c.peer, t.session, snap, revision, command)?],
+                op => vec![Host::interaction(op, snap)?],
+            };
+            let handle = agent.activate(args);
+            for action in actions {
+                handle.send(action).map_err(anyhow::Error::msg)?;
+            }
+        }
+    }
+    Ok(done())
+}

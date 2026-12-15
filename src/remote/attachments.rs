@@ -210,6 +210,11 @@ pub(super) struct Staged {
     pub images: Vec<String>,
 }
 impl Staged {
+    pub(super) fn retain(&self) {
+        if let Some(root) = self.root.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = root.keep();
+        }
+    }
     pub fn prompt(&self, mut text: String) -> String {
         for path in &self.references {
             if !text.is_empty() {
@@ -223,6 +228,7 @@ impl Staged {
     // A successful channel write only dispatches the request. Keep the staging
     // guard on the host session until the actor confirms this exact submission,
     // independently of whether the controller is still polling or connected.
+    #[cfg(not(grove_server))]
     pub fn track(
         &self,
         submission: u64,
@@ -252,7 +258,7 @@ impl Staged {
     }
 }
 
-fn outcome(snapshot: &grove_core::provider::Snapshot, submission: u64) -> Option<bool> {
+pub(super) fn outcome(snapshot: &grove_core::provider::Snapshot, submission: u64) -> Option<bool> {
     if snapshot.submission_accepted(submission)
         || snapshot.queued_prompts.iter().any(|q| q.id == submission)
     {
@@ -264,7 +270,7 @@ fn outcome(snapshot: &grove_core::provider::Snapshot, submission: u64) -> Option
     }
 }
 
-fn unpack(bytes: &[u8], base: &Path) -> Result<Staged> {
+pub(super) fn unpack(bytes: &[u8], base: &Path) -> Result<Staged> {
     let batch: Batch = serde_json::from_slice(bytes)?;
     ensure!(batch.files.len() <= MAX_FILES, "Too many attachments");
     let mut remaining = budget(&batch.images)?;
@@ -804,6 +810,7 @@ mod tests {
             assert!(ids.observe("peer", 8, &snap).is_empty());
         }
     }
+    #[cfg(not(grove_server))]
     #[gpui::test]
     fn staging_follows_host_submission_without_controller(cx: &mut gpui::TestAppContext) {
         use crate::entities::codex_session::CodexSession;

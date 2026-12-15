@@ -163,9 +163,9 @@ fn menu(
 pub(super) fn hub(this: &Machines, w: &Window, cx: &Context<Machines>) -> Div {
     let service = this.service.read(cx);
     let host = &service.host;
-    let share = if service.pending_request().is_some() {
+    let share = if service.pending_request().is_some() || service.server.request.is_some() {
         "A computer is waiting for approval."
-    } else if host.listener.is_some() {
+    } else if host.listener.is_some() || service.server.enabled {
         "Sharing is on. Manage who has access."
     } else {
         "Show a code and approve access here."

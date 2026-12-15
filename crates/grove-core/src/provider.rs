@@ -12,13 +12,14 @@ pub(crate) use commands::startup_submission;
 pub use commands::{
     deferred_connection, Action, Connection, DeferredConnection, Handle, StartupValidation,
 };
+pub use recovery::archive_closed_session;
 pub(crate) use recovery::load_metadata_from_dir;
+pub(crate) use recovery::persist;
 #[cfg(test)]
 pub(crate) use recovery::{
     archive_closed_in_dirs, load_from_dir, persist_in_dir, recover_saved_for_test,
     workspace_recovery_blocked_in_dirs,
 };
-pub(crate) use recovery::{archive_closed_session, persist};
 pub use recovery::{
     finish_history_reopen, load_active_session, load_history_session, load_saved_session,
     load_session_history, load_session_history_metadata, load_sessions, load_sessions_metadata,

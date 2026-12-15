@@ -1,0 +1,337 @@
+//! Retained, snapshot-bound analyses run independently of the requesting window.
+use super::*;
+use artifacts::plan::{ChangeAction, Command};
+use grove_core::{
+    change_artifacts::ResultDocument as Document,
+    change_description::{self as description, Scope},
+    change_description_store::Store as Descriptions,
+    change_result_store::{PendingRequest, Source, Store},
+    change_review::Review,
+    conversation_result::{self, Workflow},
+    provider::Status,
+};
+type Reviews = Store<Review>;
+
+#[derive(Default)]
+pub(super) struct Analyses(BTreeMap<u64, Analysis>);
+
+struct Analysis {
+    source: Source,
+    review: bool,
+    connection: Connection,
+    capture: Option<thread::JoinHandle<Result<PendingRequest, String>>>,
+    pending: Option<PendingRequest>,
+    sent: Option<usize>,
+    deadline: Instant,
+}
+
+fn prepare(key: &str, source: &Source, review: bool) -> Result<PendingRequest, String> {
+    let snapshot = description::prepare(std::path::Path::new(&source.checkout), &source.scope)?;
+    let input = String::new();
+    if review {
+        let store = Reviews::open()?;
+        let generation = grove_core::identity::random_id()?;
+        let target = match &snapshot.scope {
+            Scope::Local => "local",
+            Scope::PullRequest { url } => url,
+        };
+        let prompt = conversation_result::compose_request(
+            Review::NAME,
+            &format!("/review {target}"),
+            &generation,
+            &Review::prompt(&snapshot, "")?,
+        );
+        let request = PendingRequest {
+            snapshot,
+            input,
+            prompt,
+            generation,
+        };
+        store.bind(key, source)?;
+        store.save_pending(key, &request)?;
+        Ok(request)
+    } else {
+        let store = Descriptions::open()?;
+        let body = description::conversation_prompt(&snapshot)?;
+        store.bind(key, source)?;
+        store.save_pending(key, &snapshot)?;
+        let generation = store.pending_generation(key)?.ok_or("Missing generation")?;
+        let prompt=format!("{body}\n\nGrove request identity: {generation}. This identifies this generation attempt; do not include it in the result.");
+        Ok(PendingRequest {
+            snapshot,
+            input,
+            prompt,
+            generation,
+        })
+    }
+}
+
+fn publish(
+    saved: &SavedSession,
+    request: &PendingRequest,
+    review: bool,
+    text: &str,
+) -> Result<grove_core::visuals::Reference, String> {
+    let key = &saved.key;
+    let generation = &request.generation;
+    if review {
+        let result = Review::parse(request.snapshot.clone(), "", text)?;
+        let doc = result.document();
+        Ok(Reviews::open()?
+            .save_generation_with(key, &result, generation, || {
+                doc.publish(key, &doc.anchor(saved))
+            })?
+            .1)
+    } else {
+        let result = description::from_conversation(request.snapshot.clone(), text)?;
+        let doc = Document::Description(Arc::new(result.clone()));
+        Ok(Descriptions::open()?
+            .save_generation_with(key, &result, generation, || {
+                doc.publish(key, &doc.anchor(saved))
+            })?
+            .1)
+    }
+}
+
+impl Analysis {
+    fn step(
+        &mut self,
+        agent: &mut grove_runtime::Agent,
+        args: Vec<String>,
+    ) -> Result<bool, String> {
+        if let Some(capture) = &self.capture {
+            if !capture.is_finished() {
+                return Ok(false);
+            }
+            self.pending = Some(
+                self.capture
+                    .take()
+                    .ok_or("Capture unavailable")?
+                    .join()
+                    .map_err(|_| "Capture failed")??,
+            );
+        }
+        let request = self.pending.as_ref().ok_or("Missing analysis request")?;
+        if let Some(start) = self.sent {
+            let Some(text) =
+                conversation_result::completed_text(&agent.state, request, start, false)
+            else {
+                return Ok(false);
+            };
+            let reference = publish(&agent.state.saved, request, self.review, &text?)?;
+            agent
+                .activate(args)
+                .send(Action::AttachChangeArtifact(reference))?;
+            return Ok(true);
+        }
+        if !self.connection.active() || Instant::now() >= self.deadline {
+            return Err("Analysis expired or access changed".into());
+        }
+        if let Some(e) = &agent.state.error {
+            return Err(e.clone());
+        }
+        match agent.state.status {
+            Status::Starting => return Ok(false),
+            Status::Idle | Status::Done if agent.state.turn_id.is_none() => {}
+            _ => return Err("Analysis session unavailable".into()),
+        }
+        self.sent = Some(agent.state.saved.items.len());
+        agent
+            .activate(args)
+            .send(Action::SnapshotPrompt(request.prompt.clone()))?;
+        Ok(false)
+    }
+}
+
+impl Analyses {
+    pub fn poll(&mut self, rt: &mut Runtime) {
+        let mut changed = false;
+        self.0.retain(|id, analysis| {
+            let Some(Process::Agent(agent)) = rt.sessions.get_mut(id).map(|s| &mut s.process)
+            else {
+                return false;
+            };
+            let result = sessions::args(&rt.store, &agent.state.saved)
+                .map_err(|e| e.to_string())
+                .and_then(|args| analysis.step(agent, args));
+            if matches!(result, Ok(false)) {
+                return true;
+            }
+            if let Err(error) = result {
+                if let Some(request) = &analysis.pending {
+                    let key = &agent.state.saved.key;
+                    let generation = &request.generation;
+                    let _ = if analysis.review {
+                        Reviews::open().and_then(|s| s.retire_generation(key, generation))
+                    } else {
+                        Descriptions::open().and_then(|s| s.retire_generation(key, generation))
+                    };
+                }
+                agent.state.error = Some(error);
+            }
+            changed = true;
+            false
+        });
+        if changed {
+            rt.changed();
+        }
+    }
+    pub fn handle(
+        &mut self,
+        host: &Host,
+        rt: &mut Runtime,
+        g: &Grant,
+        c: &Connection,
+        r: &Request,
+    ) -> Result<Option<Response>> {
+        let t = &r.target;
+        if self.0.contains_key(&t.session) && !r.op.passive() {
+            if matches!(r.op, Op::Stop) {
+                if let Some(a) = self.0.get_mut(&t.session) {
+                    if a.sent.is_none() {
+                        a.deadline = Instant::now();
+                        return Ok(Some(Response::Done("Canceling".into())));
+                    }
+                }
+            } else {
+                bail!("Wait for analysis to finish")
+            }
+        }
+        if !matches!(
+            r.op,
+            Op::Session(SessionCommand::Changes(_)) | Op::Plan(_, Command::Change(_))
+        ) {
+            return Ok(None);
+        }
+        ensure!(g.access == Access::Development, "Full access required");
+        let source = rt
+            .sessions
+            .get(&t.session)
+            .filter(|s| s.cwd == t.checkout && rt.visible(g.workspace, s))
+            .context("Session unavailable")?;
+        let Process::Agent(agent) = &source.process else {
+            bail!("Agent required")
+        };
+        let snap = &agent.state;
+        ensure!(snap.turn_id == t.turn, "Session changed");
+        let (review, scope) = match &r.op {
+            Op::Session(SessionCommand::Changes(text)) => {
+                let (review, scope) = session::workflow(text)?;
+                (
+                    review,
+                    match scope {
+                        Some(s) => s,
+                        None => session::attached(&t.checkout).map_err(anyhow::Error::msg)?,
+                    },
+                )
+            }
+            Op::Plan(token, Command::Change(action)) => {
+                ensure!(!snap.provider_work_active(), "Session busy");
+                let doc = artifacts::plan::resolve(&snap.saved, token)?;
+                match action {
+                    ChangeAction::Regenerate => (
+                        matches!(doc, Document::Review(_)),
+                        doc.snapshot().scope.clone(),
+                    ),
+                    ChangeAction::Publish(body) => {
+                        let Document::Description(d) = doc else {
+                            bail!("Description required")
+                        };
+                        ensure!(
+                            matches!(d.snapshot.scope, Scope::PullRequest { .. })
+                                && !body.trim().is_empty()
+                                && body.len() <= 65536
+                                && c.active(),
+                            "Invalid description"
+                        );
+                        Descriptions::open()
+                            .and_then(|s| {
+                                s.publish_current(std::path::Path::new(&t.checkout), &d, body)
+                            })
+                            .map_err(anyhow::Error::msg)?;
+                        return Ok(Some(Response::Done("PR description updated".into())));
+                    }
+                    ChangeAction::Feedback(text) => {
+                        ensure!(
+                            !attachments::occupied(&snap.saved)
+                                && !text.trim().is_empty()
+                                && text.len() <= 65536,
+                            "Check feedback and host draft"
+                        );
+                        let text = format!(
+                            "Feedback on {} (snapshot {}):\n\n{}",
+                            doc.title(),
+                            doc.snapshot().fingerprint,
+                            text
+                        );
+                        let args = sessions::args(&rt.store, &snap.saved)?;
+                        let Process::Agent(agent) = &mut rt
+                            .sessions
+                            .get_mut(&t.session)
+                            .context("Session closed")?
+                            .process
+                        else {
+                            bail!("Agent required")
+                        };
+                        let permission = c.clone();
+                        agent.submit(
+                            args,
+                            text,
+                            vec![],
+                            provider::SubmissionMode::Send,
+                            move || permission.active(),
+                        )?;
+                        return Ok(Some(Response::Done("Feedback dispatched".into())));
+                    }
+                }
+            }
+            _ => unreachable!(),
+        };
+        let source = Source {
+            checkout: t.checkout.clone(),
+            scope,
+        }
+        .normalized()
+        .map_err(anyhow::Error::msg)?;
+        let started = |id| Some(Response::Started(host.generation.clone(), id, r.id.clone()));
+        if let Some((&id, _)) = self
+            .0
+            .iter()
+            .find(|(_, a)| a.source == source && a.review == review)
+        {
+            return Ok(started(id));
+        }
+        ensure!(self.0.len() < 8 && c.active(), "Host busy or disconnected");
+        let key = grove_core::identity::random_id().map_err(anyhow::Error::msg)?;
+        let mut saved = snap.saved.independent_conversation(key.clone());
+        saved.roots.clear();
+        grove_core::session_title::set_manual_title(
+            &mut saved,
+            if review {
+                "Review changes"
+            } else {
+                "Describe changes"
+            },
+        );
+        let args = sessions::args(&rt.store, &saved)?;
+        saved.persist_recovery().map_err(anyhow::Error::msg)?;
+        let target = source.clone();
+        let capture = thread::Builder::new().spawn(move || prepare(&key, &target, review))?;
+        let mut agent = grove_runtime::Agent::dormant(saved);
+        agent.activate(args);
+        let id = rt.insert(t.checkout.clone(), Process::Agent(Box::new(agent)));
+        self.0.insert(
+            id,
+            Analysis {
+                source,
+                review,
+                connection: c.clone(),
+                capture: Some(capture),
+                pending: None,
+                sent: None,
+                deadline: Instant::now() + Duration::from_secs(120),
+            },
+        );
+        Ok(started(id))
+    }
+}

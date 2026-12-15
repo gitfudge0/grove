@@ -160,7 +160,9 @@ impl Shell {
         .detach();
         let runtime = cx.new(Runtime::new);
         #[cfg(not(test))]
-        runtime.update(cx, Runtime::discover_tmux_sessions);
+        if !crate::remote::local::enabled() {
+            runtime.update(cx, Runtime::discover_tmux_sessions);
+        }
         if !cfg!(test) {
             let activity = runtime.read(cx).activity.clone();
             let mut clicks = activity.update(cx, |activity, _| {

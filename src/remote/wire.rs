@@ -125,14 +125,14 @@ pub(super) trait Stream: Read + Write + Send {
     fn is_direct(&self) -> bool {
         false
     }
-    fn tcp(&self) -> &TcpStream;
+    fn tcp(&self) -> io::Result<&TcpStream>;
     fn deadline(&mut self, _deadline: Option<Instant>) -> io::Result<()> {
         Ok(()) // Raw accepted sockets are host-owned.
     }
 }
 impl Stream for TimedSocket {
-    fn tcp(&self) -> &TcpStream {
-        &self.tcp
+    fn tcp(&self) -> io::Result<&TcpStream> {
+        Ok(&self.tcp)
     }
     fn deadline(&mut self, deadline: Option<Instant>) -> io::Result<()> {
         self.deadline = deadline;
@@ -147,8 +147,8 @@ impl Stream for TcpStream {
     fn is_direct(&self) -> bool {
         true
     }
-    fn tcp(&self) -> &TcpStream {
-        self
+    fn tcp(&self) -> io::Result<&TcpStream> {
+        Ok(self)
     }
 }
 pub struct Link {
@@ -267,18 +267,35 @@ impl Link {
         Ok(link)
     }
     pub(super) fn handshake(
-        mut socket: impl Stream + 'static,
+        socket: impl Stream + 'static,
         local: &Identity,
         host: Option<&str>,
     ) -> Result<Self> {
-        socket.tcp().set_nodelay(true)?;
-        socket.tcp().set_read_timeout(Some(READ_TIMEOUT))?;
-        socket.tcp().set_write_timeout(Some(WRITE_TIMEOUT))?;
+        Self::handshake_with(socket, local, host, b"grove/machines/1")
+    }
+    pub(super) fn local_handshake(
+        socket: impl Stream + 'static,
+        local: &Identity,
+        host: Option<&str>,
+    ) -> Result<Self> {
+        Self::handshake_with(socket, local, host, b"grove/local/1")
+    }
+    pub(super) fn handshake_with(
+        mut socket: impl Stream + 'static,
+        local: &Identity,
+        host: Option<&str>,
+        domain: &[u8],
+    ) -> Result<Self> {
+        if let Ok(tcp) = socket.tcp() {
+            tcp.set_nodelay(true)?;
+            tcp.set_read_timeout(Some(READ_TIMEOUT))?;
+            tcp.set_write_timeout(Some(WRITE_TIMEOUT))?;
+        }
         if host.is_some() {
             socket.deadline(Some(Instant::now() + READ_TIMEOUT))?;
         }
         let b = builder()
-            .prologue(b"grove/machines/1")?
+            .prologue(domain)?
             .local_private_key(&local.secret)?;
         let key;
         let mut h = if let Some(pin) = host {
@@ -349,11 +366,11 @@ impl Link {
         ))
     }
     pub(super) fn pairing_socket(&self) -> std::io::Result<TcpStream> {
-        self.socket.tcp().try_clone()
+        self.socket.tcp()?.try_clone()
     }
     pub fn wait_for_approval(&mut self) -> Result<bool> {
         self.socket
-            .tcp()
+            .tcp()?
             .set_read_timeout(Some(Duration::from_secs(95)))?;
         self.get()
     }
@@ -490,11 +507,11 @@ mod tests {
             data
         );
         assert_eq!(
-            link.socket.tcp().read_timeout().unwrap(),
+            link.socket.tcp().unwrap().read_timeout().unwrap(),
             Some(READ_TIMEOUT)
         );
         assert_eq!(
-            link.socket.tcp().write_timeout().unwrap(),
+            link.socket.tcp().unwrap().write_timeout().unwrap(),
             Some(WRITE_TIMEOUT)
         );
         worker.join().unwrap();

@@ -249,9 +249,15 @@ impl Handle {
         (handle, receiver)
     }
     pub fn submit(&self, text: String, images: Vec<String>) -> Result<u64, String> {
-        let id = self.3.fetch_add(1, Ordering::Relaxed);
-        self.send(Action::Submit { id, text, images })?;
+        let (id, action) = self.prepare_submission(text, images);
+        self.send(action)?;
         Ok(id)
+    }
+
+    /// Reserve the same receipt identity when the host must wait for startup.
+    pub fn prepare_submission(&self, text: String, images: Vec<String>) -> (u64, Action) {
+        let id = self.3.fetch_add(1, Ordering::Relaxed);
+        (id, Action::Submit { id, text, images })
     }
     pub fn project_prompt(&self, text: String) -> Result<u64, String> {
         let id = self.3.fetch_add(1, Ordering::Relaxed);

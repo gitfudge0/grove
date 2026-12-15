@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Grove</title>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<section id="pair">
+  <form id="pairForm">
+    <div class="brand"><span class="mark">↟</span> Grove</div>
+    <h1>Connect to Grove</h1>
+    <p>Enter the six digits from your host computer. Run <code>grove server web-code</code> on the host to get a code.</p>
+    <input id="code" aria-label="Pairing code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" required autofocus>
+    <button class="primary">Connect</button>
+    <p id="pairState" role="status"></p>
+  </form>
+</section>
+<div id="workspace" hidden>
+ <aside id="rail">
+  <div class="brand"><span class="mark">↟</span> Grove <button id="dismiss" aria-label="Close navigation">×</button></div>
+  <button id="home">＋ New session</button>
+  <nav id="sessions" aria-label="Sessions"></nav>
+  <div id="account"></div>
+  <button id="logout">Disconnect browser</button>
+ </aside>
+ <main>
+  <header>
+   <button id="menu" aria-label="Sessions">☰</button>
+   <div id="place"></div><span id="network" role="status"></span>
+   <div id="tools"></div>
+  </header>
+  <section id="content">
+    <div id="intro"><h1>What are you working on?</h1><p id="destination"></p></div>
+    <section id="feed" aria-label="Conversation"></section>
+    <section id="terminal" hidden><div id="termBar"></div><canvas tabindex="0" aria-label="Terminal screen"></canvas></section>
+  </section>
+  <footer>
+    <div id="interact"></div>
+    <div id="notice" role="status"></div>
+    <form id="composer">
+     <textarea id="draft" rows="3" placeholder="Ask Grove…" aria-label="Message"></textarea>
+     <div id="fileList"></div>
+     <div id="choices">
+      <label title="Attach files" class="attach">＋<input id="attachments" type="file" multiple aria-label="Attach files"></label>
+      <select id="provider" aria-label="Agent"></select>
+      <select id="model" aria-label="Model"><option value="">Default model</option></select>
+      <select id="mode" aria-label="Send mode"><option value="send">Send</option><option value="queue">Queue</option><option value="steer">Steer</option></select>
+      <button type="button" id="stop">Stop</button>
+      <button id="send" class="primary">Send ↑</button>
+     </div>
+    </form>
+    <div id="targets">
+      <select id="project" aria-label="Project"></select>
+      <select id="checkout" aria-label="Worktree"></select>
+    </div>
+  </footer>
+ </main>
+ <dialog id="panel">
+    <header><strong id="panelTitle"></strong><button id="back">Back</button><button id="close" aria-label="Close">×</button></header>
+    <div id="pane"></div>
+ </dialog>
+</div>
+</body></html>

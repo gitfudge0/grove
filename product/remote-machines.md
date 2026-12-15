@@ -1,6 +1,6 @@
 # Remote machines decision log
 
-The approved scope covers two ways to reach a running Grove desktop and full development control. This log distinguishes design choices from verified behavior. See [verification](verification.md) for outstanding checks.
+The approved scope covers two ways to reach a running Grove server and full development control. This log distinguishes design choices from verified behavior. See [verification](verification.md) for outstanding checks.
 
 | Decision | Choice and consequence |
 |---|---|
@@ -9,9 +9,9 @@ The approved scope covers two ways to reach a running Grove desktop and full dev
 | D003 | Grant viewing, agent control and development access explicitly. An interactive shell is effectively access as the host OS user, including resources outside a checkout. Only pair devices you trust with that authority. |
 | D004 | Pin a public key per installation. Addresses are routes and can change. Matching names or addresses cannot establish identity. |
 | D005 | Keep providers, PTYs and repositories on the host. Retrying an unacknowledged mutation risks repeating a side effect. Refresh state before making a new choice. |
-| D006 | Attach to the live runtime. Launching a second process to own the same sessions could interrupt work. Closing Grove ends hosting. |
+| D006 | Attach to the live runtime. Launching a second process to own the same sessions could interrupt work. Closing the GUI detaches a client. Explicit server shutdown ends hosting. |
 | D007 | Noise IK authenticates both static device keys with the host public key pinned from the invitation. The host issues a bearer invitation for the selected workspace and access level. Only transfer it privately. One invitation can be outstanding, expires after five minutes and is consumed on first successful registration. |
-| D008 | Sharing is opt-in each time Grove starts. SSH mode listens on loopback, so a paired local client can also reach it. Direct mode binds IPv4 port 47219 on all interfaces. Use a trusted private network. No automatic router or firewall changes. |
+| D008 | Sharing is opt-in each time the Grove server starts. SSH mode listens on loopback, so a paired local client can also reach it. Direct mode binds IPv4 port 47219 on all interfaces. Use a trusted private network. No automatic router or firewall changes. |
 | D009 | One remote connection holds control after an action. The lease expires five seconds after the last control action. Other viewers continue observing. The host retains local control and can revoke a peer. No already-started process is undone by revocation. |
 | D010 | Exchange ordered, bounded encrypted frames. Poll every 750 ms when idle. Upgrade from a 160-item preview to incremental history in 512 KiB pages with a 128 MiB limit per update. Terminal frames carry cells, colors and cursor state. Scrollback loads separately. |
 | D011 | Keep up to 512 operation receipts without command bodies. A lost reply triggers a receipt lookup on reconnect. Dispatch means Grove handed work to its owner. Provider acceptance, process exit and Git outcomes are separate. The log is best-effort and cannot guarantee exactly-once execution after a crash. |
@@ -22,7 +22,7 @@ The approved scope covers two ways to reach a running Grove desktop and full dev
 | D016 | Nearby discovery uses IPv4 UDP 47220 and link-local DNS-SD over mDNS for five minutes. Only the name, public key and connection details are advertised. Code discovery also exposes the public first digit. Compare the six digits on both screens before granting access. The comparison binds fresh nonces and the encrypted handshake. |
 | D017 | Open one monitoring connection per saved host at startup. Read-only polls do not hold the control lease. Use the standard session rows and status groups. Resolve remote sessions by computer, host generation and session ID. Show the laptop and computer name directly below status. |
 | D018 | Launch creates a native session on the host. Clear an unchanged draft only after host confirmation of the matching submission or queue entry. For older hosts, match the first user message for text launches. A receipt for creating a session alone does not confirm the prompt ran. |
-| D019 | Keep hosting opt-in while Grove runs. Away from home, use a managed relay invitation, an existing private network or SSH. Nearby discovery cannot bridge networks, wake a sleeping laptop or configure a router. |
+| D019 | Keep hosting opt-in while the server runs. Away from home, use a managed relay invitation, an existing private network or SSH. Nearby discovery cannot bridge networks, wake a sleeping laptop or configure a router. |
 | D020 | Use the normal Home composer after pairing. Keep computer, project and worktree below the prompt. Use the shared provider and model picker with the selected host’s catalog and supported settings. Follow the same session-opening preference and per-launch shortcut for local and connected computers. |
 | D021 | A pairing link contains a private IPv4 endpoint and a public key. It skips discovery, never approval. It works while nearby sharing is visible, including a later visibility window if the address and key still match. No firewall rules change. |
 | D022 | Resolve linked Git worktrees against the host inventory before filtering by shared workspace. A separately registered project root wins. Reject ambiguous inventory matches. |
@@ -36,7 +36,7 @@ The approved scope covers two ways to reach a running Grove desktop and full dev
 
 ## Connect two desktops
 
-1. On the sharing computer, open **Settings → Computers → Share this computer**. Check the workspace and network scope, then choose **Show pairing code**. Keep Grove open.
+1. On the sharing computer, open **Settings → Computers → Share this computer**. Check the workspace and network scope, then choose **Show pairing code**. Keep the Grove server running.
 2. On the other computer, choose **Connect to a computer**, enter the six digits and choose **Find computer**. Local discovery runs first. For Tailscale, run an updated Grove with the Tailscale CLI available on both computers. Code and nearby discovery also contact up to 64 online devices owned by your Tailscale account over IPv4 (UDP 47220 for discovery, TCP 47219 for Grove). Copied links still use LAN or configured relay routes. Internet fallback requires a configured relay on both computers.
 3. On the sharing computer, approve only the request you initiated. **Full access** is selected initially and permits file changes, commands, scripts, terminals and Git as your OS user. Choose **Agents** for agent control including edits and commands, or **View only** to read shared sessions. Decline unexpected requests. Request a new code after expiration or cancellation.
 4. The main window returns to Home with the paired computer selected. Check the **computer**, **project** and **worktree** under the prompt. Pick the agent and model inside the composer. Use the paperclip to add images, files or folders to a launch or follow-up. Check the destination before sending. Grove follows **After starting a session**. If you stay on Home, choose the session in the sidebar. Ctrl+Enter on Linux and Windows or Cmd+Enter on macOS opens the conversation for this launch.
@@ -72,10 +72,10 @@ For legacy nearby pairing choose **Show nearby** before showing a code, then sel
 
 ## Reach a home computer from work
 
-Keep the host awake with Grove open and sharing enabled. Pair with an invitation before leaving so the controller saves the relay route. Nearby-only pairing saves a local address. Use a fresh invitation to add internet access to a previously paired device.
+Keep the host awake with the Grove server running and sharing enabled. Pair with an invitation before leaving so the controller saves the relay route. Nearby-only pairing saves a local address. Use a fresh invitation to add internet access to a previously paired device.
 
 For an existing SSH setup, select **SSH only** before enabling sharing. Use a trusted alias with working batch key authentication. Choose **Advanced** on the connecting computer and enter an address such as `ssh:dev@studio` and the invitation code. Existing address-plus-code invitations remain supported. An additional saved route must authenticate the same device key.
 
-**Disconnect** leaves the separate control view. Saved computers continue refreshing in Home. **Forget** removes a local destination. **Revoke** on the host removes access. **Stop sharing** disables all incoming connections until explicitly enabled again.
+**Disconnect** leaves the separate control view. Saved computers continue refreshing in Home. **Forget** removes a local destination. **Revoke** on the host removes access. **Stop sharing** disables incoming native connections until explicitly enabled again.
 
 Device keys, grants, saved routes and the bounded activity log belong to Grove's private configuration directory. Keep it private and do not copy the machine key to another installation. On a shared or compromised system, revoke the device on each host.

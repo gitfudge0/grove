@@ -78,6 +78,17 @@ const WINDOW_MIN_H: f32 = 200.0;
 const BUILD_VERSION: &str = env!("GROVE_BUILD_VERSION");
 
 fn main() {
+    // Headless mode must precede display selection, logging, and GUI bootstrap.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("server")) {
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .init();
+        if let Err(error) = remote::service::run(std::env::args().skip(2).collect()) {
+            eprintln!("grove server: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("Grove {BUILD_VERSION}");
         return;
@@ -96,6 +107,10 @@ fn main() {
         gpui_linux::set_xft_text_scale(platform::text_preferences::initial_scale());
     }
     logging::init();
+    if let Err(error) = remote::local::bootstrap() {
+        eprintln!("grove: {error:#}");
+        std::process::exit(1);
+    }
     // Before `app::boot` so a panic inside boot is still reported; only the scrubbed location is sent.
     telemetry::install_panic_hook();
     gpui_platform::application()

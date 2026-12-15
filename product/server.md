@@ -1,0 +1,123 @@
+# Running Grove as a server
+
+The installed `grove` executable includes the desktop, server and browser assets.
+Launching the desktop starts `grove server serve` in a separate process for the
+current Grove configuration, or attaches to the existing one. Closing all
+windows leaves that process running, including ongoing provider and terminal
+work. A second launch reconnects. Select **This computer** in Home for the
+local server. Other paired computers continue to use the native encrypted
+transport.
+
+## Local administration
+
+Run as the same OS user and with the same `GROVE_CONFIG_DIR` as the GUI.
+The default configuration is the user's normal Grove installation. To test
+separately, choose a new private directory before starting either process.
+
+```sh
+grove server serve
+```
+
+The command runs in the foreground. From a separate shell use
+
+```sh
+grove server status
+grove server add /absolute/path/to/a/git/checkout
+grove server list
+```
+
+The local socket requires the installation key. Protect the configuration
+directory and its backups. The server holds an exclusive configuration lock.
+A stale socket can be replaced only after obtaining that lock. An incompatible
+client must reconnect with the matching build. Before updating, finish active
+work and run `grove server stop`. Explicit shutdown ends ordinary PTYs and
+stops provider processes. Restart loads persisted provider conversations with
+new runtime IDs. It cannot guarantee continuation of an interrupted turn or
+shell. Never repeat an uncertain action without checking the session first.
+
+For a service manager run the foreground command as the project owner with the
+expected PATH, provider environment, home and configuration directory. Keep
+the same working credentials available after logout. A login session manager
+may terminate user processes on logout. No background service is installed
+automatically. For a development host without the desktop shared libraries,
+`cargo build -p grove-server` builds the optional backend-only target. Its
+commands omit the initial `server` argument. Only the normal `grove` binary
+is required by desktop users.
+
+## Browser access
+
+Web access starts disabled. To enable it on an already running host for
+loopback use
+
+```sh
+grove server web-start --web 127.0.0.1:47221
+grove server web-url
+grove server web-code
+```
+
+Use the exact address printed by the host. Enter the short-lived six-digit
+code, run `grove server web-status`, and compare the pending number on both
+screens. Approve only the request you initiated. Replace NUMBER with the
+matching digits in `grove server web-approve NUMBER view`. The final argument
+chooses one workspace grant. View reads permitted conversations and
+publications. Agents can direct providers including file edits and command
+execution. Full adds direct terminal, file and Git operations as the host
+user. These levels use the arguments `view`, `agents` and `full`.
+
+Use `grove server web-deny` to discard a request or
+`grove server web-revoke BROWSER_ID` with an ID from web-status to end one
+session. Browser grants expire after eight hours or server restart.
+`grove server web-stop` ends browser access independently of native sharing.
+Revocation does not undo started work. Browser drafts live in tab-scoped
+session storage. Disconnect the browser explicitly on a shared device.
+
+For network access supply an existing trusted PEM certificate and matching
+private key. The origin must exactly match the URL used by clients.
+For example, with a private DNS name and private interface
+
+```sh
+grove server serve --web 192.168.1.25:47221 --origin https://grove.example.org:47221 --cert /path/fullchain.pem --key /path/key.pem
+```
+
+No router, DNS or firewall settings are changed. Restrict access to trusted
+networks. Native relay routes carry the existing Noise protocol and cannot be
+used as browser URLs. A local SSH tunnel can forward the loopback address.
+Use a dedicated origin, without unrelated services on the same hostname.
+
+## Native remote access
+
+Enable sharing explicitly in Computers or use `grove server share` followed by
+`grove server pair`. Check `grove server pending`, then
+`grove server approve NUMBER view` or `grove server deny`. Use
+`grove server revoke KEY` to revoke a saved peer. `grove server ssh-only`
+limits the native listener to loopback. `grove server unshare` stops native
+sharing. These choices belong to the server lifetime, independent of the
+desktop window. Use `--share` or `--ssh-only` on the foreground command only
+when deliberate sharing on startup is desired.
+
+For isolated testing, `grove server serve --ssh-only --ssh-port 0` chooses
+an available loopback port. Read `native_port` from `grove server status`
+and use the explicit address for a direct client or a manual SSH tunnel.
+Built-in SSH routes and discovery use the standard port.
+
+## Verification
+
+Build the unified executable with `cargo build -p grove`. A browser or
+desktop QA run uses a disposable project, host configuration and client
+profile. Allow the script to stop its own server before removing the
+temporary directory.
+
+```sh
+cargo test -p grove-server -p grove-runtime
+GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove-server --bin grove-server unified_native_reconnect -- --ignored
+node scripts/test-grove-web.mjs
+python3 scripts/test-grove-desktop.py
+```
+
+Browser QA needs Chromium and Node 22 or later. The Linux GUI check needs
+Xvfb, libXtst, xprop and ImageMagick. Set `GROVE_CAPTURE_DIR` to a private
+temporary directory to retain screenshots. Browser testing uses a temporary
+home unless explicitly run with `GROVE_LIVE_PROVIDER=Codex` or
+`GROVE_LIVE_PROVIDER=Claude`. Live tests use an existing provider account
+and send two small prompts that can consume quota. Run them only with
+account-owner approval.

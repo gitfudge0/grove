@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/grove-core", "crates/grove-terminal"]
+members = ["crates/grove-core", "crates/grove-terminal", "crates/grove-runtime", "crates/grove-server"]
 # Vendored third-party source (gpui rewrite plan 08 Task 1). A path dependency
 # is otherwise auto-promoted to a workspace member, which would subject
 # vendored code to our `[lints]` and to `--all-targets` clippy. See
@@ -171,6 +171,10 @@ copyright = "Copyright (c) 2026 Grove"
 deb_depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libx11-6", "libxext6", "xwayland"]
 
 [dependencies]
+grove-runtime = { path = "crates/grove-runtime" }
+tungstenite = "0.24"
+httparse = "1"
+rustls-pemfile = "2"
 sha2 = "0.10.9"
 snow = "0.10.3"
 spake2 = "0.4.0"
@@ -235,6 +239,7 @@ raw-window-handle = "0.6"
 
 # Windows uses the OS-provided WebView2 runtime; no browser engine is bundled.
 [target.'cfg(target_os = "windows")'.dependencies]
+uds_windows = "1.2.1"
 wry = { version = "=0.57.0", default-features = false, features = ["os-webview"] }
 webview2-com = "0.39"
 tempfile.workspace = true

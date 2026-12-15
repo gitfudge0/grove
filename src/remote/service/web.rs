@@ -1,0 +1,296 @@
+//! HTTP terminates here. Only authenticated, scoped calls enter the runtime.
+use super::*;
+pub(super) use auth::Browser;
+use base64::Engine;
+use serde_json::json;
+use std::{
+    io::{self, Read, Write},
+    net::{SocketAddr, TcpStream},
+    sync::{atomic::AtomicU64, Mutex},
+};
+use tungstenite::{
+    protocol::{Role, WebSocketConfig},
+    Message, WebSocket,
+};
+mod auth;
+mod socket;
+use auth::Auth;
+
+pub(super) struct Call {
+    pub browser: Browser,
+    pub event: Event,
+}
+#[derive(Clone)]
+pub(super) struct Gateway {
+    auth: Arc<Mutex<Auth>>,
+    tx: mpsc::SyncSender<Call>,
+    pub revision: Arc<AtomicU64>,
+    live: Arc<AtomicBool>,
+    origin: String,
+    authority: String,
+    tls: Option<Arc<rustls::ServerConfig>>,
+}
+
+fn tls(cert: &str, key: &str) -> Result<Arc<rustls::ServerConfig>> {
+    let certificates = rustls_pemfile::certs(&mut io::BufReader::new(fs_err::File::open(cert)?))
+        .collect::<io::Result<Vec<_>>>()?;
+    let key = rustls_pemfile::private_key(&mut io::BufReader::new(fs_err::File::open(key)?))?
+        .context("Missing private key")?;
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_no_client_auth()
+    .with_single_cert(certificates, key)?;
+    Ok(Arc::new(config))
+}
+
+impl Gateway {
+    pub fn start(args: &[String], tx: mpsc::SyncSender<Call>) -> Result<Self> {
+        let value = |flag: &str| {
+            args.iter()
+                .position(|s| s == flag)
+                .and_then(|i| args.get(i + 1))
+        };
+        let address: SocketAddr = value("--web").context("Specify --web IP:PORT")?.parse()?;
+        let secure = match (value("--cert"), value("--key")) {
+            (Some(cert), Some(key)) => Some(tls(cert, key)?),
+            (None, None) if address.ip().is_loopback() => None,
+            _ => bail!("Network access requires a TLS certificate and key"),
+        };
+        let scheme = if secure.is_some() { "https" } else { "http" };
+        let listener = TcpListener::bind(address)?;
+        listener.set_nonblocking(true)?;
+        let bound = listener.local_addr()?;
+        let origin = value("--origin")
+            .cloned()
+            .unwrap_or_else(|| format!("{scheme}://{bound}"));
+        let url = url::Url::parse(&origin)?;
+        ensure!(
+            url.scheme() == scheme
+                && url.origin().ascii_serialization() == origin
+                && (!address.ip().is_unspecified() || value("--origin").is_some()),
+            "Use an exact origin without a path"
+        );
+        if secure.is_none() {
+            ensure!(
+                url.host_str() == Some("localhost")
+                    || url.host_str() == Some("127.0.0.1")
+                    || url.host_str() == Some("[::1]"),
+                "HTTP only on loopback"
+            );
+        }
+        let gateway = Self {
+            auth: Arc::default(),
+            tx,
+            revision: Arc::new(AtomicU64::new(1)),
+            live: Arc::new(AtomicBool::new(true)),
+            authority: origin[scheme.len() + 3..].to_owned(),
+            origin,
+            tls: secure,
+        };
+        let server = gateway.clone();
+        thread::spawn(move || {
+            let mut workers = Vec::<thread::JoinHandle<()>>::new();
+            while server.live.load(Ordering::Acquire) {
+                workers.retain(|worker| !worker.is_finished());
+                if workers.len() < 32 {
+                    if let Ok((tcp, _)) = listener.accept() {
+                        let server = server.clone();
+                        workers.push(thread::spawn(move || {
+                            let _ = server.accept(tcp);
+                        }));
+                        continue;
+                    }
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        Ok(gateway)
+    }
+    pub fn admin(&self, args: &[String], workspace: u64) -> Result<String> {
+        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+        if args == ["web-url"] {
+            return Ok(self.origin.clone());
+        }
+        if args == ["web-stop"] {
+            self.live.store(false, Ordering::Release);
+        }
+        self.auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
+            .command(&args, workspace)
+    }
+    fn accept(&self, tcp: TcpStream) -> Result<()> {
+        tcp.set_nonblocking(false)?;
+        tcp.set_nodelay(true)?;
+        tcp.set_read_timeout(Some(Duration::from_secs(5)))?;
+        tcp.set_write_timeout(Some(Duration::from_secs(5)))?;
+        let control = tcp.try_clone()?;
+        if let Some(config) = &self.tls {
+            self.http(
+                rustls::StreamOwned::new(rustls::ServerConnection::new(config.clone())?, tcp),
+                control,
+            )
+        } else {
+            self.http(tcp, control)
+        }
+    }
+    fn http(&self, mut stream: impl Read + Write, control: TcpStream) -> Result<()> {
+        let mut input = [0u8; 16384];
+        let mut len = 0;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut headers = [httparse::EMPTY_HEADER; 48];
+        let mut request = httparse::Request::new(&mut headers);
+        while !input[..len].windows(4).any(|w| w == b"\r\n\r\n") {
+            ensure!(len < input.len() && Instant::now() < deadline);
+            let n = stream.read(&mut input[len..])?;
+            ensure!(n > 0);
+            len += n;
+        }
+        let httparse::Status::Complete(head) = request.parse(&input[..len])? else {
+            bail!("Incomplete request")
+        };
+        let field = |name: &str| -> Result<&str> {
+            let mut fields = request
+                .headers
+                .iter()
+                .filter(|h| h.name.eq_ignore_ascii_case(name));
+            let value = fields.next().map_or(&[][..], |h| h.value);
+            ensure!(fields.next().is_none(), "Duplicate header");
+            Ok(std::str::from_utf8(value)?)
+        };
+        let reject =
+            |s: &mut dyn Write| respond(s, "403 Forbidden", "text/plain", "Access denied", "");
+        if field("host")? != self.authority
+            || request.version != Some(1)
+            || !field("transfer-encoding")?.is_empty()
+        {
+            return reject(&mut stream);
+        }
+        let path = request.path.unwrap_or("");
+        if request.method == Some("GET") {
+            let asset = match path {
+                "/" => Some((
+                    "text/html; charset=utf-8",
+                    include_str!("../../../web/index.html"),
+                )),
+                "/app.js" => Some((
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../../web/app.js"),
+                )),
+                "/app.css" => Some((
+                    "text/css; charset=utf-8",
+                    include_str!("../../../web/app.css"),
+                )),
+                _ => None,
+            };
+            if let Some((kind, body)) = asset {
+                return respond(&mut stream, "200 OK", kind, body, "");
+            }
+        }
+        if field("origin")? != self.origin || !self.live.load(Ordering::Acquire) {
+            return reject(&mut stream);
+        }
+        let secure = self.tls.is_some();
+        let name = if secure {
+            "__Host-grove"
+        } else {
+            "grove-local"
+        };
+        let cookies = field("cookie")?
+            .split(';')
+            .filter_map(|c| c.trim().split_once('='))
+            .filter(|(key, _)| *key == name)
+            .collect::<Vec<_>>();
+        let token = if cookies.len() == 1 { cookies[0].1 } else { "" };
+        let cookie = |value: &str, age: u32| {
+            format!("Set-Cookie: {name}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}{}\r\n",if secure{"; Secure"}else{""})
+        };
+        if request.method == Some("POST") && field("content-type")? == "application/json" {
+            let count = field("content-length")?.parse::<usize>()?;
+            ensure!(count <= 256 && len - head <= count);
+            let mut body = input[head..len].to_vec();
+            body.resize(count, 0);
+            stream.read_exact(&mut body[len - head..])?;
+            let json = |s: &mut dyn Write, data: serde_json::Value, extra: &str| {
+                respond(s, "200 OK", "application/json", &data.to_string(), extra)
+            };
+            match path {
+                "/api/v1/pair" => {
+                    let input: serde_json::Value = serde_json::from_slice(&body)?;
+                    let result = self
+                        .auth
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
+                        .begin(input["code"].as_str().unwrap_or_default());
+                    if let Ok((session, number)) = result {
+                        return json(
+                            &mut stream,
+                            json!({"number":number}),
+                            &cookie(&session, 28800),
+                        );
+                    }
+                }
+                "/api/v1/session" => {
+                    let mut auth = self
+                        .auth
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
+                    let session = auth.get(token);
+                    let waiting = auth.waiting(token);
+                    drop(auth);
+                    if let Some(session) = session {
+                        return json(
+                            &mut stream,
+                            json!({"access":session.grant.access,"peer":session.peer,"workspace":session.grant.workspace}),
+                            "",
+                        );
+                    }
+                    if waiting {
+                        return json(&mut stream, json!({"waiting":true}), "");
+                    }
+                }
+                "/api/v1/logout" => {
+                    self.auth
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
+                        .logout(token);
+                    return json(&mut stream, json!({}), &cookie("", 0));
+                }
+                _ => {}
+            }
+        }
+        if path == "/api/v1/ws"
+            && request.method == Some("GET")
+            && field("upgrade")?.eq_ignore_ascii_case("websocket")
+            && field("connection")?
+                .split(',')
+                .any(|s| s.trim().eq_ignore_ascii_case("upgrade"))
+            && field("sec-websocket-version")? == "13"
+            && head == len
+        {
+            let browser = self
+                .auth
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
+                .get(token);
+            if let Some(browser) = browser {
+                let key = field("sec-websocket-key")?;
+                ensure!(base64::engine::general_purpose::STANDARD.decode(key)?.len() == 16);
+                let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+                write!(stream,"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n")?;
+                stream.flush()?;
+                control.set_read_timeout(Some(Duration::from_millis(250)))?;
+                return self.socket(stream, browser);
+            }
+        }
+        reject(&mut stream)
+    }
+}
+
+fn respond(s: &mut dyn Write, status: &str, kind: &str, body: &str, extra: &str) -> Result<()> {
+    write!(s,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'\r\n{extra}\r\n{body}",body.len())?;
+    s.flush()?;
+    Ok(())
+}

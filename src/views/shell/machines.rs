@@ -7,6 +7,7 @@ mod discovery;
 mod drafts;
 mod feedback;
 pub(crate) mod fleet;
+mod server_controls;
 mod side_chat;
 mod terminal_panel;
 use super::*;
@@ -24,6 +25,7 @@ impl EventEmitter<Back> for Machines {}
 struct Service {
     toast: Entity<crate::entities::toast::ToastState>,
     host: Host,
+    server: local::Sharing,
     beacon: Option<nearby::Beacon>,
     code: Option<pair_code::Window>,
     request: Option<nearby::Request>,
@@ -83,6 +85,7 @@ impl Service {
         Self {
             toast,
             host,
+            server: Default::default(),
             tx,
             beacon: None,
             code: None,
@@ -439,7 +442,8 @@ impl Machines {
         self.countdown = None;
         let service = self.service.read(cx);
         if self.page == Page::Share
-            && (service.code.as_ref().is_some_and(pair_code::Window::live)
+            && (local::enabled()
+                || service.code.as_ref().is_some_and(pair_code::Window::live)
                 || service.pending_request().is_some()
                 || service
                     .host
@@ -447,7 +451,16 @@ impl Machines {
                     .as_ref()
                     .is_some_and(|(_, _, start)| start.elapsed().as_secs() < 300))
         {
+            let identity = service.host.identity.clone();
             self.countdown = Some(cx.spawn(async move |this, cx| {
+                if local::enabled() {
+                    let status = cx
+                        .background_spawn(async move { server_controls::snapshot(&identity) })
+                        .await;
+                    if let Ok(status) = status {
+                        let _ = this.update(cx, |this, cx| this.apply_sharing(status, cx));
+                    }
+                }
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(1))
                     .await;
@@ -1351,6 +1364,9 @@ impl Machines {
         })
     }
     fn action(&mut self, action: Ui, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        if local::enabled() && self.server_control(&action, cx) {
+            return Ok(());
+        }
         match action {
             Ui::Page(page) => {
                 self.focus.focus(w, cx);

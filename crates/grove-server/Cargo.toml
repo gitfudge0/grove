@@ -1,0 +1,49 @@
+[package]
+name = "grove-server"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "grove-server"
+path = "../../src/server.rs"
+
+[dependencies]
+tungstenite = "0.24"
+httparse = "1"
+rustls-pemfile = "2"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }
+grove-runtime = { path = "../grove-runtime" }
+sha2 = "0.10.9"
+snow = "0.10.3"
+spake2 = "0.4.0"
+if-addrs = "0.15"
+mdns-sd = { version = "0.23", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+webpki-roots = "1"
+ring.workspace = true
+url.workspace = true
+tempfile.workspace = true
+grove-core = { path = "../grove-core" }
+grove-terminal = { path = "../grove-terminal" }
+portable-pty.workspace = true
+base64.workspace = true
+futures.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+fs-err.workspace = true
+dirs.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1.2.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

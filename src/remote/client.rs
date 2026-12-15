@@ -7,7 +7,9 @@ mod control;
 mod dial;
 #[cfg(test)]
 mod outage_tests;
-pub use control::{Control, Handle};
+pub use control::Control;
+#[cfg(any(not(grove_server), test))]
+pub use control::Handle;
 
 pub enum Job {
     Command(Request),

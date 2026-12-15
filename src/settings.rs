@@ -17,7 +17,9 @@ use std::{
 };
 
 use gpui::{AppContext as _, BorrowAppContext as _, Task};
-use grove_core::storage::{self, Store};
+#[cfg(test)]
+use grove_core::storage;
+use grove_core::storage::Store;
 
 #[cfg(test)]
 fn test_config_dir() -> &'static std::path::Path {
@@ -75,6 +77,7 @@ impl gpui::Global for SettingsState {}
 
 impl SettingsState {
     pub fn new(mut store: Store) -> Self {
+        crate::remote::local::set_base(&store);
         #[cfg(test)]
         ensure_test_config_dir();
         store.normalize_workspaces();
@@ -117,7 +120,7 @@ impl SettingsState {
                 if current.load(Ordering::Acquire) != epoch {
                     return;
                 }
-                match storage::save(&store) {
+                match crate::remote::local::save(&store) {
                     Ok(()) => {
                         written.fetch_max(epoch, Ordering::Release);
                     }
@@ -153,7 +156,7 @@ impl SettingsState {
                 .write_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let saved = storage::save(&this.store);
+            let saved = crate::remote::local::save(&this.store);
             if saved.is_ok() {
                 this.written.store(epoch, Ordering::Release);
             } else {
@@ -186,7 +189,7 @@ impl SettingsState {
             .write_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match storage::save(&self.store) {
+        match crate::remote::local::save(&self.store) {
             Ok(()) => self
                 .written
                 .store(self.epoch.load(Ordering::Acquire), Ordering::Release),
