@@ -24,6 +24,8 @@ use gpui::AppContext as _;
 use gpui::{div, Context, FocusHandle, Window};
 use gpui_component::WindowExt as _;
 
+const PENDING_BUBBLE_OPACITY: f32 = 0.78;
+
 impl CodexView {
     pub(super) fn render_work_header(
         &mut self,
@@ -344,18 +346,21 @@ impl CodexView {
             }))
             .gap(rpx(SPACE_LG))
             .when(kind == "userMessage", |row| {
-                row.p(rpx(SPACE_2XL))
-                    .rounded(rpx(RADIUS_PANEL))
-                    .bg(c::BG_RAIL())
-                    .when(approval.is_some(), |card| {
-                        card.border_1().border_color(c::BORDER_SOFT())
-                    })
-                    .when(question_pairs.is_some(), |card| {
-                        card.px(rpx(SPACE_3XL))
-                            .rounded(rpx(crate::views::tokens::RADIUS_GROUP))
-                            .border_1()
-                            .border_color(c::BORDER())
-                    })
+                row.when(item["localPending"] == true, |bubble| {
+                    bubble.opacity(PENDING_BUBBLE_OPACITY)
+                })
+                .p(rpx(SPACE_2XL))
+                .rounded(rpx(RADIUS_PANEL))
+                .bg(c::BG_RAIL())
+                .when(approval.is_some(), |card| {
+                    card.border_1().border_color(c::BORDER_SOFT())
+                })
+                .when(question_pairs.is_some(), |card| {
+                    card.px(rpx(SPACE_3XL))
+                        .rounded(rpx(crate::views::tokens::RADIUS_GROUP))
+                        .border_1()
+                        .border_color(c::BORDER())
+                })
             });
         let text = if tool { data.detail() } else { text };
         let text = if kind == "userMessage" && approval.is_none() {

@@ -17,6 +17,12 @@ pub(super) struct Conversation {
 }
 
 impl RemoteDraft {
+    pub(super) fn pending_bubble(&self, id: &str) -> serde_json::Value {
+        let mut message = self.message(id);
+        message["localPending"] = true.into();
+        message
+    }
+
     pub(super) fn message(&self, id: &str) -> serde_json::Value {
         let mut text = self.prompt.clone();
         for path in &self.selection.files {
@@ -51,7 +57,7 @@ impl Conversation {
         snapshot.saved.project.clone_from(&card.project);
         snapshot.saved.cwd.clear();
         snapshot.status = grove_core::provider::Status::Starting;
-        snapshot.saved.items = vec![draft.message("remote-launch")].into();
+        snapshot.saved.items = vec![draft.pending_bubble("remote-launch")].into();
         Self::new(snapshot, target, card, false, w, cx)
     }
     fn new(

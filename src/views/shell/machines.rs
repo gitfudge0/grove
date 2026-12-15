@@ -1250,7 +1250,7 @@ impl Machines {
         };
         self.enqueue(&self.target, outgoing, operation.clone())?;
         let outgoing = matches!(op, Op::Prompt(_))
-            .then(|| draft.message(&format!("remote-pending-{operation}")));
+            .then(|| draft.pending_bubble(&format!("remote-pending-{operation}")));
         let previous_user = self
             .state
             .conversation

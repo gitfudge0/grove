@@ -309,6 +309,8 @@ fn remote_composer_native_qa() {
                         assert_eq!(p.pending_prompt(),Some(text));
                         let item=p.pending_message(draft.view.entity_id()).unwrap();
                         assert_eq!(grove_core::provider::item_text(item),text);
+                        assert_eq!(item["localPending"],true);
+                        assert_eq!(p.conversation_pending_label(),None);
                         assert!(p.fork_message(item["id"].as_str().unwrap(),cx).is_none());
                     });
                 }).unwrap();
@@ -322,11 +324,12 @@ fn remote_composer_native_qa() {
                             cx.update_window(win.into(),|_,w,cx| {
                                 panel.update(cx,|p,cx| {
                                     p.receive(Update::Reply(Response::Done("Sent".into())),w,cx);
+                                    assert_eq!(p.conversation_pending_label(),None);
                                     let mut state=p.state.clone();
                                     state.prompt_receipts.insert(req.id.clone(),true);
                                     p.receive(Update::Reply(Response::State(Box::new(state.clone()))),w,cx);
                                     assert!(p.pending_message(draft.view.entity_id()).is_some());
-                                    assert_eq!(p.conversation_pending_label(),Some("Synchronizing conversation…"));
+                                    assert_eq!(p.conversation_pending_label(),None);
                                     state.prompt_receipts.clear();
                                     state.conversation.as_mut().unwrap().items.push(draft.message("confirmed"));
                                     p.receive(Update::Reply(Response::State(Box::new(state))),w,cx);

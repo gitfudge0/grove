@@ -26,21 +26,14 @@ impl Machines {
         if !self.online {
             return None;
         }
-        if self.draft.as_ref().is_some_and(|d| d.accepted) {
-            return Some("Synchronizing conversation…");
-        }
+        let op = self.pending.as_ref()?;
+        // The projected bubble represents delivery until host history replaces it.
+        // Keep explicit transfers and unrelated actions visible.
         let attachments = self
             .draft
             .as_ref()
             .is_some_and(|d| !d.captured.selection.empty());
-        if let Some(op) = &self.pending {
-            return Some(operation_label(op, attachments));
-        }
-        // Start may have returned a session id before the first prompt was
-        // accepted. Do not imply the provider is working during this gap.
-        self.draft
-            .as_ref()
-            .map(|_| "Waiting for prompt confirmation…")
+        operation_label(op, attachments)
     }
 
     pub(crate) fn conversation_pending_label(&self) -> Option<&'static str> {
@@ -72,10 +65,9 @@ impl Machines {
     }
 }
 
-fn operation_label(op: &Op, attachments: bool) -> &'static str {
-    match op {
-        Op::Receipt(_) => "Checking delivery…",
-        Op::Inspect | Op::InspectDelta => "Synchronizing…",
+fn operation_label(op: &Op, attachments: bool) -> Option<&'static str> {
+    Some(match op {
+        Op::Receipt(_) | Op::Inspect | Op::InspectDelta => return None,
         Op::Session(command) => match command {
             SessionCommand::MarkReviewed(_) => "Marking reviewed…",
             SessionCommand::Compact => "Compacting context…",
@@ -109,11 +101,11 @@ fn operation_label(op: &Op, attachments: bool) -> &'static str {
             "Sending attachments…"
         }
         Op::Start { .. } | Op::Launch(_) | Op::LaunchRoots(..) => "Starting session…",
-        Op::Prompt(_) => "Sending message…",
+        Op::Prompt(_) | Op::Continue(_, true) => return None,
         Op::SideQuestion(_) => "Sending question…",
         Op::OlderSide(_) => "Loading earlier messages…",
         Op::StopSideChat(_) => "Stopping response…",
-        Op::Continue(_, true) | Op::Queue(_, QueueAction::Steer(_)) => "Sending direction…",
+        Op::Queue(_, QueueAction::Steer(_)) => "Sending direction…",
         Op::Continue(_, false) => "Adding to queue…",
         Op::Upload(..) | Op::Outgoing(..) => "Sending attachments…",
         Op::Stop => "Requesting stop…",
@@ -141,7 +133,7 @@ fn operation_label(op: &Op, attachments: bool) -> &'static str {
         Op::Resize(..) => "Resizing terminal…",
         Op::Script(_) => "Starting script…",
         Op::Repository(repo) => checkout_label(repo),
-    }
+    })
 }
 
 fn checkout_label(repo: &Repo) -> &'static str {
@@ -178,18 +170,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn distinguish_transfer_queue_and_steering_without_exposing_payloads() {
+    fn keep_prompt_delivery_quiet_but_show_transfers_and_queue_actions() {
         let message = "private".to_owned();
         let queued = Op::Continue(message.clone(), false);
-        assert_eq!(operation_label(&queued, true), "Sending attachments…");
-        assert_eq!(operation_label(&queued, false), "Adding to queue…");
-        assert_eq!(
-            operation_label(&Op::Continue(message, true), false),
-            "Sending direction…"
-        );
+        assert_eq!(operation_label(&queued, true), Some("Sending attachments…"));
+        assert_eq!(operation_label(&queued, false), Some("Adding to queue…"));
+        for op in [Op::Prompt(message.clone()), Op::Continue(message, true)] {
+            assert_eq!(operation_label(&op, false), None);
+            assert_eq!(operation_label(&op, true), Some("Sending attachments…"));
+        }
+        for op in [Op::Receipt("id".into()), Op::Inspect, Op::InspectDelta] {
+            assert_eq!(operation_label(&op, false), None);
+        }
         assert_eq!(
             operation_label(&Op::Queue(4, QueueAction::Edit(1, "private".into())), false),
-            "Saving queued message…"
+            Some("Saving queued message…")
         );
     }
 }
