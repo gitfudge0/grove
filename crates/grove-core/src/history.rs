@@ -8,18 +8,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum HeadIdentity {
     Branch { name: String, oid: Option<String> },
     Detached { oid: String },
 }
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct BranchHistory {
     pub head: HeadIdentity,
     pub commits: Vec<Commit>,
     pub has_more: bool,
 }
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct Commit {
     pub id: String,
     pub parents: Vec<String>,
@@ -38,27 +38,27 @@ pub struct Commit {
     pub color_lane: usize,
     pub edges: Vec<GraphEdge>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum RefKind {
     Head,
     Branch,
     Remote,
     Tag,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct CommitRef {
     pub name: String,
     pub kind: RefKind,
 }
 /// Edges connect this row's lane positions to the next row; parent IDs can lie beyond the loaded page.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct GraphEdge {
     pub color_lane: usize,
     pub from_lane: usize,
     pub to_lane: usize,
     pub parent_id: String,
 }
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct CommitDetails {
     pub files: Vec<FileChange>,
     pub first_parent: Option<String>,
@@ -123,6 +123,30 @@ fn oid(id: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err("Invalid commit ID".into())
+    }
+}
+
+impl BranchHistory {
+    /// Validate received identities before the native viewer abbreviates IDs
+    /// or uses graph positions to allocate the history canvas.
+    pub fn valid_snapshot(&self, limit: usize) -> bool {
+        let head = match &self.head {
+            HeadIdentity::Detached { oid } | HeadIdentity::Branch { oid: Some(oid), .. } => oid,
+            HeadIdentity::Branch { oid: None, .. } => {
+                return self.commits.is_empty() && !self.has_more
+            }
+        };
+        self.commits.len() <= limit
+            && self.commits.first().is_some_and(|c| &c.id == head)
+            && self.commits.iter().all(|commit| {
+                oid(&commit.id).is_ok()
+                    && commit.parents.iter().all(|p| oid(p).is_ok())
+                    && commit.lane < 4096
+                    && commit
+                        .edges
+                        .iter()
+                        .all(|e| e.from_lane < 4096 && e.to_lane < 4096)
+            })
     }
 }
 
@@ -355,6 +379,22 @@ fn assign_graph(commits: &mut [Commit]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Only expose commits from the selected checkout's HEAD to remote readers.
+/// Resolve an exact commit ID before passing it to the ancestry check. A tag,
+/// abbreviated ID or other revision expression is not a history row.
+pub fn reachable_details(checkout: &str, id: &str) -> Result<CommitDetails, String> {
+    oid(id)?;
+    let resolved = git(
+        checkout,
+        &["rev-parse", "--verify", &format!("{id}^{{commit}}")],
+    )?;
+    if string(&resolved).trim() != id {
+        return Err("Select a commit from branch history".into());
+    }
+    git(checkout, &["merge-base", "--is-ancestor", id, "HEAD"])?;
+    details(checkout, id)
 }
 
 /// Merge commits compare against their first parent; root commits compare against the empty tree.

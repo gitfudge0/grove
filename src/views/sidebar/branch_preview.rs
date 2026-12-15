@@ -20,6 +20,51 @@ pub(super) struct BranchPeekCache {
     _observer: gpui::Subscription,
 }
 impl Sidebar {
+    pub(crate) fn connected_rows(
+        &mut self,
+        panel: &Entity<crate::views::shell::machines::Machines>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, AnyElement)> {
+        if self.connected.as_ref() != Some(panel) {
+            return None;
+        }
+        let source = self.checkout_panel.remote_source.clone()?;
+        let changes = checkout_row("remote-local", "View changes", "unified", window, cx)
+            .on_click(cx.listener({
+                let source = source.clone();
+                move |this, _, w, cx| this.open_remote_diff(&source, w, cx)
+            }))
+            .into_any_element();
+        Some((
+            self.render_branch_history_entry(
+                source.path().to_owned(),
+                source.branch.clone(),
+                None,
+                window,
+                cx,
+            ),
+            changes,
+        ))
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn remote_history_count(&self, cx: &gpui::App) -> Option<usize> {
+        Some(
+            self.history
+                .as_ref()?
+                .read(cx)
+                .snapshot
+                .as_ref()?
+                .commits
+                .len(),
+        )
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn remote_branch_bounds(&self) -> gpui::Bounds<gpui::Pixels> {
+        self.branch_entry_bounds.get()
+    }
+
     pub(super) fn dismiss_branch_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.branch_peek_task = None;
         if let Some(peek) = self.branch_peek.take() {
@@ -52,12 +97,19 @@ impl Sidebar {
         self.dismiss_script_peek(window, cx);
         self.dismiss_agent_peek(window, cx);
         self.branch_peek_task = None;
-        let replace = self
-            .branch_peek_cache
-            .as_ref()
-            .is_none_or(|cache| cache.path != path || cache.identity != identity);
+        // A remote branch can advance without changing its name. Re-read on
+        // a new hover, but keep the current request when pinning the preview.
+        let source = self.checkout_panel.remote_source.clone();
+        let replace = (source.is_some() && self.branch_peek.is_none())
+            || self
+                .branch_peek_cache
+                .as_ref()
+                .is_none_or(|cache| cache.path != path || cache.identity != identity);
         if replace {
-            let data = cx.new(|cx| BranchHistoryState::with_limit(path.clone(), 5, cx));
+            let data = cx.new(|cx| match source {
+                Some(remote) => BranchHistoryState::remote(remote, 5, cx),
+                None => BranchHistoryState::with_limit(path.clone(), 5, cx),
+            });
             let observer = cx.observe(&data, |_, _, cx| cx.notify());
             self.branch_peek_cache = Some(BranchPeekCache {
                 path: path.clone(),
@@ -269,6 +321,10 @@ impl Sidebar {
                 }
             },
         );
+        let heading = match &self.checkout_panel.remote_source {
+            Some(source) => format!("{heading} · {}", source.computer),
+            None => heading,
+        };
         let source = self.branch_entry_bounds.get();
         let owner = peek.selection.clone();
         let identity = peek.identity;
@@ -336,7 +392,13 @@ impl Sidebar {
                     cx.stop_propagation();
                 }
             }))
-            .child(div().flex_shrink_0().text_color(c::FG_DIM()).child(heading))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(c::FG_DIM())
+                    .truncate()
+                    .child(heading),
+            )
             .child(rows)
             .child(
                 self.history_action(

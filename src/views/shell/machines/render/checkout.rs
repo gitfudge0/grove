@@ -33,22 +33,22 @@ impl Machines {
             }))
         };
         let open = |q| Repo::Browse(q, 0);
-        if let Browse::Directory(name) | Browse::File(name) = query {
-            body = body.child(heading(if name.is_empty() {
-                "Checkout root"
-            } else {
-                name
-            }));
-            if !name.is_empty() {
-                // A Windows host uses backslashes even on a Unix controller.
-                let parent = name
-                    .trim_end_matches(['/', '\\'])
-                    .rsplit_once(['/', '\\'])
-                    .map_or("", |(p, _)| p);
-                body =
-                    body.child(row().child(action("Up", open(Browse::Directory(parent.into())))));
-            }
-        }
+        let title = match query {
+            Browse::Directory(name) if name.is_empty() => "Checkout root",
+            Browse::Directory(name)
+            | Browse::File(name)
+            | Browse::Diff(name)
+            | Browse::Hunk(name, _) => name.as_str(),
+            Browse::Changes => "Local changes",
+            Browse::Find(_) => "Search results",
+            Browse::History => "Branch history",
+            Browse::Commit(_) => "Commit details",
+            Browse::Branches => "Branches",
+            Browse::PullRequest => "Pull request",
+            Browse::DiscardScope => "Review tracked edits",
+            _ => "Checkout",
+        };
+        body = body.child(heading(title));
         if let Some(encoded) = &page.preview {
             use base64::{engine::general_purpose::STANDARD, Engine};
             if let Ok(bytes) = STANDARD.decode(encoded) {
@@ -68,8 +68,15 @@ impl Machines {
                     .font_family(crate::fonts::MONO_FAMILY)
                     .child(page.text.clone()),
             );
-        } else if page.rows.is_empty() {
-            body = body.child(note("No results"));
+        } else if page.rows.is_empty() && page.preview.is_none() {
+            body = body.child(note(match query {
+                Browse::Changes => "No local changes",
+                Browse::History => "No commits",
+                Browse::Directory(_) => "Empty folder",
+                Browse::File(_) => "Empty file",
+                Browse::DiscardScope => "No tracked edits",
+                _ => "No results",
+            }));
         }
         for (name, detail) in &page.rows {
             let mut entry = div().flex().flex_col().gap(rpx(SPACE_SM)).min_w_0();
@@ -108,16 +115,13 @@ impl Machines {
         }
         let mut footer = row();
         if let Browse::Commit(sha) = query {
-            footer = footer
-                .child(action("History", open(Browse::History)))
-                .child(action(
-                    "Revert commit",
-                    Repo::Edit(Edit::Revert(sha.clone())),
-                ));
+            footer = footer.child(action(
+                "Revert commit",
+                Repo::Edit(Edit::Revert(sha.clone())),
+            ));
         }
         if let Browse::Diff(name) = query {
             footer = footer
-                .child(action("Changes", open(Browse::Changes)))
                 .child(action(
                     "Unstaged hunks",
                     open(Browse::Hunk(name.clone(), false)),
@@ -134,11 +138,9 @@ impl Machines {
                 index: offset,
                 digest: prompt_digest(&page.text),
             };
-            footer = footer
-                .child(action("File diff", open(Browse::Diff(name.clone()))))
-                .child(action(edit.label(), Repo::Edit(edit)));
+            footer = footer.child(action(edit.label(), Repo::Edit(edit)));
         }
-        if let Browse::DiscardScope = query {
+        if matches!(query, Browse::DiscardScope) && !page.rows.is_empty() {
             let paths = page.rows.iter().map(|(path, _)| path.clone()).collect();
             footer = footer.child(action(
                 "Discard tracked edits",

@@ -229,6 +229,7 @@ impl Host {
             let delta = matches!(req.op, Op::InspectDelta);
             let mut s = State {
                 parity: true,
+                history_support: grant.access == Access::Development,
                 artifact_support: true,
                 attachment_support: grant.access >= Access::Agents,
                 generation: self.generation.clone(),
@@ -252,6 +253,23 @@ impl Host {
                     }
                 }
                 s.checkouts.insert(p.path.clone(), trees);
+                if grant.access == Access::Development {
+                    let scripts: Vec<_> = p
+                        .scripts
+                        .effective_entries()
+                        .into_iter()
+                        .filter(|entry| {
+                            matches!(
+                                entry.kind,
+                                grove_core::storage::ProjectActionKind::Shell { .. }
+                            )
+                        })
+                        .map(|entry| (entry.id, entry.name))
+                        .collect();
+                    if !scripts.is_empty() {
+                        s.project_scripts.insert(p.path.clone(), scripts);
+                    }
+                }
                 if grant.access >= Access::Agents {
                     if let Some(selected) = &p.dashboard_model {
                         s.dashboard_models.insert(p.path.clone(), selected.clone());
@@ -372,17 +390,8 @@ impl Host {
                     ));
                 }
             }
-            if let Some(p) = project.filter(|_| grant.access == Access::Development) {
-                s.scripts = store
-                    .script_project(&p.path)
-                    .scripts
-                    .effective_entries()
-                    .into_iter()
-                    .filter(|e| {
-                        matches!(e.kind, grove_core::storage::ProjectActionKind::Shell { .. })
-                    })
-                    .map(|e| (e.id, e.name))
-                    .collect();
+            if let Some(p) = project {
+                s.scripts = s.project_scripts.get(&p.path).cloned().unwrap_or_default();
             }
             if let Some(native) = native {
                 let history_allowed = owner_of(&t.checkout).is_some_and(|p| p.path == t.project)

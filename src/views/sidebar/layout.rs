@@ -97,7 +97,15 @@ impl Render for Sidebar {
                     caption,
                 )
             });
-            panel.update(cx, |p, _| p.header_insets = insets);
+            self.sync_checkout_source(
+                false,
+                crate::views::shell::machines::fleet::connected_checkout(&panel, cx),
+            );
+            let sidebar = cx.weak_entity();
+            panel.update(cx, |p, _| {
+                p.header_insets = insets;
+                p.checkout_sidebar = Some(sidebar);
+            });
             panel.into_any_element()
         } else {
             self.render_content(window, cx)

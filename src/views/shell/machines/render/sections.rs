@@ -1,0 +1,410 @@
+//! Destination-owned Checkout actions. The shared sidebar controls only dispatch
+//! controller operations, including when the host path exists on both machines.
+use super::*;
+use crate::views::sidebar::{checkout_divider, checkout_row, checkout_section_heading};
+use gpui_component::Disableable as _;
+
+impl Machines {
+    pub(super) fn checkout_sections(
+        &self,
+        shared_rows: Option<(gpui::AnyElement, gpui::AnyElement)>,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        use CheckoutTool::*;
+        let (shared_branch, shared_changes) = shared_rows.unzip();
+        let parity = self.state.parity;
+        let branch = self
+            .state
+            .checkouts
+            .get(&self.target.project)
+            .and_then(|trees| trees.iter().find(|(path, _)| path == &self.target.checkout))
+            .map(|(_, branch)| branch.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| crate::paths::path_basename(&self.target.checkout));
+        let busy = !self.online
+            || self.pending.is_some()
+            || self.confirm.is_some()
+            || self.target.session != self.state.selected
+            || self.draft.is_some();
+        let ready = !self.target.revision.is_empty();
+        let item = |id, label: String, glyph, action: Ui| {
+            checkout_row(id, label, glyph, w, cx)
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    if let Err(error) = this.action(action.clone(), w, cx) {
+                        this.status = error.to_string();
+                    }
+                    cx.notify();
+                }))
+        };
+        let repo = |op| Ui::Call(Op::Repository(op));
+        let open = |query| repo(Repo::Browse(query, 0));
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .rounded(rpx(RADIUS_PANEL))
+            .py(rpx(SPACE_LG))
+            .bg(c::FIELD_FILL());
+        let inset = || {
+            div()
+                .flex()
+                .flex_col()
+                .gap(rpx(SPACE_LG))
+                .px(rpx(SPACE_2XL))
+                .py(rpx(SPACE_SM))
+        };
+        let tool = self.checkout_tool;
+        let action = |id, label: &'static str, glyph: &'static str, op: Repo| {
+            form_action(id, label, false, w, cx)
+                .icon(gpui_component::Icon::default().path(format!("icons/{glyph}.svg")))
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    if let Err(e) = this.action(Ui::Call(Op::Repository(op.clone())), w, cx) {
+                        this.status = e.to_string();
+                    }
+                    cx.notify();
+                }))
+        };
+        let files = || {
+            let path = self.file_path.read(cx).value().to_string();
+            let empty = path.trim().is_empty();
+            inset()
+                .child(form_field(
+                    "remote-files-path",
+                    "Relative path",
+                    &self.file_path,
+                    None,
+                    w,
+                    cx,
+                ))
+                .child(
+                    row()
+                        .child(action(
+                            "remote-folder",
+                            "List directory",
+                            "folder",
+                            if parity {
+                                Repo::Browse(Browse::Directory(path.clone()), 0)
+                            } else {
+                                Repo::Files(path.clone())
+                            },
+                        ))
+                        .child(
+                            action(
+                                "remote-read",
+                                "Read file",
+                                "eye",
+                                if parity {
+                                    Repo::Browse(Browse::File(path.clone()), 0)
+                                } else {
+                                    Repo::Read(path.clone())
+                                },
+                            )
+                            .disabled(busy || empty),
+                        )
+                        .when(parity, |d| {
+                            d.child(
+                                action(
+                                    "remote-find",
+                                    "Find file",
+                                    "search",
+                                    Repo::Browse(Browse::Find(path), 0),
+                                )
+                                .disabled(busy || empty),
+                            )
+                        }),
+                )
+        };
+        if self.files_open {
+            return card
+                .child(checkout_section_heading("remote-files-header", "Files"))
+                .child(files());
+        }
+        let changes = match &self.checkout_page {
+            Some((Browse::Changes, 0, page)) if page.rows.is_empty() => {
+                "No local changes".to_owned()
+            }
+            Some((Browse::Changes, 0, page)) => match (page.rows.len(), page.next) {
+                (count, Some(_)) => format!("{count}+ files"),
+                (1, _) => "1 file".into(),
+                (count, _) => format!("{count} files"),
+            },
+            _ => "View changes".into(),
+        };
+        card = card
+            .child(checkout_section_heading(
+                "remote-local-header",
+                "Local changes",
+            ))
+            .child(shared_changes.unwrap_or_else(|| {
+                item(
+                    "remote-local",
+                    changes,
+                    "diff",
+                    if parity {
+                        open(Browse::Changes)
+                    } else {
+                        repo(Repo::Diff)
+                    },
+                )
+                .into_any_element()
+            }))
+            .child(checkout_divider("remote-git-divider"))
+            .child(checkout_section_heading("remote-git-header", "Git"))
+            .child(if let Some(trigger) = shared_branch {
+                trigger
+            } else {
+                item(
+                    "remote-branch",
+                    branch,
+                    "git-branch",
+                    if parity {
+                        open(Browse::History)
+                    } else {
+                        repo(Repo::Status)
+                    },
+                )
+                .into_any_element()
+            })
+            .child(item(
+                "remote-status",
+                "Refresh status".into(),
+                "refresh",
+                repo(Repo::Status),
+            ));
+        if ready {
+            card = card.child(item(
+                "remote-commit",
+                "Commit staged changes".into(),
+                "check",
+                Ui::CheckoutTool(Commit),
+            ));
+        }
+        let editor =
+            |id, field: &Entity<InputState>, label, submit, glyph, op: fn(String) -> Repo| {
+                let value = field.read(cx).value().to_string();
+                let empty = value.trim().is_empty();
+                inset()
+                    .child(form_field(id, label, field, None, w, cx))
+                    .child(row().child(
+                        action("remote-submit", submit, glyph, op(value)).disabled(busy || empty),
+                    ))
+            };
+        if ready && tool == Some(Commit) {
+            card = card.child(editor(
+                "remote-message",
+                &self.commit_message,
+                "Commit message",
+                "Review commit",
+                "check",
+                Repo::Commit,
+            ));
+        }
+        card = card.child(item(
+            "remote-more",
+            "Git actions".into(),
+            if matches!(tool, Some(Git | Publish)) {
+                "chev-down"
+            } else {
+                "chev-right"
+            },
+            Ui::CheckoutTool(Git),
+        ));
+        if matches!(tool, Some(Git | Publish)) {
+            let mut controls = row().child(action("remote-diff", "Diff", "diff", Repo::Diff));
+            if self.state.history_support {
+                controls = controls.child(action(
+                    "remote-revert",
+                    "Review revert",
+                    "history",
+                    Repo::Browse(Browse::History, 0),
+                ));
+            }
+            if parity {
+                controls = controls
+                    .child(action(
+                        "remote-manage",
+                        "Manage changes",
+                        "diff",
+                        Repo::Browse(Browse::Changes, 0),
+                    ))
+                    .child(action(
+                        "remote-branches",
+                        "Branches",
+                        "list",
+                        Repo::Browse(Browse::Branches, 0),
+                    ))
+                    .child(action(
+                        "remote-discard",
+                        "Review discard",
+                        "trash",
+                        Repo::Browse(Browse::DiscardScope, 0),
+                    ));
+            }
+            if ready {
+                controls = controls
+                    .child(action("remote-stage", "Stage all", "plus", Repo::Stage))
+                    .child(action(
+                        "remote-unstage",
+                        "Unstage all",
+                        "minus",
+                        Repo::Unstage,
+                    ))
+                    .child(action("remote-fetch", "Fetch", "refresh", Repo::Fetch))
+                    .child(action("remote-pull", "Pull", "download", Repo::Pull))
+                    .child(action("remote-push", "Push", "arrow-up", Repo::Push));
+            }
+            card = card.child(inset().child(controls));
+            if ready && parity {
+                card = card.child(item(
+                    "remote-publish",
+                    "Publish branch".into(),
+                    "arrow-up",
+                    Ui::CheckoutTool(Publish),
+                ));
+                if tool == Some(Publish) {
+                    card = card.child(editor(
+                        "remote-remote",
+                        &self.publish_remote,
+                        "Remote name",
+                        "Review publish",
+                        "arrow-up",
+                        |name| Repo::Edit(Edit::Publish(name)),
+                    ));
+                }
+            }
+        }
+        if parity {
+            card = card
+                .child(checkout_divider("remote-pr-divider"))
+                .child(checkout_section_heading("remote-pr-header", "Pull request"))
+                .child(item(
+                    "remote-pr",
+                    "View pull request".into(),
+                    "git-pull-request",
+                    open(Browse::PullRequest),
+                ));
+        }
+        card = card
+            .child(checkout_divider("remote-tools-divider"))
+            .child(checkout_section_heading("remote-tools-header", "Checkout"))
+            .child(item(
+                "remote-files-open",
+                "Files".into(),
+                "folder",
+                Ui::CheckoutTool(Files),
+            ));
+        if tool == Some(Files) {
+            card = card.child(files());
+        }
+        card = card
+            .child(item(
+                "remote-terminal-open",
+                "Open terminal".into(),
+                "terminal",
+                Ui::Call(Op::Launch("Terminal".into())),
+            ))
+            .child(item(
+                "remote-trees",
+                "Worktrees".into(),
+                "folder",
+                Ui::CheckoutTool(Worktrees),
+            ));
+        if matches!(tool, Some(Worktrees | Create)) {
+            if ready {
+                card = card.child(item(
+                    "remote-create",
+                    "New worktree".into(),
+                    "plus",
+                    Ui::CheckoutTool(Create),
+                ));
+                if tool == Some(Create) {
+                    card = card.child(editor(
+                        "remote-worktree-name",
+                        &self.worktree_name,
+                        "Worktree name",
+                        "Review worktree",
+                        "plus",
+                        Repo::Create,
+                    ));
+                }
+                if self.target.project != self.target.checkout {
+                    card = card.child(item(
+                        "remote-remove",
+                        "Remove worktree".into(),
+                        "trash",
+                        repo(Repo::Remove),
+                    ));
+                }
+            }
+            card = card.child(item(
+                "remote-refresh-trees",
+                "Refresh worktrees".into(),
+                "refresh",
+                repo(Repo::Worktrees),
+            ));
+            for (i, path) in self.trees.iter().enumerate() {
+                let target = Target {
+                    checkout: path.clone(),
+                    project: self.target.project.clone(),
+                    generation: self.state.generation.clone(),
+                    ..Default::default()
+                };
+                let current = path == &self.target.checkout;
+                card = card.child(
+                    inset().child(
+                        row().child(
+                            form_action(
+                                ("remote-tree-select", i),
+                                crate::paths::path_basename(path),
+                                current,
+                                w,
+                                cx,
+                            )
+                            .icon(gpui_component::Icon::default().path("icons/folder.svg"))
+                            .disabled(busy || current)
+                            .on_click(cx.listener(
+                                move |this, _, w, cx| {
+                                    if let Err(error) =
+                                        this.action(Ui::Select(target.clone()), w, cx)
+                                    {
+                                        this.status = error.to_string();
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                    ),
+                );
+            }
+        }
+        if !self.state.scripts.is_empty() {
+            card = card
+                .child(checkout_divider("remote-scripts-divider"))
+                .child(checkout_section_heading("remote-scripts-header", "Scripts"));
+            for (i, (id, name)) in self.state.scripts.iter().enumerate() {
+                let id = id.clone();
+                card = card.child(
+                    inset().child(
+                        row().child(
+                            form_action(("remote-script", i), name.clone(), false, w, cx)
+                                .icon(gpui_component::Icon::default().path("icons/play.svg"))
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    if let Err(error) =
+                                        this.action(Ui::Call(Op::Script(id.clone())), w, cx)
+                                    {
+                                        this.status = error.to_string();
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
+                );
+            }
+        }
+        card
+    }
+}

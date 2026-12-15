@@ -84,6 +84,7 @@ fn script_tooltip_content(text: SharedString, window: &Window) -> gpui_component
 #[derive(Default)]
 pub(super) struct CheckoutPanel {
     remote_home: bool,
+    pub(super) remote_source: Option<fleet::RemoteCheckout>,
     remote_changes: Option<remote_home::Changes>,
     artifacts: artifacts::ConversationArtifacts,
     pub(super) change_tools: super::change_tools::ChangeTools,
@@ -244,6 +245,37 @@ pub(super) fn selected_checkout(
             .iter()
             .find(|(_, path)| Some(path.as_str()) == chosen)
             .cloned()
+    }
+}
+
+impl Sidebar {
+    pub(super) fn sync_checkout_source(
+        &mut self,
+        remote_home: bool,
+        source: Option<fleet::RemoteCheckout>,
+    ) {
+        let computer_changed = self.checkout_panel.remote_home != remote_home;
+        if computer_changed || source != self.checkout_panel.remote_source {
+            if self.checkout_panel.remote_source.is_some() {
+                self.diff_viewer = None;
+                self.diff_observer = None;
+                self.diff_return_focus = None;
+            }
+            self.checkout_panel.remote_source = source;
+            self.branch_peek_cache = None;
+            self.branch_peek = None;
+            self.branch_peek_task = None;
+            self.branch_entry = None;
+            self.checkout_panel.remote_home = remote_home;
+            self.checkout_panel.remote_changes = None;
+            self.checkout_panel.change_tools.dismiss();
+            self.files_active = false;
+            self.history = None;
+            self.history_observer = None;
+            self.history_selection = None;
+            self.history_return_focus = None;
+            self.history_hover = super::branch_history::HistoryHover::default();
+        }
     }
 }
 
@@ -463,17 +495,10 @@ impl Sidebar {
         };
         let remote_home = self.dashboard_open && fleet::remote(cx);
         let computer_changed = self.checkout_panel.remote_home != remote_home;
-        if computer_changed {
-            self.checkout_panel.remote_home = remote_home;
-            self.checkout_panel.remote_changes = None;
-            self.checkout_panel.change_tools.dismiss();
-            self.files_active = false;
-            self.history = None;
-            self.history_observer = None;
-            self.history_selection = None;
-            self.history_return_focus = None;
-            self.history_hover = super::branch_history::HistoryHover::default();
-        }
+        self.sync_checkout_source(
+            remote_home,
+            remote_home.then(|| fleet::home_checkout(cx).ok()).flatten(),
+        );
         if computer_changed || self.checkout_panel.root_owner != owner {
             self.checkout_panel.root_owner = owner;
             self.checkout_panel.peek = None;
@@ -515,7 +540,7 @@ impl Sidebar {
                     }
                 }));
         let agents_only = self.is_zen() || targets.is_empty();
-        if agents_only {
+        if agents_only && !remote_home {
             self.branch_entry = None;
             self.branch_peek = None;
             self.branch_peek_task = None;
@@ -1641,7 +1666,10 @@ fn checkout_git_heading() -> gpui::Div {
     checkout_section_heading("checkout-git-heading", "Git")
 }
 
-fn checkout_section_heading(id: &'static str, label: &'static str) -> gpui::Div {
+pub(in crate::views) fn checkout_section_heading(
+    id: &'static str,
+    label: &'static str,
+) -> gpui::Div {
     div()
         .px(rpx(SPACE_2XL))
         .h(rpx(CONTROL_H))
@@ -1653,7 +1681,7 @@ fn checkout_section_heading(id: &'static str, label: &'static str) -> gpui::Div 
         .child(div().debug_selector(move || id.into()).child(label))
 }
 
-fn checkout_divider(id: &'static str) -> gpui::Stateful<gpui::Div> {
+pub(in crate::views) fn checkout_divider(id: &'static str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -1663,7 +1691,7 @@ fn checkout_divider(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .my(rpx(SPACE_SM))
 }
 
-fn checkout_row(
+pub(in crate::views) fn checkout_row(
     id: &'static str,
     label: impl Into<SharedString>,
     glyph: &'static str,

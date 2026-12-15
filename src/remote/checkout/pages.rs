@@ -1,7 +1,7 @@
 //! Paged, checkout-relative file and Git reads. Mutations rebuild their scope
 //! from the current host checkout before acting on an explicit confirmation.
 use super::*;
-use grove_core::{checkout_git as local, checkout_pr as pr};
+use grove_core::{checkout_git as local, checkout_pr as pr, diff, history};
 use std::io::{Seek, SeekFrom};
 
 const ROWS: usize = 50;
@@ -13,9 +13,14 @@ pub(crate) enum Browse {
     File(String),
     Find(String),
     History,
+    BranchHistory(usize),
+    CommitDetails(String),
+    CommitPatch(String, String),
     Commit(String),
     Branches,
     Changes,
+    WorkingFiles,
+    WorkingPatch(String),
     Diff(String),
     Hunk(String, bool),
     PullRequest,
@@ -194,6 +199,62 @@ impl Browse {
                         (name, status.to_string())
                     })
                     .collect()
+            }
+            Self::WorkingFiles | Self::WorkingPatch(_) => {
+                ensure!(offset == 0, "Invalid working changes range");
+                let files = diff::checked_changed_files(cwd).map_err(|_| {
+                    anyhow::anyhow!("Could not read working changes. Refresh the checkout.")
+                })?;
+                page.text = if let Self::WorkingPatch(path) = self {
+                    let file = files
+                        .iter()
+                        .find(|file| file.path == *path)
+                        .context("File changed. Refresh working changes.")?;
+                    if file.status == diff::Status::Untracked {
+                        let resolved = relative(root, path)?;
+                        ensure!(
+                            resolved.is_file() && root.join(path).symlink_metadata()?.is_file(),
+                            "Select a regular file in the checkout"
+                        );
+                    }
+                    let patch = diff::checked_file_patch(cwd, file)
+                        .map_err(|_| anyhow::anyhow!("Could not read this working diff."))?;
+                    serde_json::to_string(&patch)?
+                } else {
+                    serde_json::to_string(&files)?
+                };
+                return Ok(page);
+            }
+            Self::BranchHistory(limit) => {
+                ensure!(
+                    offset == 0 && (1..=500).contains(limit),
+                    "Invalid history range"
+                );
+                let snapshot = history::load(cwd, *limit).map_err(|_| {
+                    anyhow::anyhow!("Could not read branch history. Refresh the checkout.")
+                })?;
+                page.text = serde_json::to_string(&snapshot)?;
+                return Ok(page);
+            }
+            Self::CommitDetails(id) | Self::CommitPatch(id, _) => {
+                ensure!(offset == 0, "Invalid commit range");
+                let details = history::reachable_details(cwd, id)
+                    .map_err(|_| anyhow::anyhow!("Commit unavailable. Refresh branch history."))?;
+                page.text = if let Self::CommitPatch(_, path) = self {
+                    // Rebuild the exact change on the host. A controller may
+                    // select a path, never supply its rename source or counts.
+                    let file = details
+                        .files
+                        .iter()
+                        .find(|file| file.path == *path)
+                        .context("Select a changed file in this commit")?;
+                    let patch = history::file_patch(cwd, id, file)
+                        .map_err(|_| anyhow::anyhow!("Could not read this commit's diff."))?;
+                    serde_json::to_string(&patch)?
+                } else {
+                    serde_json::to_string(&details)?
+                };
+                return Ok(page);
             }
             Self::History => {
                 let data = git_output(
@@ -413,6 +474,115 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn passive_reader(cwd: &str) -> Result<impl Fn(Browse) -> Result<String>> {
+        git_output(cwd, &["init", "-b", "main"])?;
+        for (k, v) in [
+            ("user.email", "qa@example.invalid"),
+            ("user.name", "QA"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", "disabled"),
+        ] {
+            git_output(cwd, &["config", k, v])?;
+        }
+        let project: Project =
+            serde_json::from_value(serde_json::json!({"name":"test","path":cwd}))?;
+        let target = Target {
+            checkout: cwd.into(),
+            ..Default::default()
+        };
+        Ok(move |query| -> Result<String> {
+            let op = Repo::Browse(query, 0);
+            let request = Op::Repository(op.clone());
+            assert!(request.passive());
+            assert_eq!(request.access(), Access::Development);
+            let Response::Repository(data, revision, _) = run(&project, &target, op)? else {
+                bail!("Expected a repository response")
+            };
+            assert!(revision.is_empty());
+            Ok(serde_json::from_str::<CheckoutPage>(&data)?.text)
+        })
+    }
+
+    #[test]
+    fn typed_history_is_passive_and_scoped_to_head() -> Result<()> {
+        let legacy: State = serde_json::from_str(r#"{"parity":true}"#)?;
+        assert!(!legacy.history_support);
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let cwd = root.to_str().unwrap();
+        let read = passive_reader(cwd)?;
+        assert!(read(Browse::BranchHistory(501)).is_err());
+        let name = "one[1]";
+        std::fs::write(root.join(name), "added content")?;
+        git_output(cwd, &["add", "-A"])?;
+        git_output(cwd, &["commit", "-m", "first"])?;
+        git_output(cwd, &["commit", "--allow-empty", "-m", "second"])?;
+        let snapshot: history::BranchHistory =
+            serde_json::from_str(&read(Browse::BranchHistory(1))?)?;
+        assert!(snapshot.has_more);
+        assert_eq!(snapshot.commits.len(), 1);
+        let tip = &snapshot.commits[0];
+        let parent = &tip.parents[0];
+        let details: history::CommitDetails =
+            serde_json::from_str(&read(Browse::CommitDetails(parent.clone()))?)?;
+        assert_eq!(details.files[0].path, name);
+        let patch: grove_core::diff::Patch =
+            serde_json::from_str(&read(Browse::CommitPatch(parent.clone(), name.into()))?)?;
+        assert!(matches!(patch, grove_core::diff::Patch::Text { .. }));
+        assert!(read(Browse::CommitPatch(tip.id.clone(), name.into())).is_err());
+        assert!(read(Browse::CommitDetails("HEAD".into())).is_err());
+        git_output(cwd, &["checkout", "--detach", parent])?;
+        for query in [
+            Browse::CommitDetails(tip.id.clone()),
+            Browse::CommitPatch(tip.id.clone(), name.into()),
+        ] {
+            let err = read(query).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "Commit unavailable. Refresh branch history."
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn working_diff_reads_exact_current_changes_without_authorizing_writes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let cwd = root.to_str().unwrap();
+        let read = passive_reader(cwd)?;
+        for name in ["one[1]", "one1", "untouched"] {
+            std::fs::write(root.join(name), "original\n")?;
+        }
+        git_output(cwd, &["add", "-A"])?;
+        git_output(cwd, &["commit", "-m", "first"])?;
+        std::fs::write(root.join("one[1]"), "literal\n")?;
+        std::fs::write(root.join("one1"), "unrelated\n")?;
+        std::fs::write(root.join("new file"), "first\nsecond\n")?;
+        let files: Vec<diff::FileChange> = serde_json::from_str(&read(Browse::WorkingFiles)?)?;
+        assert_eq!(files.len(), 3);
+        assert_eq!(files.iter().map(|f| f.added).sum::<u32>(), 4);
+        assert_eq!(files.iter().map(|f| f.removed).sum::<u32>(), 2);
+        let patch: diff::Patch =
+            serde_json::from_str(&read(Browse::WorkingPatch("one[1]".into()))?)?;
+        let diff::Patch::Text { hunks, .. } = patch else {
+            bail!("Expected text changes")
+        };
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(hunks[0].lines.last().unwrap().text, "literal");
+        assert!(read(Browse::WorkingPatch("untouched".into())).is_err());
+        assert!(read(Browse::WorkingPatch("../outside".into())).is_err());
+        std::fs::write(root.join("one[1]"), "original\n")?;
+        assert!(read(Browse::WorkingPatch("one[1]".into())).is_err());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::NamedTempFile::new()?;
+            std::os::unix::fs::symlink(outside.path(), root.join("link"))?;
+            assert!(read(Browse::WorkingPatch("link".into())).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn browse_keeps_utf8_and_directory_scope() -> Result<()> {

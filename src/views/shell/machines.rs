@@ -134,6 +134,16 @@ impl Shell {
         cx.notify();
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckoutTool {
+    Git,
+    Worktrees,
+    Files,
+    Commit,
+    Publish,
+    Create,
+}
+
 #[derive(Clone)]
 enum Ui {
     Page(Page),
@@ -167,6 +177,8 @@ enum Ui {
     Open(String),
     Disconnect,
     Select(Target),
+    OpenCheckoutBrowse(Target, Browse),
+    CheckoutTool(CheckoutTool),
     Call(Op),
     Confirm,
     Cancel,
@@ -230,7 +242,12 @@ pub(crate) struct Machines {
     diagnostic: Option<String>,
     show_diagnostic: bool,
     input: Entity<InputState>,
-    argument: Entity<InputState>,
+    pub(crate) checkout_sidebar: Option<gpui::WeakEntity<crate::views::sidebar::Sidebar>>,
+    checkout_tool: Option<CheckoutTool>,
+    file_path: Entity<InputState>,
+    commit_message: Entity<InputState>,
+    publish_remote: Entity<InputState>,
+    worktree_name: Entity<InputState>,
     key: String,
     route: String,
     routes: Vec<String>,
@@ -247,6 +264,8 @@ pub(crate) struct Machines {
     trees: Vec<String>,
     result: Option<String>,
     checkout_page: Option<(Browse, usize, CheckoutPage)>,
+    // A passive result may be dismissed while its host request is still in flight.
+    awaiting_checkout: bool,
     screen: terminal_panel::Screen,
     pending: Option<Op>,
     closing_session: Option<u64>,
@@ -332,9 +351,17 @@ impl Machines {
             cx.notify()
         })
         .detach();
-        let argument = cx.new(|cx| InputState::new(w, cx));
-        cx.subscribe(&argument, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
+        // Never reuse a draft as a different operation's argument.
+        let mut checkout_input = || {
+            let input = cx.new(|cx| InputState::new(w, cx));
+            cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify())
+                .detach();
+            input
+        };
+        let file_path = checkout_input();
+        let commit_message = checkout_input();
+        let publish_remote = checkout_input();
+        let worktree_name = checkout_input();
         Self {
             draft: None,
             fork_draft: None,
@@ -353,7 +380,12 @@ impl Machines {
             discovery: None,
             number: None,
             separate,
-            argument,
+            checkout_sidebar: None,
+            checkout_tool: None,
+            file_path,
+            commit_message,
+            publish_remote,
+            worktree_name,
             keyboard: cx.focus_handle(),
             buffer: Vec::new(),
             focus: cx.focus_handle(),
@@ -388,6 +420,7 @@ impl Machines {
             trees: vec![],
             result: None,
             checkout_page: None,
+            awaiting_checkout: false,
             screen: Default::default(),
             pending: None,
             closing_session: None,
@@ -441,8 +474,20 @@ impl Machines {
         self.drafts
             .insert(self.draft_key(), self.input.read(cx).value().to_string());
     }
-    fn restore(&self, w: &mut Window, cx: &mut Context<Self>) {
-        self.argument.update(cx, |i, cx| i.set_value("", w, cx));
+    fn restore(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.checkout_tool = None;
+        self.trees.clear();
+        self.awaiting_checkout = false;
+        self.checkout_page = None;
+        self.result = None;
+        for field in [
+            &self.file_path,
+            &self.commit_message,
+            &self.publish_remote,
+            &self.worktree_name,
+        ] {
+            field.update(cx, |i, cx| i.set_value("", w, cx));
+        }
         let draft = self
             .drafts
             .get(&self.draft_key())
@@ -483,6 +528,7 @@ impl Machines {
         self.state = State::default();
         self.screen = Default::default();
         self.target = Target::default();
+        self.awaiting_checkout = false;
         self.checkout_page = None;
         self.result = None;
         self.trees.clear();
@@ -609,9 +655,11 @@ impl Machines {
                 self.artifacts = Default::default();
                 self.buffer.clear();
                 self.pending = None;
+                self.awaiting_checkout = false;
                 self.online = false;
                 self.confirm = None;
                 self.phase = LinkPhase::Recovering;
+                self.target.revision.clear();
                 self.status = if msg.contains("Action not sent") {
                     "Connection changed. Action not sent.".into()
                 } else if let Some((_, delay)) = msg.rsplit_once(" · retrying in ") {
@@ -775,6 +823,14 @@ impl Machines {
             }
             Update::Reply(response) => {
                 let sent = self.pending.take();
+                if sent
+                    .as_ref()
+                    .is_some_and(|op| matches!(op, Op::Repository(_)) && op.passive())
+                    && !std::mem::take(&mut self.awaiting_checkout)
+                {
+                    self.status.clear();
+                    return;
+                }
                 if matches!(sent, Some(Op::FinishSession)) {
                     if let Response::Error(e) = response {
                         fleet::finish_error(&self.key, &e, cx);
@@ -899,6 +955,11 @@ impl Machines {
                         self.status.clear();
                     }
                     Response::Repository(text, revision, paths) => {
+                        if self.access != Access::Development
+                            || !matches!(sent, Some(Op::Repository(_)))
+                        {
+                            return;
+                        }
                         self.checkout_page = match sent {
                             Some(Op::Repository(Repo::Browse(query, offset))) => {
                                 serde_json::from_str(&text)
@@ -935,6 +996,24 @@ impl Machines {
                         }
                         self.status = msg;
                         if matches!(sent, Some(Op::Repository(_))) {
+                            let submitted = match &sent {
+                                Some(Op::Repository(Repo::Commit(value))) => {
+                                    Some((&self.commit_message, value))
+                                }
+                                Some(Op::Repository(Repo::Create(value))) => {
+                                    Some((&self.worktree_name, value))
+                                }
+                                Some(Op::Repository(Repo::Edit(Edit::Publish(value)))) => {
+                                    Some((&self.publish_remote, value))
+                                }
+                                _ => None,
+                            };
+                            if let Some((input, _)) = submitted.filter(|(input, value)| {
+                                input.read(cx).value().as_ref() == value.as_str()
+                            }) {
+                                input.update(cx, |i, cx| i.set_value("", w, cx));
+                            }
+                            self.checkout_tool = None;
                             self.target.revision.clear();
                             self.checkout_page = None;
                             self.result = None;
@@ -1136,6 +1215,7 @@ impl Machines {
             self.screen.live(self.state.terminal_frame.as_ref());
         }
         if !matches!(op, Op::Inspect) {
+            self.awaiting_checkout = matches!(op, Op::Repository(_)) && op.passive();
             self.closing_session = matches!(op, Op::FinishSession).then_some(target.session);
             self.pending = Some(op);
             self.status = self.pending_label().unwrap_or_default().into();
@@ -1275,6 +1355,9 @@ impl Machines {
                 self.diagnostic = None;
             }
             Ui::SideChat => {
+                self.awaiting_checkout = false;
+                self.result = None;
+                self.checkout_page = None;
                 self.files_open = false;
                 self.checkout_open = false;
                 self.side_chat_open = !self.side_chat_open;
@@ -1285,14 +1368,17 @@ impl Machines {
                     "File access is unavailable"
                 );
                 if self.files_open {
+                    self.awaiting_checkout = false;
                     self.files_open = false;
+                    self.checkout_page = None;
+                    self.result = None;
                 } else {
                     self.send(Op::Repository(if self.state.parity {
                         Repo::Browse(Browse::Directory(String::new()), 0)
                     } else {
                         Repo::Files(String::new())
                     }))?;
-                    self.argument.update(cx, |i, cx| i.set_value("", w, cx));
+                    self.file_path.update(cx, |i, cx| i.set_value("", w, cx));
                     self.side_chat_open = false;
                     self.checkout_open = false;
                     self.checkout_page = None;
@@ -1301,6 +1387,9 @@ impl Machines {
                 }
             }
             Ui::Checkout => {
+                self.awaiting_checkout = false;
+                self.checkout_page = None;
+                self.result = None;
                 self.files_open = false;
                 self.side_chat_open = false;
                 self.checkout_open = !self.checkout_open;
@@ -1377,6 +1466,7 @@ impl Machines {
                 self.action(Ui::Page(Page::Hub), w, cx)?;
             }
             Ui::Back => {
+                self.awaiting_checkout = false;
                 if !self.managed {
                     self.disconnect(cx);
                 }
@@ -1514,6 +1604,55 @@ impl Machines {
                 self.connect(key, routes, String::new(), w, cx);
             }
             Ui::Disconnect => self.disconnect(cx),
+            Ui::OpenCheckoutBrowse(target, query) => {
+                ensure!(
+                    self.online
+                        && self.access == Access::Development
+                        && self.state.parity
+                        && self.draft.is_none()
+                        && self.confirm.is_none()
+                        && target.session == 0
+                        && target.generation == self.state.generation
+                        && self
+                            .state
+                            .checkouts
+                            .get(&target.project)
+                            .is_some_and(|rows| rows.iter().any(|row| row.0 == target.checkout)),
+                    "Choose an available checkout"
+                );
+                // Inspect retargets the worker's poll without an acknowledgement.
+                // Queue the scoped passive read immediately behind it.
+                self.action(Ui::Select(target), w, cx)?;
+                if matches!(
+                    query,
+                    Browse::Directory(_) | Browse::Find(_) | Browse::File(_)
+                ) {
+                    self.checkout_tool = Some(CheckoutTool::Files);
+                }
+                self.send(Op::Repository(Repo::Browse(query, 0)))?;
+            }
+            Ui::CheckoutTool(tool) => {
+                ensure!(
+                    self.access == Access::Development
+                        && self.online
+                        && self.pending.is_none()
+                        && self.confirm.is_none(),
+                    "Checkout unavailable"
+                );
+                self.checkout_tool = (self.checkout_tool != Some(tool)).then_some(tool);
+                let field = match self.checkout_tool {
+                    Some(CheckoutTool::Files) => Some(&self.file_path),
+                    Some(CheckoutTool::Commit) => Some(&self.commit_message),
+                    Some(CheckoutTool::Publish) => Some(&self.publish_remote),
+                    Some(CheckoutTool::Create) => Some(&self.worktree_name),
+                    _ => None,
+                };
+                if let Some(field) = field {
+                    field.read(cx).focus_handle(cx).focus(w, cx)
+                } else {
+                    self.focus.focus(w, cx);
+                }
+            }
             Ui::Select(target) => {
                 ensure!(self.pending.is_none(), "Wait for the current action");
                 if self.draft.is_some()
@@ -1573,11 +1712,64 @@ impl Machines {
                 self.send(op)?;
             }
             Ui::Cancel => self.confirm = None,
-            Ui::CloseResult => self.result = None,
+            Ui::CloseResult => {
+                if self.pending.is_none() && self.online {
+                    if let Some(parent) = self
+                        .checkout_page
+                        .as_ref()
+                        .and_then(|(query, _, _)| checkout_parent(query))
+                    {
+                        return self.send(Op::Repository(Repo::Browse(parent, 0)));
+                    }
+                }
+                self.awaiting_checkout = false;
+                self.checkout_page = None;
+                self.result = None;
+                self.focus.focus(w, cx);
+                if self.managed && self.target.session == 0 {
+                    self.action(Ui::Back, w, cx)?;
+                }
+            }
         }
         Ok(())
     }
 }
+fn checkout_parent(query: &Browse) -> Option<Browse> {
+    match query {
+        Browse::Diff(_) => Some(Browse::Changes),
+        Browse::Hunk(path, _) => Some(Browse::Diff(path.clone())),
+        Browse::Commit(_) => Some(Browse::History),
+        Browse::Directory(path) | Browse::File(path) if !path.is_empty() => {
+            // A Windows host uses backslashes even on a Unix controller.
+            let parent = path
+                .trim_end_matches(['/', '\\'])
+                .rsplit_once(['/', '\\'])
+                .map_or("", |(p, _)| p);
+            Some(Browse::Directory(parent.into()))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn remote_checkout_back_tracks_the_host_hierarchy() {
+    let query = Browse::Hunk("src/main.rs".into(), true);
+    let diff = checkout_parent(&query).unwrap();
+    assert!(matches!(&diff, Browse::Diff(path) if path == "src/main.rs"));
+    assert!(matches!(checkout_parent(&diff), Some(Browse::Changes)));
+    assert!(matches!(
+        checkout_parent(&Browse::Commit("f".repeat(40))),
+        Some(Browse::History)
+    ));
+    for path in ["src/main.rs", r"src\main.rs"] {
+        assert!(
+            matches!(checkout_parent(&Browse::File(path.into())), Some(Browse::Directory(p)) if p == "src")
+        );
+    }
+    assert!(checkout_parent(&Browse::Directory(String::new())).is_none());
+    assert!(checkout_parent(&Browse::Changes).is_none());
+}
+
 /// Keep fresh LAN candidates ahead of stale routes, and try the relay last.
 /// Addresses added explicitly (including SSH) survive a new invitation.
 fn merged_routes(fresh: &[String], saved: &[String]) -> Vec<String> {

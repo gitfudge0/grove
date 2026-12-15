@@ -773,6 +773,28 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             panic!("missing status")
         };
         assert!(status.contains("pairing-check.txt"));
+        assert!(state.history_support);
+        let mut read = |query| {
+            let Response::Repository(payload, revision, _) =
+                call(&target, Op::Repository(Repo::Browse(query, 0)))
+            else {
+                panic!("missing passive checkout response")
+            };
+            assert!(revision.is_empty());
+            serde_json::from_str::<CheckoutPage>(&payload).unwrap().text
+        };
+        let history: grove_core::history::BranchHistory =
+            serde_json::from_str(&read(Browse::BranchHistory(5))).unwrap();
+        assert!(history.valid_snapshot(5));
+        let files: Vec<grove_core::diff::FileChange> =
+            serde_json::from_str(&read(Browse::WorkingFiles)).unwrap();
+        assert!(files.iter().any(|f| f.path == "pairing-check.txt"));
+        let patch: grove_core::diff::Patch =
+            serde_json::from_str(&read(Browse::WorkingPatch("pairing-check.txt".into()))).unwrap();
+        assert!(
+            matches!(patch,grove_core::diff::Patch::Text{hunks,..} if hunks.iter().flat_map(|h| &h.lines).any(|l|l.text=="paired"))
+        );
+        eprintln!("Verified paired host branch history, changed files and working patch");
     }
     std::fs::write(out.join("revoke"), "ok").unwrap();
     for _ in 0..30 {

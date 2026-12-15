@@ -4,6 +4,12 @@ use crate::views::file_browser::{FileBrowser, EXPLORER_WIDTH};
 
 impl Sidebar {
     pub(super) fn toggle_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dashboard_open && crate::views::shell::machines::fleet::remote(cx) {
+            if let Ok(source) = crate::views::shell::machines::fleet::home_checkout(cx) {
+                source.browse(crate::remote::Browse::Directory(String::new()), window, cx);
+            }
+            return;
+        }
         let active = self.files_active && self.files_owner == self.selection;
         self.files_active = !active;
         self.files_owner = self.selection.clone();

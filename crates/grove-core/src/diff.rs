@@ -20,7 +20,7 @@ pub const DIFF_MAX_LINES: u32 = 3000;
 pub const DIFF_MAX_BYTES: u64 = 1024 * 1024;
 
 /// How a path differs from `HEAD`, plus two states `git status` has no letter for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Status {
     Added,
     Modified,
@@ -30,7 +30,7 @@ pub enum Status {
     Binary,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct FileChange {
     pub path: String,
     pub status: Status,
@@ -38,7 +38,7 @@ pub struct FileChange {
     pub removed: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineKind {
     Context,
     Add,
@@ -46,7 +46,7 @@ pub enum LineKind {
 }
 
 /// `old_no`/`new_no` are `None` on the side a line doesn't exist on; a `Context` line carries both.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub kind: LineKind,
     pub text: String,
@@ -54,7 +54,7 @@ pub struct Line {
     pub new_no: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
     pub old_start: u32,
     pub new_start: u32,
@@ -64,7 +64,7 @@ pub struct Hunk {
 }
 
 /// The content of a single file's diff, or a reason there isn't any to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Patch {
     Text {
         hunks: Vec<Hunk>,
@@ -243,7 +243,8 @@ struct StatusLine {
 /// Only the `??` (untracked) lines are used by [`changed_files`]; tracked-file status comes from `--numstat -M` instead.
 fn parse_status_porcelain(out: &str) -> Vec<StatusLine> {
     let mut result = Vec::new();
-    for line in out.lines() {
+    let literal = out.contains('\0');
+    for line in out.split(if literal { '\0' } else { '\n' }) {
         if line.len() < 3 {
             continue;
         }
@@ -255,7 +256,11 @@ fn parse_status_porcelain(out: &str) -> Vec<StatusLine> {
             continue;
         };
         // Renames/copies print "old -> new"; keep the destination half.
-        let path = path.rsplit(" -> ").next().unwrap_or(path);
+        let path = if literal {
+            path
+        } else {
+            path.rsplit(" -> ").next().unwrap_or(path)
+        };
         result.push(StatusLine {
             x,
             y,
@@ -271,10 +276,10 @@ fn count_lines_guarded(full_path: &Path) -> u32 {
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Entry>>,
     > = std::sync::OnceLock::new();
-    let Ok(meta) = fs::metadata(full_path) else {
+    let Ok(meta) = fs::symlink_metadata(full_path) else {
         return 0;
     };
-    if meta.len() > DIFF_MAX_BYTES {
+    if !meta.is_file() || meta.len() > DIFF_MAX_BYTES {
         return 0;
     }
     let modified = meta.modified().ok();
@@ -317,41 +322,92 @@ fn count_lines_guarded(full_path: &Path) -> u32 {
 
 /// Merges tracked (`--numstat -M`) and untracked (`status --porcelain -uall`) changes, sorted by path.
 pub fn changed_files(wt: &str) -> Vec<FileChange> {
-    tracing::debug!(args = "diff --numstat -M HEAD", cwd = %wt, "running git command");
-    let numstat_out = Command::new("git")
-        .args(["-C", wt, "diff", "--numstat", "-M", "HEAD"])
-        .output();
-    let numstat_lines = match numstat_out {
-        Ok(o) if o.status.success() => parse_numstat(&String::from_utf8_lossy(&o.stdout)),
-        Ok(o) => {
-            tracing::warn!(
-                status = ?o.status,
-                stderr = %String::from_utf8_lossy(&o.stderr),
-                "git command failed"
-            );
-            vec![]
-        }
-        Err(_) => vec![],
-    };
+    checked_changed_files(wt).unwrap_or_else(|error| {
+        tracing::warn!(%error, "Could not load checkout changes");
+        vec![]
+    })
+}
 
-    tracing::debug!(args = "status --porcelain -uall", cwd = %wt, "running git command");
-    let status_out = Command::new("git")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["-C", wt, "status", "--porcelain", "-uall"])
-        .output();
-    let status_lines = match status_out {
-        Ok(o) if o.status.success() => parse_status_porcelain(&String::from_utf8_lossy(&o.stdout)),
-        Ok(o) => {
-            tracing::warn!(
-                status = ?o.status,
-                stderr = %String::from_utf8_lossy(&o.stderr),
-                "git command failed"
-            );
-            vec![]
-        }
-        Err(_) => vec![],
+/// Compare against the empty tree in a repository without its first commit.
+fn working_diff(
+    wt: &str,
+    options: &[&str],
+    paths: &[&str],
+    limit: usize,
+) -> Result<String, String> {
+    let root = Path::new(wt);
+    let run = |base: &str| {
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-M",
+        ];
+        args.extend_from_slice(options);
+        args.extend([base, "--"]);
+        args.extend_from_slice(paths);
+        crate::checkout_git::git_limited(root, &args, limit)
     };
+    run("HEAD").or_else(|error| {
+        if crate::checkout_git::git(root, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+            return Err(error);
+        }
+        run(&crate::checkout_git::git(
+            root,
+            &["hash-object", "-t", "tree", "--stdin"],
+        )?)
+    })
+}
 
+/// A failed or truncated read must not look like a clean remote checkout.
+/// Use NUL records so quotes, arrows, wildcards and whitespace stay literal.
+pub fn checked_changed_files(wt: &str) -> Result<Vec<FileChange>, String> {
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let status = crate::checkout_git::git_limited(
+        Path::new(wt),
+        &["status", "--porcelain", "--no-renames", "-z", "-uall"],
+        LIMIT,
+    )?;
+    let stats = working_diff(wt, &["--numstat", "-z"], &[], LIMIT)?;
+    if [&status, &stats]
+        .iter()
+        .any(|s| !s.is_empty() && !s.ends_with('\0'))
+    {
+        return Err("Too many changes to inspect".into());
+    }
+    let status_lines = parse_status_porcelain(&status);
+    let mut records = stats.split_terminator('\0');
+    let mut numstat_lines = Vec::new();
+    while let Some(record) = records.next() {
+        let invalid = "Invalid Git change record";
+        let mut fields = record.splitn(3, '\t');
+        let added = fields.next().ok_or(invalid)?;
+        let removed = fields.next().ok_or(invalid)?;
+        let path = fields.next().ok_or(invalid)?;
+        let (rename_from, path) = if path.is_empty() {
+            (
+                Some(records.next().ok_or(invalid)?.to_owned()),
+                records.next().ok_or(invalid)?,
+            )
+        } else {
+            (None, path)
+        };
+        let counts = if (added, removed) == ("-", "-") {
+            (None, None)
+        } else {
+            (
+                Some(added.parse().map_err(|_| invalid)?),
+                Some(removed.parse().map_err(|_| invalid)?),
+            )
+        };
+        numstat_lines.push(NumstatLine {
+            path: path.to_owned(),
+            rename_from,
+            added: counts.0,
+            removed: counts.1,
+        });
+    }
     let status_by_path: std::collections::HashMap<_, _> = status_lines
         .iter()
         .map(|entry| (entry.path.as_str(), (entry.x, entry.y)))
@@ -384,7 +440,7 @@ pub fn changed_files(wt: &str) -> Vec<FileChange> {
         });
     }
     result.sort_by(|a, b| a.path.cmp(&b.path));
-    result
+    Ok(result)
 }
 
 /// Malformed input returns `None` so the caller can skip the hunk rather than panic or fabricate numbers.
@@ -497,12 +553,15 @@ fn synthesize_added_patch(content: &str) -> Patch {
 
 fn untracked_patch(wt: &str, path: &str) -> Patch {
     let full_path = Path::new(wt).join(path);
-    let Ok(meta) = fs::metadata(&full_path) else {
+    let Ok(meta) = fs::symlink_metadata(&full_path) else {
         return Patch::TooLarge {
             added: 0,
             removed: 0,
         };
     };
+    if !meta.is_file() {
+        return Patch::Binary;
+    }
     if meta.len() > DIFF_MAX_BYTES {
         let added = count_lines_guarded(&full_path);
         return Patch::TooLarge { added, removed: 0 };
@@ -531,7 +590,7 @@ pub fn file_patch(wt: &str, path: &str, status: &Status) -> Patch {
 
     // Guard byte size before asking Git to materialize a minified one-line
     // blob. Line-count limits alone cannot bound its memory cost.
-    if fs::metadata(Path::new(wt).join(path)).is_ok_and(|meta| meta.len() > DIFF_MAX_BYTES)
+    if fs::symlink_metadata(Path::new(wt).join(path)).is_ok_and(|meta| meta.len() > DIFF_MAX_BYTES)
         || head_blob_size(wt, path).is_some_and(|size| size > DIFF_MAX_BYTES)
     {
         return Patch::TooLarge {
@@ -539,57 +598,57 @@ pub fn file_patch(wt: &str, path: &str, status: &Status) -> Patch {
             removed: 0,
         };
     }
-    tracing::debug!(
-        args = format!("diff --numstat -M HEAD -- {path}"),
-        cwd = %wt,
-        "running git command"
-    );
-    let probe = Command::new("git")
-        .args(["-C", wt, "diff", "--numstat", "-M", "HEAD", "--", path])
-        .output();
-    if let Ok(o) = &probe {
-        if o.status.success() {
-            if let Some(entry) = parse_numstat(&String::from_utf8_lossy(&o.stdout))
-                .into_iter()
-                .next()
-            {
-                if entry.added.is_none() {
-                    return Patch::Binary;
-                }
-                let total = entry
-                    .added
-                    .unwrap_or(0)
-                    .saturating_add(entry.removed.unwrap_or(0));
-                if total > DIFF_MAX_LINES {
-                    return Patch::TooLarge {
-                        added: entry.added.unwrap_or(0),
-                        removed: entry.removed.unwrap_or(0),
-                    };
-                }
+    if let Ok(probe) = working_diff(wt, &["--numstat"], &[path], 64 * 1024) {
+        if let Some(entry) = parse_numstat(&probe).into_iter().next() {
+            let (Some(added), Some(removed)) = (entry.added, entry.removed) else {
+                return Patch::Binary;
+            };
+            if added.saturating_add(removed) > DIFF_MAX_LINES {
+                return Patch::TooLarge { added, removed };
             }
         }
     }
 
-    tracing::debug!(
-        args = format!("diff -U3 -M HEAD -- {path}"),
-        cwd = %wt,
-        "running git command"
-    );
-    match crate::checkout_git::git_limited(
-        Path::new(wt),
-        &["diff", "-U3", "-M", "HEAD", "--", path],
-        (DIFF_MAX_BYTES * 3) as usize,
-    ) {
-        Ok(output) if output.ends_with("\n[context truncated]") => Patch::TooLarge {
+    tracked_patch(wt, path, status).unwrap_or_else(|_| Patch::Text {
+        hunks: vec![],
+        no_newline_at_eof: false,
+    })
+}
+
+/// Use the host's freshly computed change facts, never controller-provided status.
+pub fn checked_file_patch(wt: &str, file: &FileChange) -> Result<Patch, String> {
+    if file.status == Status::Binary {
+        return Ok(Patch::Binary);
+    }
+    if file.status == Status::Untracked {
+        return Ok(untracked_patch(wt, &file.path));
+    }
+    if file.added.saturating_add(file.removed) > DIFF_MAX_LINES
+        || fs::symlink_metadata(Path::new(wt).join(&file.path))
+            .is_ok_and(|meta| meta.len() > DIFF_MAX_BYTES)
+        || head_blob_size(wt, &file.path).is_some_and(|size| size > DIFF_MAX_BYTES)
+    {
+        return Ok(Patch::TooLarge {
+            added: file.added,
+            removed: file.removed,
+        });
+    }
+    tracked_patch(wt, &file.path, &file.status)
+}
+
+fn tracked_patch(wt: &str, path: &str, status: &Status) -> Result<Patch, String> {
+    let mut paths = vec![path];
+    if let Status::Renamed { from } = status {
+        paths.push(from);
+    }
+    let output = working_diff(wt, &["-U3"], &paths, (DIFF_MAX_BYTES * 3) as usize)?;
+    if output.ends_with("\n[context truncated]") {
+        return Ok(Patch::TooLarge {
             added: 0,
             removed: 0,
-        },
-        Ok(output) => parse_patch(&output),
-        Err(_) => Patch::Text {
-            hunks: vec![],
-            no_newline_at_eof: false,
-        },
+        });
     }
+    Ok(parse_patch(&output))
 }
 
 fn head_blob_size(wt: &str, path: &str) -> Option<u64> {

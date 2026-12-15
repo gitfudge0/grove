@@ -24,6 +24,7 @@ fn remote_composer_native_qa() {
     );
     assert!(!config.exists());
     let home_qa = std::env::var_os("GROVE_REMOTE_HOME_QA").is_some();
+    let compact = home_qa && std::env::var_os("GROVE_COMPACT_CHECKOUT_QA").is_some();
     let mut store = grove_core::storage::Store::default();
     if home_qa {
         let path = out.join("Grove");
@@ -42,16 +43,17 @@ fn remote_composer_native_qa() {
     gpui_platform::application().with_assets(crate::assets::Assets).run(move |cx|{
         gpui_component::init(cx);
         cx.set_global(SettingsState::new(store));
-        cx.set_global(ZoomState::new(1.0));
+        cx.set_global(ZoomState::new(if compact {1.1} else {1.0}));
         cx.set_global(crate::zoom::CurrentPtyDims::default());
         cx.set_global(ThemeState::new(false,DEFAULT_DARK_THEME.into(),DEFAULT_LIGHT_THEME.into()));
+        if compact { ThemeState::set_by_name(cx,DEFAULT_LIGHT_THEME); }
         c::sync_component_theme(cx);
         crate::fonts::register(cx).unwrap();
         cx.set_reduce_motion(true);
         let mut retained=None;
         let win=cx.open_window(gpui::WindowOptions{
             app_id:Some("dev.grove.remote-qa".into()),kind:gpui::WindowKind::PopUp,
-            window_bounds:Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(if home_qa {1440.} else {1080.}),gpui::px(738.))))),..Default::default()
+            window_bounds:Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(if compact {1080.} else if home_qa {1440.} else {1080.}),gpui::px(738.))))),..Default::default()
         },|w,cx|{
             w.set_window_title(title);
             let shell=cx.new(|cx|Shell::new(w,cx));
@@ -102,12 +104,18 @@ fn remote_composer_native_qa() {
                     panel.update(cx,|p,_|{
                         p.worker=Some(tx);
                         p.state.parity=true;
+                        p.state.history_support=true;
                         p.state.checkouts.get_mut("/Grove").unwrap().push(("/Grove/search".into(),"search".into()));
                     });
                     hub.update(cx,|f,cx|{f.selected=None;cx.emit(Navigate::Home);cx.notify()});
                 }).unwrap();
                 let mut stale=None;
-                for name in ["local-home","drafts","search","restricted","offline","back-local"] {
+                for name in ["local-home","drafts","search","restricted","offline","back-local","session"] {
+                    if compact && name == "drafts" {
+                        // At 110% zoom the pane starts collapsed. Open it from the toolbar.
+                        cx.update_window(win.into(), |_, w, cx| fixture_click(w, cx, 922., 31.)).unwrap();
+                        cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                    }
                     cx.update_window(win.into(),|_,w,cx|{
                         hub.update(cx,|f,cx|{
                             match name {
@@ -116,6 +124,15 @@ fn remote_composer_native_qa() {
                                 "restricted"=>panel.update(cx,|p,_|p.access=Access::Agents),
                                 "offline"=>panel.update(cx,|p,_|p.online=false),
                                 "back-local"=>f.selected=None,
+                                "session"=>{
+                                    panel.update(cx,|p,cx|{
+                                        p.access=Access::Development;
+                                        p.online=true;
+                                        p.checkout_open=true;
+                                        cx.notify();
+                                    });
+                                    cx.emit(Navigate::Open(panel.clone()));
+                                }
                                 _=>(),
                             }
                             cx.notify();
@@ -124,18 +141,65 @@ fn remote_composer_native_qa() {
                     }).unwrap();
                     cx.background_executor().timer(std::time::Duration::from_millis(850)).await;
                     if matches!(name,"drafts"|"search") {
-                        let (_,client::Job::HomeChanges(target,reply))=rx.try_recv().expect("Home checkout read") else {panic!("Expected checkout read")};
+                        let (_,client::Job::HomeBrowse(target,Browse::WorkingFiles,reply))=rx.try_recv().expect("Home checkout read") else {panic!("Expected checkout read")};
                         assert_eq!(target.checkout,format!("/Grove/{name}"));
                         if name=="drafts" {
                             stale=Some(reply);
                             continue;
                         }
                         assert!(stale.take().unwrap().is_canceled());
-                        assert!(reply.send(CheckoutPage{rows:vec![("remote-only.rs".into(),"changed".into())],..Default::default()}).is_ok());
+                        let files = vec![grove_core::diff::FileChange {
+                            path: "remote-only.rs".into(),
+                            status: grove_core::diff::Status::Modified,
+                            added: 18,
+                            removed: 6,
+                        }];
+                        assert!(reply.send(CheckoutPage {
+                            text: serde_json::to_string(&files).unwrap(),
+                            ..Default::default()
+                        }).is_ok());
                         cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                    }
+                    if name == "restricted" {
+                        cx.update(|cx| assert_eq!(sidebar.read(cx).remote_history_count(cx), None,
+                            "revoking Development access must remove the history viewer"));
                     }
                     assert!(rx.try_recv().is_err());
                     assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{name}.png"))).status().unwrap().success());
+                    if matches!(name,"search"|"session") {
+                        let session = name == "session";
+                        for (stage, limit) in [("branch-preview", 5), ("branch-history", 100)] {
+                            cx.update_window(win.into(), |_, w, cx| {
+                                let point = if stage == "branch-preview" {
+                                    sidebar.read(cx).remote_branch_bounds().center()
+                                } else {
+                                    // The preview's pinned footer owns View history.
+                                    let peek = crate::views::inline_html::native_exclusion(cx)
+                                        .expect("the remote branch must open the native preview");
+                                    gpui::point(peek.center().x, peek.bottom() - gpui::px(24.))
+                                };
+                                fixture_click(w, cx, point.x.into(), point.y.into());
+                                w.refresh();
+                            }).unwrap();
+                            cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                            let (_, client::Job::HomeBrowse(target, Browse::BranchHistory(requested), reply)) =
+                                rx.try_recv().expect("remote history request")
+                            else { panic!("expected a passive branch read, not a workspace change") };
+                            assert_eq!(target.checkout, if session {"/Grove/drafts"} else {"/Grove/search"});
+                            assert_eq!(target.session, u64::from(session));
+                            assert_eq!(requested, limit);
+                            assert!(reply.send(history_page(&out, limit, if session {"drafts"} else {"search"})).is_ok());
+                            cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                            assert!(std::process::Command::new("import").arg("-window").arg(title)
+                                .arg(out.join(format!("{name}-{stage}.png"))).status().unwrap().success());
+                            cx.update(|cx| {
+                                assert_eq!(crate::views::inline_html::native_exclusion(cx).is_some(), limit == 5);
+                                assert_eq!(panel.read(cx).target.session, 1);
+                                assert_eq!(sidebar.read(cx).connected.is_some(),session);
+                                assert_eq!(sidebar.read(cx).remote_history_count(cx), (limit == 100).then_some(6));
+                            });
+                        }
+                    }
                 }
                 cx.update(|cx|cx.quit());
                 return;
@@ -369,6 +433,52 @@ fn remote_composer_native_qa() {
             cx.update(|cx|cx.quit());
         }).detach();
     });
+}
+
+// Keep fixture Git data outside the controller's project and the requested
+// host path. A local fallback cannot supply these commits.
+fn history_page(out: &std::path::Path, limit: usize, branch: &str) -> CheckoutPage {
+    let path = out.join(format!("host-{branch}"));
+    if !path.exists() {
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .current_dir(&path)
+                .args([
+                    "-c",
+                    "user.name=Alex Kim",
+                    "-c",
+                    "user.email=qa@example.invalid"
+                ])
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "commit.gpgsign=false"
+                ])
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        std::fs::create_dir(&path).unwrap();
+        git(&["init", "-q", "-b", branch]);
+        for subject in [
+            "List shared projects",
+            "Align checkout actions",
+            "Retry interrupted reads",
+            "Restore selected worktree",
+            "Show connection status",
+            "Keep drafts on reconnect",
+        ] {
+            git(&["commit", "-q", "--allow-empty", "-m", subject]);
+        }
+    }
+    let history = grove_core::history::load(path.to_str().unwrap(), limit).unwrap();
+    assert_eq!(history.commits.len(), limit.min(6));
+    CheckoutPage {
+        text: serde_json::to_string(&history).unwrap(),
+        ..Default::default()
+    }
 }
 
 // Exercise the real controller and native panel with deterministic wire replies.

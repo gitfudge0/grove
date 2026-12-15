@@ -102,6 +102,8 @@ impl Sidebar {
             changed_files,
             selected_path,
             loading,
+            files_failed,
+            patch_failed,
             patch,
             rows,
             width_cache,
@@ -117,6 +119,8 @@ impl Sidebar {
                 viewer.files.clone(),
                 viewer.selected_path.clone(),
                 viewer.loading,
+                viewer.files_failed,
+                viewer.patch_failed,
                 viewer.selected_patch().cloned(),
                 viewer.selected_unified().cloned(),
                 viewer
@@ -133,7 +137,15 @@ impl Sidebar {
             .min_w_0()
             .h_full()
             .overflow_y_scroll();
-        if loading && changed_files.is_empty() {
+        if files_failed {
+            files = files.child(div().p(rpx(SPACE_2XL)).child(crate::views::status::label(
+                "diff-files-failed",
+                crate::views::status::StatusKind::Failed,
+                "Couldn’t load remote changes",
+                ICON_SM,
+                cx,
+            )));
+        } else if loading && changed_files.is_empty() {
             files = files.child(div().p(rpx(SPACE_2XL)).child(crate::views::status::label(
                 "diff-loading-changes",
                 crate::views::status::StatusKind::Working,
@@ -188,6 +200,14 @@ impl Sidebar {
                     "diff-no-longer-changed",
                     crate::views::status::StatusKind::Info,
                     "No longer changed",
+                    ICON_SM,
+                    cx,
+                )));
+            } else if patch_failed {
+                body = body.child(div().p(rpx(SPACE_2XL)).child(crate::views::status::label(
+                    "diff-patch-failed",
+                    crate::views::status::StatusKind::Failed,
+                    "Couldn’t load the remote file diff",
                     ICON_SM,
                     cx,
                 )));
@@ -290,7 +310,11 @@ impl Sidebar {
                         .child(
                             crate::views::components::transcript_action(
                                 "diff-refresh",
-                                "Refresh",
+                                if files_failed || patch_failed {
+                                    "Retry"
+                                } else {
+                                    "Refresh"
+                                },
                                 false,
                                 window,
                                 cx,

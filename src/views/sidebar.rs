@@ -10,7 +10,9 @@ mod change_description;
 mod change_review;
 mod change_tools;
 mod checkout_panel;
-pub(in crate::views) use checkout_panel::{checkout_agent_row, checkout_agents};
+pub(in crate::views) use checkout_panel::{
+    checkout_agent_row, checkout_agents, checkout_divider, checkout_row, checkout_section_heading,
+};
 mod confirmation;
 mod content;
 mod context_panel;

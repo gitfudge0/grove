@@ -1,4 +1,5 @@
 //! Immutable HEAD snapshots; background results belong to an entity and request generation.
+use crate::{remote::Browse, views::shell::machines::fleet::RemoteCheckout};
 use std::rc::Rc;
 
 use gpui::{AppContext as _, Context};
@@ -18,6 +19,7 @@ pub enum HistoryDiffMode {
 #[derive(Clone)]
 pub struct BranchHistoryState {
     pub checkout: String,
+    remote: Option<RemoteCheckout>,
     pub snapshot: Option<Rc<BranchHistory>>,
     pub loading: bool,
     pub error: Option<String>,
@@ -54,9 +56,16 @@ impl BranchHistoryState {
         this.reload(cx);
         this
     }
+    pub(crate) fn remote(source: RemoteCheckout, limit: usize, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::initial(source.path().to_owned(), limit);
+        this.remote = Some(source);
+        this.reload(cx);
+        this
+    }
     fn initial(checkout: String, limit: usize) -> Self {
         Self {
             checkout,
+            remote: None,
             snapshot: None,
             loading: false,
             error: None,
@@ -125,10 +134,24 @@ impl BranchHistoryState {
         self.patch_loading = false;
         let checkout = self.checkout.clone();
         let limit = self.limit;
+        let remote = self
+            .remote
+            .as_ref()
+            .map(|source| source.read::<BranchHistory>(Browse::BranchHistory(limit), cx));
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { history::load(&checkout, limit) })
-                .await;
+            let result = match remote {
+                Some(reply) => cx.background_spawn(reply).await.and_then(|snapshot| {
+                    if snapshot.valid_snapshot(limit) {
+                        Ok(snapshot)
+                    } else {
+                        Err("Invalid branch history. Refresh to retry.".to_owned())
+                    }
+                }),
+                None => {
+                    cx.background_spawn(async move { history::load(&checkout, limit) })
+                        .await
+                }
+            };
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -181,10 +204,18 @@ impl BranchHistoryState {
         self.detail_error = None;
         self.detail_loading = true;
         let checkout = self.checkout.clone();
+        let remote = self
+            .remote
+            .as_ref()
+            .map(|source| source.read(Browse::CommitDetails(id.clone()), cx));
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { history::details(&checkout, &id) })
-                .await;
+            let result = match remote {
+                Some(reply) => cx.background_spawn(reply).await,
+                None => {
+                    cx.background_spawn(async move { history::details(&checkout, &id) })
+                        .await
+                }
+            };
             let _ = this.update(cx, |this, cx| {
                 this.finish_details(generation, result, cx);
             });
@@ -305,10 +336,18 @@ impl BranchHistoryState {
         self.patch = None;
         self.patch_error = None;
         self.patch_loading = true;
+        let remote = self
+            .remote
+            .as_ref()
+            .map(|source| source.read(Browse::CommitPatch(id.clone(), path.clone()), cx));
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { history::file_patch(&checkout, &id, &file) })
-                .await;
+            let result = match remote {
+                Some(reply) => cx.background_spawn(reply).await,
+                None => {
+                    cx.background_spawn(async move { history::file_patch(&checkout, &id, &file) })
+                        .await
+                }
+            };
             let _ = this.update(cx, |this, cx| {
                 this.finish_patch(generation, patch_generation, &path, result, cx);
             });

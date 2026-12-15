@@ -6,6 +6,7 @@ use crate::views::{
 use gpui::Div;
 const SIDE_SPLIT_MIN_WIDTH: f32 = 1070.;
 const SIDE_CHAT_WIDTH: f32 = 400.;
+const CHECKOUT_WIDTH: f32 = 300.;
 
 fn access_name(access: Access) -> &'static str {
     match access {
@@ -89,6 +90,7 @@ mod checkout;
 mod devices;
 pub(super) mod digits;
 pub(super) mod pairing_ui;
+mod sections;
 use pairing_ui::{caption, center, footer, guide, stack, summary};
 
 const CONNECTION_ACTION_H: f32 = 32.;
@@ -98,6 +100,24 @@ const CONNECTION_INSET: f32 = 28.;
 
 impl Render for Machines {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shared_rows = if self.managed
+            && self.state.history_support
+            && self.online
+            && self.access == Access::Development
+            && !self.files_open
+            && (self.target.session == 0 || self.checkout_open)
+            && self.confirm.is_none()
+        {
+            let panel = cx.entity();
+            self.checkout_sidebar.as_ref().and_then(|sidebar| {
+                sidebar
+                    .update(cx, |sidebar, cx| sidebar.connected_rows(&panel, w, cx))
+                    .ok()
+                    .flatten()
+            })
+        } else {
+            None
+        };
         let host = &self.service.read(cx).host;
 
         let button = |glyph: &'static str, label: String, action: Ui, primary: bool| {
@@ -261,6 +281,13 @@ impl Render for Machines {
         let session = self.managed && self.target.session != 0;
         let conversation = self.conversation_view();
         let native = conversation.is_some();
+        let show_checkout = !local
+            && self.access == Access::Development
+            && (!session || self.checkout_open || self.files_open);
+        let viewing = show_checkout
+            && (self.result.is_some() || self.awaiting_checkout)
+            && self.confirm.is_none()
+            && self.online;
         let side_chat = native
             && self.side_chat_open
             && self.access >= Access::Agents
@@ -270,8 +297,17 @@ impl Render for Machines {
         let mut composer = crate::views::components::composer_surface()
             .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
             .mx_auto();
-        let mut checkout = div().flex().flex_col().gap(rpx(SPACE_LG));
+        let mut checkout = div()
+            .flex()
+            .flex_col()
+            .when(show_checkout, |d| d.p(rpx(SPACE_LG)))
+            .gap(rpx(SPACE_LG));
+        if show_checkout && !self.target.project.is_empty() {
+            checkout = checkout.child(self.checkout_sections(shared_rows, w, cx));
+        }
         let show_artifacts = native && self.checkout_open && self.state.artifact_support;
+        let stack_checkout = (show_checkout || show_artifacts)
+            && w.viewport_size().width < rpx(MODAL_W_XL).to_pixels(w.rem_size());
         if show_artifacts {
             if self.state.parity && self.access >= Access::Agents {
                 checkout = checkout.children(self.child_activity(cx));
@@ -766,7 +802,15 @@ impl Render for Machines {
                     false,
                 ));
             }
-            if self.online && !session && self.draft.is_none() {
+            let managed_checkout = self.managed && !session && self.access == Access::Development;
+            if self.online && managed_checkout && !viewing {
+                page = page.child(
+                    row()
+                        .child(icon("folder", ICON_MD, c::FG_DIM()))
+                        .child(heading(crate::paths::path_basename(&self.target.project)))
+                        .child(note(crate::paths::path_basename(&self.target.checkout))),
+                );
+            } else if self.online && !session && self.draft.is_none() && !viewing {
                 page = page
                     .child(heading(format!(
                         "{} · {} · {:?}",
@@ -933,7 +977,7 @@ impl Render for Machines {
                 }
                 page = page.child(content);
             }
-            if self.access != Access::View && self.draft.is_none() {
+            if !managed_checkout && self.access != Access::View && self.draft.is_none() {
                 let field = form_field(
                     "remote-composer",
                     if s.terminal {
@@ -998,176 +1042,13 @@ impl Render for Machines {
                                 "New Claude",
                                 Ui::Call(Op::Launch("Claude".into()))
                             ));
-                        if self.access == Access::Development {
-                            actions = actions.child(b!(
-                                "terminal",
-                                "New terminal",
-                                Ui::Call(Op::Launch("Terminal".into()))
-                            ));
-                            for (id, name) in &s.scripts {
-                                actions = actions.child(b!(
-                                    "play",
-                                    name,
-                                    Ui::Call(Op::Script(id.clone()))
-                                ));
-                            }
-                        }
                     }
                     if session {
                         composer = composer.child(actions.justify_end())
                     } else {
                         page = page.child(actions)
                     }
-                    if self.access == Access::Development && (!session || self.checkout_open) {
-                        let value = self.argument.read(cx).value().to_string();
-                        let mut git = row();
-                        for (glyph, label, op) in [
-                            ("list", "Status", Repo::Status),
-                            ("diff", "Diff", Repo::Diff),
-                            (
-                                "folder",
-                                "List directory",
-                                if s.parity {
-                                    Repo::Browse(Browse::Directory(value.clone()), 0)
-                                } else {
-                                    Repo::Files(value.clone())
-                                },
-                            ),
-                            (
-                                "eye",
-                                "Read file",
-                                if s.parity {
-                                    Repo::Browse(Browse::File(value.clone()), 0)
-                                } else {
-                                    Repo::Read(value.clone())
-                                },
-                            ),
-                        ] {
-                            git = git.child(button(
-                                glyph,
-                                label.into(),
-                                Ui::Call(Op::Repository(op)),
-                                false,
-                            ));
-                        }
-                        if s.parity {
-                            for (glyph, label, query) in [
-                                ("list", "Changes", Browse::Changes),
-                                ("list", "History", Browse::History),
-                                ("list", "Branches", Browse::Branches),
-                                ("list", "Pull request", Browse::PullRequest),
-                                ("trash", "Review discard", Browse::DiscardScope),
-                                ("search", "Find file", Browse::Find(value.clone())),
-                            ] {
-                                git = git.child(button(
-                                    glyph,
-                                    label.into(),
-                                    Ui::Call(Op::Repository(Repo::Browse(query, 0))),
-                                    false,
-                                ));
-                            }
-                            if !self.target.revision.is_empty() && !value.trim().is_empty() {
-                                git = git.child(b!(
-                                    "arrow-up",
-                                    "Publish to remote",
-                                    Ui::Call(Op::Repository(Repo::Edit(Edit::Publish(
-                                        value.clone()
-                                    ))))
-                                ));
-                            }
-                        }
-                        if !self.target.revision.is_empty() {
-                            for (glyph, label, op) in [
-                                ("plus", "Stage all", Repo::Stage),
-                                ("minus", "Unstage all", Repo::Unstage),
-                                ("check", "Commit", Repo::Commit(value.clone())),
-                                ("refresh", "Fetch", Repo::Fetch),
-                                ("download", "Pull", Repo::Pull),
-                                ("arrow-up", "Push", Repo::Push),
-                                ("plus", "New worktree", Repo::Create(value.clone())),
-                                ("trash", "Remove worktree", Repo::Remove),
-                            ] {
-                                git = git.child(button(
-                                    glyph,
-                                    label.into(),
-                                    Ui::Call(Op::Repository(op)),
-                                    false,
-                                ));
-                            }
-                        }
-                        let mut trees = row();
-                        for wt in &self.trees {
-                            let t = Target {
-                                checkout: wt.clone(),
-                                project: self.target.project.clone(),
-                                generation: s.generation.clone(),
-                                ..Default::default()
-                            };
-                            trees = trees.child(b!("folder", wt, Ui::Select(t)));
-                        }
-                        checkout = checkout.child(
-                            panel()
-                                .child(heading("Checkout"))
-                                .child(note("Review Status before making changes."))
-                                .child(form_field(
-                                    "checkout-argument",
-                                    "Path, commit message, worktree or remote name",
-                                    &self.argument,
-                                    None,
-                                    w,
-                                    cx,
-                                ))
-                                .child(git)
-                                .child(trees),
-                        );
-                    }
                 }
-            }
-            if native && self.files_open && self.access == Access::Development {
-                let value = self.argument.read(cx).value().to_string();
-                checkout = checkout.child(
-                    panel()
-                        .child(heading("Files"))
-                        .child(form_field(
-                            "remote-files-path",
-                            "Relative path",
-                            &self.argument,
-                            None,
-                            w,
-                            cx,
-                        ))
-                        .child(
-                            row()
-                                .child(b!(
-                                    "folder",
-                                    "List directory",
-                                    Ui::Call(Op::Repository(if s.parity {
-                                        Repo::Browse(Browse::Directory(value.clone()), 0)
-                                    } else {
-                                        Repo::Files(value.clone())
-                                    }))
-                                ))
-                                .child(b!(
-                                    "eye",
-                                    "Read file",
-                                    Ui::Call(Op::Repository(if s.parity {
-                                        Repo::Browse(Browse::File(value.clone()), 0)
-                                    } else {
-                                        Repo::Read(value.clone())
-                                    }))
-                                ))
-                                .when(s.parity, |d| {
-                                    d.child(b!(
-                                        "search",
-                                        "Find file",
-                                        Ui::Call(Op::Repository(Repo::Browse(
-                                            Browse::Find(value.clone()),
-                                            0
-                                        )))
-                                    ))
-                                }),
-                        ),
-                );
             }
             if native && (self.files_open || self.checkout_open) {
                 if matches!(
@@ -1186,21 +1067,35 @@ impl Render for Machines {
                     checkout = checkout.child(note(self.status.clone()));
                 }
             }
-            if let Some(result) = self
-                .result
-                .as_ref()
-                .filter(|_| self.access == Access::Development)
-            {
-                checkout = checkout.child(
-                    panel()
-                        .child(row().child(b!("close", "Close result", Ui::CloseResult)))
-                        .child(match &self.checkout_page {
-                            Some((query, offset, data)) => {
-                                self.checkout_results(query, *offset, data, w, cx)
-                            }
-                            None => div().child(result.clone()),
+            if viewing {
+                let parent = self
+                    .checkout_page
+                    .as_ref()
+                    .and_then(|(query, _, _)| checkout_parent(query));
+                let back = parent.is_some() || session || !self.managed;
+                let result = self.result.as_deref().unwrap_or("Loading checkout…");
+                page = div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .p(rpx(SPACE_3XL))
+                    .gap(rpx(SPACE_2XL))
+                    .child(
+                        row()
+                            .when(back, |d| d.child(b!("arrow-left", "Back", Ui::CloseResult)))
+                            .child(heading(crate::paths::path_basename(&self.target.project)))
+                            .child(note(crate::paths::path_basename(&self.target.checkout))),
+                    )
+                    .child(match &self.checkout_page {
+                        Some((query, offset, data)) => {
+                            self.checkout_results(query, *offset, data, w, cx)
+                        }
+                        None => div().child(if result.is_empty() {
+                            "No results".to_owned()
+                        } else {
+                            result.to_owned()
                         }),
-                );
+                    });
             }
         }
         let mut header = row().p(rpx(SPACE_2XL)).bg(c::BG_RAIL());
@@ -1301,22 +1196,26 @@ impl Render for Machines {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, w, cx| {
+            .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
                 if !this.keyboard.is_focused(w) {
                     traverse_unhandled_tab(e, w, cx);
                 }
                 if e.keystroke.key == "escape"
                     && !this.keyboard.is_focused(w)
-                    && (this.confirm.is_some() || this.active_conversation().is_none())
+                    && (this.confirm.is_some() || this.active_conversation().is_none() || viewing)
                 {
                     let action = if this.confirm.is_some() {
                         Ui::Cancel
+                    } else if viewing {
+                        Ui::CloseResult
                     } else if this.managed || this.key.is_empty() {
                         Ui::Back
                     } else {
                         Ui::Disconnect
                     };
-                    let _ = this.action(action, w, cx);
+                    if let Err(error) = this.action(action, w, cx) {
+                        this.status = error.to_string();
+                    }
                     cx.notify();
                     cx.stop_propagation()
                 }
@@ -1327,7 +1226,7 @@ impl Render for Machines {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(narrow_side, |d| d.flex_col())
+                    .when(narrow_side || stack_checkout, |d| d.flex_col())
                     .when(side_chat, |d| d.gap(rpx(SPACE_MD)))
                     .child(
                         div()
@@ -1336,7 +1235,7 @@ impl Render for Machines {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .when(!native || self.confirm.is_some(), |d| {
+                            .when(!native || viewing || self.confirm.is_some(), |d| {
                                 d.child(
                                     div()
                                         .id("machines-scroll")
@@ -1346,7 +1245,7 @@ impl Render for Machines {
                                         .child(page),
                                 )
                             })
-                            .when_some(conversation, |d, view| {
+                            .when_some(conversation.filter(|_| !viewing), |d, view| {
                                 d.child(
                                     div()
                                         .flex_1()
@@ -1357,9 +1256,10 @@ impl Render for Machines {
                                         .child(view),
                                 )
                             })
-                            .when(!native && session && self.access != Access::View, |d| {
-                                d.child(div().p(rpx(SPACE_LG)).child(composer))
-                            }),
+                            .when(
+                                !viewing && !native && session && self.access != Access::View,
+                                |d| d.child(div().p(rpx(SPACE_LG)).child(composer)),
+                            ),
                     )
                     .when(side_chat, |d| {
                         d.child(
@@ -1370,22 +1270,23 @@ impl Render for Machines {
                                 .child(self.side_chat_panel(w, cx)),
                         )
                     })
-                    .when(
-                        !local
-                            && (show_artifacts
-                                || (self.access == Access::Development
-                                    && (!session || self.checkout_open || self.files_open))),
-                        |d| {
-                            d.child(
-                                div()
-                                    .id("machine-checkout")
-                                    .w(gpui::relative(0.38))
-                                    .min_w_0()
-                                    .overflow_y_scroll()
-                                    .child(checkout),
-                            )
-                        },
-                    ),
+                    .when(show_artifacts || show_checkout, |d| {
+                        d.child(
+                            div()
+                                .id("machine-checkout")
+                                .flex_shrink_0()
+                                .when(stack_checkout, |d| d.w_full().h(gpui::relative(0.4)))
+                                .when(!stack_checkout && show_checkout, |d| {
+                                    d.w(rpx(CHECKOUT_WIDTH)).h_full()
+                                })
+                                .when(!stack_checkout && !show_checkout, |d| {
+                                    d.w(gpui::relative(0.38))
+                                })
+                                .min_w_0()
+                                .overflow_y_scroll()
+                                .child(checkout),
+                        )
+                    }),
             )
             .into_any_element()
     }

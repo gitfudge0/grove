@@ -818,8 +818,14 @@ impl Sidebar {
                 self.history_hover = branch_history::HistoryHover::default();
                 self.dismiss_branch_peek(window, cx);
                 self.dismiss_agent_peek(window, cx);
-                let path = crate::paths::normalize_wt_path(&path).to_string();
-                let history = cx.new(|cx| BranchHistoryState::new(path, cx));
+                let source = self.checkout_panel.remote_source.clone();
+                let history = cx.new(|cx| match source {
+                    Some(remote) => BranchHistoryState::remote(remote, 100, cx),
+                    None => BranchHistoryState::new(
+                        crate::paths::normalize_wt_path(&path).to_string(),
+                        cx,
+                    ),
+                });
                 self.history_observer = Some(cx.observe(&history, |_, _, cx| cx.notify()));
                 self.history = Some(history);
                 self.history_selection = self.selection.clone();

@@ -291,6 +291,7 @@ pub struct SessionCard {
 #[serde(default)]
 pub struct State {
     pub parity: bool,
+    pub history_support: bool,
     pub draft_identity: String,
     pub side_chat: Option<SideChatState>,
     pub conversation: Option<Box<ConversationState>>,
@@ -315,6 +316,7 @@ pub struct State {
     pub sessions: Vec<(u64, String, String, String)>,
     pub projects: Vec<String>,
     pub scripts: Vec<(String, String)>,
+    pub project_scripts: BTreeMap<String, Vec<(String, String)>>,
     pub text: String,
     pub terminal: bool,
     pub terminal_frame: Option<TerminalFrame>,

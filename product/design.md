@@ -831,6 +831,10 @@ Successful deletion restores focus to a surviving row or the Projects page.
 
 ## Remote machines
 
+Local and connected Home share the Checkout branch trigger, recent-commit preview, history viewer and working diff. Pinning a branch preview preserves the composer. View history reads the selected computer’s checkout and Back restores branch focus. Keep remote paths literal on the controller. Bind passive reads to the computer, connection and worktree without retargeting session polling. Drop the viewer when that source changes or access is revoked. Older hosts retain their supported paged views.
+
+Group remote development actions by purpose in Checkout. Use independent fields for commit messages, remote names, worktree names and file paths. Keep explicit confirmation for Git writes, scripts and terminal launches. Results occupy the main canvas and nested Back returns to the parent view.
+
 Home places the computer picker before project and worktree. Remote choices come from that computer, including available agents and models. Changing computers preserves typed text. A missing destination must block submission. Home activity and sidebar rows identify their computer. Agent and model controls stay inside the composer. The destination tray stays below it. Local and connected launches respect the same session-opening preference and keyboard override. Connected sessions use the workspace sidebar when expanded, with project groups and laptop marks. The session header names the project, worktree and computer. Keep follow-up input below the transcript and offer Terminal and Checkout from the header when authorized.
 
 Show remote artifacts at the corresponding transcript item and keep version navigation in the right panel. Bind every document action to its original computer, checkout and session. Keep stale and read-only results readable. Require a native editable preview and explicit confirmation for PR updates. Keep controller drafts independent of the host composer, including when forking or rewinding. Show only controls allowed by the current grant. Preserve space for the conversation when Side chat opens in a narrow window.

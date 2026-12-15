@@ -881,6 +881,10 @@ impl Sidebar {
                 HeadIdentity::Detached { oid } => format!("Detached HEAD · {}", &oid[..7]),
             },
         );
+        let label = match &self.checkout_panel.remote_source {
+            Some(source) => format!("{} · {label}", source.computer),
+            None => label,
+        };
         let mut list = div()
             .id("history-commits")
             .debug_selector(|| "history-commits".into())

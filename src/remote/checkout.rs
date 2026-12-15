@@ -97,6 +97,9 @@ pub(super) fn run(p: &Project, t: &Target, op: Repo) -> Result<Response> {
         let revision = if matches!(
             query,
             Browse::Directory(_) | Browse::File(_) | Browse::Find(_)
+                // Viewer reads never authorize subsequent edits.
+                | Browse::BranchHistory(_) | Browse::CommitDetails(_) | Browse::CommitPatch(..)
+                | Browse::WorkingFiles | Browse::WorkingPatch(_)
         ) {
             String::new()
         } else {

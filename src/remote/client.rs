@@ -12,7 +12,11 @@ pub use control::{Control, Handle};
 pub enum Job {
     Command(Request),
     // Home reads must never retarget session polling or consume command replies.
-    HomeChanges(Target, futures::channel::oneshot::Sender<CheckoutPage>),
+    HomeBrowse(
+        Target,
+        Browse,
+        futures::channel::oneshot::Sender<CheckoutPage>,
+    ),
 }
 
 pub enum Update {
@@ -240,14 +244,14 @@ pub fn monitor(
                         continue;
                     }
                     Err(_) => continue,
-                    Ok((generation, Job::HomeChanges(target, reply))) => {
+                    Ok((generation, Job::HomeBrowse(target, query, reply))) => {
                         if generation != connection || reply.is_canceled() {
                             continue;
                         }
                         let request = Request {
                             target,
                             id: random(),
-                            op: Op::Repository(Repo::Browse(Browse::Changes, 0)),
+                            op: Op::Repository(Repo::Browse(query, 0)),
                         };
                         match client.call(&request) {
                             Ok(Response::Repository(text, _, _)) => {
@@ -425,7 +429,7 @@ mod tests {
             }),
         ))
         .unwrap();
-        tx.send((1, Job::HomeChanges(target.clone(), reply)))
+        tx.send((1, Job::HomeBrowse(target.clone(), Browse::Changes, reply)))
             .unwrap();
         let worker = thread::spawn(move || {
             monitor(

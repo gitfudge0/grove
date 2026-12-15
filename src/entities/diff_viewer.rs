@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Instant, SystemTime};
 
+use crate::{remote::Browse, views::shell::machines::fleet::RemoteCheckout};
 use gpui::{AppContext as _, Context};
 use grove_core::diff::{self, FileChange, Patch};
 use grove_core::render_rows::{self, UnifiedRenderRow};
@@ -46,6 +47,10 @@ pub struct CachedPatch {
 /// Constructed fresh each time the modal opens rather than kept warm, so a stale file list can never leak into a different worktree's session.
 pub struct DiffViewerState {
     pub wt_path: String,
+    remote: Option<RemoteCheckout>,
+    patch_generation: u64,
+    pub files_failed: bool,
+    pub patch_failed: bool,
     pub branch: Option<String>,
     pub files: std::rc::Rc<Vec<FileChange>>,
     pub group: Option<diff::ChangeGroup>,
@@ -85,9 +90,21 @@ impl DiffViewerState {
         this
     }
 
+    pub(crate) fn remote(source: RemoteCheckout, mode: DiffMode, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::initial(source.path().to_owned(), mode);
+        this.branch = Some(source.branch.clone());
+        this.remote = Some(source);
+        this.load_files(cx);
+        this
+    }
+
     fn initial(wt_path: String, mode: DiffMode) -> Self {
         Self {
             wt_path,
+            remote: None,
+            patch_generation: 0,
+            files_failed: false,
+            patch_failed: false,
             branch: None,
             files: std::rc::Rc::default(),
             group: None,
@@ -163,6 +180,10 @@ impl DiffViewerState {
     /// Kick off `changed_files` on the background executor; on completion,
     /// select the first file (if any) and start loading its patch.
     pub fn load_files(&mut self, cx: &mut Context<Self>) {
+        if self.remote.is_some() {
+            self.load_remote_files(cx);
+            return;
+        }
         self.loading = true;
         cx.notify();
         let wt_path = self.wt_path.clone();
@@ -200,6 +221,50 @@ impl DiffViewerState {
         .detach();
     }
 
+    // Manual and live refresh share one in-flight read. Never stat the
+    // controller's filesystem, even when its path happens to match the host.
+    fn load_remote_files(&mut self, cx: &mut Context<Self>) {
+        let Some(source) = &self.remote else { return };
+        if self.live_refresh_inflight {
+            return;
+        }
+        let read = source.read::<Vec<FileChange>>(Browse::WorkingFiles, cx);
+        self.live_refresh_inflight = true;
+        self.loading = self.files.is_empty();
+        self.files_failed = false;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(read).await;
+            let _ = this.update(cx, |this, cx| {
+                this.live_refresh_inflight = false;
+                this.last_live_refresh = Some(Instant::now());
+                this.loading = false;
+                if this.remote.as_ref().is_none_or(|s| !s.is_current(cx)) {
+                    return;
+                }
+                match result {
+                    Ok(files) => {
+                        // Counts alone cannot prove content is unchanged. Keep
+                        // the visible patch while reloading it, and discard
+                        // other entries before navigating a new snapshot.
+                        this.patch_generation += 1;
+                        this.patch_failed = false;
+                        this.patch_cache
+                            .retain(|p, _| Some(p) == this.selected_path.as_ref());
+                        this.patch_cache_order
+                            .retain(|p| Some(p) == this.selected_path.as_ref());
+                        this.apply_live_update(files, None, cx);
+                    }
+                    Err(_) => {
+                        this.files_failed = true;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Rides `ProjectTree`'s own poll cadence rather than a second timer; self-throttled and guarded against overlap.
     pub fn maybe_refresh_live(&mut self, cx: &mut Context<Self>) {
         #[cfg(test)]
@@ -212,6 +277,10 @@ impl DiffViewerState {
             .last_live_refresh
             .is_none_or(|t| now.duration_since(t) >= LIVE_REFRESH_INTERVAL);
         if !due || self.live_refresh_inflight {
+            return;
+        }
+        if self.remote.is_some() {
+            self.load_remote_files(cx);
             return;
         }
         self.last_live_refresh = Some(now);
@@ -241,7 +310,7 @@ impl DiffViewerState {
         .detach();
     }
 
-    /// The selected file's patch reloads only if its mtime changed — an open, untouched file is never re-diffed every tick.
+    /// Local patches use mtimes. A remote refresh rechecks the selected file on the host.
     fn apply_live_update(
         &mut self,
         new_files: Vec<FileChange>,
@@ -275,7 +344,7 @@ impl DiffViewerState {
             .patch_cache
             .get(&path)
             .is_none_or(|cached| !selection_changed && cached.mtime != fresh_mtime);
-        if stale {
+        if self.remote.is_some() || stale {
             self.load_patch(&path, cx);
         }
     }
@@ -285,8 +354,9 @@ impl DiffViewerState {
             return;
         }
         self.selected_path = Some(path.clone());
+        self.patch_failed = false;
         cx.notify();
-        if self.patch_cache.contains_key(&path) {
+        if self.remote.is_none() && self.patch_cache.contains_key(&path) {
             let _ = touch_cached_path(&mut self.patch_cache_order, &path);
         } else {
             self.load_patch(&path, cx);
@@ -301,45 +371,74 @@ impl DiffViewerState {
         let path = path.to_string();
         let status = file.status.clone();
         let insert_key = path.clone();
+        let remote = self
+            .remote
+            .as_ref()
+            .map(|source| source.read::<Patch>(Browse::WorkingPatch(path.clone()), cx));
+        self.patch_generation += 1;
+        let generation = self.patch_generation;
         cx.spawn(async move |this, cx| {
-            let path_for_mtime = path.clone();
-            let wt_for_mtime = wt_path.clone();
-            let (patch, mtime, unified) = cx
+            let result = cx
                 .background_spawn(async move {
-                    let patch = diff::file_patch(&wt_path, &path, &status);
-                    let mtime =
-                        fs_err::metadata(std::path::Path::new(&wt_for_mtime).join(&path_for_mtime))
-                            .ok()
-                            .and_then(|m| m.modified().ok());
+                    let (patch, mtime) = match remote {
+                        Some(read) => (read.await.ok()?, None),
+                        None => {
+                            let patch = diff::file_patch(&wt_path, &path, &status);
+                            let mtime =
+                                fs_err::metadata(std::path::Path::new(&wt_path).join(&path))
+                                    .ok()
+                                    .and_then(|m| m.modified().ok());
+                            (patch, mtime)
+                        }
+                    };
                     // This surface paints unified plain rows. Do not bake unused
                     // split rows or syntax spans for an unmounted representation.
                     let unified = render_rows::unified_render_rows(&patch, &[], &[]);
-                    (patch, mtime, unified)
+                    Some((patch, mtime, unified))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // A late result for an abandoned selection must not refill the cache
-                // or evict the file currently being read. Selecting it again reloads it.
-                if this.selected_path.as_deref() != Some(insert_key.as_str()) {
-                    return;
-                }
-                if let Some(evicted) = touch_cached_path(&mut this.patch_cache_order, &insert_key) {
-                    this.patch_cache.remove(&evicted);
-                }
-                // Only the O(1) `Rc` wrapping happens on the main thread — `Rc` is not `Send`.
-                this.patch_cache.insert(
-                    insert_key,
-                    CachedPatch {
-                        patch: std::rc::Rc::new(patch),
-                        mtime,
-                        unified: std::rc::Rc::new(unified),
-                        width_cache: std::rc::Rc::default(),
-                    },
-                );
-                cx.notify();
+                this.finish_patch(generation, insert_key, result, cx);
             });
         })
         .detach();
+    }
+
+    fn finish_patch(
+        &mut self,
+        generation: u64,
+        path: String,
+        result: Option<(Patch, Option<SystemTime>, Vec<UnifiedRenderRow>)>,
+        cx: &mut Context<Self>,
+    ) {
+        // The same path may have been reselected or refreshed since this read.
+        if self.patch_generation != generation
+            || self.selected_path.as_deref() != Some(path.as_str())
+            || self.remote.as_ref().is_some_and(|s| !s.is_current(cx))
+        {
+            return;
+        }
+        let Some((patch, mtime, unified)) = result else {
+            self.patch_failed = true;
+            self.patch_cache.remove(&path);
+            self.patch_cache_order.retain(|p| p != &path);
+            cx.notify();
+            return;
+        };
+        self.patch_failed = false;
+        if let Some(evicted) = touch_cached_path(&mut self.patch_cache_order, &path) {
+            self.patch_cache.remove(&evicted);
+        }
+        self.patch_cache.insert(
+            path,
+            CachedPatch {
+                patch: std::rc::Rc::new(patch),
+                mtime,
+                unified: std::rc::Rc::new(unified),
+                width_cache: std::rc::Rc::default(),
+            },
+        );
+        cx.notify();
     }
 
     pub fn selected_patch(&self) -> Option<&std::rc::Rc<Patch>> {
@@ -454,6 +553,31 @@ impl DiffViewerState {
 #[cfg(test)]
 mod cache_tests {
     use super::*;
+
+    #[gpui::test]
+    fn late_working_patch_cannot_replace_a_refresh_or_its_failure(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| DiffViewerState::fixture(Patch::Binary));
+        state.update(cx, |state, cx| {
+            let path = state.selected_path.clone().unwrap();
+            let first = state.patch_generation;
+            state.patch_generation += 1;
+            let current = state.patch_generation;
+            state.finish_patch(first, path.clone(), None, cx);
+            assert!(!state.patch_failed);
+            assert!(state.selected_patch().is_some());
+            state.finish_patch(current, path.clone(), None, cx);
+            assert!(state.patch_failed);
+            assert!(state.selected_patch().is_none());
+            let success = || Some((Patch::Binary, None, vec![]));
+            state.finish_patch(first, path.clone(), success(), cx);
+            assert!(state.patch_failed);
+            assert!(state.selected_patch().is_none());
+            state.patch_generation += 1;
+            state.finish_patch(state.patch_generation, path, success(), cx);
+            assert!(!state.patch_failed);
+            assert!(state.selected_patch().is_some());
+        });
+    }
 
     #[test]
     fn patch_cache_keeps_recently_selected_files_and_bounds_browsing_history() {

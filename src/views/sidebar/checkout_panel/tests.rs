@@ -1255,7 +1255,9 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
     let toggle = cx.debug_bounds("files-toggle").unwrap();
     let checkout_toggle = cx.debug_bounds("session-panel-toggle").unwrap();
     assert!(checkout_toggle.right() < toggle.left());
-    assert!((panel.right() - toggle.right() - gpui::px(SPACE_20)).abs() <= gpui::px(1.));
+    // The shared header reserves the window's persistent caption controls.
+    let caption = cx.update(|window, _| crate::platform::window_chrome::trailing_inset(window));
+    assert!((panel.right() - toggle.right() - gpui::px(SPACE_20 + caption)).abs() <= gpui::px(1.));
     assert!(card.top() >= checkout_toggle.bottom() + gpui::px(SPACE_LG));
     let divider = cx.debug_bounds("checkout-divider").unwrap();
     assert!(divider.left() <= card.left() + gpui::px(SPACE_XS));

@@ -611,7 +611,7 @@ fn picker(
                                             }
                                             Pick::Checkout => {
                                                 if let Some(p) = this.clients.get(k) {
-                                                    open_checkout(p, &choice.target, w, cx);
+                                                    open_checkout(p, &choice.target, None, w, cx);
                                                 }
                                             }
                                             _ => (),
@@ -1001,19 +1001,48 @@ mod native_qa;
 
 /// The client entity pins the computer even when two hosts share identical paths.
 #[derive(Clone, PartialEq)]
-pub(crate) struct HomeCheckout {
+pub(crate) struct RemoteCheckout {
     panel: Entity<Machines>,
     epoch: u64,
     connection: u64,
     target: Target,
     pub branch: String,
+    connected: bool,
+    pub history_support: bool,
+    pub computer: String,
 }
 
-pub(crate) fn home_checkout(cx: &App) -> Result<HomeCheckout, &'static str> {
+pub(crate) fn home_checkout(cx: &App) -> Result<RemoteCheckout, &'static str> {
     let hub = fleet(cx).ok_or("Computer unavailable")?;
     let f = hub.read(cx);
     let key = f.selected.as_ref().ok_or("Choose a computer")?;
     let panel = f.clients.get(key).ok_or("Computer unavailable")?;
+    let target = &f.choices.get(key).ok_or("Waiting for projects")?.target;
+    checkout_source(panel, target, f.name(key, cx), false, cx)
+}
+
+pub(crate) fn connected_checkout(panel: &Entity<Machines>, cx: &App) -> Option<RemoteCheckout> {
+    let client = panel.read(cx);
+    if !client.state.history_support
+        || client.target.session != client.state.selected
+        || (client.target.session != 0 && !client.checkout_open)
+        || client.files_open
+        || client.confirm.is_some()
+    {
+        return None;
+    }
+    let mut target = client.target.clone();
+    target.revision.clear();
+    checkout_source(panel, &target, client.state.computer.clone(), true, cx).ok()
+}
+
+fn checkout_source(
+    panel: &Entity<Machines>,
+    target: &Target,
+    computer: String,
+    connected: bool,
+    cx: &App,
+) -> Result<RemoteCheckout, &'static str> {
     let client = panel.read(cx);
     if !client.online {
         return Err("Computer offline");
@@ -1024,7 +1053,6 @@ pub(crate) fn home_checkout(cx: &App) -> Result<HomeCheckout, &'static str> {
     if !client.state.parity {
         return Err("Update Grove on the other computer to view changes");
     }
-    let target = &f.choices.get(key).ok_or("Waiting for projects")?.target;
     let state = &client.state;
     if state.generation.is_empty()
         || state.generation != target.generation
@@ -1037,11 +1065,14 @@ pub(crate) fn home_checkout(cx: &App) -> Result<HomeCheckout, &'static str> {
         .get(&target.project)
         .and_then(|rows| rows.iter().find(|(path, _)| path == &target.checkout))
         .ok_or("Choose an available worktree")?;
-    Ok(HomeCheckout {
+    Ok(RemoteCheckout {
         panel: panel.clone(),
         epoch: client.epoch,
         connection: client.connection,
         target: target.clone(),
+        history_support: state.history_support,
+        computer,
+        connected,
         branch: if branch.is_empty() {
             crate::paths::path_basename(&target.checkout)
         } else {
@@ -1050,30 +1081,121 @@ pub(crate) fn home_checkout(cx: &App) -> Result<HomeCheckout, &'static str> {
     })
 }
 
-impl HomeCheckout {
+impl RemoteCheckout {
     pub(crate) fn changes(&self, cx: &App) -> futures::channel::oneshot::Receiver<CheckoutPage> {
         let (tx, rx) = futures::channel::oneshot::channel();
         if let Some(worker) = &self.panel.read(cx).worker {
             let _ = worker.try_send((
                 self.connection,
-                client::Job::HomeChanges(self.target.clone(), tx),
+                client::Job::HomeBrowse(self.target.clone(), Browse::Changes, tx),
             ));
         }
         rx
     }
 
-    pub(crate) fn open(&self, w: &mut Window, cx: &mut App) {
+    pub(crate) fn path(&self) -> &str {
+        &self.target.checkout
+    }
+
+    pub(crate) fn is_current(&self, cx: &App) -> bool {
+        let current = if self.connected {
+            connected_checkout(&self.panel, cx)
+        } else {
+            home_checkout(cx).ok()
+        };
+        current.as_ref() == Some(self)
+    }
+
+    pub(crate) fn read<T: serde::de::DeserializeOwned>(
+        &self,
+        query: Browse,
+        cx: &App,
+    ) -> impl std::future::Future<Output = Result<T, String>> + use<T> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        if self.history_support && self.is_current(cx) {
+            if let Some(worker) = &self.panel.read(cx).worker {
+                let _ = worker.try_send((
+                    self.connection,
+                    client::Job::HomeBrowse(self.target.clone(), query, tx),
+                ));
+            }
+        }
+        async move {
+            let page = rx.await.map_err(|_| {
+                "Couldn’t load remote checkout data. Check the connection and retry.".to_owned()
+            })?;
+            serde_json::from_str(&page.text)
+                .map_err(|_| "Invalid remote checkout response.".to_owned())
+        }
+    }
+
+    pub(crate) fn scripts(&self, cx: &App) -> Vec<(String, String)> {
+        self.panel
+            .read(cx)
+            .state
+            .project_scripts
+            .get(&self.target.project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Open the existing confirmation on the exact selected host. No process
+    /// starts until the user confirms from that destination.
+    pub(crate) fn review_launch(&self, script: Option<&str>, w: &mut Window, cx: &mut App) {
         if home_checkout(cx).as_ref() != Ok(self) {
             return;
         }
         let Some(hub) = fleet(cx) else { return };
-        hub.update(cx, |_, cx| open_checkout(&self.panel, &self.target, w, cx));
+        let result = self.panel.update(cx, |p, cx| {
+            ensure!(
+                p.pending.is_none() && p.draft.is_none() && p.confirm.is_none(),
+                "Waiting for the computer"
+            );
+            let op = if let Some(id) = script {
+                let scripts = p
+                    .state
+                    .project_scripts
+                    .get(&self.target.project)
+                    .context("Project scripts unavailable")?;
+                ensure!(
+                    scripts.iter().any(|(key, _)| key == id),
+                    "Script unavailable"
+                );
+                Op::Script(id.to_owned())
+            } else {
+                Op::Launch("Terminal".into())
+            };
+            p.action(Ui::Select(self.target.clone()), w, cx)?;
+            p.state.scripts = p
+                .state
+                .project_scripts
+                .get(&self.target.project)
+                .cloned()
+                .unwrap_or_default();
+            p.action(Ui::Call(op), w, cx)?;
+            cx.notify();
+            Ok::<_, anyhow::Error>(())
+        });
+        hub.update(cx, |_, cx| match result {
+            Ok(()) => cx.emit(Navigate::Open(self.panel.clone())),
+            Err(e) => cx.emit(Attention(e.to_string())),
+        });
+    }
+    pub(crate) fn browse(&self, query: Browse, w: &mut Window, cx: &mut App) {
+        if home_checkout(cx).as_ref() != Ok(self) {
+            return;
+        }
+        let Some(hub) = fleet(cx) else { return };
+        hub.update(cx, |_, cx| {
+            open_checkout(&self.panel, &self.target, Some(query), w, cx)
+        });
     }
 }
 
 fn open_checkout(
     panel: &Entity<Machines>,
     target: &Target,
+    query: Option<Browse>,
     w: &mut Window,
     cx: &mut Context<Fleet>,
 ) {
@@ -1082,7 +1204,15 @@ fn open_checkout(
             p.pending.is_none() && p.draft.is_none(),
             "Waiting for the computer"
         );
-        p.action(Ui::Select(target.clone()), w, cx)?;
+        let action = match query {
+            Some(q) => Ui::OpenCheckoutBrowse(target.clone(), q),
+            None if p.state.parity => Ui::OpenCheckoutBrowse(target.clone(), Browse::Changes),
+            None => Ui::Select(target.clone()),
+        };
+        p.action(action, w, cx)?;
+        if !p.state.parity {
+            p.send(Op::Repository(Repo::Status))?;
+        }
         cx.notify();
         Ok::<_, anyhow::Error>(())
     });
