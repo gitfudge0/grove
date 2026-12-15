@@ -163,11 +163,7 @@ impl ProjectService {
                         let target_path = target.clone();
                         cx.background_executor()
                             .spawn(async move {
-                                if let Some(reviewed) = reviewed {
-                                    reviewed.verify(&repository)
-                                        .map_err(|error| format!("{target_path}: {error}"))?;
-                                }
-                                git::remove_worktree(&repository, &target_path)
+                                crate::remote::worktrees::remove(&repository,&target_path,reviewed,None)
                                     .map_err(|error| format!("{target_path}: {error}"))
                             })
                             .await
@@ -438,6 +434,35 @@ impl ProjectService {
         self.teardown_target = Some((project.path.clone(), wt_path.to_owned()));
         self.worktree_removal_changed(wt_path, cx);
 
+        if crate::remote::local::enabled() {
+            let skip = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            self.host_skip = Some(skip.clone());
+            let reviewed = self
+                .worktree_removals
+                .get(wt_path)
+                .and_then(|operation| operation.reviewed.clone());
+            let target = wt_path.to_owned();
+            let worker = cx.background_spawn(async move {
+                crate::remote::worktrees::remove(&project.path, &target, reviewed, Some(skip))
+            });
+            let path = wt_path.to_owned();
+            cx.spawn(async move |this, cx| {
+                let result = worker.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.teardown_target = None;
+                    this.host_skip = None;
+                    if let Some(operation) = this.worktree_removals.get_mut(&path) {
+                        operation.stage = WorktreeRemovalStage::Finished;
+                        operation.error = result.as_ref().err().cloned();
+                    }
+                    cx.emit(ProjectEvent::TreeInvalidated);
+                    cx.emit(ProjectEvent::WorktreeRemoved { result });
+                    this.worktree_removal_changed(&path, cx);
+                });
+            })
+            .detach();
+            return;
+        }
         let Some(script) = project
             .scripts
             .teardown
@@ -526,6 +551,10 @@ impl ProjectService {
     }
 
     pub fn skip_worktree_teardown(&mut self, cx: &mut Context<Self>) {
+        if let Some(skip) = &self.host_skip {
+            skip.store(true, std::sync::atomic::Ordering::Release);
+            return;
+        }
         let Some((project_path, wt_path)) = self.teardown_target.take() else {
             return;
         };

@@ -9,7 +9,8 @@ import assert from 'node:assert/strict'
 
 const root=mkdtempSync(join(tmpdir(),'grove-web-'))
 const bin=resolve(process.argv[2]||'target/debug/grove')
-const project=join(root,'qa')
+const handoff=process.argv[3]==='--handoff'
+const project=handoff?join(process.env.HOME,'desktop-project'):join(root,'qa')
 const env={...process.env,GROVE_CONFIG_DIR:join(root,'private'),HOME:root,SHELL:'/bin/sh'}
 delete env.DISPLAY
 delete env.WAYLAND_DISPLAY
@@ -18,7 +19,15 @@ const cli=(...args)=>execFileSync(bin,['server',...args],{env,encoding:'utf8',ti
 const provider=process.env.GROVE_LIVE_PROVIDER
 if(provider)assert(['Codex','Claude'].includes(provider))
 const startHost=()=>spawn(bin,['server','serve','--web','127.0.0.1:0'],{env:provider?{...env,HOME:process.env.HOME,SHELL:process.env.SHELL}:env,cwd:root,stdio:['ignore','ignore','inherit']})
-let server=startHost()
+if(handoff){
+  assert.equal(process.env.GROVE_ISOLATED_QA,'1')
+  assert.equal(provider,undefined)
+  assert.equal(process.env.GROVE_CONFIG_DIR,join(process.env.HOME,'private'))
+  env.GROVE_CONFIG_DIR=process.env.GROVE_CONFIG_DIR
+  assert.equal(JSON.parse(cli('status')).generation,process.env.GROVE_QA_GENERATION)
+  assert.deepEqual(JSON.parse(cli('list')).State.projects,[project])
+}
+let server=handoff?null:startHost()
 const browser=spawn(process.env.CHROMIUM||'chromium',['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run','--no-default-browser-check','--user-data-dir='+join(root,'chrome'),'--remote-debugging-pipe','about:blank'],{env,stdio:['ignore','ignore','pipe','pipe','pipe']})
 browser.stderr.on('data',data=>{if(process.env.DEBUG)process.stderr.write(data)})
 let buffer='',seq=0,sessionId
@@ -64,9 +73,11 @@ async function capture(name){
 }
 try{
   await wait(()=>existsSync(join(env.GROVE_CONFIG_DIR,'runtime.sock')))
-  execFileSync('git',['init','-q',project])
-  writeFileSync(join(project,'sample.txt'),'Grove web QA')
-  cli('add',project)
+  if(!handoff){
+    execFileSync('git',['init','-q',project])
+    writeFileSync(join(project,'sample.txt'),'Grove web QA')
+    cli('add',project)
+  }
   const url=cli('web-url')
   const {targetId}=await send('Target.createTarget',{url:'about:blank'})
   sessionId=(await send('Target.attachToTarget',{targetId,flatten:true})).sessionId
@@ -82,7 +93,21 @@ try{
   const peer=cli('web-approve',pending,'full')
   await until('document.getElementById("network").textContent==="Connected"')
   await capture('web-home')
-  if(provider){
+  if(handoff){
+    const before=JSON.parse(cli('list')).State
+    assert.equal(before.sessions.length,1)
+    await until('document.querySelector("#sessions button")!=null')
+    await evaluate('document.querySelector("#sessions button").click()')
+    await until('document.querySelector("#termBar input")!=null')
+    const command='echo "$GROVE_QA_HANDOFF" > browser'
+    await evaluate('document.querySelector("#termBar input").value='+JSON.stringify(command))
+    await click('Send line')
+    await wait(()=>existsSync(join(project,'browser')))
+    assert.equal(readFileSync(join(project,'browser'),'utf8').trim(),'finished')
+    assert.deepEqual(JSON.parse(cli('list')).State.sessions,before.sessions)
+    await capture('web-handoff')
+    console.log('PASS browser inherited the native terminal and its live environment')
+  }else if(provider){
     const ask=async (answer)=>{
       const prompt="Do not call tools, open files or make changes. Respond with only the single word "+answer+"."
       await evaluate('document.querySelector("#draft").value='+JSON.stringify(prompt)+';document.querySelector("#composer").requestSubmit()')
@@ -158,16 +183,16 @@ try{
     for(const word of ['MAPLE','CEDAR'])assert(rows.some(row=>row.type==='agentMessage'&&row.text?.includes(word)))
     console.log('PASS '+provider+' recovered both replies after explicit server restart')
   }
-  if(!provider)console.log('PASS pairing, Files, Checkout, terminal input, reload, draft, mobile width, revocation')
+  if(!provider&&!handoff)console.log('PASS pairing, Files, Checkout, terminal input, reload, draft, mobile width, revocation')
 }catch(error){
   console.error(errors)
   if(sessionId)console.error(await evaluate('document.body.innerText.slice(0,600)').catch(()=>null))
   throw error
 }finally{
-  if(server.exitCode===null){
+  if(server&&server.exitCode===null){
     try{cli('stop')}catch{server.kill()}
   }
-  for(const child of [server,browser]){
+  for(const child of [server,browser].filter(Boolean)){
     if(child.exitCode===null&&child.signalCode===null){
       const exit=once(child,'exit')
       if(child===browser)child.kill()

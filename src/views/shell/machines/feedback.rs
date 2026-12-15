@@ -108,7 +108,7 @@ fn operation_label(op: &Op, attachments: bool) -> &'static str {
         Op::Start { .. } | Op::Prompt(_) | Op::Continue(..) if attachments => {
             "Sending attachments…"
         }
-        Op::Start { .. } | Op::Launch(_) => "Starting session…",
+        Op::Start { .. } | Op::Launch(_) | Op::LaunchRoots(..) => "Starting session…",
         Op::Prompt(_) => "Sending message…",
         Op::SideQuestion(_) => "Sending question…",
         Op::OlderSide(_) => "Loading earlier messages…",

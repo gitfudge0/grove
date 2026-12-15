@@ -17,7 +17,10 @@ struct Server {
 }
 fn command(root: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_grove-server"));
-    c.env("GROVE_CONFIG_DIR", root.join("private"))
+    #[cfg(unix)]
+    c.env("SHELL", "/bin/sh");
+    c.env("HOME", root)
+        .env("GROVE_CONFIG_DIR", root.join("private"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .current_dir(root);
@@ -25,8 +28,13 @@ fn command(root: &Path) -> Command {
 }
 impl Server {
     fn new() -> Self {
+        Self::with_environment(|_, _| {})
+    }
+    fn with_environment(configure: impl FnOnce(&Path, &mut Command)) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let child = command(root.path())
+        let mut server = command(root.path());
+        configure(root.path(), &mut server);
+        let child = server
             .args(["serve", "--web", "127.0.0.1:0"])
             .spawn()
             .unwrap();
@@ -246,4 +254,125 @@ fn detached_work_grants_leases_receipts_and_restart() {
         .as_str()
         .unwrap()
         .contains("restarted"));
+}
+
+#[cfg(unix)]
+#[test]
+fn multi_root_terminal_is_host_owned_and_scoped() {
+    let s = Server::new();
+    let primary = s.root.path().join("primary");
+    let secondary = s.root.path().join("secondary");
+    for path in [&primary, &secondary] {
+        assert!(Command::new("git")
+            .args(["init", "-q"])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success());
+        s.run(&["add", path.to_str().unwrap()]);
+    }
+    let state = s.list();
+    let mut t = json!({"generation":state["generation"],"session":0,"project":primary,"checkout":primary,"revision":"","turn":null});
+    let launch = json!({"LaunchRoots":["Terminal",[primary,secondary]]});
+    let (basic, _) = s.pair("agents");
+    assert_eq!(
+        s.socket(&basic).call(&t, launch.clone(), &"a".repeat(43))["Error"],
+        "Access denied"
+    );
+    let (full, _) = s.pair("full");
+    let mut client = s.socket(&full);
+    let invalid = json!({"LaunchRoots":["Terminal",[primary,s.root.path()]]});
+    assert!(client.call(&t, invalid, &"b".repeat(43))["Error"].is_string());
+    assert_eq!(s.list()["sessions"], json!([]));
+    let result = client.call(&t, launch, &"c".repeat(43));
+    let sid = result["Started"][1].as_u64().unwrap();
+    t["session"] = sid.into();
+    let bytes=b"sleep 0.25; printf '%s' \"$GROVE_MULTI_ROOT\" > bundle; echo yes > \"$GROVE_MULTI_ROOT/secondary/result\"\r";
+    assert!(
+        client.call(&t, json!({"Input":bytes.as_slice()}), &"d".repeat(43))["Done"].is_string()
+    );
+    drop(client);
+    let end = Instant::now() + Duration::from_secs(6);
+    while !secondary.join("result").exists() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!(
+        fs_err::read_to_string(secondary.join("result"))
+            .unwrap()
+            .trim(),
+        "yes"
+    );
+    let bundle = fs_err::read_to_string(primary.join("bundle")).unwrap();
+    assert!(Path::new(&bundle).exists());
+    assert_eq!(s.list()["sessions"][0][0], sid);
+    let mut other = s.socket(&full);
+    assert_eq!(
+        other.call(&t, json!("Inspect"), "")["State"]["selected"],
+        sid
+    );
+    std::thread::sleep(Duration::from_millis(5100));
+    assert!(other.call(&t, json!("FinishSession"), &"e".repeat(43))["Done"].is_string());
+    assert!(!Path::new(&bundle).exists());
+    assert!(secondary.join("result").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn refresh_changes_future_shells_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Server::with_environment(|root, server| {
+        let shell = root.join("shell");
+        fs_err::write(root.join("value"), "before").unwrap();
+        fs_err::write(
+            &shell,
+            r#"#!/bin/sh
+if [ "$1" = "-lic" ]; then
+    export GROVE_RUNTIME_FIXTURE="$(cat "$HOME/value")"
+    exec /bin/sh -c "$2"
+fi
+exec /bin/sh "$@"
+"#,
+        )
+        .unwrap();
+        fs_err::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+        server
+            .env("SHELL", shell)
+            .env("GROVE_FORCE_LOGIN_PATH", "1");
+    });
+    let path = s.root.path().join("project");
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    s.run(&["add", path.to_str().unwrap()]);
+    let mut client = s.socket(&s.pair("full").0);
+    let mut target = json!({"generation":s.list()["generation"],"session":0,"project":path,"checkout":path,"revision":"","turn":null});
+    let launch = json!({"Launch":"Terminal"});
+    let old = client.call(&target, launch.clone(), &"a".repeat(43));
+    fs_err::write(s.root.path().join("value"), "after").unwrap();
+    assert_eq!(s.run(&["refresh-environment"]), "Refreshed");
+    let new = client.call(&target, launch, &"b".repeat(43));
+    for (session, marker, key) in [(old, "before", "c"), (new, "after", "d")] {
+        target["session"] = session["Started"][1].as_u64().unwrap().into();
+        let input = format!("echo \"$GROVE_RUNTIME_FIXTURE\" > {marker}\r");
+        assert!(
+            client.call(&target, json!({"Input":input.as_bytes()}), &key.repeat(43))["Done"]
+                .is_string()
+        );
+        let end = Instant::now() + Duration::from_secs(5);
+        while fs_err::read_to_string(path.join(marker))
+            .unwrap_or_default()
+            .trim()
+            != marker
+        {
+            assert!(
+                Instant::now() < end,
+                "Incorrect environment in {marker} shell"
+            );
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
 }

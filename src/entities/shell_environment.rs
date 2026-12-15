@@ -28,7 +28,14 @@ pub struct ShellEnvironment {
 impl ShellEnvironment {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self::with_operation(
-            Arc::new(|| Box::pin(async { grove_core::env_path::refresh_login_environment() })),
+            Arc::new(|| {
+                Box::pin(async {
+                    if crate::remote::local::enabled() {
+                        crate::remote::local::manage(vec!["refresh-environment".into()])?;
+                    }
+                    grove_core::env_path::refresh_login_environment()
+                })
+            }),
             cx,
         )
     }

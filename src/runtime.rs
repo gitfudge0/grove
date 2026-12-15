@@ -784,6 +784,23 @@ impl Runtime {
                 .any(|p| p.path == path)
     }
 
+    pub(super) fn request_host_launch(
+        &self,
+        path: &str,
+        project: Option<&str>,
+        op: crate::remote::Op,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Err(error) =
+            crate::views::shell::machines::fleet::local_launch(path, project, op, cx)
+        {
+            self.toast
+                .update(cx, |toast, cx| toast.set_error(error.to_string(), cx));
+            return false;
+        }
+        true
+    }
+
     pub fn spawn_wt_shell(&mut self, wt_path: &str, cx: &mut Context<Self>) -> bool {
         let target = (|| -> Result<(), String> {
             let canonical = fs_err::canonicalize(wt_path)
@@ -810,6 +827,14 @@ impl Runtime {
             self.toast
                 .update(cx, |toast, cx| toast.set_error(error, cx));
             return false;
+        }
+        if crate::remote::local::enabled() {
+            return self.request_host_launch(
+                wt_path,
+                None,
+                crate::remote::Op::Launch("Terminal".into()),
+                cx,
+            );
         }
         let (id, label) = self
             .registry
@@ -948,10 +973,11 @@ impl Runtime {
             });
             return false;
         };
-        let temp_bundle_path = if matches!(
-            agent,
-            grove_core::agent::Agent::OpenCode | grove_core::agent::Agent::Terminal
-        ) {
+        let temp_bundle_path = if !crate::remote::local::enabled()
+            && matches!(
+                agent,
+                grove_core::agent::Agent::OpenCode | grove_core::agent::Agent::Terminal
+            ) {
             match grove_core::multi_root::SymlinkBundle::create(&extra_roots) {
                 Ok(bundle) => Some(bundle.into_path().to_string_lossy().into_owned()),
                 Err(error) => {

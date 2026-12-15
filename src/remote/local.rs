@@ -50,7 +50,7 @@ pub fn connect(identity: &Identity) -> Result<Client> {
 pub fn admin(identity: &Identity, command: Vec<String>) -> Result<String> {
     let mut link = open(identity)?;
     link.put(&"admin")?;
-    link.exchange::<Result<String, String>>(&command, Duration::from_secs(15))?
+    link.exchange::<Result<String, String>>(&command, Duration::from_secs(20))?
         .map_err(anyhow::Error::msg)
 }
 
@@ -100,6 +100,13 @@ pub fn listen(
                         let version: String = link.get()?;
                         if version == "admin" {
                             let request: Vec<String> = link.get()?;
+                            // Run shell startup on this authenticated worker so a
+                            // slow profile never stalls the session owner.
+                            if request == ["refresh-environment"] {
+                                let result = grove_core::env_path::refresh_login_environment()
+                                    .map(|()| "Refreshed".to_owned());
+                                return link.put(&result);
+                            }
                             let (reply, rx) = mpsc::channel();
                             control
                                 .try_send((request, reply))
@@ -194,6 +201,11 @@ mod desktop {
             .set(identity)
             .map_err(|_| anyhow::anyhow!("Already attached"))?;
         Ok(())
+    }
+
+    pub fn manage(args: Vec<String>) -> Result<String, String> {
+        let identity = SERVER.get().ok_or("Local server unavailable")?;
+        admin(identity, args).map_err(|e| e.to_string())
     }
 
     pub fn save_routes(book: &Book) -> Result<()> {

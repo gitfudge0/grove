@@ -86,6 +86,25 @@ impl Runtime {
                 .update(cx, |toast, cx| toast.set_error(error, cx));
             return false;
         }
+        if crate::remote::local::enabled() {
+            if let Some(path) = temp_bundle_path.as_deref() {
+                grove_core::multi_root::cleanup_path(std::path::Path::new(path));
+            }
+            let roots = std::iter::once(cwd.clone())
+                .chain(
+                    context_roots
+                        .into_iter()
+                        .map(|r| r.wt_path)
+                        .filter(|path| path != &cwd),
+                )
+                .collect();
+            return self.request_host_launch(
+                &cwd,
+                None,
+                crate::remote::Op::LaunchRoots(agent, roots),
+                cx,
+            );
+        }
         if matches!(agent, Agent::Codex | Agent::Claude)
             && native_codex_enabled(&cx.global::<SettingsState>().store, None)
         {

@@ -49,87 +49,15 @@ impl ProjectRemoval {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReviewedWorktree {
-    path: String,
-    canonical_path: PathBuf,
-    branch: String,
-    folder_identity: WorktreeFileIdentity,
-    git_entry_identity: WorktreeFileIdentity,
-    git_entry_modified: std::time::SystemTime,
-}
+pub(crate) use crate::remote::worktrees::ReviewedWorktree;
+use crate::remote::worktrees::{
+    path_within_worktree, registered_project_at_path, removable_worktree,
+};
 
 #[derive(Default)]
 pub(crate) struct ProjectWorktreeReview {
     pub(crate) verified: Vec<ReviewedWorktree>,
     pub(crate) skipped_paths: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct WorktreeFileIdentity {
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-    created: Option<std::time::SystemTime>,
-}
-
-impl WorktreeFileIdentity {
-    fn from_metadata(metadata: &std::fs::Metadata) -> Result<Self, String> {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt as _;
-        Ok(Self {
-            #[cfg(unix)]
-            device: metadata.dev(),
-            #[cfg(unix)]
-            inode: metadata.ino(),
-            #[cfg(unix)]
-            created: metadata.created().ok(),
-            #[cfg(not(unix))]
-            created: Some(metadata.created().map_err(|error| error.to_string())?),
-        })
-    }
-}
-
-impl ReviewedWorktree {
-    fn from_checkout(worktree: &git::Worktree) -> Result<Self, String> {
-        let canonical_path = Path::new(&worktree.path)
-            .canonicalize()
-            .map_err(|error| error.to_string())?;
-        let folder = fs::metadata(&canonical_path).map_err(|error| error.to_string())?;
-        let git_entry =
-            fs::metadata(canonical_path.join(".git")).map_err(|error| error.to_string())?;
-        Ok(Self {
-            path: worktree.path.clone(),
-            canonical_path,
-            branch: worktree.branch.clone(),
-            folder_identity: WorktreeFileIdentity::from_metadata(&folder)?,
-            git_entry_identity: WorktreeFileIdentity::from_metadata(&git_entry)?,
-            git_entry_modified: git_entry.modified().map_err(|error| error.to_string())?,
-        })
-    }
-
-    pub(crate) fn path(&self) -> &str {
-        &self.path
-    }
-
-    fn verify(&self, repository: &str) -> Result<(), String> {
-        let current = git::list_worktrees_checked(repository)
-            .map_err(|error| format!("Could not list worktrees: {error}"))?
-            .into_iter()
-            .find(|tree| {
-                tree.path == self.path && removable_worktree(repository, &tree.path, tree.is_main)
-            })
-            .ok_or("The reviewed checkout is no longer listed as a linked worktree.")?;
-        self.verify_checkout(&current)
-    }
-
-    fn verify_checkout(&self, checkout: &git::Worktree) -> Result<(), String> {
-        if Self::from_checkout(checkout)? != *self {
-            return Err("The worktree changed after review. Its folder was left on disk. Reopen the worktree to review it again.".into());
-        }
-        Ok(())
-    }
 }
 
 enum ProjectWorktreesToRemove {
@@ -160,6 +88,7 @@ pub struct ProjectService {
     registry: Entity<SessionRegistry>,
     state: Entity<WorkspaceState>,
     inline_scripts: Vec<(String, String, gpui::WeakEntity<TerminalSession>)>,
+    host_skip: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     teardown_session: Option<Entity<TerminalSession>>,
     teardown_poll: Option<Task<()>>,
     teardown_target: Option<(String, String)>,
@@ -246,6 +175,7 @@ impl ProjectService {
             registry,
             state,
             inline_scripts: Vec::new(),
+            host_skip: None,
             teardown_session: None,
             teardown_poll: None,
             teardown_target: None,
@@ -551,6 +481,15 @@ impl ProjectService {
         let base = base.map(str::to_owned);
         let work = cx.background_spawn(async move {
             worktree_prerequisite(&project.path).map_err(str::to_owned)?;
+            if crate::remote::local::enabled() {
+                return crate::remote::local::manage(vec![
+                    "tree-create".into(),
+                    project.path,
+                    name,
+                    branch,
+                    serde_json::to_string(&base).map_err(|e| e.to_string())?,
+                ]);
+            }
             let path = git::add_worktree_with_branch(
                 &project.path,
                 project.worktree_dir(),
@@ -926,37 +865,6 @@ fn apply_project_update(
         }
     }
     project.scripts = scripts;
-}
-
-fn path_within_worktree(path: &str, target: &str, canonical_target: Option<&Path>) -> bool {
-    Path::new(path).starts_with(target)
-        || canonical_target.is_some_and(|target| {
-            Path::new(path)
-                .canonicalize()
-                .is_ok_and(|path| path.starts_with(target))
-        })
-}
-
-fn registered_project_at_path<'a>(
-    projects: &'a [storage::Project],
-    target: &str,
-    canonical_target: &Path,
-) -> Option<&'a storage::Project> {
-    projects
-        .iter()
-        .find(|project| path_within_worktree(&project.path, target, Some(canonical_target)))
-}
-
-fn removable_worktree(repository: &str, target: &str, is_main: bool) -> bool {
-    !is_main
-        && Path::new(repository) != Path::new(target)
-        && match (
-            Path::new(repository).canonicalize(),
-            Path::new(target).canonicalize(),
-        ) {
-            (Ok(main), Ok(candidate)) => main != candidate,
-            _ => true,
-        }
 }
 
 #[cfg(test)]

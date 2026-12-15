@@ -138,6 +138,7 @@ enum Navigate {
     Diff(RemoteCheckout),
     Home,
     Local,
+    LocalLaunch(RemoteCheckout, Op),
     Manage,
 }
 impl EventEmitter<Navigate> for Fleet {}
@@ -259,6 +260,9 @@ impl Shell {
                     });
                 }
                 Navigate::Local => (),
+                Navigate::LocalLaunch(source, op) => {
+                    source.present_launch(op.clone(), w, cx);
+                }
                 Navigate::Manage => this.open_machines(w, cx),
                 Navigate::Launched(_) if !this.sidebar.read(cx).dashboard_visible() => return,
                 Navigate::Open(panel) | Navigate::Launched(panel) => {
@@ -1074,6 +1078,40 @@ pub(super) fn show_changes(key: &str, target: &Target, cx: &mut App) -> Result<(
     })
 }
 
+/// A local action from a worktree row must never follow the Home machine picker.
+/// Capture the exact connection, generation, project and checkout before emitting.
+pub(crate) fn local_launch(
+    checkout: &str,
+    project: Option<&str>,
+    op: Op,
+    cx: &mut App,
+) -> Result<()> {
+    let hub = fleet(cx).context("Local server unavailable")?;
+    let f = hub.read(cx);
+    let panel = f
+        .clients
+        .get(local::KEY)
+        .context("Local server unavailable")?;
+    let state = &panel.read(cx).state;
+    let mut matches = state.checkouts.iter().filter(|(root, trees)| {
+        project.is_none_or(|p| p == root.as_str()) && trees.iter().any(|(path, _)| path == checkout)
+    });
+    let (root, _) = matches
+        .next()
+        .context("Wait for the local server to refresh this checkout")?;
+    ensure!(matches.next().is_none(), "Choose an unambiguous checkout");
+    let target = Target {
+        generation: state.generation.clone(),
+        project: root.clone(),
+        checkout: checkout.into(),
+        ..Target::default()
+    };
+    let source = checkout_source(panel, &target, f.name(local::KEY, cx), false, cx)
+        .map_err(anyhow::Error::msg)?;
+    hub.update(cx, |_, cx| cx.emit(Navigate::LocalLaunch(source, op)));
+    Ok(())
+}
+
 pub(crate) fn home_checkout(cx: &App) -> Result<RemoteCheckout, &'static str> {
     let hub = fleet(cx).ok_or("Computer unavailable")?;
     let f = hub.read(cx);
@@ -1227,13 +1265,25 @@ impl RemoteCheckout {
         if home_checkout(cx).as_ref() != Ok(self) {
             return;
         }
+        let op = script.map_or_else(|| Op::Launch("Terminal".into()), |id| Op::Script(id.into()));
+        self.present_launch(op, w, cx);
+    }
+
+    fn present_launch(&self, op: Op, w: &mut Window, cx: &mut App) {
         let Some(hub) = fleet(cx) else { return };
         let result = self.panel.update(cx, |p, cx| {
+            ensure!(
+                p.online
+                    && p.epoch == self.epoch
+                    && p.connection == self.connection
+                    && p.state.generation == self.target.generation,
+                "Connection changed. Select the checkout again."
+            );
             ensure!(
                 p.pending.is_none() && p.draft.is_none() && p.confirm.is_none(),
                 "Waiting for the computer"
             );
-            let op = if let Some(id) = script {
+            if let Op::Script(id) = &op {
                 let scripts = p
                     .state
                     .project_scripts
@@ -1243,10 +1293,7 @@ impl RemoteCheckout {
                     scripts.iter().any(|(key, _)| key == id),
                     "Script unavailable"
                 );
-                Op::Script(id.to_owned())
-            } else {
-                Op::Launch("Terminal".into())
-            };
+            }
             p.action(Ui::Select(self.target.clone()), w, cx)?;
             p.state.scripts = p
                 .state

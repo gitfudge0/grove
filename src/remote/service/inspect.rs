@@ -84,8 +84,8 @@ pub(super) fn inspect(
                     s.app_cursor = term.screen.app_cursor();
                 }
                 (
-                    "Terminal".to_owned(),
-                    Agent::Terminal,
+                    format!("{:?}", term.agent),
+                    term.agent,
                     if term.exit.is_some() {
                         "Exited"
                     } else {

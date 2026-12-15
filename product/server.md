@@ -35,6 +35,18 @@ stops provider processes. Restart loads persisted provider conversations with
 new runtime IDs. It cannot guarantee continuation of an interrupted turn or
 shell. Never repeat an uncertain action without checking the session first.
 
+The host captures its launch environment at startup. On Unix, use
+`grove server refresh-environment` or the desktop shell environment refresh
+control to reload login shell exports for future launches. Existing processes
+keep their original environment. Only the local authenticated administrator
+can request a refresh.
+
+The server owns checkout terminals, scripts and multi-root sessions. Close
+sessions using a worktree, including sessions using it as a secondary root,
+before removing it. Desktop removals run the configured teardown on the host
+and recheck the reviewed checkout before removal. Closing the client leaves
+the teardown running. Inspect the worktree list on reconnect before retrying.
+
 For a service manager run the foreground command as the project owner with the
 expected PATH, provider environment, home and configuration directory. Keep
 the same working credentials available after logout. A login session manager
@@ -111,11 +123,13 @@ temporary directory.
 cargo test -p grove-server -p grove-runtime
 GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove-server --bin grove-server unified_native_reconnect -- --ignored
 node scripts/test-grove-web.mjs
-python3 scripts/test-grove-desktop.py
+python3 scripts/test-grove-desktop.py target/debug/grove --web
 ```
 
 Browser QA needs Chromium and Node 22 or later. The Linux GUI check needs
-Xvfb, libXtst, xprop and ImageMagick. Set `GROVE_CAPTURE_DIR` to a private
+Xvfb, libXtst, xprop and ImageMagick. The `--web` option connects Chromium
+to the same running shell between closing and reopening the desktop.
+Omit it for desktop-only checks. Set `GROVE_CAPTURE_DIR` to a private
 temporary directory to retain screenshots. Browser testing uses a temporary
 home unless explicitly run with `GROVE_LIVE_PROVIDER=Codex` or
 `GROVE_LIVE_PROVIDER=Claude`. Live tests use an existing provider account

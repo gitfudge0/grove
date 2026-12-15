@@ -3,7 +3,14 @@
 The Linux desktop check launches a terminal through the GUI, sends a timed
 command through another client, closes the window and checks that the
 command finished while the GUI was absent. It compares the server PID,
-runtime generation and session ID after reopening. Browser QA covers access
+runtime generation and session ID after reopening. With `--web`, Chromium
+also read a variable exported in that shell before the desktop closed.
+Process tests verified that a host environment refresh affects new shells
+only, and that a detached multi-root terminal retains its linked directories.
+Git fixtures checked stale removal reviews, secondary roots in use and
+teardown completion. A blocked PTY reader exercised bounded input handling.
+
+Browser QA covers access
 approval, workspace navigation, a PTY, reload, mobile layout, draft retention
 and revocation. The separate process tests cover control contention, grant
 levels, stale clients and explicit restart.

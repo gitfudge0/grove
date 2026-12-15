@@ -17,7 +17,7 @@ fn io_err(e: impl std::fmt::Display) -> std::io::Error {
 /// Dropping the handle kills the child and reaps it off-thread, then drops the master to close the PTY.
 pub struct PtyHandle {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: Option<Box<dyn Write + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
     rx: Receiver<Vec<u8>>,
     rx_taken: bool,
@@ -58,7 +58,7 @@ impl PtyHandle {
 
         Ok(Self {
             master: pair.master,
-            writer,
+            writer: Some(writer),
             child: Some(child),
             rx,
             rx_taken: false,
@@ -77,9 +77,19 @@ impl PtyHandle {
         Some(std::mem::replace(&mut self.rx, dead_rx))
     }
 
+    /// Transfer exclusive input ownership to a writer worker. Resize, output
+    /// polling and process supervision remain available on the handle.
+    pub fn take_writer(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.writer.take()
+    }
+
     pub fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        self.writer.write_all(bytes)?;
-        self.writer.flush()
+        let writer = self
+            .writer
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("PTY writer already taken"))?;
+        writer.write_all(bytes)?;
+        writer.flush()
     }
 
     /// The physical Return key normally sends CR. Canonical line readers need

@@ -983,7 +983,13 @@ impl Render for Machines {
             if native && (self.files_open || self.checkout_open) {
                 if matches!(
                     self.pending,
-                    Some(Op::Repository(_) | Op::Script(_) | Op::Snippet { .. } | Op::Launch(_))
+                    Some(
+                        Op::Repository(_)
+                            | Op::Script(_)
+                            | Op::Snippet { .. }
+                            | Op::Launch(_)
+                            | Op::LaunchRoots(..)
+                    )
                 ) {
                     if let Some(label) = self.pending_label() {
                         checkout = div()

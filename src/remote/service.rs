@@ -31,6 +31,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         PORT
     };
     let _owner = Ownership::acquire(&config_dir()?)?;
+    // Capture once on the host before recovery can start a provider.
+    grove_core::env_path::prepare_initial_environment();
+    grove_core::env_path::initialize_login_environment();
     let mut runtime = Runtime::recover()?;
     let mut host = Host::load()?;
     let (tx, mut rx) = channel::channel(64);
@@ -62,6 +65,12 @@ pub fn run(args: Vec<String>) -> Result<()> {
     while live.load(Ordering::Acquire) {
         if let Ok((args, reply)) = admin_rx.try_recv() {
             let result = match args.first().map(String::as_str) {
+                Some(command) if command.starts_with("tree-") => {
+                    jobs.3.manage(&mut runtime, &args, &jobs.0)
+                }
+                Some("settings" | "add" | "stop") if jobs.3.active() => {
+                    Err(anyhow::anyhow!("Wait for worktree removal to finish"))
+                }
                 Some("web-start") if gateway.is_none() => {
                     web::Gateway::start(&args, web_tx.clone()).map(|server| {
                         gateway = Some(server);
@@ -136,6 +145,7 @@ mod changes;
 mod inspect;
 mod sessions;
 mod web;
+mod workspace;
 fn journal(host: &Host) {
     if let Err(error) = Host::persist_activity(&host.receipts) {
         tracing::error!(%error,"Unable to persist action outcomes");
@@ -143,7 +153,7 @@ fn journal(host: &Host) {
 }
 
 #[derive(Default)]
-struct Jobs(Vec<Job>, Uploads, changes::Analyses);
+struct Jobs(Vec<Job>, Uploads, changes::Analyses, workspace::Removals);
 type Uploads = Vec<(u64, u64, Arc<attachments::Staged>)>;
 struct Job {
     project: Option<String>,
@@ -154,6 +164,7 @@ struct Job {
 
 impl Jobs {
     fn poll(&mut self, host: &mut Host, rt: &mut Runtime) {
+        self.3.poll(rt);
         self.2.poll(rt);
         self.1.retain(|(id, submission, upload)| {
             let Some(Process::Agent(agent)) = rt.sessions.get(id).map(|s| &s.process) else {
@@ -219,6 +230,26 @@ impl Jobs {
             .context("Checkout unavailable")?
             .clone();
 
+        if matches!(
+            req.op,
+            Op::Launch(_)
+                | Op::LaunchRoots(..)
+                | Op::Start { .. }
+                | Op::Repository(_)
+                | Op::Script(_)
+                | Op::Snippet { .. }
+                | Op::Archive(archive::Request::Reopen(_))
+        ) {
+            ensure!(!self.3.busy(&p.path), "Worktree removal in progress");
+        }
+        if let Op::LaunchRoots(_, roots) = &req.op {
+            ensure!(
+                !roots.iter().any(|root| rt
+                    .owner(g.workspace, root)
+                    .is_some_and(|p| self.3.busy(&p.path))),
+                "Worktree removal in progress"
+            );
+        }
         if let Some(response) = self.2.handle(host, rt, g, &c, &req)? {
             return Ok(Some(response));
         }
@@ -317,7 +348,12 @@ fn dispatch(
     match req.op {
         Op::Repository(op) => {
             if matches!(op, Repo::Remove) {
-                ensure!(!rt.sessions.values().any(|s|s.cwd==t.checkout || matches!(&s.process,Process::Agent(a) if a.state.saved.roots.iter().any(|r|r.wt_path==t.checkout))),"Close sessions before removing this checkout");
+                ensure!(
+                    !rt.sessions
+                        .values()
+                        .any(|s| s.paths().any(|path| path == t.checkout)),
+                    "Close sessions before removing this checkout"
+                );
             }
             let refresh = matches!(op, Repo::Create(_) | Repo::Remove | Repo::Worktrees);
             let response = checkout::run(&p, t, op)?;
@@ -327,6 +363,10 @@ fn dispatch(
             return Ok(response);
         }
         Op::Archive(request) => return sessions::archive(rt, g, t, request, req.id),
+        Op::LaunchRoots(agent, roots) => {
+            ensure!(c.active(), "Disconnected");
+            return Ok(started(sessions::launch_roots(rt, g, t, agent, roots)?));
+        }
         Op::Launch(ref name) if name == "Terminal" => {
             return Ok(started(sessions::shell(rt, &t.checkout, None)?))
         }
@@ -456,11 +496,7 @@ fn dispatch(
                 if sid == t.session {
                     continue;
                 }
-                let mut paths = vec![&other.cwd];
-                if let Process::Agent(agent) = &other.process {
-                    paths.extend(agent.state.saved.roots.iter().map(|r| &r.wt_path));
-                }
-                for path in paths {
+                for path in other.paths() {
                     let path = fs_err::canonicalize(path).context("Cannot check other sessions")?;
                     let paths =
                         grove_core::checkpoint::repository_roots(std::slice::from_ref(&path))

@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) const USAGE: &str = "grove server [serve] [--share | --ssh-only [--ssh-port PORT]]
-grove server status | stop | list | add PATH | share | ssh-only | unshare
+grove server status | stop | list | refresh-environment | add PATH | share | ssh-only | unshare
 grove server pair | pending | approve NUMBER view|agents|full | deny | revoke KEY
 grove server web-start --web ADDRESS [--origin HTTPS_URL --cert PEM --key PEM]
 grove server web-code | web-status | web-url | web-stop | web-deny
@@ -148,6 +148,7 @@ impl Control {
                 let mut store:grove_core::storage::Store=serde_json::from_value(current)?;
                 store.normalize_workspaces();
                 let changed=serde_json::to_value(&rt.store.projects)?!=serde_json::to_value(&store.projects)?;
+                rt.check_registration_change(&store)?;
                 grove_core::storage::save(&store)?;
                 rt.store=store;
                 if changed {rt.refresh();} else {rt.changed();}
@@ -160,6 +161,7 @@ impl Control {
                 let mut store=rt.store.clone();
                 store.projects.push(serde_json::from_value(serde_json::json!({"name":name,"path":root}))?);
                 store.assign_project_to_active_workspace(&root);
+                rt.check_registration_change(&store)?;
                 grove_core::storage::save(&store)?;
                 rt.store=store;
                 rt.refresh();

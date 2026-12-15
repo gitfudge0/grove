@@ -26,6 +26,18 @@ pub struct Session {
     pub process: Process,
 }
 
+impl Session {
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        let (term, agent) = match &self.process {
+            Process::Terminal(t) => (t.additional_roots.as_slice(), &[][..]),
+            Process::Agent(a) => (&[][..], a.state.saved.roots.as_slice()),
+        };
+        std::iter::once(self.cwd.as_str())
+            .chain(term.iter().map(String::as_str))
+            .chain(agent.iter().map(|root| root.wt_path.as_str()))
+    }
+}
+
 pub struct Runtime {
     pub store: Store,
     pub sessions: BTreeMap<u64, Session>,
@@ -98,16 +110,52 @@ impl Runtime {
     }
 
     pub fn visible(&self, workspace: u64, session: &Session) -> bool {
-        self.owner(workspace, &session.cwd).is_some()
-            && match &session.process {
-                Process::Terminal(_) => true,
-                Process::Agent(agent) => agent
-                    .state
-                    .saved
-                    .roots
-                    .iter()
-                    .all(|root| self.owner(workspace, &root.wt_path).is_some()),
+        session.paths().all(|path| {
+            self.owner(workspace, path)
+                .is_some_and(|project| !project.archived)
+        })
+    }
+
+    /// A desktop with a stale local registry cannot hide or split an active
+    /// session. Moving every root together to another workspace is allowed.
+    pub fn check_registration_change(&self, next: &Store) -> Result<()> {
+        for session in self.sessions.values() {
+            let Some(workspace) = self
+                .store
+                .workspaces
+                .rows
+                .iter()
+                .find(|w| self.visible(w.id, session))
+            else {
+                continue;
+            };
+            let mut destination = None;
+            for path in session.paths() {
+                let previous = self
+                    .owner(workspace.id, path)
+                    .context("Session checkout unavailable")?;
+                ensure!(
+                    next.projects
+                        .iter()
+                        .any(|p| p.path == previous.path && !p.archived),
+                    "Close sessions before removing or archiving {}",
+                    previous.name
+                );
+                ensure!(
+                    !next
+                        .projects
+                        .iter()
+                        .any(|p| p.path == path && p.path != previous.path),
+                    "Close sessions before changing checkout ownership"
+                );
+                let id = next.project_workspace_id(&previous.path);
+                ensure!(
+                    destination.replace(id).is_none_or(|old| old == id),
+                    "Move all session roots together or close the multi-root session first"
+                );
             }
+        }
+        Ok(())
     }
 
     pub fn insert(&mut self, cwd: String, process: Process) -> u64 {

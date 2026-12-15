@@ -1,6 +1,7 @@
 """Exercise one executable under Linux Xvfb with a disposable HOME and project.
 
 Requires Xvfb, libXtst, xprop, ImageMagick import, Git and a built Grove.
+Pass --web after the binary path to check browser handoff with Chromium.
 Set GROVE_CAPTURE_DIR to retain screenshots. XVFB overrides the server path.
 """
 import os, subprocess as sp, tempfile, time, json, ctypes as c, pathlib as pl, sys, shutil
@@ -100,7 +101,7 @@ try:
     t['session'] = json.loads(cmd('list'))['State']['sessions'][0][0]
     # Wait for the GUI control lease to expire before using a second client.
     time.sleep(5.2)
-    print('Input', request(dict(Input=list(b'sleep 6; echo finished > done\r')), 'y'), flush=True)
+    print('Input', request(dict(Input=list(b'export GROVE_QA_HANDOFF=finished; sleep 6; echo "$GROVE_QA_HANDOFF" > done\r')), 'y'), flush=True)
     close(gui)
     print('normal GUI close, server status', cmd('status'), flush=True)
     assert not (repo / 'done').exists()
@@ -109,6 +110,14 @@ try:
             break
         time.sleep(0.1)
     assert (repo / 'done').read_text().strip() == 'finished'
+    if '--web' in sys.argv[2:]:
+        cmd('web-start', '--web', '127.0.0.1:0')
+        browser_env = dict(env, GROVE_QA_GENERATION=state['generation'])
+        browser_env.pop('GROVE_LIVE_PROVIDER', None)
+        sp.run(['node', str(P(__file__).with_name('test-grove-web.mjs')), bin, '--handoff'],
+               env=browser_env, check=True, timeout=80)
+        assert (repo / 'browser').read_text().strip() == 'finished'
+        cmd('web-stop')
     gui = launch()
     time.sleep(5)
     capture('gui-reopen')

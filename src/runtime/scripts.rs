@@ -33,6 +33,14 @@ impl Runtime {
         entry_id: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        if crate::remote::local::enabled() {
+            return self.request_host_launch(
+                wt_path,
+                Some(project_path),
+                crate::remote::Op::Script(entry_id.into()),
+                cx,
+            );
+        }
         let command = cx
             .global::<SettingsState>()
             .store

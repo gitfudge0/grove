@@ -30,6 +30,7 @@ mod side_chat;
 pub(crate) use side_chat::SideChatState;
 mod terminal_frame;
 mod wire;
+pub(crate) mod worktrees;
 use anyhow::{bail, ensure, Context as _, Result};
 use futures::channel::mpsc as channel;
 use grove_core::storage::{config_dir, write_atomic_private};
@@ -137,6 +138,7 @@ pub enum Op {
     Artifacts(artifacts::Request),
     Plan(String, artifacts::plan::Command),
     Launch(String),
+    LaunchRoots(grove_core::agent::Agent, Vec<String>),
     Configure {
         model: Option<String>,
         settings: ModelSettings,
@@ -615,7 +617,7 @@ impl Op {
             Self::RefreshModels | Self::Catalog { .. } => "List models",
             Self::Configure { .. } => "Configure model",
             Self::Receipt(_) => "Check receipt",
-            Self::Launch(_) | Self::Start { .. } => "Launch",
+            Self::Launch(_) | Self::LaunchRoots(..) | Self::Start { .. } => "Launch",
             Self::Prompt(_) | Self::Continue(..) => "Send message",
             Self::Upload(..) => "Upload attachments",
             Self::Outgoing(op, _) => op.label(),
@@ -659,6 +661,7 @@ impl Op {
                 command, checkout, ..
             } => format!("Run in {checkout}\n{command}"),
             Self::Launch(name) => format!("Start {name}"),
+            Self::LaunchRoots(agent, roots) => format!("Start {agent:?} in {}", roots.join(", ")),
             Self::Repository(Repo::Edit(edit)) => edit.preview(),
             Self::Answer(_, _, answer) => format!("Send answer · {answer}"),
             Self::Repository(Repo::Commit(value) | Repo::Create(value)) => {

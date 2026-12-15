@@ -29,6 +29,11 @@ impl Sidebar {
         {
             return;
         }
+        if crate::remote::local::enabled() {
+            self.runtime
+                .update(cx, |rt, cx| rt.spawn_wt_shell(path, cx));
+            return;
+        }
         let registry = self.runtime.read(cx).registry.clone();
         let active = registry.read(cx).active_wt_shell_idx(path);
         let existing = active.and_then(|idx| registry.read(cx).wt_shell(path, idx).cloned());
