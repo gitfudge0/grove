@@ -157,6 +157,106 @@ impl Render for Machines {
                 button($glyph, ($text).to_string(), $action, false)
             };
         }
+        if let Some(draft) = self.draft.as_ref().filter(|d| d.launch_agent.is_some()) {
+            let summary = self
+                .pending_label()
+                .unwrap_or_else(|| self.connection_label());
+            let elapsed = draft.since.elapsed().as_secs();
+            let label = if elapsed >= 2 {
+                format!("{summary} · {elapsed}s")
+            } else {
+                summary.to_owned()
+            };
+            let mut message = div()
+                .flex()
+                .flex_col()
+                .gap(rpx(SPACE_MD))
+                .bg(c::BG_HOVER())
+                .rounded(rpx(RADIUS_PANEL))
+                .p(rpx(SPACE_2XL))
+                .child(draft.captured.text.clone());
+            let files = &draft.captured.selection;
+            for file in &files.files {
+                message = message.child(note(crate::paths::path_basename(&file.to_string_lossy())));
+            }
+            if !files.images.is_empty() {
+                message = message.child(note(format!("Images · {}", files.images.len())));
+            }
+            let mut progress = div()
+                .flex()
+                .flex_col()
+                .gap(rpx(SPACE_LG))
+                .child(feedback::working("remote-launch", label, cx));
+            if !self.online {
+                progress = progress.child(note(
+                    "Checking delivery on reconnect. Your draft is still here.",
+                ));
+            }
+            let project = crate::paths::path_basename(&self.target.project);
+            let branch = self
+                .state
+                .checkouts
+                .get(&self.target.project)
+                .and_then(|trees| trees.iter().find(|(path, _)| path == &self.target.checkout))
+                .map(|(_, name)| name.clone())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| crate::paths::path_basename(&self.target.checkout));
+            return div()
+                .size_full()
+                .bg(c::BG())
+                .text_color(c::FG())
+                .text_size(rpx(TEXT_BODY))
+                .flex()
+                .flex_col()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|_, e: &gpui::KeyDownEvent, w, cx| {
+                    traverse_unhandled_tab(e, w, cx);
+                    if e.keystroke.key == "escape" {
+                        cx.emit(Back);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    row()
+                        .p(rpx(SPACE_2XL))
+                        .border_b_1()
+                        .border_color(c::BORDER())
+                        .child(b!("arrow-left", "Home", Ui::Back))
+                        .child(heading(project))
+                        .child(note(branch))
+                        .child(div().flex_1())
+                        .child(note(self.state.computer.clone())),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
+                        .mx_auto()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .p(rpx(SPACE_3XL))
+                        .gap(rpx(SPACE_LG))
+                        .child(
+                            div()
+                                .id("remote-launch-message")
+                                .overflow_y_scroll()
+                                .min_h_0()
+                                .flex_1()
+                                .child(div().flex().justify_end().child(message)),
+                        )
+                        .child(progress)
+                        .child(
+                            crate::views::components::composer_surface()
+                                .p(rpx(SPACE_3XL))
+                                .child(note(
+                                    "Follow-ups are available once the prompt is confirmed.",
+                                )),
+                        ),
+                )
+                .into_any_element();
+        }
         let local = self.key.is_empty();
         let session = self.managed && self.target.session != 0;
         let conversation = self.conversation_view();
@@ -606,9 +706,6 @@ impl Render for Machines {
             }
         } else {
             let s = &self.state;
-            if self.draft.is_some() && self.online {
-                page = page.child(note("Starting session on the other computer…"));
-            }
             if !self.online {
                 let mut waiting = panel()
                     .child(heading("Waiting for the other computer"))
@@ -1072,8 +1169,22 @@ impl Render for Machines {
                         ),
                 );
             }
-            if native && (self.files_open || self.checkout_open) && !self.status.is_empty() {
-                checkout = checkout.child(note(self.status.clone()));
+            if native && (self.files_open || self.checkout_open) {
+                if matches!(
+                    self.pending,
+                    Some(Op::Repository(_) | Op::Script(_) | Op::Snippet { .. } | Op::Launch(_))
+                ) {
+                    if let Some(label) = self.pending_label() {
+                        checkout = div()
+                            .flex()
+                            .flex_col()
+                            .gap(rpx(SPACE_LG))
+                            .child(feedback::working("remote-checkout", label, cx))
+                            .child(checkout);
+                    }
+                } else if self.pending.is_none() && !self.status.is_empty() {
+                    checkout = checkout.child(note(self.status.clone()));
+                }
             }
             if let Some(result) = self
                 .result
@@ -1163,7 +1274,22 @@ impl Render for Machines {
         }
         let inline_status =
             local && self.page == Page::Connect && self.alternatives && self.number.is_none();
-        if !native && !self.status.is_empty() && !self.finding && !inline_status {
+        if !native
+            && !local
+            && self.pending_label().is_some()
+            && !matches!(self.pending, Some(Op::Archive(_)))
+        {
+            header = header.child(feedback::working(
+                "remote-request",
+                self.pending_label().unwrap_or_default(),
+                cx,
+            ));
+        } else if !native
+            && !self.status.is_empty()
+            && !self.finding
+            && !inline_status
+            && self.pending.is_none()
+        {
             header = header.child(note(self.status.clone()).min_w_0().max_w_full());
         }
         div()
@@ -1261,5 +1387,6 @@ impl Render for Machines {
                         },
                     ),
             )
+            .into_any_element()
     }
 }

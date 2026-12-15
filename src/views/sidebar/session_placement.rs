@@ -9,7 +9,7 @@ pub(super) fn section(status: &str) -> usize {
         "Approval needed" | "Answer needed" | "Needs you" | "Failed" | "Disconnected"
         | "Reconnecting" | "Usage limit" | "Unknown" => 0,
         "Done" | "Review" | "Review · unread" | "Plan ready" => 1,
-        "Starting" | "Working" | "Waiting" => 2,
+        "Starting" | "Closing" | "Working" | "Waiting" => 2,
         _ => 3,
     }
 }

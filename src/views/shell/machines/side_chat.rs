@@ -1,7 +1,7 @@
 //! Controller-only side chat. Only the host can start a provider or open a checkout.
 use super::*;
 use crate::views::{codex_view, components};
-use gpui_component::text::TextView;
+use gpui_component::{text::TextView, Disableable as _};
 
 const SIDE_CHAT_USER_MAX_WIDTH: f32 = 320.;
 
@@ -9,10 +9,18 @@ pub(super) struct SideChat {
     pub(super) input: Entity<InputState>,
     _subscription: gpui::Subscription,
     scroll: gpui::ScrollHandle,
-    pending: Option<(String, String, Instant)>,
+    pending: Option<(String, String)>,
     error: Option<String>,
     before: usize,
     earlier: Vec<(String, String)>,
+}
+
+/// Only the submitting request can release its editor. In particular, an
+/// earlier timeout must not unlock a repeat question with identical text.
+fn take_question(pending: &mut Option<(String, String)>, request: &str) -> Option<String> {
+    pending
+        .take_if(|(id, _)| id == request)
+        .map(|(_, text)| text)
 }
 
 impl SideChat {
@@ -57,26 +65,16 @@ impl SideChat {
             self.earlier.clear();
             self.before = state.before;
         }
-        let acknowledged = self
-            .pending
-            .as_ref()
-            .is_some_and(|(id, _, _)| *id == state.request);
-        if acknowledged {
-            if let Some((_, text, _)) = self.pending.take() {
-                if self.input.read(cx).value().as_ref() == text {
-                    self.input.update(cx, |i, cx| i.set_value("", w, cx));
-                }
+        let acknowledged = take_question(&mut self.pending, &state.request);
+        if let Some(text) = &acknowledged {
+            if self.input.read(cx).value().as_ref() == text.as_str() {
+                self.input.update(cx, |i, cx| i.set_value("", w, cx));
             }
             self.error = None;
-        } else if self
-            .pending
-            .as_ref()
-            .is_some_and(|(_, _, sent)| sent.elapsed() > std::time::Duration::from_secs(15))
-        {
-            self.pending = None;
-            self.error = Some("Question not confirmed. Check Side chat before retrying.".into());
         }
-        if acknowledged || self.scroll.max_offset().y + self.scroll.offset().y <= gpui::px(1.) {
+        if acknowledged.is_some()
+            || self.scroll.max_offset().y + self.scroll.offset().y <= gpui::px(1.)
+        {
             self.scroll.scroll_to_bottom();
         }
     }
@@ -112,6 +110,29 @@ impl Machines {
         cx.notify();
     }
 
+    fn watch_question(&self, request: String, cx: &Context<Self>) {
+        // Identical snapshots are coalesced, so sync may never be called
+        // when a receipt goes missing. Keep the original text for recovery.
+        let key = (self.target.generation.clone(), self.target.session);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(15))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(conversation) = this.conversations.get_mut(&key) else {
+                    return;
+                };
+                let chat = &mut conversation.side_chat;
+                if take_question(&mut chat.pending, &request).is_some() {
+                    chat.error =
+                        Some("Question not confirmed. Check Side chat before retrying.".into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn side_action(&mut self, input: gpui::EntityId, stop: Option<&str>, cx: &mut Context<Self>) {
         if !self.side_chat_open || self.pending.is_some() || !self.matches_session(&self.target) {
             return;
@@ -143,7 +164,9 @@ impl Machines {
                 if let Some(chat) = self.side_chat_mut() {
                     chat.error = None;
                     if stop.is_none() {
-                        chat.pending = Some((id, question, Instant::now()));
+                        chat.pending = Some((id.clone(), question));
+                        chat.scroll.scroll_to_bottom();
+                        self.watch_question(id, cx);
                     }
                 }
             }
@@ -187,6 +210,13 @@ impl Machines {
         let before = state.before.saturating_sub(chat.earlier.len());
         if before > 0 && self.matches_session(&self.target) {
             let target = self.target.clone();
+            if matches!(self.pending, Some(Op::OlderSide(_))) {
+                history = history.child(feedback::working(
+                    "side-chat-loading",
+                    "Loading earlier messages…",
+                    cx,
+                ));
+            }
             history = history.child(
                 components::transcript_action(
                     "side-chat-older",
@@ -195,13 +225,19 @@ impl Machines {
                     w,
                     cx,
                 )
+                .disabled(self.pending.is_some() || chat.pending.is_some())
                 .icon(
                     gpui_component::Icon::default()
                         .path("icons/arrow-up.svg")
                         .size(rpx(ICON_SM)),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.pending.is_none() && this.matches_session(&target) {
+                    if this.pending.is_none()
+                        && this.matches_session(&target)
+                        && this
+                            .active_conversation()
+                            .is_some_and(|c| c.side_chat.pending.is_none())
+                    {
                         if let Err(error) = this.send(Op::OlderSide(before)) {
                             if let Some(chat) = this.side_chat_mut() {
                                 chat.error = Some(error.to_string());
@@ -212,7 +248,17 @@ impl Machines {
                 })),
             );
         }
-        for (offset, (role, text)) in chat.earlier.iter().chain(&state.messages).enumerate() {
+        // Keep the captured question out of the host snapshot. sync removes
+        // it by request id, including when two questions have identical text.
+        let pending = chat.pending.as_ref().filter(|_| self.online);
+        for (offset, (role, text)) in chat
+            .earlier
+            .iter()
+            .chain(&state.messages)
+            .map(|(role, text)| (role.as_str(), text))
+            .chain(pending.map(|(_, text)| ("user", text)))
+            .enumerate()
+        {
             let index = before + offset;
             let user = role == "user";
             let body = TextView::markdown(("side-chat-text", index), text.clone())
@@ -269,7 +315,20 @@ impl Machines {
                     .child(row),
             );
         }
-        if state.busy {
+        let progress = if !self.online {
+            None
+        } else if matches!(self.pending, Some(Op::StopSideChat(_))) {
+            Some("Stopping response…")
+        } else if pending.is_some() {
+            Some(if matches!(self.pending, Some(Op::SideQuestion(_))) {
+                "Sending question…"
+            } else {
+                "Waiting for question confirmation…"
+            })
+        } else {
+            None
+        };
+        if state.busy && progress.is_none() && self.online {
             history = history.child(div().text_color(c::FG_DIM()).child(
                 components::shimmer_label(
                     "side-chat-working".into(),
@@ -279,7 +338,11 @@ impl Machines {
                 ),
             ));
         }
-        if let Some(error) = chat.error.as_ref().or(state.error.as_ref()) {
+        if let Some(error) = chat
+            .error
+            .as_ref()
+            .or_else(|| state.error.as_ref().filter(|_| pending.is_none()))
+        {
             history = history.child(div().text_color(c::FORM_ERROR()).child(error.clone()));
         }
         let input = chat.input.entity_id();
@@ -330,6 +393,24 @@ impl Machines {
                 cx.stop_propagation();
             }
         }));
+        // Keep the editor entity and its saved draft intact while the echo
+        // occupies the conversation. A failed send reveals the same editor.
+        let input_area = div()
+            .id("side-chat-input")
+            .min_h(rpx(FORM_VALUE_LINE_H * 2.));
+        let input_area = if let Some(label) = progress.filter(|_| pending.is_some()) {
+            input_area.child(feedback::working("side-chat-send-progress", label, cx))
+        } else {
+            input_area.child(
+                Input::new(&chat.input)
+                    .aria_label("Ask about this session or worktree")
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .text_color(c::FG())
+                    .p_0(),
+            )
+        };
         let composer = div()
             .id("side-chat-composer")
             .w_full()
@@ -343,20 +424,7 @@ impl Machines {
             .border_1()
             .border_color(c::BORDER_SOFT())
             .bg(c::BG_RAIL())
-            .child(
-                div()
-                    .id("side-chat-input")
-                    .min_h(rpx(FORM_VALUE_LINE_H * 2.))
-                    .child(
-                        Input::new(&chat.input)
-                            .aria_label("Ask about this session or worktree")
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .text_color(c::FG())
-                            .p_0(),
-                    ),
-            )
+            .child(input_area)
             .child(
                 div()
                     .flex()
@@ -394,8 +462,29 @@ impl Machines {
                     .justify_start()
                     .gap(rpx(SPACE_LG))
                     .child(history)
+                    .children(
+                        progress
+                            .filter(|_| pending.is_none())
+                            .map(|label| feedback::working("side-chat-progress", label, cx)),
+                    )
                     .child(composer),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_question;
+
+    #[test]
+    fn stale_receipt_or_timeout_cannot_release_a_new_question() {
+        let mut question = Some(("second".to_owned(), "Why?".to_owned()));
+        assert_eq!(take_question(&mut question, "first"), None);
+        assert_eq!(
+            take_question(&mut question, "second").as_deref(),
+            Some("Why?")
+        );
+        assert_eq!(take_question(&mut question, "second"), None);
     }
 }

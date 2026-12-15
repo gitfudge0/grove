@@ -347,6 +347,19 @@ impl CodexView {
         cx.notify();
     }
 
+    pub(super) fn retry_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Do not turn a rejected steer into a queued message or send a changed
+        // Home draft to a new computer. Unknown delivery never enables Retry.
+        if !self.can_retry_remote(cx) {
+            return;
+        }
+        if self.dashboard_tray.is_some() {
+            self.submit(window, cx);
+        } else if let Some(mode) = self.remote_submission {
+            self.submit_mode(mode, window, cx);
+        }
+    }
+
     pub(super) fn submit_mode(
         &mut self,
         mode: SubmissionMode,
@@ -379,6 +392,7 @@ impl CodexView {
             let result = remote.update(cx, |panel, cx| panel.follow_up(target, draft, mode, cx));
             match result {
                 Ok(Ok(())) => {
+                    self.remote_submission = Some(mode);
                     self.follow_after_submit = true;
                     cx.notify();
                 }

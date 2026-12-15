@@ -45,9 +45,28 @@ impl CodexView {
         true
     }
     pub(crate) fn transfer_failed(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.remote_rejected = None;
         self.remote_failure = Some(message.to_owned());
         cx.notify();
     }
+    pub(crate) fn transfer_rejected(
+        &mut self,
+        message: &str,
+        draft: &RemoteDraft,
+        cx: &mut Context<Self>,
+    ) {
+        self.transfer_failed(message, cx);
+        self.remote_rejected = Some(Box::new(draft.clone()));
+    }
+
+    pub(super) fn can_retry_remote(&self, cx: &gpui::App) -> bool {
+        self.remote_rejected.as_ref().is_some_and(|draft| {
+            draft.destination.is_some()
+                && self.matches_remote_draft(draft, cx)
+                && self.queue_editor.is_none()
+        })
+    }
+
     pub(super) fn sending_attachments(&self, cx: &Context<Self>) -> bool {
         if let Some(remote) = &self.remote {
             return remote
@@ -59,6 +78,15 @@ impl CodexView {
     }
     pub(super) fn remote_draft(&mut self, cx: &mut Context<Self>) -> Option<RemoteDraft> {
         if self.sending_attachments(cx)
+            || self
+                .remote
+                .as_ref()
+                .and_then(|p| p.upgrade())
+                .zip(self.remote_target.as_ref())
+                .is_some_and(|(panel, target)| {
+                    let panel = panel.read(cx);
+                    panel.matches_session(target) && panel.pending_prompt().is_some()
+                })
             || self.pending_image_pastes > 0
             || self.pending_attachment_picker
             || !self.check_destination(cx)
@@ -91,6 +119,7 @@ impl CodexView {
             .as_ref()
             .map_or_else(|| text.clone(), |r| r.serialize(&text));
         self.remote_failure = None;
+        self.remote_rejected = None;
         Some(RemoteDraft {
             destination: self.attachment_destination(cx),
             view: cx.weak_entity(),
@@ -148,26 +177,30 @@ impl CodexView {
         cx.notify();
     }
 
+    fn matches_remote_draft(&self, draft: &RemoteDraft, cx: &gpui::App) -> bool {
+        self.attachment_destination(cx) == draft.destination
+            && self.input.read(cx).value().as_ref() == draft.text
+            && self.images == draft.selection.images
+            && self.remote_files == draft.selection.files
+            && !self.pending_attachment_picker
+            && self.pending_image_pastes == 0
+            && self
+                .reference
+                .as_ref()
+                .map_or_else(|| draft.text.clone(), |r| r.serialize(&draft.text))
+                == draft.prompt
+    }
+
     pub(crate) fn acknowledge_remote(
         &mut self,
         draft: &RemoteDraft,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.attachment_destination(cx) != draft.destination
-            || self.input.read(cx).value().as_ref() != draft.text
-            || self.images != draft.selection.images
-            || self.remote_files != draft.selection.files
-            || self.pending_attachment_picker
-            || self.pending_image_pastes > 0
-            || self
-                .reference
-                .as_ref()
-                .map_or_else(|| draft.text.clone(), |r| r.serialize(&draft.text))
-                != draft.prompt
-        {
+        if !self.matches_remote_draft(draft, cx) {
             return;
         }
+        self.remote_rejected = None;
         self.input.update(cx, |i, cx| i.set_value("", window, cx));
         self.remote_failure = None;
         self.remote_files.clear();

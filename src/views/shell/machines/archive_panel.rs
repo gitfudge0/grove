@@ -36,6 +36,13 @@ impl Machines {
                 }))
         };
         let mut section = render::panel().child(render::heading("Session history"));
+        if let Some(Op::Archive(History::List(_))) = self.pending.as_ref() {
+            section = section.child(feedback::working(
+                "remote-archive-list",
+                "Loading closed sessions…",
+                cx,
+            ));
+        }
         let Some(page) = &self.archive else {
             return section.child(button("Show closed sessions", History::List(0)));
         };
@@ -57,6 +64,9 @@ impl Machines {
                             .text_ellipsis()
                             .child(row.label.clone()),
                     )
+                    .when(matches!(&self.pending, Some(Op::Archive(History::Reopen(token))) if token == &row.token), |d| {
+                        d.child(feedback::working("remote-archive-reopen", "Reopening session…", cx))
+                    })
                     .child(button("Reopen", History::Reopen(row.token.clone()))),
             );
         }

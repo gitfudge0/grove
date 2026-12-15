@@ -140,6 +140,74 @@ fn remote_composer_native_qa() {
                 cx.update(|cx|cx.quit());
                 return;
             }
+            if std::env::var_os("GROVE_REMOTE_FEEDBACK_QA").is_some() {
+                let (tx,rx)=mpsc::sync_channel(4);
+                let text="Find out why search loses focus after I clear a filter.";
+                let draft = cx.update(|cx| RemoteDraft {
+                    destination:None,view:panel.read(cx).conversation_view().unwrap().downgrade(),
+                    prompt:text.into(),text:text.into(),selection:Default::default(),
+                });
+                cx.update_window(win.into(), |_,_,cx| {
+                    panel.update(cx,|p,cx| {
+                        p.worker=Some(tx);
+                        p.follow_up(&p.target.clone(),draft.clone(),grove_core::codex::SubmissionMode::Send,cx).unwrap();
+                        assert_eq!(p.pending_prompt(),Some(text));
+                    });
+                }).unwrap();
+                let (_,client::Job::Command(req))=rx.try_recv().unwrap() else { panic!("Missing follow-up") };
+                assert!(matches!(req.op,Op::Prompt(_)));
+                for name in ["follow-up","launch","home"] {
+                    cx.background_executor().timer(std::time::Duration::from_millis(850)).await;
+                    assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{name}.png"))).status().unwrap().success());
+                    match name {
+                        "follow-up" => {
+                            cx.update_window(win.into(),|_,w,cx| {
+                                panel.update(cx,|p,cx| {
+                                    p.receive(Update::Reply(Response::Done("Sent".into())),w,cx);
+                                    let mut state=p.state.clone();
+                                    state.prompt_receipts.insert(req.id.clone(),true);
+                                    p.receive(Update::Reply(Response::State(Box::new(state))),w,cx);
+                                    assert!(p.pending_prompt().is_none());
+                                });
+                                hub.update(cx,|_,cx|cx.emit(Navigate::Home));
+                            }).unwrap();
+                            cx.update_window(win.into(),|_,w,cx| {
+                                hub.update(cx,|f,cx|f.submit(draft.clone(),true,w,cx));
+                            }).unwrap();
+                        }
+                        "launch" => {
+                            let (_,client::Job::Command(start))=rx.try_recv().unwrap() else {panic!("Missing launch")};
+                            assert!(matches!(start.op,Op::Start{..}));
+                            cx.update_window(win.into(),|_,w,cx| {
+                                assert_eq!(sidebar.read(cx).connected.as_ref(),Some(&panel));
+                                let rows=session_rows(Some(&panel),cx);
+                                assert_eq!(rows.iter().filter(|r|r.selected && r.card.title==text && !r.can_finish).count(),1);
+                                hub.update(cx,|f,cx| {
+                                    f.submit(draft.clone(),true,w,cx);
+                                    cx.emit(Navigate::Home);
+                                });
+                                assert!(rx.try_recv().is_err(),"duplicate launch");
+                            }).unwrap();
+                            cx.update_window(win.into(), |_,w,cx| {
+                                panel.update(cx, |p,cx| {
+                                    p.receive(Update::Reply(Response::Started("g".into(),3,String::new())),w,cx);
+                                    let mut state=p.state.clone();
+                                    state.selected=3;
+                                    state.sessions.push((3,text.into(),"/Grove/drafts".into(),"/Grove".into()));
+                                    state.prompt_receipts.insert(start.id,true);
+                                    p.receive(Update::Reply(Response::State(Box::new(state))),w,cx);
+                                    assert!(p.draft.is_none());
+                                    cx.notify();
+                                });
+                                assert_eq!(session_rows(None,cx).iter().filter(|r|r.card.title==text).count(),1);
+                            }).unwrap();
+                        }
+                        _ => cx.update(|cx|assert!(sidebar.read(cx).dashboard_visible(),"late reply stole focus")),
+                    }
+                }
+                cx.update(|cx|cx.quit());
+                return;
+            }
             if std::env::var_os("GROVE_REMOTE_DONE_QA").is_some() {
                 // Fixed fixture sidebar at 1x scale. Hover the background Claude card.
                 let (tx,rx)=mpsc::sync_channel(2);

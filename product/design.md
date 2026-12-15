@@ -36,6 +36,8 @@ Use the [project UI skill](../.agents/skills/grove-ui/SKILL.md) for implementati
 
 User-triggered asynchronous actions follow available → activated → in progress → confirmed → current base state. Confirm success only after the operation succeeds, using a check and past-tense label in the action's existing space. Keep a brief readable confirmation before returning to current data, without moving neighboring content. New work supersedes stale receipts; failures retain actionable error/retry feedback instead of success. Reduced motion skips drawing/transitions while preserving the reading interval. Apply this rule to new and revised action feedback; individual domains own their completion facts and receipt lifetime.
 
+Remote submissions show intent immediately after local dispatch. A new session gets a provisional sidebar card. Open session shows its captured prompt while Stay on Dashboard keeps the draft in place. The host session and matching prompt receipt replace this projection without navigating again. Keep follow-ups, queue changes, decisions and panel requests visible at their point of use until acknowledged. Reserve Working for reported activity. A definite rejection may offer Retry for the unchanged draft and destination. Uncertain delivery must preserve input and prompt inspection before another send.
+
 ## Interaction highlights
 
 Choose feedback by the control’s purpose and actual state, not by whether its hit area spans a row. Do not use a fill to imply that expanded content is selected. Use existing semantic theme colors and shared control geometry; interaction feedback must not move content or obscure labels, status, or adjacent controls.

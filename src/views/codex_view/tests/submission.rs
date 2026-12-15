@@ -1024,3 +1024,44 @@ fn remote_attachments_preserve_drafts_until_matching_ack(cx: &mut gpui::TestAppC
             .any(|a| matches!(a, Action::Submit { .. })));
     }
 }
+
+#[gpui::test]
+fn remote_retry_requires_rejection_and_the_same_destination_and_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, actions, _updates) = fixture(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, _| {
+                    session.state.saved.provider = provider;
+                });
+                view.remote_target = Some(crate::remote::Target {
+                    generation: "first".into(),
+                    session: 9,
+                    ..Default::default()
+                });
+                view.input
+                    .update(cx, |i, cx| i.set_value("Check search", window, cx));
+                let draft = view.remote_draft(cx).unwrap();
+                view.transfer_rejected("Host declined", &draft, cx);
+                assert!(view.can_retry_remote(cx));
+                view.remote_target.as_mut().unwrap().generation = "second".into();
+                assert!(!view.can_retry_remote(cx));
+                view.remote_target.as_mut().unwrap().generation = "first".into();
+                view.input
+                    .update(cx, |i, cx| i.set_value("Different draft", window, cx));
+                assert!(!view.can_retry_remote(cx));
+                view.input
+                    .update(cx, |i, cx| i.set_value("Check search", window, cx));
+                view.transfer_failed("Delivery unknown", cx);
+                assert!(!view.can_retry_remote(cx));
+                view.retry_remote(window, cx);
+                assert_eq!(view.input.read(cx).value().as_ref(), "Check search");
+            });
+        });
+        assert!(!actions
+            .try_iter()
+            .any(|a| matches!(a, Action::Submit { .. })));
+    }
+}

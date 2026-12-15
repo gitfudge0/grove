@@ -57,7 +57,7 @@ impl StatusKind {
 /// Explicit adapter for the existing session/child lifecycle vocabulary.
 pub fn session_kind(label: &str) -> StatusKind {
     match label {
-        "Working" | "Starting" | "Reconnecting" => StatusKind::Working,
+        "Working" | "Starting" | "Closing" | "Reconnecting" => StatusKind::Working,
         "Running" => StatusKind::Running,
         "Done" | "Review" | "Review · unread" | "Plan ready" => StatusKind::Success,
         "Needs you" => StatusKind::NeedsInput,

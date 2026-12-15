@@ -5,6 +5,7 @@ mod artifact_panel;
 mod conversation;
 mod discovery;
 mod drafts;
+mod feedback;
 pub(crate) mod fleet;
 mod side_chat;
 mod terminal_panel;
@@ -171,6 +172,7 @@ enum Ui {
     Cancel,
     CloseResult,
 }
+#[derive(Clone)]
 pub(crate) struct RemoteDraft {
     pub destination: Option<String>,
     pub view: gpui::WeakEntity<crate::views::codex_view::CodexView>,
@@ -183,8 +185,7 @@ struct HomeDraft {
     operation: String,
     generation: String,
     session: Option<u64>,
-    launch: bool,
-    open: bool,
+    launch_agent: Option<grove_core::agent::Agent>,
     since: Instant,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -248,6 +249,7 @@ pub(crate) struct Machines {
     checkout_page: Option<(Browse, usize, CheckoutPage)>,
     screen: terminal_panel::Screen,
     pending: Option<Op>,
+    closing_session: Option<u64>,
     confirm: Option<Op>,
     drafts: HashMap<(String, String, u64, String), String>,
     positions: HashMap<String, Target>,
@@ -388,6 +390,7 @@ impl Machines {
             checkout_page: None,
             screen: Default::default(),
             pending: None,
+            closing_session: None,
             confirm: None,
             drafts: HashMap::new(),
             positions: HashMap::new(),
@@ -534,6 +537,9 @@ impl Machines {
     }
     fn fail_draft(&mut self, error: &str, cx: &mut Context<Self>) {
         if let Some(d) = self.draft.take() {
+            if d.launch_agent.is_some() {
+                fleet::launch_failed(cx.entity(), cx);
+            }
             let _ = d
                 .captured
                 .view
@@ -724,7 +730,7 @@ impl Machines {
                     .filter(|d| d.session == Some(s.selected) && d.generation == s.generation)
                 {
                     let accepted = s.prompt_receipts.get(&d.operation).copied().or_else(|| {
-                        (d.launch
+                        (d.launch_agent.is_some()
                             && !s.attachment_support
                             && s.first_prompt == Some(prompt_digest(&d.captured.prompt)))
                         .then_some(true)
@@ -735,9 +741,6 @@ impl Machines {
                         .is_some_and(|v| v == "Failed" || v == "Disconnected");
                     if accepted == Some(true) {
                         if let Some(d) = self.draft.take() {
-                            if d.open {
-                                fleet::open_started(cx.entity(), &self.key, cx);
-                            }
                             let _ = d
                                 .captured
                                 .view
@@ -857,7 +860,15 @@ impl Machines {
                             sent,
                             Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
                         ) {
-                            self.fail_draft(&e, cx);
+                            if let Some(d) = self.draft.take() {
+                                if d.launch_agent.is_some() {
+                                    fleet::launch_failed(cx.entity(), cx);
+                                }
+                                let _ = d
+                                    .captured
+                                    .view
+                                    .update(cx, |v, cx| v.transfer_rejected(&e, &d.captured, cx));
+                            }
                         }
                         if matches!(sent, Some(Op::Catalog { .. } | Op::Start { .. })) {
                             if let Some(h) = fleet::fleet(cx) {
@@ -904,7 +915,10 @@ impl Machines {
                     Response::Done(msg) => {
                         if msg.starts_with("Previous action") {
                             if !msg.contains("Dispatched")
-                                || self.draft.as_ref().is_some_and(|d| d.launch)
+                                || self
+                                    .draft
+                                    .as_ref()
+                                    .is_some_and(|d| d.launch_agent.is_some())
                             {
                                 self.fail_draft(&msg, cx);
                             }
@@ -913,9 +927,6 @@ impl Machines {
                         }
                         if !self.state.attachment_support && matches!(sent, Some(Op::Prompt(_))) {
                             if let Some(d) = self.draft.take() {
-                                if d.open {
-                                    fleet::open_started(cx.entity(), &self.key, cx);
-                                }
                                 let _ = d
                                     .captured
                                     .view
@@ -1032,6 +1043,21 @@ impl Machines {
         Ok(())
     }
 
+    fn closing(&self, session: u64) -> bool {
+        matches!(self.pending, Some(Op::FinishSession)) && self.closing_session == Some(session)
+    }
+
+    pub(crate) fn pending_prompt(&self) -> Option<&str> {
+        self.draft
+            .as_ref()
+            .filter(|d| {
+                d.launch_agent.is_none()
+                    && d.generation == self.target.generation
+                    && d.session == Some(self.target.session)
+            })
+            .map(|d| d.captured.text.as_str())
+    }
+
     pub(crate) fn sending_attachments(&self, id: gpui::EntityId) -> bool {
         self.draft
             .as_ref()
@@ -1073,7 +1099,15 @@ impl Machines {
             "Update Grove on the host to send attachments"
         );
         let operation = random();
-        let launch = matches!(op, Op::Start { .. });
+        let launch_agent = match &op {
+            Op::Start { agent, .. } => Some(match agent.as_str() {
+                "Claude" | "Claude Code" => grove_core::agent::Agent::Claude,
+                "OpenCode" => grove_core::agent::Agent::OpenCode,
+                _ => grove_core::agent::Agent::Codex,
+            }),
+            _ => None,
+        };
+        let launch = launch_agent.is_some();
         let outgoing = if draft.selection.empty() {
             op.clone()
         } else {
@@ -1081,21 +1115,16 @@ impl Machines {
         };
         self.enqueue(&self.target, outgoing, operation.clone())?;
         self.pending = Some(op);
-        self.status = if draft.selection.empty() {
-            "Waiting for host…"
-        } else {
-            "Sending attachments…"
-        }
-        .into();
+
         self.draft = Some(HomeDraft {
             captured: draft,
             generation: self.target.generation.clone(),
             session: (!launch).then_some(self.target.session),
             operation,
-            launch,
-            open: false,
+            launch_agent,
             since: Instant::now(),
         });
+        self.status = self.pending_label().unwrap_or_default().into();
         Ok(())
     }
     pub(crate) fn send(&mut self, op: Op) -> Result<()> {
@@ -1107,8 +1136,9 @@ impl Machines {
             self.screen.live(self.state.terminal_frame.as_ref());
         }
         if !matches!(op, Op::Inspect) {
+            self.closing_session = matches!(op, Op::FinishSession).then_some(target.session);
             self.pending = Some(op);
-            self.status = "Waiting for host…".into();
+            self.status = self.pending_label().unwrap_or_default().into();
         }
         Ok(())
     }

@@ -106,13 +106,9 @@ pub(crate) struct Fleet {
     pub(super) note: String,
     pub(super) service: Entity<Service>,
 }
-pub(super) fn open_started(panel: Entity<Machines>, key: &str, cx: &mut App) {
+pub(super) fn launch_failed(panel: Entity<Machines>, cx: &mut App) {
     if let Some(hub) = fleet(cx) {
-        hub.update(cx, |f, cx| {
-            if f.selected.as_deref() == Some(key) {
-                cx.emit(Navigate::Launched(panel));
-            }
-        });
+        hub.update(cx, |_, cx| cx.emit(Navigate::LaunchFailed(panel)));
     }
 }
 pub(super) fn session_closed(panel: Entity<Machines>, cx: &mut App) {
@@ -134,6 +130,7 @@ pub(super) fn finish_error(key: &str, error: &str, cx: &mut App) {
 
 enum Navigate {
     Closed(Entity<Machines>),
+    LaunchFailed(Entity<Machines>),
     Launched(Entity<Machines>),
     Open(Entity<Machines>),
     Home,
@@ -178,6 +175,20 @@ pub(crate) fn home_heading(cx: &App) -> Option<gpui::Div> {
     let fleet = entity.read(cx);
     let key = fleet.selected.as_ref()?;
     let name = fleet.name(key, cx);
+    if let Some(label) = fleet
+        .clients
+        .get(key)
+        .and_then(|p| p.read(cx).pending_label())
+    {
+        return Some(
+            super::render::pairing_ui::guide(
+                false,
+                &name,
+                "Your draft stays here until delivery is confirmed.",
+            )
+            .child(feedback::working("remote-home-request", label, cx)),
+        );
+    }
     let (title, detail) = match fleet.ready(cx) {
         Ok(_) => (
             "Ready to work",
@@ -233,6 +244,16 @@ impl Shell {
                             cx.notify();
                         });
                     }
+                }
+                Navigate::LaunchFailed(panel) => {
+                    if this.sidebar.read(cx).connected.as_ref() != Some(panel) {
+                        return;
+                    }
+                    this.sidebar.update(cx, |s, cx| {
+                        s.connected = None;
+                        s.open_dashboard(w, cx);
+                        cx.notify();
+                    });
                 }
                 Navigate::Local => (),
                 Navigate::Manage => this.open_machines(w, cx),
@@ -412,6 +433,15 @@ impl Fleet {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A repeated keyboard submission must not leave a stale busy error.
+        if self
+            .selected
+            .as_ref()
+            .and_then(|k| self.clients.get(k))
+            .is_some_and(|panel| panel.read(cx).draft.is_some())
+        {
+            return;
+        }
         let result = (|| -> Result<()> {
             let prompt = draft.prompt.clone();
             ensure!(
@@ -449,11 +479,39 @@ impl Fleet {
                         prompt,
                     },
                 )?;
-                if let Some(d) = &mut p.draft {
-                    d.open = open;
+                if let Some(draft) = &p.draft {
+                    let operation = draft.operation.clone();
+                    cx.spawn(async move |this, cx| loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(1))
+                            .await;
+                        if this
+                            .update(cx, |panel, cx| {
+                                if !panel
+                                    .draft
+                                    .as_ref()
+                                    .is_some_and(|d| d.operation == operation)
+                                {
+                                    return false;
+                                }
+                                cx.notify();
+                                true
+                            })
+                            .ok()
+                            != Some(true)
+                        {
+                            break;
+                        }
+                    })
+                    .detach();
                 }
+                cx.notify();
                 Ok::<_, anyhow::Error>(())
             })?;
+            // Navigate once at local acceptance. Late receipts only settle the draft.
+            if open {
+                cx.emit(Navigate::Launched(panel));
+            }
             Ok(())
         })();
         self.note = result.err().map(|e| e.to_string()).unwrap_or_default();
@@ -732,6 +790,15 @@ impl RemoteTarget {
         let Some(panel) = hub.read(cx).clients.get(&self.key).cloned() else {
             return;
         };
+        let client = panel.read(cx);
+        if client.draft.as_ref().is_some_and(|d| {
+            d.launch_agent.is_some()
+                && d.generation == self.target.generation
+                && d.session.unwrap_or_default() == self.target.session
+        }) {
+            hub.update(cx, |_, cx| cx.emit(Navigate::Open(panel)));
+            return;
+        }
         open_target(&panel, &hub, &self.target, window, cx);
     }
 }
@@ -741,6 +808,7 @@ impl Machines {
         self.online
             && self.access >= Access::Agents
             && self.pending.is_none()
+            && self.draft.is_none()
             && self.state.finishable_sessions.contains(&id)
     }
 }
@@ -785,6 +853,11 @@ fn legacy_card(s: &State, sid: u64, title: &str, wt: &str, project: &str) -> Ses
     }
 }
 
+fn launch_title(text: &str) -> String {
+    let first = text.trim_start().lines().next().unwrap_or("New session");
+    first.chars().take(100).collect()
+}
+
 pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec<RemoteRow> {
     let Some(hub) = fleet(cx) else {
         return Vec::new();
@@ -795,7 +868,46 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
         let client = panel.read(cx);
         let s = &client.state;
         let computer = f.name(key, cx);
+        let launch = client
+            .draft
+            .as_ref()
+            .filter(|d| d.launch_agent.is_some() && d.generation == s.generation);
+        if let Some(d) = launch {
+            if let Some(agent) = d.launch_agent {
+                let mut target = client.target.clone();
+                target.session = d.session.unwrap_or_default();
+                let mut card = legacy_card(
+                    s,
+                    target.session,
+                    "New session",
+                    &target.checkout,
+                    &target.project,
+                );
+                card.agent = agent;
+                card.title = launch_title(&d.captured.text);
+                card.status = if client.online {
+                    "Starting"
+                } else {
+                    client.connection_label()
+                }
+                .into();
+                rows.push(RemoteRow {
+                    can_finish: false,
+                    destination: RemoteTarget {
+                        key: key.clone(),
+                        target,
+                    },
+                    selected: selected == Some(panel),
+                    online: client.online,
+                    computer: computer.clone(),
+                    card,
+                });
+            }
+        }
         for (sid, title, wt, project) in &s.sessions {
+            if launch.and_then(|d| d.session) == Some(*sid) {
+                continue;
+            }
             let mut card = s
                 .session_cards
                 .get(sid)
@@ -803,6 +915,8 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
                 .unwrap_or_else(|| legacy_card(s, *sid, title, wt, project));
             if !client.online {
                 card.status = client.connection_label().into();
+            } else if client.closing(*sid) {
+                card.status = "Closing".into();
             }
             rows.push(RemoteRow {
                 can_finish: client.can_finish(*sid),
@@ -831,6 +945,13 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn provisional_title_uses_visible_text_and_handles_attachment_only_launches() {
+        assert_eq!(launch_title("  Fix search\nmore context"), "Fix search");
+        assert_eq!(launch_title(" "), "New session");
+        assert_eq!(launch_title(&"界".repeat(101)).chars().count(), 100);
+    }
+
     #[test]
     fn remote_destination_never_falls_back_after_inventory_changes() {
         let mut s = State {

@@ -348,10 +348,14 @@ impl Machines {
                     )
                 },
             );
-            return section.child(render::note(progress));
+            return section.child(feedback::working("remote-artifact-open", progress, cx));
         }
         if panel.pending.is_some() {
-            return section.child(render::note("Loading artifacts…"));
+            return section.child(feedback::working(
+                "remote-artifact-list",
+                "Loading artifacts…",
+                cx,
+            ));
         }
         if panel.rows.is_empty() {
             return section.child(render::note("No artifacts yet"));

@@ -319,62 +319,117 @@ impl CodexView {
             }
         };
         let uploading = self.sending_attachments(cx);
-        let transfer = if uploading || self.remote_failure.is_some() {
-            let error = self.remote_failure.clone();
-            Some(
-                composer_tray(window).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(rpx(SPACE_MD))
-                        .pb(rpx(SPACE_LG))
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(crate::icons::icon(
-                            if uploading {
-                                "status-working"
-                            } else {
-                                "status-warning"
-                            },
+        let panel = self.remote.as_ref().and_then(|p| p.upgrade());
+        let conversation = panel
+            .as_ref()
+            .zip(self.remote_target.as_ref())
+            .map(|(panel, target)| (panel.read(cx), target))
+            .filter(|(panel, target)| panel.matches_session(target))
+            .map(|(panel, _)| panel);
+        let pending_prompt = conversation.and_then(|p| p.pending_prompt());
+        let sending = pending_prompt.is_some();
+        let pending = conversation
+            .and_then(|p| p.conversation_pending_label())
+            .or_else(|| (uploading && self.remote.is_none()).then_some("Sending attachments…"));
+        // The projection belongs to the controller only. Never insert fabricated
+        // messages into host history or feed them into transcript navigation.
+        let echo = pending_prompt
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| {
+                div()
+                    .id("remote-pending-message")
+                    .debug_selector(|| "remote-pending-message".into())
+                    .w_full()
+                    .flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .max_w(rpx(super::USER_BUBBLE_MAX_W))
+                            .min_w_0()
+                            .p(rpx(SPACE_2XL))
+                            .rounded(rpx(RADIUS_PANEL))
+                            .bg(c::BG_RAIL())
+                            .text_color(c::FG())
+                            .truncate()
+                            .child(collapsed_draft_preview(text)),
+                    )
+            });
+        let previewing_draft =
+            echo.is_some() && pending_prompt == Some(self.input.read(cx).value().as_ref());
+        let transfer = pending
+            .map(|label| {
+                composer_tray(window)
+                    .id("remote-action-progress")
+                    .debug_selector(|| "remote-action-progress".into())
+                    .role(gpui::Role::Status)
+                    .text_size(rpx(TEXT_SMALL))
+                    .child(
+                        crate::views::status::label(
+                            "remote-action-progress-mark",
+                            StatusKind::Working,
+                            label,
                             ICON_SM,
-                            c::FG_DIM(),
-                        ))
+                            cx,
+                        )
+                        .pb(rpx(SPACE_LG)),
+                    )
+                    .into_any_element()
+            })
+            .or_else(|| {
+                let error = self.remote_failure.clone()?;
+                Some(
+                    composer_tray(window)
                         .child(
                             div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(error.unwrap_or_else(|| "Sending attachments…".into())),
-                        )
-                        .when(!uploading, |line| {
-                            line.child(
-                                form_action("remote-retry", "Retry", false, window, cx)
-                                    .icon(
-                                        gpui_component::Icon::default()
-                                            .path("icons/refresh.svg")
-                                            .size(rpx(ICON_SM)),
+                                .flex()
+                                .items_center()
+                                .gap(rpx(SPACE_MD))
+                                .pb(rpx(SPACE_LG))
+                                .text_size(rpx(TEXT_SMALL))
+                                .child(
+                                    crate::views::status::label(
+                                        "remote-transfer-error",
+                                        StatusKind::Warning,
+                                        error,
+                                        ICON_SM,
+                                        cx,
                                     )
-                                    .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
-                            )
-                            .child(
-                                super::super::components::header_control(
-                                    "remote-dismiss",
-                                    "Dismiss transfer error",
+                                    .min_w_0()
+                                    .flex_1(),
                                 )
-                                .child(crate::icons::icon("close", ICON_SM, c::FG_DIM()))
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.remote_failure = None;
-                                        cx.notify()
-                                    },
-                                )),
-                            )
-                        }),
-                ),
-            )
-        } else {
-            None
-        };
+                                .when(self.can_retry_remote(cx), |line| {
+                                    line.child(
+                                        form_action("remote-retry", "Retry", false, window, cx)
+                                            .icon(
+                                                gpui_component::Icon::default()
+                                                    .path("icons/refresh.svg")
+                                                    .size(rpx(ICON_SM)),
+                                            )
+                                            .on_click(cx.listener(|this, _, w, cx| {
+                                                this.retry_remote(w, cx)
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    super::super::components::header_control(
+                                        "remote-dismiss",
+                                        "Dismiss transfer error",
+                                    )
+                                    .child(crate::icons::icon("close", ICON_SM, c::FG_DIM()))
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.remote_failure = None;
+                                            this.remote_rejected = None;
+                                            cx.notify()
+                                        },
+                                    )),
+                                ),
+                        )
+                        .into_any_element(),
+                )
+            });
         let draft_disabled = uploading
+            || sending
             || dashboard_catalog_blocked
             || self.edit_confirmation.is_some()
             || self.edit_request_pending
@@ -637,7 +692,8 @@ impl CodexView {
                                             crate::views::components::file_drop_overlay(),
                                         )
                                     })
-                                    .disabled(composer_disabled)
+                                    .disabled(composer_disabled || previewing_draft)
+                                    .when(previewing_draft, |input| input.opacity(0.))
                                     .aria_label(format!("Message {provider}"))
                                     .appearance(false)
                                     .bordered(false)
@@ -645,39 +701,51 @@ impl CodexView {
                                     .text_color(c::FG())
                                     .p_0(),
                             )
-                            .when(self.next_reply_text(window, cx).is_some(), |field| {
-                                let (position, count) =
-                                    self.next_reply.position().unwrap_or((0, 0));
+                            .when(previewing_draft, |field| {
                                 field.child(
                                     div()
-                                        .id("next-reply-hint")
-                                        .debug_selector(|| "next-reply-hint".into())
-                                        .flex()
-                                        .items_center()
-                                        .flex_wrap()
-                                        .gap(rpx(SPACE_LG))
-                                        .text_size(rpx(TEXT_MICRO))
+                                        .absolute()
+                                        .inset_0()
                                         .text_color(c::FG_DIM())
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(rpx(SPACE_SM))
-                                                .child(self.next_reply_navigation(true, cx))
-                                                .child(
-                                                    div()
-                                                        .id("next-reply-position")
-                                                        .role(gpui::Role::Status)
-                                                        .w(rpx(NEXT_REPLY_POSITION_W))
-                                                        .text_center()
-                                                        .child(format!("{position} / {count}")),
-                                                )
-                                                .child(self.next_reply_navigation(false, cx)),
-                                        )
-                                        .child("Tab to use · ← / → to switch · Esc to dismiss"),
+                                        .child("Waiting for confirmation…"),
                                 )
                             })
-                            .when(self.composer_collapsed, |field| {
+                            .when(
+                                !previewing_draft && self.next_reply_text(window, cx).is_some(),
+                                |field| {
+                                    let (position, count) =
+                                        self.next_reply.position().unwrap_or((0, 0));
+                                    field.child(
+                                        div()
+                                            .id("next-reply-hint")
+                                            .debug_selector(|| "next-reply-hint".into())
+                                            .flex()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .gap(rpx(SPACE_LG))
+                                            .text_size(rpx(TEXT_MICRO))
+                                            .text_color(c::FG_DIM())
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(rpx(SPACE_SM))
+                                                    .child(self.next_reply_navigation(true, cx))
+                                                    .child(
+                                                        div()
+                                                            .id("next-reply-position")
+                                                            .role(gpui::Role::Status)
+                                                            .w(rpx(NEXT_REPLY_POSITION_W))
+                                                            .text_center()
+                                                            .child(format!("{position} / {count}")),
+                                                    )
+                                                    .child(self.next_reply_navigation(false, cx)),
+                                            )
+                                            .child("Tab to use · ← / → to switch · Esc to dismiss"),
+                                    )
+                                },
+                            )
+                            .when(!previewing_draft && self.composer_collapsed, |field| {
                                 field.child(
                                     div()
                                         .id("codex-composer-preview")
@@ -788,6 +856,7 @@ impl CodexView {
                             .when(!self.queue_motion_rows.is_empty(), |rail| rail.child(queued))
                             .when_some(dashboard_status, gpui::ParentElement::child)
                             .child(div().w_full().flex().flex_col().flex_shrink_0()
+                            .when_some(echo, gpui::ParentElement::child)
                             .when_some(transfer,gpui::ParentElement::child)
                             .children(self.render_reference_preview(composer_attached, window, cx))
                             .child(
