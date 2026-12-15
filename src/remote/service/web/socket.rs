@@ -76,7 +76,7 @@ impl Gateway {
                         id: String::new(),
                     };
                     let response = self.submit(&browser, &connection, req)?;
-                    send(&mut ws, sequence, new, response)?;
+                    send(&mut ws, sequence, new, response, browser.grant.access)?;
                     revision = new;
                     sent = Instant::now();
                 }
@@ -132,7 +132,7 @@ impl Gateway {
                 sent = Instant::now();
             }
             let result = self.submit(&browser, &current, env.request)?;
-            send(&mut ws, last, new, result)?;
+            send(&mut ws, last, new, result, browser.grant.access)?;
         }
         let _ = ws.close(None);
         Ok(())
@@ -144,6 +144,7 @@ fn send(
     sequence: u64,
     revision: u64,
     response: Response,
+    access: Access,
 ) -> Result<()> {
     #[derive(Serialize)]
     struct Output {
@@ -151,14 +152,122 @@ fn send(
         sequence: u64,
         revision: u64,
         response: Response,
+        controls: Option<Value>,
     }
+    let controls = match &response {
+        Response::State(state) => state
+            .conversation
+            .as_deref()
+            .and_then(|c| controls(c, access)),
+        _ => None,
+    };
     let payload = serde_json::to_string(&Output {
         version: 1,
         sequence,
         revision,
+        controls,
         response,
     })?;
     ensure!(payload.len() <= 2_097_152, "Response too large");
     ws.send(Message::Text(payload))?;
     Ok(())
+}
+
+// Fingerprint the original provider values on the host. A JavaScript round
+// trip can change numeric representations and object key ordering.
+fn controls(c: &ConversationState, access: Access) -> Option<Value> {
+    use grove_core::controls::{approval_choices, approval_details, approval_title};
+    if access < Access::Agents {
+        return None;
+    }
+    let approval = c.approval.as_ref().map(|request| {
+        let fingerprint = interactions::fingerprint(request);
+        let choices = approval_choices(request)
+            .into_iter()
+            .filter_map(|choice| {
+                let reply = interactions::Reply::Approval {
+                    epoch: c.epoch,
+                    id: request["id"].clone(),
+                    choice: choice.id.clone(),
+                    input: None,
+                    feedback: None,
+                    fingerprint,
+                };
+                (reply.access() <= access).then(|| {
+                    json!([
+                        choice.id,
+                        choice.label,
+                        reply.access() == Access::Development
+                    ])
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "title": approval_title(request),
+            "details": approval_details(request),
+            "choices": choices,
+            "fingerprint": fingerprint,
+        })
+    });
+    let form = c
+        .requests
+        .forms
+        .first()
+        .filter(|_| access == Access::Development)
+        .map(interactions::fingerprint);
+    if approval.is_none() && form.is_none() {
+        return None;
+    }
+    Some(json!({"approval":approval, "form":form}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grove_core::{
+        elicitation::ElicitationRequest,
+        provider::{Provider, SavedSession, Snapshot},
+    };
+
+    #[test]
+    fn browser_choices_match_provider_access_and_original_request() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut snap = Snapshot::new(SavedSession::empty(
+                "session".into(),
+                provider,
+                "project".into(),
+                "checkout".into(),
+            ));
+            let approval = if provider == Provider::Codex {
+                json!({"id":1,"method":"item/commandExecution/requestApproval","params":{"availableDecisions":["decline","acceptForSession"]}})
+            } else {
+                json!({"id":1,"claudeRequest":{"tool_name":"Bash","permission_suggestions":[{}]},"claudeInput":{"command":"echo ok"}})
+            };
+            snap.approvals.push(approval.clone());
+            let form=ElicitationRequest::parse_codex(json!(2),&json!({"message":"Confirm","requestedSchema":{"type":"object","properties":{"ready":{"type":"boolean"}}}})).unwrap();
+            snap.elicitations.push(form.clone());
+            let c = ConversationState::capture(&snap, Access::Development);
+            assert!(controls(&c, Access::View).is_none());
+            let agents = controls(&c, Access::Agents).unwrap();
+            assert!(agents["form"].is_null());
+            let choices = agents["approval"]["choices"].as_array().unwrap();
+            assert!(choices.iter().all(|choice| choice[2] == false));
+            assert!(choices.iter().any(|choice| choice[0] == "deny"));
+            assert_eq!(
+                choices.iter().any(|choice| choice[0] == "allow_once"),
+                provider == Provider::Claude
+            );
+            let full = controls(&c, Access::Development).unwrap();
+            assert!(full["approval"]["choices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|choice| choice[2] == true));
+            assert_eq!(
+                full["approval"]["fingerprint"],
+                json!(interactions::fingerprint(&approval))
+            );
+            assert_eq!(full["form"], json!(interactions::fingerprint(&form)));
+        }
+    }
 }

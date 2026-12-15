@@ -1,0 +1,86 @@
+// Browser-side provider fixtures. Only the isolated non-provider QA run loads
+// this hook. Never forward a synthetic answer or permission to the real server.
+import assert from 'node:assert/strict'
+
+export function instrumentSocket() {
+  window.WebSocket=class extends WebSocket {
+    constructor(...args) {
+      super(...args)
+      window.testLink=this
+      this.addEventListener('message',event=>{
+        if(this.fixture)return event.stopImmediatePropagation()
+        const message=JSON.parse(event.data)
+        if(message.sequence===this.subscription&&message.response.State)this.snapshot=message
+      })
+    }
+    send(data) {
+      const message=JSON.parse(data)
+      if(message.subscribe)this.subscription=message.sequence
+      if(this.fixture){
+        this.reply=message.request.op
+        return
+      }
+      super.send(data)
+    }
+  }
+}
+
+export async function testInteractions({evaluate,click,capture}) {
+  // Project a conversation into the selected QA session. The following
+  // reload discards the fixture and checks the real terminal still exists.
+  const fingerprint=Array(32).fill(7)
+  const form={id:9,server_name:'Test server',message:'Choose settings',mode:{Form:{fields:[
+    {name:'enabled',title:'Enable',required:true,kind:'Boolean'},
+    {name:'count',title:'Count',required:true,kind:{Number:{integer:true,minimum:1}}},
+    {name:'items',title:'Trees',kind:{MultiSelect:{options:[{title:'Oak',value:'oak'}]}}}
+  ]}}}
+  const question={id:77,instance:3,questions:[{id:'q',text:'Which tree?',allow_custom:true,options:[{label:'Oak'},{label:'Maple'}]}]}
+  for(const provider of ['codex','claude']){
+    const approval=provider==='codex'?{id:10,params:{command:'echo example'}}:
+      {id:10,claudeRequest:{tool_name:'Bash',input:{command:'echo example'}},claudeInput:{command:'echo example'}}
+    const choices=[['deny','Decline and continue',false]]
+    if(provider==='claude')choices.push(['allow_once','Allow once',false])
+    const c={provider,epoch:12,approval,question,queued:[],revision:1,queue:{},
+      items:[{type:'agentMessage',text:'Visible<grove-review-summary>Hidden</grove-review-summary>'},
+        {type:'agentMessage',text:'<grove-review-summary>Hidden'},
+        {type:'agentMessage',text:'Streaming<grove-rev'}],
+      requests:{questions:[],approvals:[],forms:[form]}}
+    const controls={approval:{title:'Allow command?',details:'Command requested\necho example\n'+'Example detail\n'.repeat(20),choices,fingerprint},form:fingerprint}
+    await evaluate(`(()=>{
+      const link=window.testLink
+      link.fixture=true
+      const message=structuredClone(link.snapshot)
+      message.controls=${JSON.stringify(controls)}
+      Object.assign(message.response.State,{terminal:false,conversation:${JSON.stringify(c)}})
+      link.onmessage({data:JSON.stringify(message)})
+    })()`)
+    assert.deepEqual(await evaluate('[...document.querySelectorAll("#feed article")].map(row=>row.lastChild.textContent)'),['Visible','Streaming'])
+    assert.equal(await evaluate('document.querySelector("#interact").innerText.includes("Allow once")'),provider==='claude')
+    assert(await evaluate('document.querySelector("#interact button").getBoundingClientRect().bottom<=document.getElementById("interact").getBoundingClientRect().bottom'))
+    await click('Decline and continue')
+    assert.deepEqual(await evaluate('testLink.reply.Respond.Approval'),{epoch:12,id:10,choice:'deny',feedback:null,input:null,fingerprint})
+    await evaluate(`(()=>{
+      const form=document.querySelector("#interact form:last-of-type")
+      const option=form.querySelector("input[type=radio]")
+      option.click()
+      const custom=form.querySelector("input[placeholder]")
+      custom.value="Pine"
+      custom.dispatchEvent(new Event("input"))
+      if(option.checked)throw Error("Ambiguous answer")
+      option.click()
+      if(custom.value)throw Error("Stale custom answer")
+    })()`)
+    await click('Send answers')
+    assert.deepEqual(await evaluate('testLink.reply.ReplyQuestion'),[12,3,77,{q:['Oak']}])
+    await evaluate(`(()=>{
+      const form=document.querySelector("#interact form")
+      form.querySelector("select").value="false"
+      form.querySelector("input").value="2"
+      form.querySelector("select[multiple]").value="oak"
+    })()`)
+    await capture('web-requests-'+provider)
+    await click('Submit form')
+    assert.deepEqual(await evaluate('testLink.reply.Respond.Form'),{epoch:12,id:9,action:'accept',content:{enabled:false,count:2,items:['oak']},fingerprint})
+  }
+  console.log('PASS Codex and Claude browser fixtures for approvals, questions and typed forms')
+}

@@ -42,7 +42,7 @@ fn shareable(q: &QuestionRequest) -> bool {
 pub(crate) struct Requests {
     pub approvals: Vec<Value>,
     pub questions: Vec<QuestionRequest>,
-    forms: Vec<ElicitationRequest>,
+    pub(super) forms: Vec<ElicitationRequest>,
     acknowledgements: Vec<(u64, Value, Option<String>)>,
     can_redirect: bool,
 }

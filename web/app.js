@@ -40,6 +40,7 @@ const handle = async (path, data = {}) => {
   return r.json()
 }
 function reset() {
+  delete $('interact').dataset.stamp
   clearTimeout(timer)
   authorized = false
   ready = false
@@ -113,7 +114,7 @@ async function connect() {
       if (message.version!==1) return link.close()
       const {sequence:id,response:r} = message
       if (id === subscription) {
-        if(r.State) render(r.State)
+        if(r.State) render(r.State,message.controls)
         else if (r.Error) notice(r.Error)
         return
       }
@@ -165,7 +166,7 @@ function select(next) {
   $('attachments').value=''
   $('fileList').textContent=''
   $('feed').replaceChildren()
-  $('interact').replaceChildren()
+  $('interact').replaceChildren();delete $('interact').dataset.stamp
   $('terminal').hidden=true
   currentHistory=currentFrame=null
   target=next
@@ -206,7 +207,7 @@ async function catalog() {
   } catch(error){if(stamp===key()+$('provider').value)notice(error.message)}
 }
 $('provider').onchange=catalog
-function render(s) {
+function render(s,controls) {
   const first=!ready
   const previous=state
   state=s
@@ -275,7 +276,7 @@ function render(s) {
   if(s.terminal) terminal(s.terminal_frame)
   if(s.conversation){
     if(first||previous?.conversation?.revision!==s.conversation.revision||previous?.conversation?.items?.length!==s.conversation.items.length)conversation(s.conversation)
-    interactions(s.conversation)
+    interactions(s.conversation,controls)
     for(const [id,accepted] of Object.entries(s.prompt_receipts)){
       const item=awaiting.get(id)
       if(!item)continue
@@ -298,7 +299,15 @@ function clearDraft(item){
   notice()
 }
 function itemText(row){
-  return row.text||row.content?.map?.(c=>c.text).filter(Boolean).join('\n')||row.explanation||row.output||''
+  const text=row.text||row.content?.map?.(c=>c.text).filter(Boolean).join('\n')||row.explanation||row.output||''
+  if(row.type!=='agentMessage')return text
+  // Match grove_core::review_brief::display_text, including streaming deltas.
+  const start='<grove-review-summary>'
+  let visible=text.replace(/<grove-review-summary>[\s\S]*?(?:<\/grove-review-summary>|$)/g,'')
+  for(let i=start.length-1;i>0;i--){
+    if(visible.endsWith(start.slice(0,i))){visible=visible.slice(0,-i);break}
+  }
+  return visible.trimEnd()
 }
 function conversation(c,items=c.items) {
   const parent=$('content')
@@ -307,7 +316,7 @@ function conversation(c,items=c.items) {
   const rows=[]
   if(c.revision&&items===c.items)rows.push(button('Load earlier messages',history))
   for(const row of items){
-    if(!row)continue
+    if(!row||row.type==='agentMessage'&&!itemText(row))continue
     const node=el('article',null,row.type==='userMessage'?'user':'')
     if(['agentMessage','userMessage','providerNotice'].includes(row.type)){
       node.append(el('strong',row.type==='userMessage'?'You':row.type==='providerNotice'?'Notice':c.provider))
@@ -340,37 +349,66 @@ async function history(){
   function page(end){
     show('History',()=>page(end))
     if(end>150)$('pane').append(button('Earlier',()=>page(end-150)))
-    for(const row of all.slice(Math.max(0,end-150),end))$('pane').append(el('strong',row.type),el('pre',itemText(row)||JSON.stringify(row)))
+    for(const row of all.slice(Math.max(0,end-150),end)){
+      const text=itemText(row)
+      if(!text&&row.type==='agentMessage')continue
+      $('pane').append(el('strong',row.type),el('pre',text||JSON.stringify(row)))
+    }
     if(end<all.length)$('pane').append(button('Later',()=>page(Math.min(all.length,end+150))))
   }
   page(all.length)
 }
-function interactions(c){
+function interactions(c,controls){
   const box=$('interact')
-  const stamp=JSON.stringify([key(),c.epoch,c.requests,c.queued,c.queue,target.turn])
+  // The host keeps the first request in the original protocol fields.
+  // The arrays contain only additional requests.
+  const approval=c.approval??c.requests.approvals[0]
+  const group=c.question??c.requests.questions[0]
+  const stamp=JSON.stringify([key(),c.epoch,approval,group,controls,c.requests,c.queued,c.queue,target.turn])
   if(box.dataset.stamp===stamp&&box.childElementCount)return
   box.dataset.stamp=stamp
   box.replaceChildren()
   if(!agents())return
   const t={...target}
-  for(const approval of c.requests.approvals.slice(0,1)){
-    box.append(el('strong','Approval requested'),el('pre',JSON.stringify(approval.params||approval.claudeInput||approval,null,2)))
-    for(const [label,allow] of [['Deny',false],['Allow once',true]])box.append(button(label,()=>mutate({Approve:[c.epoch,approval.id,allow]},t)))
+  if(approval&&controls?.approval){
+    const {title,details,choices,fingerprint}=controls.approval
+    box.append(el('strong',title),el('pre',details||JSON.stringify(approval.claudeRequest||approval.params||approval,null,2),'requestDetails'))
+    const actions=el('div',null,'actions')
+    box.append(actions)
+    for(const [choice,label,extended] of choices)actions.append(button(label,()=>{
+      if(extended&&!confirm(label+' on '+state.computer+'?\n\n'+details))return
+      return mutate({Respond:{Approval:{epoch:c.epoch,id:approval.id,choice,input:null,feedback:null,fingerprint}}},t)
+    }))
+    if(!choices.length)box.append(el('p','Review this request on the host computer.'))
   }
-  for(const group of c.requests.questions.slice(0,1)){
+  if(full()&&controls?.form&&c.requests.forms.length){
+    const request=c.requests.forms[0]
+    const reply=(action,content=null)=>mutate({Respond:{Form:{
+      epoch:c.epoch,id:request.id,action,content,fingerprint:controls.form
+    }}},t)
+    box.append(elicitation(request,reply))
+  }
+  if(group){
     const form=el('form')
     const inputs=[]
     for(const q of group.questions){
       form.append(el('strong',q.text))
+      const choices=[]
+      let custom
       for(const option of q.options){
         const input=el('input')
         input.type=q.multiple?'checkbox':'radio'
         input.name=q.id;input.value=option.label
+        choices.push(input)
+        if(!q.multiple)input.onchange=()=>{if(custom)custom.value=''}
         const label=el('label');label.append(input,document.createTextNode(option.label))
         form.append(label)
       }
       if(q.allow_custom||!q.options.length){
         const input=el('input'); input.name=q.id;input.placeholder=q.placeholder||'Your answer'
+        custom=input
+        input.setAttribute('aria-label',q.text)
+        if(!q.multiple)input.oninput=()=>{if(input.value)for(const choice of choices)choice.checked=false}
         form.append(input)
       }
       inputs.push(q.id)
@@ -703,3 +741,57 @@ canvas.onpaste=safely(async e=>{
 })
 setInterval(()=>{if(ready)call('Inspect').catch(()=>ws?.close())},30000)
 connect()
+
+// The host validates the original schema again at dispatch. Never open a
+// provider URL or persist an answer in browser storage.
+function elicitation(request,reply) {
+  const form=el('form')
+  form.autocomplete='off'
+  form.append(el('strong',request.server_name),el('p',request.message))
+  const entries=[]
+  for(const field of request.mode.Form.fields){
+    const kind=field.kind
+    const label=el('label',field.title+(field.required?' * ':' '))
+    let input, read
+    if(kind==='Boolean'||kind.Select||kind.MultiSelect){
+      input=el('select')
+      input.multiple=!!kind.MultiSelect
+      if(!input.multiple)input.append(new Option('Choose…',''))
+      const choices=kind==='Boolean'?[{title:'Yes',value:'true'},{title:'No',value:'false'}]:(kind.Select||kind.MultiSelect).options
+      for(const {title,value} of choices){
+        const option=new Option(title,value)
+        option.selected=input.multiple?!!field.default?.includes(value):String(field.default??'')===value
+        input.append(option)
+      }
+      read=()=>input.multiple?Array.from(input.selectedOptions,o=>o.value)
+        :kind==='Boolean'?input.value==='true':input.value
+    }else{
+      input=el('input')
+      if(kind.Number){
+        input.type='number'
+        input.step=kind.Number.integer?'1':'any'
+        if(kind.Number.minimum!=null)input.min=kind.Number.minimum
+        if(kind.Number.maximum!=null)input.max=kind.Number.maximum
+      }else{
+        input.type=kind.String.format==='email'?'email':'text'
+        if(kind.String.min_length!=null)input.minLength=kind.String.min_length
+        if(kind.String.max_length!=null)input.maxLength=kind.String.max_length
+      }
+      input.value=field.default??''
+      read=()=>kind.Number?input.valueAsNumber:input.value
+    }
+    input.required=field.required
+    label.append(input)
+    if(field.description)label.append(el('small',field.description))
+    form.append(label)
+    entries.push({field,input,read})
+  }
+  form.onsubmit=e=>e.preventDefault()
+  form.append(button('Decline',()=>reply('decline')),button('Cancel',()=>reply('cancel')),
+    button('Submit form',()=>{
+      if(!form.reportValidity())return
+      const values=entries.filter(({input,field})=>input.value!==''||field.required)
+      return reply('accept',Object.fromEntries(values.map(({field,read})=>[field.name,read()])))
+    }))
+  return form
+}

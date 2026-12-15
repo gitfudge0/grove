@@ -10,22 +10,32 @@ only, and that a detached multi-root terminal retains its linked directories.
 Git fixtures checked stale removal reviews, secondary roots in use and
 teardown completion. A blocked PTY reader exercised bounded input handling.
 
-Browser QA covers access
-approval, workspace navigation, a PTY, reload, mobile layout, draft retention
-and revocation. The separate process tests cover control contention, grant
+Browser QA covers access approval, workspace navigation, a PTY, reload,
+mobile layout, draft retention and revocation. The separate process tests cover control contention, grant
 levels, stale clients and explicit restart.
 
 An encrypted native client reconnected over loopback and lost access on
-revocation. Chromium also passed the web workflow over HTTPS and WSS with
-a pinned test certificate. Live Codex confirmed a first response and a
-follow-up after browser reload. Both replies were present after stopping
-and restarting the server.
+revocation. Separate Linux network namespaces exercised direct terminal
+launch, SSH reattachment and revocation with the unified binary. A private
+TLS relay passed the same workflow using the headless Rust test target.
+Chromium passed the workflow over HTTPS and WSS across those namespaces
+with a pinned test certificate. These tests share one physical host.
+
+Browser fixtures checked the first question and approval, typed forms and
+serialized replies for Codex and Claude. Live Codex accepted a structured
+choice submitted in Chromium and a follow-up after browser reload. A
+separate live Codex request offered **Decline and stop**. Declining stopped
+the turn, and the same session accepted a new prompt. Both completed
+replies were present after stopping and restarting the server. The
+browser fixtures also check that streaming and complete review metadata
+stay out of transcript text.
+
 The available Claude CLI reported a signed-out account. Repeat the Claude
 check with an authorized existing session. Actor fixtures exercise both
 providers but cannot verify live Claude behavior. Outstanding checks include
-macOS and Windows lifecycle, real cross-machine TLS, SSH and relay routes,
-and end-to-end snapshot publication, approvals and questions with both
-providers. See [server QA](server.md#verification) for the commands.
+macOS and Windows lifecycle, physical cross-machine connections,
+snapshot publication, live permission grants and live Claude interactions.
+See [server QA](server.md#verification) for the commands.
 
 ## Connected computer sessions
 

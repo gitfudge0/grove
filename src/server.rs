@@ -98,3 +98,7 @@ mod tests {
         assert!(host.0.wait().unwrap().success());
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "server/network_tests.rs"]
+mod network_tests;

@@ -6,6 +6,7 @@ import {resolve,join} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
+import {instrumentSocket,testInteractions} from './grove-web-interactions.mjs'
 
 const root=mkdtempSync(join(tmpdir(),'grove-web-'))
 const bin=resolve(process.argv[2]||'target/debug/grove')
@@ -27,8 +28,21 @@ if(handoff){
   assert.equal(JSON.parse(cli('status')).generation,process.env.GROVE_QA_GENERATION)
   assert.deepEqual(JSON.parse(cli('list')).State.projects,[project])
 }
-let server=handoff?null:startHost()
-const browser=spawn(process.env.CHROMIUM||'chromium',['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run','--no-default-browser-check','--user-data-dir='+join(root,'chrome'),'--remote-debugging-pipe','about:blank'],{env,stdio:['ignore','ignore','pipe','pipe','pipe']})
+const network=process.argv[3]==='--network'
+const tlsArgs=[]
+if(network){
+  assert.equal(provider,undefined)
+  assert.equal(process.env.GROVE_ISOLATED_QA,'1')
+  assert.equal(process.env.HOME,join(process.env.GROVE_NETWORK_FIXTURE,'home'))
+  assert.equal(process.env.GROVE_CONFIG_DIR,join(process.env.GROVE_NETWORK_FIXTURE,'web'))
+  env.GROVE_CONFIG_DIR=process.env.GROVE_CONFIG_DIR
+  assert.equal(cli('web-url'),'https://10.52.1.1:47221')
+  assert.deepEqual(JSON.parse(cli('list')).State.projects,[])
+  assert.match(process.env.GROVE_TEST_WEB_PIN,/^[A-Za-z0-9+/]{43}=$/)
+  tlsArgs.push('--ignore-certificate-errors-spki-list='+process.env.GROVE_TEST_WEB_PIN)
+}
+let server=handoff||network?null:startHost()
+const browser=spawn(process.env.CHROMIUM||'chromium',[...tlsArgs,'--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--disable-sync','--no-first-run','--no-default-browser-check','--user-data-dir='+join(root,'chrome'),'--remote-debugging-pipe','about:blank'],{env,stdio:['ignore','ignore','pipe','pipe','pipe']})
 browser.stderr.on('data',data=>{if(process.env.DEBUG)process.stderr.write(data)})
 let buffer='',seq=0,sessionId
 const jobs=new Map()
@@ -83,6 +97,7 @@ try{
   sessionId=(await send('Target.attachToTarget',{targetId,flatten:true})).sessionId
   await send('Runtime.enable')
   await send('Page.enable')
+  if(!provider&&!handoff)await send('Page.addScriptToEvaluateOnNewDocument',{source:'('+instrumentSocket.toString()+')()'})
   await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
   await send('Page.navigate',{url})
   await until('document.querySelector("#code")!==null && document.readyState==="complete"')
@@ -109,10 +124,39 @@ try{
     console.log('PASS browser inherited the native terminal and its live environment')
   }else if(provider){
     const ask=async (answer)=>{
-      const prompt="Do not call tools, open files or make changes. Respond with only the single word "+answer+"."
+      const question=process.env.GROVE_TEST_QUESTION==='1'&&answer==='MAPLE'
+      const decline=process.env.GROVE_TEST_DENIAL==='1'&&answer==='CEDAR'
+      const prompt=decline
+        ? "Test the approval flow. Request explicit approval using the shell tool with sandbox_permissions=require_escalated and justification 'May I print the Grove test marker?' for exactly printf GROVE_TEST. Never retry. If denied, reply with only CEDAR. If executed or unavailable, reply with only OTHER. Do not use any other tools or access any files."
+        : question
+        ? "Use your structured question tool to ask Which tree? with two options BIRCH and MAPLE. Wait for my answer. Then respond with the selected word only. Use no other tools and do not read or change files."
+        : "Do not call tools, open files or make changes. Respond with only the single word "+answer+"."
       await evaluate('document.querySelector("#draft").value='+JSON.stringify(prompt)+';document.querySelector("#composer").requestSubmit()')
+      if(decline){
+        await until('document.querySelector("#interact strong")!=null')
+        await capture('live-denial-'+provider)
+        const choices=await evaluate('[...document.querySelectorAll("#interact button")].map(b=>b.textContent)')
+        console.log('Offered approval choices',choices)
+        const deny=choices.includes('Decline and continue')?'Decline and continue':'Decline and stop'
+        assert(choices.includes(deny))
+        await click(deny)
+        await until('!document.querySelector("#interact strong")')
+        if(deny==='Decline and stop'){
+          await until('document.getElementById("stop").disabled')
+          console.log('PASS declined and stopped, sending a separate follow-up')
+          await evaluate('document.querySelector("#draft").value="Respond with just CEDAR without using tools.";document.querySelector("#composer").requestSubmit()')
+        }
+      }
+      if(question){
+        const option='[...document.querySelectorAll("#interact label")].find(l=>l.textContent.includes("MAPLE"))'
+        await until('!!'+option)
+        await evaluate(option+'.querySelector("input").click()')
+        await capture('live-question-'+provider)
+        await click('Send answers')
+        await until('!document.querySelector("#interact form")')
+      }
       for(let i=0;i<120;i++){
-        const ok=await evaluate('[...document.querySelectorAll("article:not(.user)")].some(row=>row.innerText.includes('+JSON.stringify(answer)+')) && !document.getElementById("draft").value')
+        const ok=await evaluate('[...document.querySelectorAll("article:not(.user)")].some(row=>row.querySelector("strong") && row.textContent.slice(row.querySelector("strong").textContent.length).trim()==='+JSON.stringify(answer)+') && !document.getElementById("draft").value')
         if(ok)return
         await sleep(750)
       }
@@ -150,6 +194,7 @@ try{
   assert.equal(readFileSync(join(project,'marker'),'utf8').trim(),'browser')
   const before=JSON.parse(cli('list')).State
   assert.equal(before.sessions.length,1)
+  await testInteractions({evaluate,click,capture})
   await send('Page.reload')
   await wait(async()=>await evaluate('document.querySelector("#termBar input")!=null && document.getElementById("network").textContent==="Connected"'))
   assert.deepEqual(JSON.parse(cli('list')).State.sessions,before.sessions)
@@ -180,7 +225,7 @@ try{
     const result=execFileSync(bin,['server','request'],{env,encoding:'utf8',timeout:10000,
       input:JSON.stringify({target,op:'Inspect',id:''})})
     const rows=JSON.parse(result).State.conversation.items
-    for(const word of ['MAPLE','CEDAR'])assert(rows.some(row=>row.type==='agentMessage'&&row.text?.includes(word)))
+    for(const word of ['MAPLE','CEDAR'])assert(rows.some(row=>row.type==='agentMessage'&&row.text?.split('<grove-review-summary>')[0].trim()===word))
     console.log('PASS '+provider+' recovered both replies after explicit server restart')
   }
   if(!provider&&!handoff)console.log('PASS pairing, Files, Checkout, terminal input, reload, draft, mobile width, revocation')

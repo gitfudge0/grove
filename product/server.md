@@ -124,7 +124,16 @@ cargo test -p grove-server -p grove-runtime
 GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove-server --bin grove-server unified_native_reconnect -- --ignored
 node scripts/test-grove-web.mjs
 python3 scripts/test-grove-desktop.py target/debug/grove --web
+scripts/test-headless-network.sh target/debug/grove
 ```
+
+Run the network check as an ordinary Linux user with unprivileged user and
+network namespaces, iproute2, OpenSSH client and server, OpenSSL 3, Python,
+Node and Chromium available. It runs a private relay and a forwarding-only
+SSH fixture. Temporary keys and all permissions are scoped to the disposable
+test setup. The direct, SSH and HTTPS tests use the unified executable.
+The relay case runs the headless service in the Rust test binary so only
+the fixture can override the trusted relay endpoint and CA.
 
 Browser QA needs Chromium and Node 22 or later. The Linux GUI check needs
 Xvfb, libXtst, xprop and ImageMagick. The `--web` option connects Chromium
@@ -133,5 +142,9 @@ Omit it for desktop-only checks. Set `GROVE_CAPTURE_DIR` to a private
 temporary directory to retain screenshots. Browser testing uses a temporary
 home unless explicitly run with `GROVE_LIVE_PROVIDER=Codex` or
 `GROVE_LIVE_PROVIDER=Claude`. Live tests use an existing provider account
-and send two small prompts that can consume quota. Run them only with
-account-owner approval.
+and send small prompts that can consume quota. Run them only with
+account-owner approval. Set `GROVE_TEST_QUESTION=1` for a structured choice
+on the first prompt. Set `GROVE_TEST_DENIAL=1` for a command approval on the
+second prompt. The script will only decline it and may send a separate follow-up if the denial stops the turn. Both depend on the provider
+offering the requested interaction. The default offline browser check uses
+synthetic requests for Codex and Claude and intercepts their replies locally.
