@@ -125,7 +125,14 @@ GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove-server --bin g
 node scripts/test-grove-web.mjs
 python3 scripts/test-grove-desktop.py target/debug/grove --web
 scripts/test-headless-network.sh target/debug/grove
+python3 scripts/test-headless-snapshots.py target/debug/grove
 ```
+
+The Linux snapshot check launches the executable with an isolated home,
+a temporary Git project and a scripted Codex protocol fixture. It verifies
+local review and description captures after the requesting process exits
+and checks that a checkout edit and explicit restart preserve both documents.
+It uses no provider account or external publication.
 
 Run the network check as an ordinary Linux user with unprivileged user and
 network namespaces, iproute2, OpenSSH client and server, OpenSSL 3, Python,

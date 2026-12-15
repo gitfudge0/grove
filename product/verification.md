@@ -30,11 +30,17 @@ replies were present after stopping and restarting the server. The
 browser fixtures also check that streaming and complete review metadata
 stay out of transcript text.
 
+A scripted Codex process exercised the headless review and description
+workflows on a real disposable Git change. Each initiating client exited
+before the result was read by another process. Both HTML digests, the shared
+snapshot fingerprint and their distinct action tokens survived a checkout
+edit and server restart. No result was sent to a remote repository.
+
 The available Claude CLI reported a signed-out account. Repeat the Claude
 check with an authorized existing session. Actor fixtures exercise both
 providers but cannot verify live Claude behavior. Outstanding checks include
 macOS and Windows lifecycle, physical cross-machine connections,
-snapshot publication, live permission grants and live Claude interactions.
+live provider snapshot generation, live permission grants and live Claude interactions.
 See [server QA](server.md#verification) for the commands.
 
 ## Connected computer sessions
