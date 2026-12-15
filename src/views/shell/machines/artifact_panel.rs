@@ -18,6 +18,7 @@ pub(super) struct Panel {
     transcript: std::rc::Rc<HashMap<String, Vec<Row>>>,
     expanded: HashSet<String>,
     pending: Option<(String, Read)>,
+    queued_open: Option<String>,
     download: Option<Download>,
     error: Option<String>,
 }
@@ -27,6 +28,16 @@ struct Download {
     bytes: Vec<u8>,
     identity: Option<(usize, [u8; 32])>,
     hash: Sha256,
+}
+
+impl Panel {
+    fn opening_id(&self) -> Option<&str> {
+        match &self.pending {
+            Some((_, Read::Read { id, .. })) => Some(id),
+            Some((_, Read::List { .. })) => self.queued_open.as_deref(),
+            None => None,
+        }
+    }
 }
 
 impl Download {
@@ -111,6 +122,7 @@ impl Machines {
             self.artifacts.pending = Some((id, read));
             self.artifacts.error = None;
         } else {
+            self.artifacts.queued_open = None;
             self.artifacts.download = None;
             self.artifacts.error = Some("Connection busy. Try again.".into());
         }
@@ -135,6 +147,7 @@ impl Machines {
             return;
         };
         if let Err(error) = self.apply_artifact_reply(read, response, cx) {
+            self.artifacts.queued_open = None;
             self.artifacts.download = None;
             self.artifacts.error = Some(error.to_string());
             if !self.checkout_open {
@@ -155,7 +168,7 @@ impl Machines {
     pub(crate) fn transcript_artifacts(
         &self,
         view: gpui::EntityId,
-    ) -> (std::rc::Rc<HashMap<String, Vec<Row>>>, bool) {
+    ) -> (std::rc::Rc<HashMap<String, Vec<Row>>>, Option<String>) {
         if self.artifacts_available()
             && self
                 .conversation_view()
@@ -163,7 +176,7 @@ impl Machines {
         {
             (
                 self.artifacts.transcript.clone(),
-                self.artifacts.pending.is_some(),
+                self.artifacts.opening_id().map(str::to_owned),
             )
         } else {
             Default::default()
@@ -186,14 +199,25 @@ impl Machines {
     }
 
     fn start_download(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.artifacts.pending.is_none() && self.artifacts.rows.iter().any(|r| r.id == id) {
+        if self.artifacts.opening_id() == Some(&id) {
+            return;
+        }
+        if matches!(self.artifacts.pending, Some((_, Read::List { .. }))) {
+            // The transcript still shows the last complete inventory during pagination.
+            self.artifacts.queued_open = Some(id);
+        } else if self.artifacts.rows.iter().any(|r| r.id == id) {
+            // The host supports one download. Retire the old request so late
+            // chunks cannot open a previous selection or update the new one.
+            self.artifacts.pending = None;
             self.artifacts.download = Some(Download::default());
             self.request_artifact(Read::Read { id, offset: 0 });
-            if let Some(view) = self.conversation_view() {
-                gpui::App::notify(cx, view.entity_id());
-            }
-            cx.notify();
+        } else {
+            return;
         }
+        if let Some(view) = self.conversation_view() {
+            gpui::App::notify(cx, view.entity_id());
+        }
+        cx.notify();
     }
 
     fn apply_artifact_reply(
@@ -232,6 +256,13 @@ impl Machines {
                     panel
                         .expanded
                         .retain(|key| panel.rows.iter().any(|r| r.group == *key));
+                    if let Some(id) = panel.queued_open.take() {
+                        ensure!(
+                            panel.rows.iter().any(|r| r.id == id),
+                            "Artifact unavailable"
+                        );
+                        self.start_download(id, cx);
+                    }
                 }
             }
             (
@@ -488,6 +519,27 @@ impl Machines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_requested_revision_loads_across_pages_and_chunks() {
+        let mut panel = Panel::default();
+        panel.pending = Some(("list".into(), Read::List { offset: 128 }));
+        assert_eq!(panel.opening_id(), None);
+        panel.queued_open = Some("v1".into());
+        assert_eq!(panel.opening_id(), Some("v1"));
+        for offset in [0, 512] {
+            panel.pending = Some((
+                "read".into(),
+                Read::Read {
+                    id: "v2".into(),
+                    offset,
+                },
+            ));
+            assert_eq!(panel.opening_id(), Some("v2"));
+        }
+        panel.pending = None;
+        assert_eq!(panel.opening_id(), None);
+    }
 
     #[test]
     fn download_verifies_the_complete_revision() {

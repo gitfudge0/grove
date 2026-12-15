@@ -322,14 +322,35 @@ fn remote_composer_native_qa() {
                 })).unwrap();
                 let mut opened = false;
                 for step in 0..100 {
+                    // Switch rows before the first reply. Only the new selection may open.
+                    if step == 8 || step == 12 {
+                        cx.update_window(win.into(),|_,w,cx| {
+                            fixture_click(w,cx,980.,if step == 8 { 470. } else { 328. });
+                        }).unwrap();
+                    }
+                    if step == 11 || step == 15 {
+                        let expected = if step == 11 { "2" } else { "1" };
+                        cx.update(|cx| {
+                            let p = panel.read(cx);
+                            let view = p.conversation_view().unwrap().entity_id();
+                            assert_eq!(p.transcript_artifacts(view).1.as_deref(), Some(expected));
+                        });
+                        assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("artifact-loading-{expected}.png"))).status().unwrap().success());
+                    }
+                    if (8..15).contains(&step) {
+                        cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                        continue;
+                    }
                     // Exercise the transcript path with the right panel still closed.
                     if step == 18 {
+                        cx.update(|cx| assert_eq!(cx.windows().len(), 2));
+                        opened = false;
                         assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join("artifact-transcript.png")).status().unwrap().success());
                         cx.update_window(win.into(),|_,w,cx|panel.update(cx,|p,cx|{
                             assert!(!p.checkout_open);
                             let view=p.conversation_view().unwrap().entity_id();
                             let (rows,pending)=p.transcript_artifacts(view);
-                            assert!(!pending);
+                            assert!(pending.is_none());
                             assert_eq!(rows[&crate::remote::artifacts::anchor("a")][0].id,"1");
                             p.action(Ui::Checkout,w,cx).unwrap();
                             cx.notify();
@@ -345,8 +366,12 @@ fn remote_composer_native_qa() {
                     cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
                     if let Ok((_,client::Job::Command(request)))=rx.try_recv() {
                         if let Op::Artifacts(crate::remote::artifacts::Request::Read { id,.. }) = &request.op {
-                            assert_eq!(id,"1");
-                            opened = true;
+                            if step == 15 {
+                                assert_eq!(id,"2");
+                            } else {
+                                assert_eq!(id,"1");
+                                opened = true;
+                            }
                         }
                         let id=request.id.clone();
                         let response=artifact_fixture(request);

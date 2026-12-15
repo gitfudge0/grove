@@ -38,13 +38,14 @@ impl CodexView {
     fn remote_attachments(
         &self,
         rows: &[crate::remote::artifacts::Row],
-        loading: bool,
+        opening: Option<&str>,
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         use gpui_component::Disableable;
         rows.iter()
             .map(|row| {
+                let loading = opening == Some(row.id.as_str());
                 let id = row.id.clone();
                 use grove_core::artifacts::{Artifact, FileOpening};
                 let action = match row
@@ -110,7 +111,7 @@ impl CodexView {
         // Remote publication bytes stay on the host until the reader opens a row.
         // The metadata index is swapped atomically after its last page arrives.
         let view = cx.entity_id();
-        let (remote_rows, loading) = self
+        let (remote_rows, opening) = self
             .remote
             .as_ref()
             .and_then(|remote| remote.upgrade())
@@ -388,8 +389,12 @@ impl CodexView {
                         .child(self.render_tool_row(index, state, false, &focus, window, cx));
                 }
                 if let Some(rows) = publications(item) {
-                    publication =
-                        publication.children(self.remote_attachments(rows, loading, window, cx));
+                    publication = publication.children(self.remote_attachments(
+                        rows,
+                        opening.as_deref(),
+                        window,
+                        cx,
+                    ));
                 }
                 for reference in state
                     .saved
@@ -684,7 +689,12 @@ impl CodexView {
                     .child(row),
             );
             if let Some(rows) = publications(item) {
-                messages = messages.children(self.remote_attachments(rows, loading, window, cx));
+                messages = messages.children(self.remote_attachments(
+                    rows,
+                    opening.as_deref(),
+                    window,
+                    cx,
+                ));
                 message_child += rows.len();
             }
         }

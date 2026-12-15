@@ -102,8 +102,9 @@ impl CodexView {
                         .as_ref()
                         .and_then(|r| r.upgrade())
                         .is_some_and(|remote| {
-                            let (rows, loading) = remote.read(cx).transcript_artifacts(view);
-                            !loading && rows.values().flatten().any(|r| r.id == id)
+                            let (rows, opening) = remote.read(cx).transcript_artifacts(view);
+                            opening.as_deref() != Some(id)
+                                && rows.values().flatten().any(|r| r.id == id)
                         });
                 if available {
                     let id = id.to_owned();
