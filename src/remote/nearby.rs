@@ -1,5 +1,6 @@
 //! Discovery contains no capabilities. Only the encrypted connection supplies
 //! the verification number and the public key to which access is granted.
+mod tailscale;
 use super::*;
 use if_addrs::{IfAddr, Ifv4Addr};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -43,11 +44,15 @@ impl Beacon {
         let enabled = Arc::new(AtomicBool::new(true));
         let running = enabled.clone();
         thread::spawn(move || {
+            let peers = tailscale::peers();
             let response = serde_json::to_vec(&(key, computer_name())).unwrap();
             let mut buf = [0; 128];
             while running.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(300) {
                 if let Ok((n, from)) = socket.recv_from(&mut buf) {
-                    if buf[..n] == query && local_peer(from) {
+                    if buf[..n] == query
+                        && (local_peer(from)
+                            || matches!(from, SocketAddr::V4(a) if peers.contains(a.ip())))
+                    {
                         let _ = socket.send_to(&response, from);
                         thread::sleep(Duration::from_millis(30));
                     }
@@ -137,6 +142,13 @@ fn scan_query(local: &str, query: &[u8]) -> Result<Vec<(String, String, String)>
     if let Ok(local) = probe(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST) {
         probes.push(local);
     }
+    for ip in tailscale::peers() {
+        if let Ok((socket, target)) = probe(Ipv4Addr::UNSPECIFIED, ip) {
+            if socket.connect((target, DISCOVERY)).is_ok() {
+                probes.push((socket, target));
+            }
+        }
+    }
     Ok(discover(local, &probes, DISCOVERY, query))
 }
 
@@ -150,7 +162,11 @@ fn discover(
     let mut buf = [0; 512];
     for _ in 0..2 {
         for (socket, target) in probes {
-            let _ = socket.send_to(query, (*target, port));
+            if socket.peer_addr().is_ok() {
+                let _ = socket.send(query);
+            } else {
+                let _ = socket.send_to(query, (*target, port));
+            }
         }
         // One time budget for all interfaces. Bound work per socket so
         // a noisy adapter cannot starve the remaining networks.
@@ -160,7 +176,9 @@ fn discover(
                 let Ok((n, addr)) = socket.recv_from(&mut buf) else {
                     continue;
                 };
-                if addr.port() != port || !local_peer(addr) {
+                if addr.port() != port
+                    || !(local_peer(addr) || socket.peer_addr().ok() == Some(addr))
+                {
                     continue;
                 }
                 let Ok((key, name)) = serde_json::from_slice::<(String, String)>(&buf[..n]) else {
