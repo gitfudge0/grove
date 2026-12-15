@@ -17,7 +17,7 @@ impl Choice {
         self.catalogs.clear();
         self.checked.clear();
     }
-    fn snapshot(&self, key: &str) -> Snapshot {
+    pub(super) fn snapshot(&self, key: &str) -> Snapshot {
         let provider = if self.agent == "Claude" {
             Provider::Claude
         } else {

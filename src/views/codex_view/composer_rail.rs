@@ -56,6 +56,7 @@ impl CodexView {
         let composer_disabled = frame.input_locked;
         let measured_glow_bounds = frame.glow_bounds.clone();
         let provider = state.saved.provider.label();
+        let launching = self.remote_target.as_ref().is_some_and(|t| t.session == 0);
         let busy = state.status.busy();
         let stopping = busy && self.interrupt_requested_for_turn.is_some();
         self.sync_status_cards(state);
@@ -331,31 +332,8 @@ impl CodexView {
         let pending = conversation
             .and_then(|p| p.conversation_pending_label())
             .or_else(|| (uploading && self.remote.is_none()).then_some("Sending attachments…"));
-        // The projection belongs to the controller only. Never insert fabricated
-        // messages into host history or feed them into transcript navigation.
-        let echo = pending_prompt
-            .filter(|text| !text.trim().is_empty())
-            .map(|text| {
-                div()
-                    .id("remote-pending-message")
-                    .debug_selector(|| "remote-pending-message".into())
-                    .w_full()
-                    .flex()
-                    .justify_end()
-                    .child(
-                        div()
-                            .max_w(rpx(super::USER_BUBBLE_MAX_W))
-                            .min_w_0()
-                            .p(rpx(SPACE_2XL))
-                            .rounded(rpx(RADIUS_PANEL))
-                            .bg(c::BG_RAIL())
-                            .text_color(c::FG())
-                            .truncate()
-                            .child(collapsed_draft_preview(text)),
-                    )
-            });
-        let previewing_draft =
-            echo.is_some() && pending_prompt == Some(self.input.read(cx).value().as_ref());
+        let previewing_draft = pending_prompt == Some(self.input.read(cx).value().as_ref())
+            && self.remote_submission == Some(grove_core::codex::SubmissionMode::Send);
         let transfer = pending
             .map(|label| {
                 composer_tray(window)
@@ -659,7 +637,9 @@ impl CodexView {
                         .size_full(),
                     )
                     .when(
-                        !collapsed && (!self.images.is_empty() || !self.remote_files.is_empty()),
+                        !collapsed
+                            && !previewing_draft
+                            && (!self.images.is_empty() || !self.remote_files.is_empty()),
                         |body| body.child(attachments.mb(rpx(SPACE_LG))),
                     )
                     .child(
@@ -701,15 +681,6 @@ impl CodexView {
                                     .text_color(c::FG())
                                     .p_0(),
                             )
-                            .when(previewing_draft, |field| {
-                                field.child(
-                                    div()
-                                        .absolute()
-                                        .inset_0()
-                                        .text_color(c::FG_DIM())
-                                        .child("Waiting for confirmation…"),
-                                )
-                            })
                             .when(
                                 !previewing_draft && self.next_reply_text(window, cx).is_some(),
                                 |field| {
@@ -856,7 +827,6 @@ impl CodexView {
                             .when(!self.queue_motion_rows.is_empty(), |rail| rail.child(queued))
                             .when_some(dashboard_status, gpui::ParentElement::child)
                             .child(div().w_full().flex().flex_col().flex_shrink_0()
-                            .when_some(echo, gpui::ParentElement::child)
                             .when_some(transfer,gpui::ParentElement::child)
                             .children(self.render_reference_preview(composer_attached, window, cx))
                             .child(
@@ -932,7 +902,7 @@ impl CodexView {
                                     .text_size(rpx(TEXT_MICRO))
                                     .line_height(gpui::phi())
                                     .text_color(c::FG_DIM())
-                                    .when(!stopping && self.dashboard_tray.is_none() && (self.submitted.is_some() || editing || busy), |hints| hints.child(super::super::components::shortcut_hint(if self.submitted.is_some() {
+                                    .when(!launching && !stopping && self.dashboard_tray.is_none() && (self.submitted.is_some() || editing || busy), |hints| hints.child(super::super::components::shortcut_hint(if self.submitted.is_some() {
                                         "Sending…"
                                     } else if editing {
                                         "Enter to save"

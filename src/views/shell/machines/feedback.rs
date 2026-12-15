@@ -26,6 +26,9 @@ impl Machines {
         if !self.online {
             return None;
         }
+        if self.draft.as_ref().is_some_and(|d| d.accepted) {
+            return Some("Synchronizing conversation…");
+        }
         let attachments = self
             .draft
             .as_ref()
@@ -63,9 +66,8 @@ impl Machines {
                 | Op::Plan(..)
                 | Op::FinishSession,
             ) => self.pending_label(),
-            _ => self
-                .pending_prompt()
-                .map(|_| "Waiting for prompt confirmation…"),
+            _ if self.pending_prompt().is_some() => self.pending_label(),
+            _ => None,
         }
     }
 }

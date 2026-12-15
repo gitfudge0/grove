@@ -239,7 +239,7 @@ impl CodexView {
         // Submission receipts and restored/queued drafts must settle before
         // deciding whether the newly completed response has an empty composer.
         self.sync_next_reply(&state, window, cx);
-        let optimistic_items: Vec<_> = self
+        let mut optimistic_items: Vec<_> = self
             .bubble_entrances
             .iter()
             .filter_map(|pending| pending.optimistic.clone())
@@ -251,6 +251,11 @@ impl CodexView {
                     .any(|saved| saved["id"] == item["id"])
             })
             .collect();
+        if let Some(panel) = self.remote.as_ref().and_then(|p| p.upgrade()) {
+            if let Some(message) = panel.read(cx).pending_message(cx.entity_id()) {
+                optimistic_items.push(message.clone());
+            }
+        }
         let transcript = match &self.transcript_cache {
             Some(cache) if cache.matches(&state, &optimistic_items) => cache.clone(),
             _ => {

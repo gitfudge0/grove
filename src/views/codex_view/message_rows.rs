@@ -1088,8 +1088,15 @@ impl CodexView {
                         .child(relative_message_time(timestamp)),
                 );
             }
-            actions = actions.child(self.fork_control(index, Some(id.clone()), true, window, cx));
             let source_index = self.source_item_index(&id, cx);
+            if self
+                .remote_target
+                .as_ref()
+                .is_none_or(|target| target.session != 0 && source_index.is_some())
+            {
+                actions =
+                    actions.child(self.fork_control(index, Some(id.clone()), true, window, cx));
+            }
             let unavailable = source_index.and_then(|index| self.edit_available(index, cx).err());
             if !self.transcript_only() && approval.is_none() && source_index.is_some() {
                 let edit_id = id.clone();

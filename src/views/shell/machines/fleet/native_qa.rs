@@ -296,7 +296,8 @@ fn remote_composer_native_qa() {
             }
             if std::env::var_os("GROVE_REMOTE_FEEDBACK_QA").is_some() {
                 let (tx,rx)=mpsc::sync_channel(4);
-                let text="Find out why search loses focus after I clear a filter.";
+                let text="Image 1  Find out why search loses focus after I clear a filter. Include a regression test and explain why the input moved when the results were refreshed.";
+                let image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
                 let draft = cx.update(|cx| RemoteDraft {
                     destination:None,view:panel.read(cx).conversation_view().unwrap().downgrade(),
                     prompt:text.into(),text:text.into(),selection:Default::default(),
@@ -306,6 +307,9 @@ fn remote_composer_native_qa() {
                         p.worker=Some(tx);
                         p.follow_up(&p.target.clone(),draft.clone(),grove_core::codex::SubmissionMode::Send,cx).unwrap();
                         assert_eq!(p.pending_prompt(),Some(text));
+                        let item=p.pending_message(draft.view.entity_id()).unwrap();
+                        assert_eq!(grove_core::provider::item_text(item),text);
+                        assert!(p.fork_message(item["id"].as_str().unwrap(),cx).is_none());
                     });
                 }).unwrap();
                 let (_,client::Job::Command(req))=rx.try_recv().unwrap() else { panic!("Missing follow-up") };
@@ -320,22 +324,29 @@ fn remote_composer_native_qa() {
                                     p.receive(Update::Reply(Response::Done("Sent".into())),w,cx);
                                     let mut state=p.state.clone();
                                     state.prompt_receipts.insert(req.id.clone(),true);
+                                    p.receive(Update::Reply(Response::State(Box::new(state.clone()))),w,cx);
+                                    assert!(p.pending_message(draft.view.entity_id()).is_some());
+                                    assert_eq!(p.conversation_pending_label(),Some("Synchronizing conversation…"));
+                                    state.prompt_receipts.clear();
+                                    state.conversation.as_mut().unwrap().items.push(draft.message("confirmed"));
                                     p.receive(Update::Reply(Response::State(Box::new(state))),w,cx);
                                     assert!(p.pending_prompt().is_none());
                                 });
                                 hub.update(cx,|_,cx|cx.emit(Navigate::Home));
                             }).unwrap();
                             cx.update_window(win.into(),|_,w,cx| {
-                                hub.update(cx,|f,cx|f.submit(draft.clone(),true,w,cx));
+                                let mut launch=draft.clone();
+                                launch.selection=std::sync::Arc::new(attachments::Selection{images:vec![image.into()],files:vec![]});
+                                hub.update(cx,|f,cx|f.submit(launch,true,w,cx));
                             }).unwrap();
                         }
                         "launch" => {
                             let (_,client::Job::Command(start))=rx.try_recv().unwrap() else {panic!("Missing launch")};
-                            assert!(matches!(start.op,Op::Start{..}));
+                            assert!(matches!(start.op,Op::Outgoing(..)));
                             cx.update_window(win.into(),|_,w,cx| {
                                 assert_eq!(sidebar.read(cx).connected.as_ref(),Some(&panel));
                                 let rows=session_rows(Some(&panel),cx);
-                                assert_eq!(rows.iter().filter(|r|r.selected && r.card.title==text && !r.can_finish).count(),1);
+                                assert_eq!(rows.iter().filter(|r|r.selected && r.card.title==launch_title(text) && !r.can_finish).count(),1);
                                 hub.update(cx,|f,cx| {
                                     f.submit(draft.clone(),true,w,cx);
                                     cx.emit(Navigate::Home);
@@ -344,13 +355,31 @@ fn remote_composer_native_qa() {
                             }).unwrap();
                             cx.update_window(win.into(), |_,w,cx| {
                                 panel.update(cx, |p,cx| {
+                                    let view=p.draft.as_ref().unwrap().launch.as_ref().unwrap().1.view.clone();
+                                    assert_eq!(view.read(cx).remote_target.as_ref().unwrap().session,0);
+                                    view.update(cx,|v,cx|v.restore_remote_draft(grove_core::provider::SavedComposerDraft{
+                                        id:"qa".into(),text:"Follow up".into(),images:vec![image.into()],reference:None
+                                    },w,cx));
                                     p.receive(Update::Reply(Response::Started("g".into(),3,String::new())),w,cx);
                                     let mut state=p.state.clone();
                                     state.selected=3;
                                     state.sessions.push((3,text.into(),"/Grove/drafts".into(),"/Grove".into()));
+                                    let mut card=state.session_cards[&1].clone();
+                                    card.title=text.into();
+                                    state.session_cards.insert(3,card);
+                                    p.receive(Update::Reply(Response::State(Box::new(state.clone()))),w,cx);
+                                    assert!(p.draft.is_some());
                                     state.prompt_receipts.insert(start.id,true);
+                                    let mut waiting=state.clone();
+                                    waiting.conversation=None;
+                                    p.receive(Update::Reply(Response::State(Box::new(waiting))),w,cx);
+                                    assert!(p.draft.is_some());
                                     p.receive(Update::Reply(Response::State(Box::new(state))),w,cx);
                                     assert!(p.draft.is_none());
+                                    assert_eq!(p.conversation_view().unwrap(),view);
+                                    assert_eq!(view.read(cx).remote_target.as_ref().unwrap().session,3);
+                                    assert!(p.fork_message("remote-launch",cx).is_none());
+                                    assert!(p.fork_message("u",cx).is_some());
                                     cx.notify();
                                 });
                                 assert_eq!(session_rows(None,cx).iter().filter(|r|r.card.title==text).count(),1);

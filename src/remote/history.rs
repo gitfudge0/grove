@@ -256,6 +256,10 @@ impl PartialEq for Display {
     }
 }
 impl Display {
+    pub(super) fn items(&self) -> impl DoubleEndedIterator<Item = &Value> {
+        self.items.iter().map(AsRef::as_ref)
+    }
+
     pub(crate) fn checkpoint(&self, id: &str) -> Option<bool> {
         self.activity.checkpoint(id)
     }

@@ -30,6 +30,15 @@ pub(crate) struct ConversationState {
 }
 
 impl ConversationState {
+    pub(crate) fn latest_user_id(&self) -> Option<&str> {
+        let user = |item: &&Value| item["type"] == "userMessage";
+        let item = match &self.history {
+            Some(history) => history.items().rfind(user),
+            None => self.items.iter().rfind(user),
+        }?;
+        item["id"].as_str()
+    }
+
     pub fn capture(s: &Snapshot, access: Access) -> Self {
         Self::capture_for_poll(s, access, true)
     }
@@ -222,6 +231,20 @@ mod tests {
             "Grove".into(),
             "/private/path".into(),
         ))
+    }
+    #[test]
+    fn remote_followups_distinguish_repeated_text_from_prior_turns() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut host = session(provider);
+            for id in ["first", "second"] {
+                host.saved.items.push(json!({"type":"userMessage","id":id,"content":[{"type":"text","text":"Continue"}]}));
+                host.saved
+                    .items
+                    .push(json!({"type":"agentMessage","id":format!("reply-{id}"),"text":"OK"}));
+                let data = ConversationState::capture(&host, Access::Agents);
+                assert_eq!(data.latest_user_id(), Some(id));
+            }
+        }
     }
     #[test]
     fn projected_turns_preserve_roles_tasks_and_client_drafts_for_both_providers() {

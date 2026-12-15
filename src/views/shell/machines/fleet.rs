@@ -476,6 +476,12 @@ impl Fleet {
                 p.checkout_open = false;
                 p.files_open = false;
                 p.remember(cx);
+                let snapshot = choice.snapshot(&p.key);
+                let agent = match choice.agent.as_str() {
+                    "Claude" | "Claude Code" => grove_core::agent::Agent::Claude,
+                    "OpenCode" => grove_core::agent::Agent::OpenCode,
+                    _ => grove_core::agent::Agent::Codex,
+                };
                 p.target = choice.target;
                 p.restore(w, cx);
                 p.state.text.clear();
@@ -495,31 +501,35 @@ impl Fleet {
                         prompt,
                     },
                 )?;
-                if let Some(draft) = &p.draft {
-                    let operation = draft.operation.clone();
-                    cx.spawn(async move |this, cx| loop {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_secs(1))
-                            .await;
-                        if this
-                            .update(cx, |panel, cx| {
-                                if !panel
-                                    .draft
-                                    .as_ref()
-                                    .is_some_and(|d| d.operation == operation)
-                                {
-                                    return false;
-                                }
-                                cx.notify();
-                                true
-                            })
-                            .ok()
-                            != Some(true)
-                        {
-                            break;
-                        }
-                    })
-                    .detach();
+                if let Some(draft) = &mut p.draft {
+                    let mut card = legacy_card(
+                        &p.state,
+                        0,
+                        "New session",
+                        &p.target.checkout,
+                        &p.target.project,
+                    );
+                    card.agent = agent;
+                    card.title = launch_title(&draft.captured.text);
+                    card.status = "Starting".into();
+                    if let Some((_, branch)) =
+                        p.state.checkouts.get(&p.target.project).and_then(|trees| {
+                            trees
+                                .iter()
+                                .find(|(path, name)| path == &p.target.checkout && !name.is_empty())
+                        })
+                    {
+                        card.branch.clone_from(branch);
+                    }
+                    let conversation = conversation::Conversation::launch(
+                        snapshot,
+                        &draft.captured,
+                        &p.target,
+                        &card,
+                        w,
+                        cx,
+                    );
+                    draft.launch = Some((card, conversation));
                 }
                 cx.notify();
                 Ok::<_, anyhow::Error>(())
@@ -814,7 +824,7 @@ impl RemoteTarget {
         };
         let client = panel.read(cx);
         if client.draft.as_ref().is_some_and(|d| {
-            d.launch_agent.is_some()
+            d.launch.is_some()
                 && d.generation == self.target.generation
                 && d.session.unwrap_or_default() == self.target.session
         }) {
@@ -893,26 +903,15 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
         let launch = client
             .draft
             .as_ref()
-            .filter(|d| d.launch_agent.is_some() && d.generation == s.generation);
+            .filter(|d| d.launch.is_some() && d.generation == s.generation);
         if let Some(d) = launch {
-            if let Some(agent) = d.launch_agent {
+            if let Some((card, _)) = &d.launch {
                 let mut target = client.target.clone();
                 target.session = d.session.unwrap_or_default();
-                let mut card = legacy_card(
-                    s,
-                    target.session,
-                    "New session",
-                    &target.checkout,
-                    &target.project,
-                );
-                card.agent = agent;
-                card.title = launch_title(&d.captured.text);
-                card.status = if client.online {
-                    "Starting"
-                } else {
-                    client.connection_label()
+                let mut card = card.clone();
+                if !client.online {
+                    card.status = client.connection_label().into();
                 }
-                .into();
                 rows.push(RemoteRow {
                     can_finish: false,
                     destination: RemoteTarget {

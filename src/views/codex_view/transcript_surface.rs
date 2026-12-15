@@ -257,8 +257,10 @@ impl CodexView {
             {
                 continue;
             }
-            if let Some((key, label, active)) =
-                transcript.work.header(state, &transcript.prepared, index)
+            if let Some((key, label, active)) = transcript
+                .work
+                .header(state, &transcript.prepared, index)
+                .filter(|_| !self.remote_target.as_ref().is_some_and(|t| t.session == 0))
             {
                 message_child += 1;
                 let expanded = self.expanded.contains(&key);

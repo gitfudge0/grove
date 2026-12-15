@@ -985,7 +985,7 @@ fn remote_attachments_preserve_drafts_until_matching_ack(cx: &mut gpui::TestAppC
                     session.state.saved.provider = provider;
                 });
                 view.remote_target = Some(crate::remote::Target {
-                    session: 42,
+                    session: 0,
                     generation: "host-a".into(),
                     ..Default::default()
                 });
@@ -997,7 +997,13 @@ fn remote_attachments_preserve_drafts_until_matching_ack(cx: &mut gpui::TestAppC
         draw(cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
+                // The launch editor accepts a draft before the host assigns its session.
+                assert!(view.remote_draft(cx).is_none());
+                let mut confirmed = view.remote_target.clone().unwrap();
+                confirmed.session = 42;
+                view.confirm_remote_target(confirmed, cx);
                 let draft = view.remote_draft(cx).expect("prepared draft");
+                assert!(draft.text.contains("Compare"));
                 assert_eq!(draft.selection.files, vec![file]);
                 assert_eq!(draft.selection.images.len(), 1);
                 assert!(!draft.prompt.contains("design notes.md"));

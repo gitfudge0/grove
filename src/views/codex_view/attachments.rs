@@ -32,6 +32,19 @@ impl CodexView {
         }
         None
     }
+    pub(crate) fn confirm_remote_target(
+        &mut self,
+        target: crate::remote::Target,
+        cx: &mut Context<Self>,
+    ) {
+        let rebind = self.remote_destination.is_some()
+            && self.remote_destination == self.attachment_destination(cx);
+        self.remote_target = Some(target);
+        if rebind {
+            self.remote_destination = self.attachment_destination(cx);
+        }
+        cx.notify();
+    }
     fn check_destination(&self, cx: &mut Context<Self>) -> bool {
         if !self.images.is_empty() || !self.remote_files.is_empty() {
             if self.remote_destination != self.attachment_destination(cx) {
@@ -77,7 +90,8 @@ impl CodexView {
             && fleet::fleet(cx).is_some_and(|f| f.read(cx).sending_attachments(cx.entity_id(), cx))
     }
     pub(super) fn remote_draft(&mut self, cx: &mut Context<Self>) -> Option<RemoteDraft> {
-        if self.sending_attachments(cx)
+        if self.remote_target.as_ref().is_some_and(|t| t.session == 0)
+            || self.sending_attachments(cx)
             || self
                 .remote
                 .as_ref()

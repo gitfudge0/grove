@@ -9,13 +9,89 @@ use grove_core::provider::SavedSession;
 
 pub(super) struct Conversation {
     session: Entity<CodexSession>,
-    view: Entity<CodexView>,
+    pub(super) view: Entity<CodexView>,
     readonly: bool,
     child: Option<(String, Entity<CodexView>)>,
     pub(super) side_chat: side_chat::SideChat,
     _drafts: Vec<gpui::Subscription>,
 }
 
+impl RemoteDraft {
+    pub(super) fn message(&self, id: &str) -> serde_json::Value {
+        let mut text = self.prompt.clone();
+        for path in &self.selection.files {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&crate::paths::path_basename(&path.to_string_lossy()));
+        }
+        let mut content = vec![serde_json::json!({"type":"text","text":text})];
+        content.extend(
+            self.selection
+                .images
+                .iter()
+                .map(|url| serde_json::json!({"type":"image","url":url})),
+        );
+        serde_json::json!({"type":"userMessage","id":id,"content":content})
+    }
+}
+
+impl Conversation {
+    pub(super) fn launch(
+        mut snapshot: grove_core::provider::Snapshot,
+        draft: &RemoteDraft,
+        target: &Target,
+        card: &SessionCard,
+        w: &mut Window,
+        cx: &mut Context<Machines>,
+    ) -> Self {
+        // This mirror has no transport. The first host snapshot replaces its projected row.
+        snapshot.saved.key = random();
+        snapshot.saved.thread_id = Some(snapshot.saved.key.clone());
+        snapshot.saved.project.clone_from(&card.project);
+        snapshot.saved.cwd.clear();
+        snapshot.status = grove_core::provider::Status::Starting;
+        snapshot.saved.items = vec![draft.message("remote-launch")].into();
+        Self::new(snapshot, target, card, false, w, cx)
+    }
+    fn new(
+        snapshot: grove_core::provider::Snapshot,
+        target: &Target,
+        card: &SessionCard,
+        readonly: bool,
+        w: &mut Window,
+        cx: &mut Context<Machines>,
+    ) -> Self {
+        let saved = snapshot.saved.clone();
+        let session = cx.new(|cx| {
+            let mut mirror = CodexSession::draft_pending(saved, cx);
+            mirror.catalog_loading = false;
+            mirror.state = snapshot.into();
+            mirror
+        });
+        let panel = cx.weak_entity();
+        let view = cx.new(|cx| {
+            let mut view = if readonly {
+                CodexView::history(session.clone(), w, cx)
+            } else {
+                CodexView::new(session.clone(), w, cx)
+            };
+            view.remote = Some(panel);
+            view.remote_target = Some(target.clone());
+            view.set_checkout_context(card.branch.clone(), card.branch.clone(), cx);
+            view
+        });
+        let side_chat = side_chat::SideChat::new(w, cx);
+        Self {
+            session,
+            view,
+            readonly,
+            child: None,
+            side_chat,
+            _drafts: Vec::new(),
+        }
+    }
+}
 impl Machines {
     pub(crate) fn queue_state(
         &self,
@@ -73,6 +149,9 @@ impl Machines {
         if !self.managed {
             return;
         }
+        if self.draft.as_ref().is_some_and(|d| d.launch.is_some()) {
+            return;
+        }
         let s = &self.state;
         self.conversations.retain(|(generation, id), _| {
             generation == &s.generation && s.sessions.iter().any(|row| row.0 == *id)
@@ -103,47 +182,25 @@ impl Machines {
                 SavedSession::empty(random(), data.provider, card.project.clone(), String::new());
             // Opaque display identity. Never resolve the host's cwd or thread locally.
             saved.thread_id = Some(saved.key.clone());
-            let session = cx.new(|cx| {
-                let mut mirror = CodexSession::draft_pending(saved, cx);
-                mirror.catalog_loading = false;
-                data.apply(&mut mirror.state, s.turn.clone());
-                mirror
-            });
-            let panel = cx.weak_entity();
-            let view = cx.new(|cx| {
-                let mut view = if readonly {
-                    CodexView::history(session.clone(), w, cx)
-                } else {
-                    CodexView::new(session.clone(), w, cx)
-                };
-                view.remote = Some(panel);
-                view.remote_target = Some(self.target.clone());
-                view.set_checkout_context(card.branch.clone(), card.branch.clone(), cx);
-                view
-            });
-            let side_chat = side_chat::SideChat::new(w, cx);
-            let _drafts = if !readonly && !s.draft_identity.is_empty() && !self.key.is_empty() {
-                drafts::watch(
-                    &self.key,
-                    &s.draft_identity,
-                    &session,
-                    &view,
-                    &side_chat.input,
-                    w,
-                    cx,
-                )
-            } else {
-                Vec::new()
-            };
-            Conversation {
-                session,
-                view,
-                readonly,
-                child: None,
-                _drafts,
-                side_chat,
-            }
+            let mut snapshot = grove_core::provider::Snapshot::new(saved);
+            data.apply(&mut snapshot, s.turn.clone());
+            Conversation::new(snapshot, &self.target, card, readonly, w, cx)
         });
+        if conversation._drafts.is_empty()
+            && !readonly
+            && !s.draft_identity.is_empty()
+            && !self.key.is_empty()
+        {
+            conversation._drafts = drafts::watch(
+                &self.key,
+                &s.draft_identity,
+                &conversation.session,
+                &conversation.view,
+                &conversation.side_chat.input,
+                w,
+                cx,
+            );
+        }
         conversation.side_chat.sync(s.side_chat.as_ref(), w, cx);
         conversation.session.update(cx, |session, cx| {
             data.apply(&mut session.state, s.turn.clone());
@@ -320,13 +377,24 @@ impl Machines {
         )
     }
     pub(super) fn conversation_header(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let card = &self.state.session_cards[&self.state.selected];
+        let launch = self.draft.as_ref().and_then(|d| d.launch.as_ref());
+        let card = launch
+            .map(|(card, _)| card)
+            .unwrap_or_else(|| &self.state.session_cards[&self.state.selected]);
         let label = if self.online {
-            card.status.as_str()
+            if launch.is_some() {
+                self.pending_label().unwrap_or("Starting")
+            } else {
+                card.status.as_str()
+            }
         } else {
             "Disconnected"
         };
-        let kind = status::session_kind(label);
+        let kind = if launch.is_some() && self.online {
+            status::StatusKind::Pending
+        } else {
+            status::session_kind(label)
+        };
         div()
             .flex()
             .flex_shrink_0()
@@ -428,7 +496,7 @@ impl Machines {
                         self.access == Access::Development
                             || (matches!(action, Ui::Checkout) && self.state.artifact_support)
                     };
-                    if !available {
+                    if launch.is_some() || !available {
                         continue;
                     }
                     let title = match (label, active) {

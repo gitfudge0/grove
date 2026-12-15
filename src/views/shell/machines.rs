@@ -197,7 +197,11 @@ struct HomeDraft {
     operation: String,
     generation: String,
     session: Option<u64>,
-    launch_agent: Option<grove_core::agent::Agent>,
+    launch: Option<(SessionCard, conversation::Conversation)>,
+    // Only direct sends appear in the transcript. Queue and steer keep host ordering.
+    outgoing: Option<serde_json::Value>,
+    previous_user: Option<String>,
+    accepted: bool,
     since: Instant,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -585,7 +589,7 @@ impl Machines {
     }
     fn fail_draft(&mut self, error: &str, cx: &mut Context<Self>) {
         if let Some(d) = self.draft.take() {
-            if d.launch_agent.is_some() {
+            if d.launch.is_some() {
                 fleet::launch_failed(cx.entity(), cx);
             }
             let _ = d
@@ -780,7 +784,7 @@ impl Machines {
                     .filter(|d| d.session == Some(s.selected) && d.generation == s.generation)
                 {
                     let accepted = s.prompt_receipts.get(&d.operation).copied().or_else(|| {
-                        (d.launch_agent.is_some()
+                        (d.launch.is_some()
                             && !s.attachment_support
                             && s.first_prompt == Some(prompt_digest(&d.captured.prompt)))
                         .then_some(true)
@@ -789,18 +793,47 @@ impl Machines {
                         .activity
                         .get(&s.selected)
                         .is_some_and(|v| v == "Failed" || v == "Disconnected");
-                    if accepted == Some(true) {
+                    // Receipts can precede the corresponding history update. Keep
+                    // the same view and row until the host can replace them.
+                    let ready = if d.launch.is_some() || d.outgoing.is_some() {
+                        s.session_cards.contains_key(&s.selected)
+                            && s.conversation
+                                .as_ref()
+                                .and_then(|c| c.latest_user_id())
+                                .is_some_and(|id| {
+                                    d.launch.is_some() || Some(id) != d.previous_user.as_deref()
+                                })
+                    } else {
+                        true
+                    };
+                    let confirmed = accepted == Some(true) || d.accepted;
+                    let timed_out = d.since.elapsed() > std::time::Duration::from_secs(90);
+                    if confirmed && (ready || timed_out) {
                         if let Some(d) = self.draft.take() {
+                            if let Some((_, conversation)) = d.launch {
+                                if self.access >= Access::Agents
+                                    && s.conversation.is_some()
+                                    && s.session_cards.contains_key(&s.selected)
+                                {
+                                    conversation.view.update(cx, |v, cx| {
+                                        v.confirm_remote_target(self.target.clone(), cx)
+                                    });
+                                    self.conversations
+                                        .insert((s.generation.clone(), s.selected), conversation);
+                                }
+                            }
                             let _ = d
                                 .captured
                                 .view
                                 .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
                         }
                         self.status.clear();
-                    } else if accepted == Some(false)
-                        || failed
-                        || d.since.elapsed() > std::time::Duration::from_secs(90)
-                    {
+                    } else if confirmed {
+                        // Do not report an accepted prompt as failed or offer to send it again.
+                        if let Some(draft) = self.draft.as_mut() {
+                            draft.accepted = true;
+                        }
+                    } else if accepted == Some(false) || failed || timed_out {
                         self.fail_draft(
                             "Prompt not confirmed. Check the conversation before retrying.",
                             cx,
@@ -919,7 +952,7 @@ impl Machines {
                             Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
                         ) {
                             if let Some(d) = self.draft.take() {
-                                if d.launch_agent.is_some() {
+                                if d.launch.is_some() {
                                     fleet::launch_failed(cx.entity(), cx);
                                 }
                                 let _ = d
@@ -981,10 +1014,7 @@ impl Machines {
                     Response::Done(msg) => {
                         if msg.starts_with("Previous action") {
                             if !msg.contains("Dispatched")
-                                || self
-                                    .draft
-                                    .as_ref()
-                                    .is_some_and(|d| d.launch_agent.is_some())
+                                || self.draft.as_ref().is_some_and(|d| d.launch.is_some())
                             {
                                 self.fail_draft(&msg, cx);
                             }
@@ -1131,11 +1161,27 @@ impl Machines {
         matches!(self.pending, Some(Op::FinishSession)) && self.closing_session == Some(session)
     }
 
+    pub(crate) fn pending_message(&self, view: gpui::EntityId) -> Option<&serde_json::Value> {
+        let d = self.draft.as_ref()?;
+        if d.captured.view.entity_id() != view || self.pending_prompt().is_none() {
+            return None;
+        }
+        let current = self
+            .state
+            .conversation
+            .as_ref()
+            .and_then(|c| c.latest_user_id());
+        if current.is_some() && current != d.previous_user.as_deref() {
+            return None;
+        }
+        d.outgoing.as_ref()
+    }
+
     pub(crate) fn pending_prompt(&self) -> Option<&str> {
         self.draft
             .as_ref()
             .filter(|d| {
-                d.launch_agent.is_none()
+                d.launch.is_none()
                     && d.generation == self.target.generation
                     && d.session == Some(self.target.session)
             })
@@ -1183,29 +1229,31 @@ impl Machines {
             "Update Grove on the host to send attachments"
         );
         let operation = random();
-        let launch_agent = match &op {
-            Op::Start { agent, .. } => Some(match agent.as_str() {
-                "Claude" | "Claude Code" => grove_core::agent::Agent::Claude,
-                "OpenCode" => grove_core::agent::Agent::OpenCode,
-                _ => grove_core::agent::Agent::Codex,
-            }),
-            _ => None,
-        };
-        let launch = launch_agent.is_some();
+        let launch = matches!(op, Op::Start { .. });
         let outgoing = if draft.selection.empty() {
             op.clone()
         } else {
             Op::Outgoing(Box::new(op.clone()), draft.selection.clone())
         };
         self.enqueue(&self.target, outgoing, operation.clone())?;
+        let outgoing = matches!(op, Op::Prompt(_))
+            .then(|| draft.message(&format!("remote-pending-{operation}")));
+        let previous_user = self
+            .state
+            .conversation
+            .as_ref()
+            .and_then(|c| c.latest_user_id())
+            .map(str::to_owned);
         self.pending = Some(op);
-
         self.draft = Some(HomeDraft {
+            outgoing,
+            previous_user,
+            accepted: false,
             captured: draft,
             generation: self.target.generation.clone(),
             session: (!launch).then_some(self.target.session),
             operation,
-            launch_agent,
+            launch: None,
             since: Instant::now(),
         });
         self.status = self.pending_label().unwrap_or_default().into();
