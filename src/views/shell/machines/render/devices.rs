@@ -251,6 +251,10 @@ pub(super) fn hub(this: &Machines, w: &Window, cx: &Context<Machines>) -> Div {
                     .child(
                         device_row(true)
                             .id(SharedString::from(format!("machine-laptop:{key}")))
+                            .when(index == 0, |row| row.rounded_tl(rpx(RADIUS_PREFERENCE)))
+                            .when(index + 1 == host.book.hosts.len(), |row| {
+                                row.rounded_bl(rpx(RADIUS_PREFERENCE))
+                            })
                             .role(gpui::Role::Button)
                             .aria_label(name.clone())
                             .aria_description(label.clone())
