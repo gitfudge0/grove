@@ -1,5 +1,6 @@
 //! Session-owned, read-only checkout browsing. Disk work is bounded and never blocks paint.
 mod explorer_slot;
+mod remote;
 use super::{
     components::{
         header_control_frame, header_control_with_label_tooltip, project_field_well,
@@ -8,6 +9,7 @@ use super::{
     rpx,
     tokens::*,
 };
+use crate::views::shell::machines::fleet::FilesSource;
 use crate::{icons::icon, theme as c};
 use gpui::{
     div, prelude::*, AnyElement, App, Context, FocusHandle, Focusable, ScrollHandle, SharedString,
@@ -305,10 +307,14 @@ fn read_content(root: &Path, path: &Path, transcript_link: bool) -> Result<Conte
     }
     let text = String::from_utf8(bytes)
         .map_err(|_| "Preview unavailable: this file is not UTF-8 text.".to_owned())?;
+    text_content(text, &path)
+}
+
+fn text_content(text: String, path: &Path) -> Result<Content, String> {
     if text.lines().count() > 20_000 {
         return Err("Preview unavailable: this file has more than 20,000 lines.".into());
     }
-    Ok(Content::text(text.into(), language(&path)))
+    Ok(Content::text(text.into(), language(path)))
 }
 
 pub(super) enum FileBrowserEvent {
@@ -334,7 +340,10 @@ pub(super) struct FileBrowser {
     )>,
     directories: HashMap<PathBuf, Result<Arc<Vec<Entry>>, String>>,
     expanded: HashSet<PathBuf>,
-    pending: HashSet<PathBuf>,
+    pending: HashMap<PathBuf, gpui::Task<()>>,
+    content_task: Option<gpui::Task<()>>,
+    remote: Option<FilesSource>,
+    refresh_cursor: usize,
     pub target: Option<FileTarget>,
     content: Content,
     pub visible: bool,
@@ -358,12 +367,25 @@ pub(super) struct FileBrowser {
 impl gpui::EventEmitter<FileBrowserEvent> for FileBrowser {}
 impl FileBrowser {
     pub fn new(root: PathBuf, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_source(root, None, cx)
+    }
+    pub(super) fn remote(
+        source: FilesSource,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_source(PathBuf::new(), Some(source), cx)
+    }
+    fn with_source(root: PathBuf, remote: Option<FilesSource>, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             artifact: None,
             root: root.clone(),
             directories: HashMap::new(),
             expanded: HashSet::from([root.clone()]),
-            pending: HashSet::new(),
+            pending: HashMap::new(),
+            content_task: None,
+            remote,
+            refresh_cursor: 0,
             target: None,
             content: Content::Loading,
             visible: false,
@@ -408,6 +430,9 @@ impl FileBrowser {
         viewer
     }
     fn external_label(&self) -> Option<&'static str> {
+        if self.remote.is_some() {
+            return None;
+        }
         if self.target.as_ref().is_some_and(FileTarget::is_html) {
             Some("Open in browser")
         } else {
@@ -421,6 +446,9 @@ impl FileBrowser {
         }
     }
     fn open_externally(&self, cx: &mut Context<Self>) {
+        if self.remote.is_some() {
+            return;
+        }
         if let Some((item, toast)) = &self.artifact {
             let opening = if self.target.as_ref().is_some_and(FileTarget::is_html) {
                 grove_core::artifacts::FileOpening::Browser
@@ -453,7 +481,7 @@ impl FileBrowser {
         }
     }
     pub fn set_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if self.root == root {
+        if self.remote.is_some() || self.root == root {
             return;
         }
         self.root.clone_from(&root);
@@ -464,6 +492,7 @@ impl FileBrowser {
         self.return_focus = None;
         self.directories.clear();
         self.pending.clear();
+        self.content_task = None;
         self.expanded = HashSet::from([root.clone()]);
         self.row_focus.clear();
         self.explorer_revealed_focus = None;
@@ -472,17 +501,22 @@ impl FileBrowser {
         cx.notify();
     }
     fn load_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.pending.insert(path.clone()) {
+        if self.pending.contains_key(&path) {
             return;
         }
         let root = self.root.clone();
         let generation = self.root_generation;
         let requested = path.clone();
-        let work = cx
-            .background_executor()
-            .spawn(async move { read_directory(&root, &path) });
+        let source = self.remote.clone();
+        let work = cx.background_executor().spawn(async move {
+            match source {
+                Some(source) => remote::directory(source, &path).await,
+                None => read_directory(&root, &path),
+            }
+        });
         // The generation belongs to this entity/root; a removed browser cannot receive results.
-        cx.spawn(async move |this, cx| {
+        let key = requested.clone();
+        let task = cx.spawn(async move |this, cx| {
             let result = work.await.map(Arc::new);
             let _ = this.update(cx, |this, cx| {
                 if this.root_generation == generation {
@@ -494,15 +528,10 @@ impl FileBrowser {
                     }
                 }
             });
-        })
-        .detach();
+        });
+        self.pending.insert(key, task);
     }
-    pub fn open(&mut self, mut target: FileTarget, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.visible {
-            self.return_focus = window.focused(cx);
-        }
-        // Reveal checkout files using the same canonical paths as directory rows.
-        // Explicit outside-checkout links never broaden the explorer root.
+    fn reveal_local_target(&mut self, target: &mut FileTarget, cx: &mut Context<Self>) {
         if let Ok(path) = checked_path(&self.root, &target.path) {
             target.path.clone_from(&path);
             if let Ok(root) = self.root.canonicalize() {
@@ -518,8 +547,20 @@ impl FileBrowser {
                 }
             }
         }
+    }
+    pub fn open(&mut self, mut target: FileTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible {
+            self.return_focus = window.focused(cx);
+        }
+        // Reveal checkout files using the same canonical paths as directory rows.
+        // Explicit outside-checkout links never broaden the explorer root.
+        if self.remote.is_none() {
+            self.reveal_local_target(&mut target, cx);
+        }
         self.visible = true;
-        self.source = target.line.is_some();
+        // Rendering host Markdown as rich text would allow host-authored image
+        // paths and file links to be resolved on this computer.
+        self.source = self.remote.is_some() || target.line.is_some();
         self.pending_line = target.line;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
@@ -529,10 +570,14 @@ impl FileBrowser {
             .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         let root = self.root.clone();
         let path = target.path.clone();
-        let work = cx
-            .background_executor()
-            .spawn(async move { read_content(&root, &path, target.transcript_link) });
-        cx.spawn(async move |this, cx| {
+        let source = self.remote.clone();
+        let work = cx.background_executor().spawn(async move {
+            match source {
+                Some(source) => remote::content(source, &path).await,
+                None => read_content(&root, &path, target.transcript_link),
+            }
+        });
+        self.content_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation == generation {
@@ -540,8 +585,7 @@ impl FileBrowser {
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        }));
         self.focus.focus(window, cx);
         cx.emit(FileBrowserEvent::Opened);
         cx.notify();
@@ -552,6 +596,7 @@ impl FileBrowser {
             return;
         }
         self.visible = false;
+        self.content_task = None;
         if let Some(focus) = self.return_focus.take() {
             focus.focus(window, cx);
         }
@@ -570,6 +615,9 @@ impl FileBrowser {
         match self.directories.get(path) {
             None => rows.push(ExplorerRow::Message("Loading files…".into(), false)),
             Some(Err(error)) => rows.push(ExplorerRow::Message(error.clone(), true)),
+            Some(Ok(entries)) if entries.is_empty() && self.remote.is_some() => {
+                rows.push(ExplorerRow::Message("Empty folder".into(), false))
+            }
             Some(Ok(entries)) => {
                 for entry in entries.iter() {
                     rows.push(ExplorerRow::File(ExplorerEntry {
@@ -750,8 +798,30 @@ impl FileBrowser {
                             this.refresh_task = None;
                             return false;
                         }
-                        for path in this.expanded.clone() {
-                            this.load_directory(path, cx);
+                        if this.remote.is_some() {
+                            // Rotate through visible folders instead of filling the
+                            // worker queue with concurrent refreshes on slow links.
+                            if this.pending.is_empty() {
+                                let paths: Vec<_> = this
+                                    .expanded
+                                    .iter()
+                                    .filter(|path| {
+                                        path.as_os_str().is_empty()
+                                            || this.row_focus.contains_key(*path)
+                                    })
+                                    .collect();
+                                if !paths.is_empty() {
+                                    let path = paths[this.refresh_cursor % paths.len()].clone();
+                                    this.refresh_cursor = this.refresh_cursor.wrapping_add(1);
+                                    this.load_directory(path, cx);
+                                }
+                            }
+                            // Renew explorer_seen only if the owner still renders the tree.
+                            cx.notify();
+                        } else {
+                            for path in this.expanded.clone() {
+                                this.load_directory(path, cx);
+                            }
                         }
                         true
                     })
@@ -760,8 +830,10 @@ impl FileBrowser {
                     break;
                 }
             }));
-            for path in self.expanded.clone() {
-                self.load_directory(path, cx);
+            if self.remote.is_none() {
+                for path in self.expanded.clone() {
+                    self.load_directory(path, cx);
+                }
             }
         }
         let rows = self.rows(window, cx);
@@ -773,7 +845,12 @@ impl FileBrowser {
             .flex_col()
             .bg(c::BG())
             // Reserve the toolbar row; persistent side-container controls own its actions.
-            .child(div().h(rpx(APPBAR_H)).flex_shrink_0())
+            .when(
+                self.remote
+                    .as_ref()
+                    .is_none_or(|source| !source.in_session()),
+                |d| d.child(div().h(rpx(APPBAR_H)).flex_shrink_0()),
+            )
             .child(
                 div()
                     .flex_1()
@@ -862,13 +939,14 @@ impl Render for FileBrowser {
                 .display()
                 .to_string()
         });
-        let markdown = matches!(
-            &self.content,
-            Content::Text {
-                language: "markdown",
-                ..
-            }
-        );
+        let markdown = self.remote.is_none()
+            && matches!(
+                &self.content,
+                Content::Text {
+                    language: "markdown",
+                    ..
+                }
+            );
         let content = match &self.content {
             Content::Loading => div()
                 .p(rpx(SPACE_3XL))
@@ -1000,13 +1078,15 @@ impl Render for FileBrowser {
                         cx.stop_propagation();
                     }
                 } else if event.keystroke.key == "tab" {
-                    if matches!(
-                        &this.content,
-                        Content::Text {
-                            language: "markdown",
-                            ..
-                        }
-                    ) && !this.source_focus.is_focused(window)
+                    if this.remote.is_none()
+                        && matches!(
+                            &this.content,
+                            Content::Text {
+                                language: "markdown",
+                                ..
+                            }
+                        )
+                        && !this.source_focus.is_focused(window)
                         && !this.browser_focus.is_focused(window)
                     {
                         this.source_focus.focus(window, cx);
@@ -1031,6 +1111,8 @@ impl Render for FileBrowser {
                             "file-back",
                             if self.artifact.is_some() {
                                 "Back to artifacts"
+                            } else if self.remote.as_ref().is_some_and(|s| !s.in_session()) {
+                                "Back to Home"
                             } else {
                                 "Back to conversation"
                             },

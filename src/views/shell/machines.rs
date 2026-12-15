@@ -218,6 +218,7 @@ pub(crate) struct Machines {
     archive: Option<archive::Page>,
     checkout_open: bool,
     files_open: bool,
+    remote_files: Option<fleet::RemoteFiles>,
     draft: Option<HomeDraft>,
     service: Entity<Service>,
     managed: bool,
@@ -373,6 +374,7 @@ impl Machines {
             archive: None,
             checkout_open: false,
             files_open: false,
+            remote_files: None,
             service,
             managed: false,
             page: Page::Hub,
@@ -1373,11 +1375,25 @@ impl Machines {
                     self.checkout_page = None;
                     self.result = None;
                 } else {
-                    self.send(Op::Repository(if self.state.parity {
-                        Repo::Browse(Browse::Directory(String::new()), 0)
+                    if self.state.parity {
+                        let source = fleet::FilesSource::session(self, cx.entity_id())
+                            .context("Choose an available worktree")?;
+                        let restore_checkout = self.checkout_open;
+                        self.remote_files = Some(fleet::RemoteFiles::new(
+                            source,
+                            w,
+                            cx,
+                            move |this, w, cx| {
+                                this.files_open = false;
+                                this.remote_files = None;
+                                this.checkout_open = restore_checkout;
+                                this.focus.focus(w, cx);
+                            },
+                        ));
                     } else {
-                        Repo::Files(String::new())
-                    }))?;
+                        self.send(Op::Repository(Repo::Files(String::new())))?;
+                    }
+                    self.awaiting_checkout = false;
                     self.file_path.update(cx, |i, cx| i.set_value("", w, cx));
                     self.side_chat_open = false;
                     self.checkout_open = false;

@@ -1,19 +1,37 @@
 //! Files occupies the existing right-panel destination; content occupies the canvas.
 use super::*;
 use crate::views::file_browser::{FileBrowser, EXPLORER_WIDTH};
+use crate::views::shell::machines::fleet;
 
 impl Sidebar {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn remote_tree_open(&self) -> bool {
+        self.files_active && self.remote_files.is_some()
+    }
+
     pub(super) fn toggle_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dashboard_open && crate::views::shell::machines::fleet::remote(cx) {
-            if let Ok(source) = crate::views::shell::machines::fleet::home_checkout(cx) {
-                source.browse(crate::remote::Browse::Directory(String::new()), window, cx);
-            }
-            return;
-        }
         let active = self.files_active && self.files_owner == self.selection;
+        self.remote_files = None;
+        if !active && self.dashboard_open && fleet::remote(cx) {
+            let Ok(source) = fleet::home_files(cx) else {
+                return;
+            };
+            self.remote_files = Some(fleet::RemoteFiles::new(
+                source,
+                window,
+                cx,
+                |this, w, cx| {
+                    this.files_active = false;
+                    this.remote_files = None;
+                    if let Some(focus) = &this.files_toggle_focus {
+                        focus.focus(w, cx);
+                    }
+                },
+            ));
+        }
         self.files_active = !active;
         self.files_owner = self.selection.clone();
-        if self.files_active {
+        if self.files_active && self.remote_files.is_none() {
             self.checkout_panel.side_chat_owner = None;
             self.checkout_panel.hidden = false;
             self.dismiss_agent_peek(window, cx);
@@ -27,14 +45,17 @@ impl Sidebar {
             .files_toggle_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        let available = !self.checkout_targets(cx).is_empty();
-        if !available {
-            return crate::views::components::disabled_header_control(
-                "files-toggle",
-                "Choose a checkout to browse files",
-            )
-            .child(icon("folder", ICON_LG, c::FG_DIM()))
-            .into_any_element();
+        let available = if self.dashboard_open && fleet::remote(cx) {
+            fleet::home_files(cx).map(|_| ())
+        } else {
+            (!self.checkout_targets(cx).is_empty())
+                .then_some(())
+                .ok_or("Choose a checkout to browse files")
+        };
+        if let Err(reason) = available {
+            return crate::views::components::disabled_header_control("files-toggle", reason)
+                .child(icon("folder", ICON_LG, c::FG_DIM()))
+                .into_any_element();
         }
         crate::views::components::header_control_with_label_tooltip(
             "files-toggle",
@@ -64,6 +85,28 @@ impl Sidebar {
     ) -> AnyElement {
         // Construct/retain the native transcript first. It owns its browser and draft.
         let mut body = self.render_content_body(window, cx);
+        if self.dashboard_open && fleet::remote(cx) {
+            let Some(files) = self
+                .remote_files
+                .as_ref()
+                .filter(|files| fleet::home_files(cx).is_ok_and(|s| files.matches(&s)))
+            else {
+                self.remote_files = None;
+                self.files_active = false;
+                return body;
+            };
+            if files.browser.read(cx).visible {
+                body = files.browser.clone().into_any_element();
+            }
+            return div()
+                .size_full()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .child(div().flex_1().min_w_0().min_h_0().child(body))
+                .child(files.explorer(window, cx))
+                .into_any_element();
+        }
         let browser = if let Some(Selection::Session(id) | Selection::Home(id)) = self.selection {
             self.codex_views
                 .get(&id)

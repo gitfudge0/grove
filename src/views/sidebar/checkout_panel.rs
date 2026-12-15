@@ -269,6 +269,7 @@ impl Sidebar {
             self.checkout_panel.remote_home = remote_home;
             self.checkout_panel.remote_changes = None;
             self.checkout_panel.change_tools.dismiss();
+            self.remote_files = None;
             self.files_active = false;
             self.history = None;
             self.history_observer = None;

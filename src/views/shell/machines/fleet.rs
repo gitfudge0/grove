@@ -1,8 +1,10 @@
 //! A client per paired computer. Selections are keyed by the pinned device key,
 //! never a display name, project index or host path alone.
 pub(crate) mod catalog;
+mod files;
 use super::*;
 use crate::views::components;
+pub(crate) use files::{home_files, FilesSource, RemoteFiles};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 #[derive(Default, Clone)]
@@ -1048,10 +1050,10 @@ fn checkout_source(
         return Err("Computer offline");
     }
     if client.access != Access::Development {
-        return Err("Full access required to view changes");
+        return Err("Full access required to browse this checkout");
     }
     if !client.state.parity {
-        return Err("Update Grove on the other computer to view changes");
+        return Err("Update Grove on the other computer to browse this checkout");
     }
     let state = &client.state;
     if state.generation.is_empty()

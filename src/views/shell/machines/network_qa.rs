@@ -768,7 +768,30 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             std::fs::read(out.join("project/pairing-check.txt")).unwrap(),
             b"paired"
         );
-        target.session = 0;
+        for id in [session, 0] {
+            target.session = id;
+            for query in [
+                Browse::Directory(String::new()),
+                Browse::File("pairing-check.txt".into()),
+            ] {
+                let Response::Repository(payload, revision, _) =
+                    call(&target, Op::Repository(Repo::Browse(query.clone(), 0)))
+                else {
+                    panic!("missing remote Files response");
+                };
+                assert!(revision.is_empty());
+                let page = serde_json::from_str::<CheckoutPage>(&payload).unwrap();
+                if matches!(query, Browse::Directory(_)) {
+                    assert!(page
+                        .rows
+                        .iter()
+                        .any(|(path, kind)| path == "pairing-check.txt" && kind == "file"));
+                } else {
+                    assert_eq!(page.text, "paired");
+                }
+            }
+        }
+        eprintln!("Verified session and Home file reads against the paired host");
         let Response::Repository(status, _, _) = call(&target, Op::Repository(Repo::Status)) else {
             panic!("missing status")
         };

@@ -98,6 +98,57 @@ fn remote_composer_native_qa() {
         }).unwrap();
         let (panel,mut snap,hub,sidebar)=retained.unwrap();
         cx.spawn(async move|cx|{
+            if std::env::var_os("GROVE_REMOTE_FILES_QA").is_some() {
+                let (tx,rx)=mpsc::sync_channel(8);
+                cx.update_window(win.into(),|_,w,cx|{
+                    panel.update(cx,|p,cx|{
+                        p.worker=Some(tx);
+                        p.state.parity=true;
+                        p.action(Ui::Files,w,cx).unwrap();
+                        cx.notify();
+                    });
+                }).unwrap();
+                std::thread::spawn(move || {
+                    while let Ok((_,job))=rx.recv(){
+                        if let client::Job::Files(target,query,offset,reply)=job{
+                            assert_eq!(target.checkout,"/Grove/drafts");
+                            let mut page=CheckoutPage::default();
+                            match query {
+                                Browse::Directory(path) if path.is_empty()=>page.rows=vec![("src".into(),"folder".into()),("Cargo.toml".into(),"file".into())],
+                                Browse::Directory(path) if path=="src"=>page.rows=vec![("src/main.rs".into(),"file".into())],
+                                Browse::File(path) if path=="src/main.rs"=>{
+                                    if offset==0 { page.text="fn main() {\n".into(); page.next=Some(page.text.len()); }
+                                    else {page.text="    println!(\"Hello from the remote worktree\");\n}".into();}
+                                }
+                                _=>panic!("unexpected remote file request"),
+                            }
+                            let _=reply.send(Ok(page));
+                        }
+                    }
+                });
+                for (step, point) in [("session",None),("expanded",Some((920.,110.))),("viewer",Some((920.,138.))),("back",Some((280.,70.))),("home",None),("home-files",Some((969.,29.))),("revoked",None)] {
+                    cx.update_window(win.into(),|_,w,cx|{
+                        if step=="revoked" {
+                            panel.update(cx,|p,cx|{p.access=Access::Agents;cx.notify();});
+                            hub.update(cx,|_,cx|cx.notify());
+                        }
+                        if step=="home" {hub.update(cx,|_,cx|cx.emit(Navigate::Home));}
+                        if let Some((x,y))=point {fixture_click(w,cx,x,y);}
+                        w.refresh();
+                    }).unwrap();
+                    cx.background_executor().timer(std::time::Duration::from_millis(650)).await;
+                    cx.update(|cx|match step{
+                        "viewer"=>assert_eq!(panel.read(cx).remote_files.as_ref().unwrap().browser.read(cx).loaded_text(),Some("fn main() {\n    println!(\"Hello from the remote worktree\");\n}")),
+                        "back"=>assert!(panel.read(cx).remote_files.is_none()),
+                        "home-files"=>assert!(sidebar.read(cx).remote_tree_open()),
+                        "revoked"=>assert!(!sidebar.read(cx).remote_tree_open()),
+                        _=>(),
+                    });
+                    assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{step}.png"))).status().unwrap().success());
+                }
+                cx.update(|cx|cx.quit());
+                return;
+            }
             if home_qa {
                 let (tx,rx)=mpsc::sync_channel(3);
                 cx.update_window(win.into(),|_,_,cx|{

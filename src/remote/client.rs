@@ -17,6 +17,12 @@ pub enum Job {
         Browse,
         futures::channel::oneshot::Sender<CheckoutPage>,
     ),
+    Files(
+        Target,
+        Browse,
+        usize,
+        futures::channel::oneshot::Sender<Result<CheckoutPage, String>>,
+    ),
 }
 
 pub enum Update {
@@ -266,6 +272,36 @@ pub fn monitor(
                             }
                         }
                     }
+                    Ok((generation, Job::Files(source, query, offset, reply))) => {
+                        if generation != connection || reply.is_canceled() {
+                            continue;
+                        }
+                        if !matches!(query, Browse::Directory(_) | Browse::File(_)) {
+                            let _ = reply.send(Err("Unsupported file request".into()));
+                            continue;
+                        }
+                        // Do not replace the session poll target or consume a command receipt.
+                        let request = Request {
+                            target: source,
+                            id: random(),
+                            op: Op::Repository(Repo::Browse(query, offset)),
+                        };
+                        let page = match client.call(&request) {
+                            Ok(Response::Repository(text, _, _)) => serde_json::from_str(&text)
+                                .map_err(|_| "Invalid remote file response".to_owned()),
+                            Ok(Response::Error(message)) => Err(message),
+                            Ok(Response::Denied) => {
+                                let _ = block_on(events.send(Update::Reply(Response::Denied)));
+                                return;
+                            }
+                            Ok(_) => Err("Unexpected remote file response".into()),
+                            Err(error) => {
+                                last = error.to_string();
+                                break;
+                            }
+                        };
+                        let _ = reply.send(page);
+                    }
                     Ok((generation, Job::Command(call))) => {
                         if generation != connection {
                             // A late UI command can race the disconnect notification.
@@ -460,6 +496,35 @@ mod tests {
         };
         link.put(&checkout::run(&project, &target, op).unwrap())
             .unwrap();
+        let mut read_page = |query, offset| {
+            let (reply, result) = futures::channel::oneshot::channel();
+            tx.send((1, Job::Files(target.clone(), query, offset, reply)))
+                .unwrap();
+            let poll: Request = link.get().unwrap();
+            assert_eq!(poll.target.session, 7);
+            link.put(&Response::State(Box::default())).unwrap();
+            let read: Request = link.get().unwrap();
+            assert!(read.target == target && read.op.passive());
+            let Op::Repository(op @ Repo::Browse(_, actual)) = read.op else {
+                panic!("expected a passive file request")
+            };
+            assert_eq!(actual, offset);
+            let response = checkout::run(&project, &target, op)
+                .unwrap_or_else(|error| Response::Error(error.to_string()));
+            link.put(&response).unwrap();
+            block_on(result).unwrap()
+        };
+        let directory = read_page(Browse::Directory(String::new()), 0).unwrap();
+        assert!(directory
+            .rows
+            .contains(&("remote-only.txt".into(), "file".into())));
+        let suffix = read_page(Browse::File("remote-only.txt".into()), 3).unwrap();
+        assert_eq!(suffix.text, "ote");
+        let outside = read_page(Browse::File("../outside".into()), 0);
+        assert_eq!(
+            outside.err().as_deref(),
+            Some("Select a relative checkout path")
+        );
         let poll: Request = link.get().unwrap();
         assert_eq!(poll.target.session, 7);
         link.put(&Response::Denied).unwrap();

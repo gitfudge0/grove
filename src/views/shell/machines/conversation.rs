@@ -358,6 +358,16 @@ impl Machines {
                     .truncate()
                     .child(card.branch.clone()),
             )
+            .when(self.remote_files.is_some(), |d| {
+                d.child(icon("laptop", ICON_SM, c::MAGENTA())).child(
+                    div()
+                        .min_w_0()
+                        .max_w(gpui::relative(0.17))
+                        .truncate()
+                        .text_color(c::FG_DIM())
+                        .child(self.state.computer.clone()),
+                )
+            })
             .child(icon(card.agent.icon_name(), ICON_LG, c::FG()))
             .child(
                 div()

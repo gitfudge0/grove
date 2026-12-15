@@ -151,12 +151,8 @@ impl Sidebar {
             "git-pull-request",
             Browse::PullRequest,
         );
-        let files = action(
-            "remote-home-files",
-            "Browse files".into(),
-            "folder",
-            Browse::Directory(String::new()),
-        );
+        let files = checkout_row("remote-home-files", "Browse files", "folder", window, cx)
+            .on_click(cx.listener(|this, _, w, cx| this.toggle_files(w, cx)));
         body = match result {
             None => body.child(detail("Loading changes…")),
             Some(Err(())) => body.child(detail("Couldn’t load changes")),

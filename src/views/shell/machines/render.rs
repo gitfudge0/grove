@@ -100,6 +100,24 @@ const CONNECTION_INSET: f32 = 28.;
 
 impl Render for Machines {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.files_open {
+            self.remote_files = None;
+        } else if let Some(files) = &self.remote_files {
+            if !fleet::FilesSource::session(self, cx.entity_id()).is_some_and(|s| files.matches(&s))
+            {
+                self.remote_files = None;
+                self.files_open = false;
+            }
+        }
+        let explorer = self
+            .remote_files
+            .as_ref()
+            .map(|files| files.explorer(w, cx));
+        let viewer = self
+            .remote_files
+            .as_ref()
+            .map(|files| files.browser.clone())
+            .filter(|v| v.read(cx).visible);
         let shared_rows = if self.managed
             && self.state.history_support
             && self.online
@@ -281,7 +299,8 @@ impl Render for Machines {
         let session = self.managed && self.target.session != 0;
         let conversation = self.conversation_view();
         let native = conversation.is_some();
-        let show_checkout = !local
+        let show_checkout = explorer.is_none()
+            && !local
             && self.access == Access::Development
             && (!session || self.checkout_open || self.files_open);
         let viewing = show_checkout
@@ -1197,6 +1216,14 @@ impl Render for Machines {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape" && this.remote_files.is_some() {
+                    this.files_open = false;
+                    this.remote_files = None;
+                    this.focus.focus(w, cx);
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 if !this.keyboard.is_focused(w) {
                     traverse_unhandled_tab(e, w, cx);
                 }
@@ -1235,32 +1262,44 @@ impl Render for Machines {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .when(!native || viewing || self.confirm.is_some(), |d| {
-                                d.child(
-                                    div()
-                                        .id("machines-scroll")
-                                        .flex_1()
-                                        .min_h_0()
-                                        .overflow_y_scroll()
-                                        .child(page),
-                                )
-                            })
-                            .when_some(conversation.filter(|_| !viewing), |d, view| {
-                                d.child(
-                                    div()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .min_w_0()
-                                        .p(rpx(SPACE_3XL))
-                                        .overflow_hidden()
-                                        .child(view),
-                                )
-                            })
+                            .when_some(viewer.clone(), |d, view| d.child(view))
                             .when(
-                                !viewing && !native && session && self.access != Access::View,
+                                viewer.is_none() && (!native || viewing || self.confirm.is_some()),
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .id("machines-scroll")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            .child(page),
+                                    )
+                                },
+                            )
+                            .when_some(
+                                conversation.filter(|_| !viewing && viewer.is_none()),
+                                |d, view| {
+                                    d.child(
+                                        div()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .min_w_0()
+                                            .p(rpx(SPACE_3XL))
+                                            .overflow_hidden()
+                                            .child(view),
+                                    )
+                                },
+                            )
+                            .when(
+                                viewer.is_none()
+                                    && !viewing
+                                    && !native
+                                    && session
+                                    && self.access != Access::View,
                                 |d| d.child(div().p(rpx(SPACE_LG)).child(composer)),
                             ),
                     )
+                    .when_some(explorer, |d, tree| d.child(tree))
                     .when(side_chat, |d| {
                         d.child(
                             div()

@@ -17,6 +17,7 @@ impl Sidebar {
         let was_visible = !self.checkout_panel.hidden && !auto_hidden;
         self.checkout_panel.width_override = Some(width);
         if self.files_active && self.files_owner == self.selection {
+            self.remote_files = None;
             self.files_active = false;
             self.checkout_panel.hidden = false;
             self.checkout_panel.expanded = true;
