@@ -1,16 +1,10 @@
-//! Home has no remote session. Keep its read-only snapshot separate from
-//! local checkout operations and the host's active conversation.
+//! Host-owned checkout snapshots for Home and connected sessions.
 use super::*;
 use crate::remote::Browse;
 
-struct Summary {
-    files: usize,
-    more: bool,
-    totals: Option<(u32, u32)>,
-}
 pub(super) struct Changes {
     checkout: fleet::RemoteCheckout,
-    result: Option<Result<Summary, ()>>,
+    result: Option<Result<ChangeSummary, ()>>,
     refresh: Option<gpui::Task<()>>,
 }
 
@@ -25,7 +19,7 @@ fn detail(text: impl Into<SharedString>) -> gpui::Div {
 }
 
 impl Sidebar {
-    pub(in crate::views::sidebar) fn open_remote_diff(
+    pub(in crate::views) fn open_remote_diff(
         &mut self,
         source: &fleet::RemoteCheckout,
         window: &mut Window,
@@ -43,28 +37,19 @@ impl Sidebar {
         cx.notify();
     }
 
-    pub(super) fn render_remote_home(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(checkout_section_heading(
-                "checkout-changes-heading",
-                "Local changes",
-            ));
-        let checkout = match fleet::home_checkout(cx) {
-            Ok(checkout) => checkout,
-            Err(message) => {
-                self.checkout_panel.remote_changes = None;
-                return body.child(detail(message)).into_any_element();
-            }
+    // Read before the connected panel renders, since resolving a host request
+    // needs access to the same Machines entity that owns its checkout rows.
+    pub(in crate::views::sidebar) fn refresh_remote_changes(&mut self, cx: &mut Context<Self>) {
+        let Some(checkout) = self
+            .checkout_panel
+            .remote_source
+            .as_ref()
+            .filter(|s| s.history_support)
+        else {
+            return;
         };
         let slot = &mut self.checkout_panel.remote_changes;
-        if slot.as_ref().is_none_or(|s| s.checkout != checkout) {
+        if slot.as_ref().is_none_or(|s| &s.checkout != checkout) {
             *slot = Some(Changes {
                 checkout: checkout.clone(),
                 result: None,
@@ -73,37 +58,17 @@ impl Sidebar {
         }
         let changes = slot.as_mut().unwrap();
         if changes.refresh.is_none() {
-            let typed = checkout
-                .history_support
-                .then(|| checkout.read::<Vec<diff::FileChange>>(Browse::WorkingFiles, cx));
-            let legacy = (!checkout.history_support).then(|| checkout.changes(cx));
+            let reply = checkout.working_files(cx);
             let owner = checkout.clone();
             changes.refresh = Some(cx.spawn(async move |this, cx| {
-                let result = if let Some(reply) = typed {
-                    cx.background_spawn(reply)
-                        .await
-                        .map(|files| {
-                            let totals = files.iter().fold((0u32, 0u32), |(a, r), f| {
-                                (a.saturating_add(f.added), r.saturating_add(f.removed))
-                            });
-                            Summary {
-                                files: files.len(),
-                                more: false,
-                                totals: Some(totals),
-                            }
-                        })
-                        .map_err(|_| ())
-                } else {
-                    legacy
-                        .unwrap()
-                        .await
-                        .map(|page| Summary {
-                            files: page.rows.len(),
-                            more: page.next.is_some(),
-                            totals: None,
-                        })
-                        .map_err(|_| ())
-                };
+                let result = cx
+                    .background_spawn(async move {
+                        reply
+                            .await
+                            .map(|(files, classifier)| diff::summarize_with(&files, classifier))
+                            .map_err(|_| ())
+                    })
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     if let Some(current) = this
                         .checkout_panel
@@ -131,12 +96,74 @@ impl Sidebar {
                 });
             }));
         }
+    }
+
+    pub(in crate::views::sidebar) fn remote_change_rows(
+        &self,
+        checkout: &fleet::RemoteCheckout,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        if !checkout.history_support {
+            return detail("Update Grove on the other computer to view changes");
+        }
+        match self
+            .checkout_panel
+            .remote_changes
+            .as_ref()
+            .filter(|s| &s.checkout == checkout)
+            .and_then(|s| s.result.as_ref())
+        {
+            None => div().child(
+                checkout_loading_row(
+                    "checkout-changes",
+                    "Loading changes…",
+                    "unified",
+                    true,
+                    window,
+                    cx,
+                )
+                .disabled(true),
+            ),
+            Some(Err(())) => detail("Couldn’t load changes"),
+            Some(Ok(summary)) if summary.files == 0 => detail("No local changes"),
+            Some(Ok(summary)) => self.change_rows(
+                DiffTarget::Remote(std::rc::Rc::new(checkout.clone())),
+                Some(summary),
+                true,
+                window,
+                cx,
+            ),
+        }
+    }
+
+    pub(super) fn render_remote_home(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(checkout_section_heading(
+                "checkout-changes-heading",
+                "Local changes",
+            ));
+        let checkout = match fleet::home_checkout(cx) {
+            Ok(checkout) => checkout,
+            Err(message) => {
+                self.checkout_panel.remote_changes = None;
+                return body.child(detail(message)).into_any_element();
+            }
+        };
+        self.refresh_remote_changes(cx);
+        body = body.child(self.remote_change_rows(&checkout, window, cx));
         let action = |id, label: String, icon, query: Browse| {
             let source = checkout.clone();
             checkout_row(id, label, icon, window, cx)
                 .on_click(move |_, w, cx| source.browse(query.clone(), w, cx))
         };
-        let result = changes.result.as_ref();
         let legacy = (!checkout.history_support).then(|| {
             action(
                 "remote-home-checkout",
@@ -153,46 +180,12 @@ impl Sidebar {
         );
         let files = checkout_row("remote-home-files", "Browse files", "folder", window, cx)
             .on_click(cx.listener(|this, _, w, cx| this.toggle_files(w, cx)));
-        body = match result {
-            None => body.child(detail("Loading changes…")),
-            Some(Err(())) => body.child(detail("Couldn’t load changes")),
-            Some(Ok(page)) if page.files == 0 => body.child(detail("No local changes")),
-            Some(Ok(page)) => {
-                let count = page.files;
-                let label = match (count, page.more) {
-                    (_, true) => format!("{count}+ files"),
-                    (1, _) => "1 file".into(),
-                    _ => format!("{count} files"),
-                };
-                if let Some((added, removed)) = page.totals {
-                    let widths = change_stat_widths(page.totals, None, window);
-                    let source = checkout.clone();
-                    body.child(
-                        checkout_row("checkout-changes", label, "unified", window, cx)
-                            .child(change_stat_counts(added, removed, widths))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_remote_diff(&source, window, cx);
-                            })),
-                    )
-                } else {
-                    body.child(action(
-                        "checkout-changes",
-                        label,
-                        "unified",
-                        Browse::Changes,
-                    ))
-                }
-            }
-        };
         body = body
             .child(checkout_divider("checkout-divider"))
             .child(checkout_git_heading());
-        let git = action(
-            "remote-home-git",
-            "Git actions".into(),
-            "list",
-            Browse::Changes,
-        );
+        let git_source = checkout.clone();
+        let git = checkout_row("remote-home-git", "Git actions", "list", window, cx)
+            .on_click(move |_, w, cx| git_source.git_actions(w, cx));
         let branch = match legacy {
             Some(row) => row.into_any_element(),
             None => self.render_branch_history_entry(

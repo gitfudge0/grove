@@ -122,33 +122,30 @@ impl Machines {
                 .child(checkout_section_heading("remote-files-header", "Files"))
                 .child(files());
         }
-        let changes = match &self.checkout_page {
-            Some((Browse::Changes, 0, page)) if page.rows.is_empty() => {
-                "No local changes".to_owned()
-            }
-            Some((Browse::Changes, 0, page)) => match (page.rows.len(), page.next) {
-                (count, Some(_)) => format!("{count}+ files"),
-                (1, _) => "1 file".into(),
-                (count, _) => format!("{count} files"),
-            },
-            _ => "View changes".into(),
-        };
         card = card
             .child(checkout_section_heading(
                 "remote-local-header",
                 "Local changes",
             ))
             .child(shared_changes.unwrap_or_else(|| {
-                item(
-                    "remote-local",
-                    changes,
-                    "diff",
-                    if parity {
-                        open(Browse::Changes)
-                    } else {
-                        repo(Repo::Diff)
-                    },
-                )
+                if self.separate && self.state.history_support && self.online {
+                    return checkout_row("remote-local", "View changes", "unified", w, cx)
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Err(error) = fleet::show_changes(&this.key, &this.target, cx) {
+                                this.status = error.to_string();
+                                cx.notify();
+                            }
+                        }))
+                        .into_any_element();
+                }
+                note(if !self.online {
+                    "Computer offline"
+                } else if !self.state.history_support {
+                    "Update Grove on the other computer to view changes"
+                } else {
+                    "Waiting for checkout…"
+                })
                 .into_any_element()
             }))
             .child(checkout_divider("remote-git-divider"))
@@ -213,7 +210,7 @@ impl Machines {
             Ui::CheckoutTool(Git),
         ));
         if matches!(tool, Some(Git | Publish)) {
-            let mut controls = row().child(action("remote-diff", "Diff", "diff", Repo::Diff));
+            let mut controls = row();
             if self.state.history_support {
                 controls = controls.child(action(
                     "remote-revert",
@@ -226,8 +223,8 @@ impl Machines {
                 controls = controls
                     .child(action(
                         "remote-manage",
-                        "Manage changes",
-                        "diff",
+                        "Stage files",
+                        "plus",
                         Repo::Browse(Browse::Changes, 0),
                     ))
                     .child(action(

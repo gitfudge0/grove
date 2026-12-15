@@ -191,19 +191,22 @@ fn remote_composer_native_qa() {
                         w.refresh();
                     }).unwrap();
                     cx.background_executor().timer(std::time::Duration::from_millis(850)).await;
-                    if matches!(name,"drafts"|"search") {
+                    if matches!(name,"drafts"|"search"|"session") {
                         let (_,client::Job::HomeBrowse(target,Browse::WorkingFiles,reply))=rx.try_recv().expect("Home checkout read") else {panic!("Expected checkout read")};
-                        assert_eq!(target.checkout,format!("/Grove/{name}"));
+                        assert_eq!(target.session, u64::from(name == "session"));
+                        assert_eq!(target.checkout,if name=="session" {"/Grove/drafts".to_owned()} else {format!("/Grove/{name}")});
                         if name=="drafts" {
                             stale=Some(reply);
                             continue;
                         }
-                        assert!(stale.take().unwrap().is_canceled());
+                        if name == "search" {
+                            assert!(stale.take().unwrap().is_canceled());
+                        }
                         let files = vec![grove_core::diff::FileChange {
                             path: "remote-only.rs".into(),
                             status: grove_core::diff::Status::Modified,
-                            added: 18,
-                            removed: 6,
+                            added: 1,
+                            removed: 1,
                         }];
                         assert!(reply.send(CheckoutPage {
                             text: serde_json::to_string(&files).unwrap(),
@@ -217,6 +220,42 @@ fn remote_composer_native_qa() {
                     }
                     assert!(rx.try_recv().is_err());
                     assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{name}.png"))).status().unwrap().success());
+                    if matches!(name, "search" | "session") && std::env::var_os("GROVE_REMOTE_DIFF_QA").is_some() {
+                        cx.update_window(win.into(), |_, w, cx| {
+                            let point = sidebar.read(cx).changes_bounds().center();
+                            fixture_click(w, cx, point.x.into(), point.y.into());
+                            w.refresh();
+                        }).unwrap();
+                        cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                        let (_, client::Job::HomeBrowse(target, Browse::WorkingFiles, reply)) =
+                            rx.try_recv().expect("native diff file register")
+                        else { panic!("expected structured working files") };
+                        assert_eq!(target.session, u64::from(name=="session"));
+                        let files = vec![grove_core::diff::FileChange {
+                            path: "remote-only.rs".into(), status: grove_core::diff::Status::Modified,
+                            added: 1, removed: 1,
+                        }];
+                        assert!(reply.send(CheckoutPage {text: serde_json::to_string(&files).unwrap(), ..Default::default()}).is_ok());
+                        cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                        let (_, client::Job::HomeBrowse(owner, Browse::WorkingPatch(path), reply)) =
+                            rx.try_recv().expect("selected file patch")
+                        else { panic!("expected a native file patch") };
+                        assert!(owner == target);
+                        assert_eq!(path, "remote-only.rs");
+                        use grove_core::diff::{Patch, Hunk, Line, LineKind};
+                        let patch = Patch::Text {hunks:vec![Hunk {
+                            old_start:1, new_start:1, header:"-1 +1".into(),
+                            lines:vec![
+                                Line {kind:LineKind::Del,old_no:Some(1),new_no:None,text:"let active = false;".into()},
+                                Line {kind:LineKind::Add,old_no:None,new_no:Some(1),text:"let active = true;".into()},
+                            ],
+                        }],no_newline_at_eof:false};
+                        assert!(reply.send(CheckoutPage {text:serde_json::to_string(&patch).unwrap(),..Default::default()}).is_ok());
+                        cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
+                        assert!(std::process::Command::new("import").arg("-window").arg(title)
+                            .arg(out.join(format!("{name}-diff.png"))).status().unwrap().success());
+                        continue;
+                    }
                     if matches!(name,"search"|"session") {
                         let session = name == "session";
                         for (stage, limit) in [("branch-preview", 5), ("branch-history", 100)] {

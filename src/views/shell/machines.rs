@@ -962,6 +962,9 @@ impl Machines {
                         {
                             return;
                         }
+                        let overview = self.managed
+                            && self.state.parity
+                            && matches!(sent, Some(Op::Repository(Repo::Status)));
                         self.checkout_page = match sent {
                             Some(Op::Repository(Repo::Browse(query, offset))) => {
                                 serde_json::from_str(&text)
@@ -970,7 +973,7 @@ impl Machines {
                             }
                             _ => None,
                         };
-                        self.result = Some(text);
+                        self.result = (!overview).then_some(text);
                         self.trees = paths;
                         self.target.revision = revision;
                         self.status.clear();
@@ -1752,8 +1755,7 @@ impl Machines {
 }
 fn checkout_parent(query: &Browse) -> Option<Browse> {
     match query {
-        Browse::Diff(_) => Some(Browse::Changes),
-        Browse::Hunk(path, _) => Some(Browse::Diff(path.clone())),
+        Browse::Hunk(..) => Some(Browse::Changes),
         Browse::Commit(_) => Some(Browse::History),
         Browse::Directory(path) | Browse::File(path) if !path.is_empty() => {
             // A Windows host uses backslashes even on a Unix controller.
@@ -1770,9 +1772,7 @@ fn checkout_parent(query: &Browse) -> Option<Browse> {
 #[test]
 fn remote_checkout_back_tracks_the_host_hierarchy() {
     let query = Browse::Hunk("src/main.rs".into(), true);
-    let diff = checkout_parent(&query).unwrap();
-    assert!(matches!(&diff, Browse::Diff(path) if path == "src/main.rs"));
-    assert!(matches!(checkout_parent(&diff), Some(Browse::Changes)));
+    assert!(matches!(checkout_parent(&query), Some(Browse::Changes)));
     assert!(matches!(
         checkout_parent(&Browse::Commit("f".repeat(40))),
         Some(Browse::History)

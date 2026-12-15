@@ -83,6 +83,8 @@ fn script_tooltip_content(text: SharedString, window: &Window) -> gpui_component
 
 #[derive(Default)]
 pub(super) struct CheckoutPanel {
+    #[cfg(all(test, target_os = "linux"))]
+    changes_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     remote_home: bool,
     pub(super) remote_source: Option<fleet::RemoteCheckout>,
     remote_changes: Option<remote_home::Changes>,
@@ -248,8 +250,228 @@ pub(super) fn selected_checkout(
     }
 }
 
+#[derive(Clone)]
+enum DiffTarget {
+    Local(String),
+    Remote(std::rc::Rc<fleet::RemoteCheckout>),
+}
+
+impl DiffTarget {
+    fn open(
+        &self,
+        sidebar: &mut Sidebar,
+        filter: Option<(diff::ChangeGroup, Option<String>, diff::ChangeClassifier)>,
+        window: &mut Window,
+        cx: &mut Context<Sidebar>,
+    ) {
+        let previous = sidebar.diff_viewer.clone();
+        match self {
+            Self::Local(path) => sidebar.act(Action::OpenWorktreeDiff(path.clone()), window, cx),
+            Self::Remote(source) => sidebar.open_remote_diff(source, window, cx),
+        }
+        // Navigation can be blocked or the captured computer may have changed.
+        if sidebar.diff_viewer == previous {
+            return;
+        }
+        if let (Some((group, child, classifier)), Some(viewer)) = (filter, &sidebar.diff_viewer) {
+            viewer.update(cx, |viewer, cx| {
+                viewer.set_category(group, child, classifier, cx)
+            });
+        }
+    }
+}
+
 impl Sidebar {
-    pub(super) fn sync_checkout_source(
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn changes_bounds(&self) -> gpui::Bounds<gpui::Pixels> {
+        self.checkout_panel.changes_bounds.get()
+    }
+
+    fn change_rows(
+        &self,
+        source: DiffTarget,
+        summary: Option<&ChangeSummary>,
+        enabled: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let mut changes_section = div().flex().flex_col().min_w_0();
+        let totals = match (summary, &source) {
+            (Some(summary), _) => Some(summary.groups.iter().fold((0u32, 0u32), |(a, r), g| {
+                (a.saturating_add(g.1), r.saturating_add(g.2))
+            })),
+            (None, DiffTarget::Local(path)) => {
+                let tree = self.runtime.read(cx).tree.read(cx);
+                tree.git_state(crate::paths::normalize_wt_path(path))
+                    .filter(|changes| changes.dirty || changes.added > 0 || changes.removed > 0)
+                    .map(|changes| (changes.added, changes.removed))
+            }
+            (None, DiffTarget::Remote(_)) => None,
+        };
+        let stat_widths = change_stat_widths(totals, summary, window);
+        let changes_label = match summary {
+            Some(summary) if summary.files == 1 => "1 file".to_owned(),
+            Some(summary) => format!("{} files", summary.files),
+            None => "Changes".to_owned(),
+        };
+        let mut changes_row = checkout_loading_row(
+            "checkout-changes",
+            changes_label,
+            "unified",
+            false,
+            window,
+            cx,
+        )
+        .disabled(!enabled);
+        if let Some((added, removed)) = totals {
+            changes_row = changes_row.child(change_stat_counts(added, removed, stat_widths));
+        }
+        #[cfg(all(test, target_os = "linux"))]
+        let changes_row = changes_row.child({
+            let bounds = self.checkout_panel.changes_bounds.clone();
+            gpui::canvas(move |rect, _, _| bounds.set(rect), |_, (), _, _| {})
+                .absolute()
+                .inset_0()
+        });
+        let target = source.clone();
+        changes_section = changes_section.child(changes_row.on_click(cx.listener(
+            move |this, _, window, cx| {
+                target.open(this, None, window, cx);
+            },
+        )));
+        if let Some(summary) = summary {
+            for &(group, added, removed) in &summary.groups {
+                let children: Vec<_> = summary
+                    .subgroups
+                    .iter()
+                    .filter(|(parent, _, _, _)| *parent == group)
+                    .collect();
+                let expanded = self.checkout_panel.expanded_categories.contains(&group);
+                let target = source.clone();
+                let classifier = summary.classifier.clone();
+                let mut row = div().flex().items_center().px(rpx(SPACE_2XL));
+                if !children.is_empty() {
+                    row = row.child(
+                        checkout_action(
+                            format!("checkout-category-toggle-{}", group.label()),
+                            format!(
+                                "{} {} subcategories",
+                                if expanded { "Hide" } else { "Show" },
+                                group.label()
+                            ),
+                            false,
+                            window,
+                            cx,
+                        )
+                        .debug_selector(move || {
+                            format!("checkout-category-toggle-{}", group.label())
+                        })
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path(if expanded {
+                                    "icons/chev-down.svg"
+                                } else {
+                                    "icons/chev-right.svg"
+                                })
+                                .size(rpx(ICON_SM)),
+                        )
+                        .icon_only()
+                        .w(rpx(CONTROL_H))
+                        .h(rpx(CARD_LINE_SM_H))
+                        .flex_shrink_0()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.checkout_panel.expanded_categories.remove(&group) {
+                                this.checkout_panel.expanded_categories.insert(group);
+                            }
+                            cx.notify();
+                        })),
+                    );
+                } else {
+                    row = row.child(div().w(rpx(CONTROL_H)).flex_shrink_0());
+                }
+                row = row.child(
+                    checkout_action(
+                        format!("checkout-category-{}", group.label()),
+                        format!("Show {} changes", group.label()),
+                        false,
+                        window,
+                        cx,
+                    )
+                    .debug_selector(move || group.label().into())
+                    .icon_only()
+                    .flex_1()
+                    .min_w_0()
+                    .h(rpx(CARD_LINE_SM_H))
+                    .px(rpx(SPACE_XS))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG_DIM())
+                            .group_hover("neutral-control", |text| text.text_color(c::FG()))
+                            .child(group.label()),
+                    )
+                    .child(change_stat_counts(added, removed, stat_widths))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        target.open(this, Some((group, None, classifier.clone())), window, cx);
+                    })),
+                );
+                changes_section = changes_section.child(row);
+                if expanded {
+                    for (_, child, added, removed) in children {
+                        let target = source.clone();
+                        let child = child.clone();
+                        let label = child.clone();
+                        let selector = format!("checkout-subcategory-{}-{child}", group.label());
+                        let classifier = summary.classifier.clone();
+                        changes_section = changes_section.child(
+                            checkout_action(
+                                selector.clone(),
+                                format!("Show {}: {child} changes", group.label()),
+                                false,
+                                window,
+                                cx,
+                            )
+                            .debug_selector(move || selector.clone())
+                            .icon_only()
+                            .w_full()
+                            .h(rpx(CARD_LINE_SM_H))
+                            .px(rpx(SPACE_2XL))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .pl(rpx(CONTROL_H + SPACE_LG))
+                                    .truncate()
+                                    .text_size(rpx(TEXT_SMALL))
+                                    .text_color(c::FG_DIM())
+                                    .group_hover("neutral-control", |text| text.text_color(c::FG()))
+                                    .child(label),
+                            )
+                            .child(change_stat_counts(*added, *removed, stat_widths))
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    target.open(
+                                        this,
+                                        Some((group, Some(child.clone()), classifier.clone())),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        );
+                    }
+                }
+            }
+        }
+        changes_section
+    }
+}
+
+impl Sidebar {
+    pub(in crate::views) fn sync_checkout_source(
         &mut self,
         remote_home: bool,
         source: Option<fleet::RemoteCheckout>,
@@ -268,6 +490,7 @@ impl Sidebar {
             self.branch_entry = None;
             self.checkout_panel.remote_home = remote_home;
             self.checkout_panel.remote_changes = None;
+            self.checkout_panel.expanded_categories.clear();
             self.checkout_panel.change_tools.dismiss();
             self.remote_files = None;
             self.files_active = false;
@@ -525,6 +748,7 @@ impl Sidebar {
         }
         if remote_home && self.checkout_panel.hidden {
             self.checkout_panel.remote_changes = None;
+            self.checkout_panel.expanded_categories.clear();
         }
         let has_agents = !self.dashboard_open && self.selected_session_has_agents(cx);
         let has_plan = !self.dashboard_open && !self.selected_plan_artifacts(cx).is_empty();
@@ -1000,223 +1224,13 @@ impl Sidebar {
                     }
                     if dirty {
                         has_changes = true;
-                        let summary = self
-                            .checkout_panel
-                            .summary
-                            .clone()
-                            .filter(|summary| dirty && summary.files > 0);
-                        let totals = match &summary {
-                            Some(summary) => {
-                                Some(summary.groups.iter().fold((0u32, 0u32), |(a, r), g| {
-                                    (a.saturating_add(g.1), r.saturating_add(g.2))
-                                }))
-                            }
-                            None => {
-                                let tree = self.runtime.read(cx).tree.read(cx);
-                                tree.git_state(crate::paths::normalize_wt_path(&path))
-                                    .filter(|changes| {
-                                        changes.dirty || changes.added > 0 || changes.removed > 0
-                                    })
-                                    .map(|changes| (changes.added, changes.removed))
-                            }
-                        };
-                        let stat_widths = change_stat_widths(totals, summary.as_ref(), window);
-                        let changes_label = match &summary {
-                            Some(summary) if summary.files == 1 => "1 file".to_owned(),
-                            Some(summary) => format!("{} files", summary.files),
-                            None => "Changes".to_owned(),
-                        };
-                        let mut changes_row = checkout_loading_row(
-                            "checkout-changes",
-                            changes_label,
-                            "unified",
-                            false,
+                        changes_section = self.change_rows(
+                            DiffTarget::Local(path.clone()),
+                            self.checkout_panel.summary.as_ref().filter(|s| s.files > 0),
+                            state.is_some(),
                             window,
                             cx,
-                        )
-                        .disabled(state.is_none());
-                        if let Some((added, removed)) = totals {
-                            changes_row =
-                                changes_row.child(change_stat_counts(added, removed, stat_widths));
-                        }
-                        let target = path.clone();
-                        changes_section = changes_section.child(changes_row.on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.act(Action::OpenWorktreeDiff(target.clone()), window, cx);
-                            },
-                        )));
-                        if let Some(summary) = summary {
-                            for &(group, added, removed) in &summary.groups {
-                                let children: Vec<_> = summary
-                                    .subgroups
-                                    .iter()
-                                    .filter(|(parent, _, _, _)| *parent == group)
-                                    .collect();
-                                let expanded =
-                                    self.checkout_panel.expanded_categories.contains(&group);
-                                let target = path.clone();
-                                let classifier = summary.classifier.clone();
-                                let mut row = div().flex().items_center().px(rpx(SPACE_2XL));
-                                if !children.is_empty() {
-                                    row = row.child(
-                                        checkout_action(
-                                            format!("checkout-category-toggle-{}", group.label()),
-                                            format!(
-                                                "{} {} subcategories",
-                                                if expanded { "Hide" } else { "Show" },
-                                                group.label()
-                                            ),
-                                            false,
-                                            window,
-                                            cx,
-                                        )
-                                        .debug_selector(move || {
-                                            format!("checkout-category-toggle-{}", group.label())
-                                        })
-                                        .icon(
-                                            gpui_component::Icon::default()
-                                                .path(if expanded {
-                                                    "icons/chev-down.svg"
-                                                } else {
-                                                    "icons/chev-right.svg"
-                                                })
-                                                .size(rpx(ICON_SM)),
-                                        )
-                                        .icon_only()
-                                        .w(rpx(CONTROL_H))
-                                        .h(rpx(CARD_LINE_SM_H))
-                                        .flex_shrink_0()
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                if !this
-                                                    .checkout_panel
-                                                    .expanded_categories
-                                                    .remove(&group)
-                                                {
-                                                    this.checkout_panel
-                                                        .expanded_categories
-                                                        .insert(group);
-                                                }
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    );
-                                } else {
-                                    row = row.child(div().w(rpx(CONTROL_H)).flex_shrink_0());
-                                }
-                                row = row.child(
-                                    checkout_action(
-                                        format!("checkout-category-{}", group.label()),
-                                        format!("Show {} changes", group.label()),
-                                        false,
-                                        window,
-                                        cx,
-                                    )
-                                    .debug_selector(move || group.label().into())
-                                    .icon_only()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(rpx(CARD_LINE_SM_H))
-                                    .px(rpx(SPACE_XS))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(rpx(TEXT_SMALL))
-                                            .text_color(c::FG_DIM())
-                                            .group_hover("neutral-control", |text| {
-                                                text.text_color(c::FG())
-                                            })
-                                            .child(group.label()),
-                                    )
-                                    .child(change_stat_counts(added, removed, stat_widths))
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.act(
-                                                Action::OpenWorktreeDiff(target.clone()),
-                                                window,
-                                                cx,
-                                            );
-                                            if let Some(viewer) = &this.diff_viewer {
-                                                viewer.update(cx, |viewer, cx| {
-                                                    viewer.set_category(
-                                                        group,
-                                                        None,
-                                                        classifier.clone(),
-                                                        cx,
-                                                    );
-                                                });
-                                            }
-                                        },
-                                    )),
-                                );
-                                changes_section = changes_section.child(row);
-                                if expanded {
-                                    for (_, child, added, removed) in children {
-                                        let target = path.clone();
-                                        let child = child.clone();
-                                        let label = child.clone();
-                                        let selector = format!(
-                                            "checkout-subcategory-{}-{child}",
-                                            group.label()
-                                        );
-                                        let classifier = summary.classifier.clone();
-                                        changes_section = changes_section.child(
-                                            checkout_action(
-                                                selector.clone(),
-                                                format!("Show {}: {child} changes", group.label()),
-                                                false,
-                                                window,
-                                                cx,
-                                            )
-                                            .debug_selector(move || selector.clone())
-                                            .icon_only()
-                                            .w_full()
-                                            .h(rpx(CARD_LINE_SM_H))
-                                            .px(rpx(SPACE_2XL))
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .pl(rpx(CONTROL_H + SPACE_LG))
-                                                    .truncate()
-                                                    .text_size(rpx(TEXT_SMALL))
-                                                    .text_color(c::FG_DIM())
-                                                    .group_hover("neutral-control", |text| {
-                                                        text.text_color(c::FG())
-                                                    })
-                                                    .child(label),
-                                            )
-                                            .child(change_stat_counts(
-                                                *added,
-                                                *removed,
-                                                stat_widths,
-                                            ))
-                                            .on_click(
-                                                cx.listener(move |this, _, window, cx| {
-                                                    this.act(
-                                                        Action::OpenWorktreeDiff(target.clone()),
-                                                        window,
-                                                        cx,
-                                                    );
-                                                    if let Some(viewer) = &this.diff_viewer {
-                                                        viewer.update(cx, |viewer, cx| {
-                                                            viewer.set_category(
-                                                                group,
-                                                                Some(child.clone()),
-                                                                classifier.clone(),
-                                                                cx,
-                                                            );
-                                                        });
-                                                    }
-                                                }),
-                                            ),
-                                        );
-                                    }
-                                }
-                            }
-                        }
+                        );
                     }
                     pr_section = self.render_checkout_pr(&path, state.as_ref(), window, cx);
                     if self.checkout_panel.feedback.get(&path, "pull").is_some()

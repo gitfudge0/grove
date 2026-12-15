@@ -228,7 +228,7 @@ impl DiffViewerState {
         if self.live_refresh_inflight {
             return;
         }
-        let read = source.read::<Vec<FileChange>>(Browse::WorkingFiles, cx);
+        let read = source.working_files(cx);
         self.live_refresh_inflight = true;
         self.loading = self.files.is_empty();
         self.files_failed = false;
@@ -243,7 +243,8 @@ impl DiffViewerState {
                     return;
                 }
                 match result {
-                    Ok(files) => {
+                    Ok((files, classifier)) => {
+                        this.classifier = classifier;
                         // Counts alone cannot prove content is unchanged. Keep
                         // the visible patch while reloading it, and discard
                         // other entries before navigating a new snapshot.

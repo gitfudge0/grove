@@ -47,6 +47,8 @@ pub(crate) enum Edit {
 pub(crate) struct CheckoutPage {
     #[serde(default)]
     pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classifier: Option<diff::ChangeClassifier>,
     pub text: String,
     pub rows: Vec<(String, String)>,
     pub next: Option<usize>,
@@ -221,6 +223,12 @@ impl Browse {
                         .map_err(|_| anyhow::anyhow!("Could not read this working diff."))?;
                     serde_json::to_string(&patch)?
                 } else {
+                    // Keep the file array compatible with older controllers.
+                    // Resolve optional checkout mappings inside the host root.
+                    page.classifier = relative(root, ".grove/change-categories.json")
+                        .ok()
+                        .filter(|path| path.is_file())
+                        .map(|path| diff::ChangeClassifier::load_file(&path));
                     serde_json::to_string(&files)?
                 };
                 return Ok(page);
@@ -542,6 +550,39 @@ mod tests {
                 err.to_string(),
                 "Commit unavailable. Refresh branch history."
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn working_files_include_only_checkout_scoped_categories() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("repo");
+        std::fs::create_dir(&root)?;
+        let _reader = passive_reader(root.to_str().unwrap())?;
+        std::fs::create_dir(root.join(".grove"))?;
+        let config = root.join(".grove/change-categories.json");
+        std::fs::write(
+            &config,
+            r#"{"rules":[{"path":"src/","category":"docs","subcategory":"Examples"}]}"#,
+        )?;
+        std::fs::create_dir(root.join("src"))?;
+        std::fs::write(root.join("src/main.rs"), "fn main() {}")?;
+        let page = Browse::WorkingFiles.read(&root, 0)?;
+        let decoded: CheckoutPage = serde_json::from_str(&serde_json::to_string(&page)?)?;
+        let files: Vec<diff::FileChange> = serde_json::from_str(&decoded.text)?;
+        let classifier = decoded.classifier.unwrap();
+        assert!(classifier.matches("src/main.rs", diff::ChangeGroup::Docs, Some("Examples")));
+        assert_eq!(
+            diff::summarize_with(&files, classifier),
+            diff::summarize_checkout(root.to_str().unwrap())
+        );
+        #[cfg(unix)]
+        {
+            let outside = temp.path().join("outside");
+            std::fs::rename(&config, &outside)?;
+            std::os::unix::fs::symlink(outside, config)?;
+            assert!(Browse::WorkingFiles.read(&root, 0)?.classifier.is_none());
         }
         Ok(())
     }

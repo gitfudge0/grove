@@ -101,6 +101,7 @@ impl Render for Sidebar {
                 false,
                 crate::views::shell::machines::fleet::connected_checkout(&panel, cx),
             );
+            self.refresh_remote_changes(cx);
             let sidebar = cx.weak_entity();
             panel.update(cx, |p, _| {
                 p.header_insets = insets;

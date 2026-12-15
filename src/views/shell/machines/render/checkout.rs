@@ -1,7 +1,10 @@
 //! Render controller-owned controls from host data. Never accept actions from
 //! returned file contents or attempt to open host paths on the controller.
 use super::*;
-use gpui_component::Disableable as _;
+use gpui_component::{
+    menu::{DropdownMenu, PopupMenuItem},
+    Disableable as _,
+};
 
 impl Machines {
     pub(super) fn checkout_results(
@@ -39,7 +42,7 @@ impl Machines {
             | Browse::File(name)
             | Browse::Diff(name)
             | Browse::Hunk(name, _) => name.as_str(),
-            Browse::Changes => "Local changes",
+            Browse::Changes => "Stage or unstage files",
             Browse::Find(_) => "Search results",
             Browse::History => "Branch history",
             Browse::Commit(_) => "Commit details",
@@ -78,7 +81,7 @@ impl Machines {
                 _ => "No results",
             }));
         }
-        for (name, detail) in &page.rows {
+        for (index, (name, detail)) in page.rows.iter().enumerate() {
             let mut entry = div().flex().flex_col().gap(rpx(SPACE_SM)).min_w_0();
             let mut actions = row();
             match query {
@@ -95,14 +98,79 @@ impl Machines {
                     ));
                 }
                 Browse::Changes => {
-                    entry = entry.child(note(format!("{name} · {detail}")));
-                    actions = actions
-                        .child(action("Diff", open(Browse::Diff(name.clone()))))
-                        .child(action("Stage", Repo::Edit(Edit::Stage(name.clone()))));
-                    if detail == "staged" {
-                        actions = actions
-                            .child(action("Unstage", Repo::Edit(Edit::Unstage(name.clone()))));
-                    }
+                    let owner = cx.weak_entity();
+                    let target = self.target.clone();
+                    let path = name.clone();
+                    let staged = detail == "staged";
+                    body = body.child(
+                        form_action(("remote-staging-file", index), name.clone(), false, w, cx)
+                            .icon(gpui_component::Icon::default().path("icons/more.svg"))
+                            .disabled(
+                                !self.online || self.pending.is_some() || self.confirm.is_some(),
+                            )
+                            .dropdown_menu(move |menu, w, _| {
+                                let mut menu = crate::views::components::dropdown_menu(menu, w);
+                                for (label, icon, op) in [
+                                    ("Stage file", "plus", Repo::Edit(Edit::Stage(path.clone()))),
+                                    (
+                                        "Unstage file",
+                                        "minus",
+                                        Repo::Edit(Edit::Unstage(path.clone())),
+                                    ),
+                                    (
+                                        "Unstaged hunks",
+                                        "diff",
+                                        open(Browse::Hunk(path.clone(), false)),
+                                    ),
+                                    (
+                                        "Staged hunks",
+                                        "diff",
+                                        open(Browse::Hunk(path.clone(), true)),
+                                    ),
+                                ] {
+                                    if !staged
+                                        && matches!(
+                                            op,
+                                            Repo::Edit(Edit::Unstage(_))
+                                                | Repo::Browse(Browse::Hunk(_, true), _)
+                                        )
+                                    {
+                                        continue;
+                                    }
+                                    let owner = owner.clone();
+                                    let target = target.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(label)
+                                            .icon(
+                                                gpui_component::Icon::default()
+                                                    .path(format!("icons/{icon}.svg")),
+                                            )
+                                            .on_click(move |_, w, cx| {
+                                                let _ = owner.update(cx, |this, cx| {
+                                                    if this.target != target
+                                                        || !this.online
+                                                        || this.access != Access::Development
+                                                        || this.pending.is_some()
+                                                        || this.confirm.is_some()
+                                                    {
+                                                        return;
+                                                    }
+                                                    if let Err(e) = this.action(
+                                                        Ui::Call(Op::Repository(op.clone())),
+                                                        w,
+                                                        cx,
+                                                    ) {
+                                                        this.status = e.to_string();
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    );
+                                }
+                                menu
+                            }),
+                    );
+                    continue;
                 }
                 Browse::History => {
                     entry = entry.child(note(format!("{detail}\n{name}")));
@@ -119,17 +187,6 @@ impl Machines {
                 "Revert commit",
                 Repo::Edit(Edit::Revert(sha.clone())),
             ));
-        }
-        if let Browse::Diff(name) = query {
-            footer = footer
-                .child(action(
-                    "Unstaged hunks",
-                    open(Browse::Hunk(name.clone(), false)),
-                ))
-                .child(action(
-                    "Staged hunks",
-                    open(Browse::Hunk(name.clone(), true)),
-                ));
         }
         if let Browse::Hunk(name, staged) = query {
             let edit = Edit::Hunk {

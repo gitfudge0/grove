@@ -135,6 +135,7 @@ enum Navigate {
     LaunchFailed(Entity<Machines>),
     Launched(Entity<Machines>),
     Open(Entity<Machines>),
+    Diff(RemoteCheckout),
     Home,
     Local,
     Manage,
@@ -265,6 +266,19 @@ impl Shell {
                         .update(cx, |s, cx| s.present_remote(panel.clone(), cx));
                     this.machines_open = false;
                     panel.read(cx).focus.clone().focus(w, cx);
+                }
+                Navigate::Diff(source) => {
+                    if !source.is_current(cx) {
+                        return;
+                    }
+                    this.sidebar.update(cx, |s, cx| {
+                        s.connected = None;
+                        s.open_dashboard(w, cx);
+                        s.sync_checkout_source(true, Some(source.clone()));
+                        s.open_remote_diff(source, w, cx);
+                    });
+                    this.machines_open = false;
+                    w.activate_window();
                 }
                 Navigate::Home => {
                     this.sidebar.update(cx, |s, cx| {
@@ -613,7 +627,13 @@ fn picker(
                                             }
                                             Pick::Checkout => {
                                                 if let Some(p) = this.clients.get(k) {
-                                                    open_checkout(p, &choice.target, None, w, cx);
+                                                    open_checkout(
+                                                        p,
+                                                        &choice.target,
+                                                        Destination::Overview,
+                                                        w,
+                                                        cx,
+                                                    );
                                                 }
                                             }
                                             _ => (),
@@ -1014,6 +1034,37 @@ pub(crate) struct RemoteCheckout {
     pub computer: String,
 }
 
+/// A detached Computers window has no workspace sidebar. Hand off the
+/// selected host checkout to the main window's native viewer.
+pub(super) fn show_changes(key: &str, target: &Target, cx: &mut App) -> Result<()> {
+    let hub = fleet(cx).context("Open the workspace to view changes")?;
+    hub.update(cx, |f, cx| {
+        let panel = f.clients.get(key).context("Computer unavailable")?;
+        let mut target = target.clone();
+        target.session = 0;
+        target.revision.clear();
+        let source = checkout_source(panel, &target, f.name(key, cx), false, cx)
+            .map_err(anyhow::Error::msg)?;
+        ensure!(
+            source.history_support,
+            "Update Grove on the other computer to view changes"
+        );
+        let choice = f.choices.entry(key.to_owned()).or_default();
+        if choice.target.project != target.project {
+            choice.project(target.project.clone());
+        }
+        if choice.target != target {
+            choice.clear_catalogs();
+            choice.target = target;
+        }
+        f.selected = Some(key.to_owned());
+        f.prepare_models(cx);
+        cx.emit(Navigate::Diff(source));
+        cx.notify();
+        Ok(())
+    })
+}
+
 pub(crate) fn home_checkout(cx: &App) -> Result<RemoteCheckout, &'static str> {
     let hub = fleet(cx).ok_or("Computer unavailable")?;
     let f = hub.read(cx);
@@ -1084,17 +1135,6 @@ fn checkout_source(
 }
 
 impl RemoteCheckout {
-    pub(crate) fn changes(&self, cx: &App) -> futures::channel::oneshot::Receiver<CheckoutPage> {
-        let (tx, rx) = futures::channel::oneshot::channel();
-        if let Some(worker) = &self.panel.read(cx).worker {
-            let _ = worker.try_send((
-                self.connection,
-                client::Job::HomeBrowse(self.target.clone(), Browse::Changes, tx),
-            ));
-        }
-        rx
-    }
-
     pub(crate) fn path(&self) -> &str {
         &self.target.checkout
     }
@@ -1113,6 +1153,39 @@ impl RemoteCheckout {
         query: Browse,
         cx: &App,
     ) -> impl std::future::Future<Output = Result<T, String>> + use<T> {
+        let page = self.read_page(query, cx);
+        async move {
+            serde_json::from_str(&page.await?.text)
+                .map_err(|_| "Invalid remote checkout response.".to_owned())
+        }
+    }
+
+    pub(crate) fn working_files(
+        &self,
+        cx: &App,
+    ) -> impl std::future::Future<
+        Output = Result<
+            (
+                Vec<grove_core::diff::FileChange>,
+                grove_core::diff::ChangeClassifier,
+            ),
+            String,
+        >,
+    > + use<> {
+        let page = self.read_page(Browse::WorkingFiles, cx);
+        async move {
+            let page = page.await?;
+            let files = serde_json::from_str(&page.text)
+                .map_err(|_| "Invalid remote checkout response.".to_owned())?;
+            Ok((files, page.classifier.unwrap_or_default()))
+        }
+    }
+
+    fn read_page(
+        &self,
+        query: Browse,
+        cx: &App,
+    ) -> impl std::future::Future<Output = Result<CheckoutPage, String>> + use<> {
         let (tx, rx) = futures::channel::oneshot::channel();
         if self.history_support && self.is_current(cx) {
             if let Some(worker) = &self.panel.read(cx).worker {
@@ -1123,11 +1196,9 @@ impl RemoteCheckout {
             }
         }
         async move {
-            let page = rx.await.map_err(|_| {
+            rx.await.map_err(|_| {
                 "Couldn’t load remote checkout data. Check the connection and retry.".to_owned()
-            })?;
-            serde_json::from_str(&page.text)
-                .map_err(|_| "Invalid remote checkout response.".to_owned())
+            })
         }
     }
 
@@ -1183,21 +1254,35 @@ impl RemoteCheckout {
             Err(e) => cx.emit(Attention(e.to_string())),
         });
     }
+    pub(crate) fn git_actions(&self, w: &mut Window, cx: &mut App) {
+        self.open(Destination::Git, w, cx);
+    }
+
     pub(crate) fn browse(&self, query: Browse, w: &mut Window, cx: &mut App) {
+        self.open(Destination::Browse(query), w, cx);
+    }
+
+    fn open(&self, destination: Destination, w: &mut Window, cx: &mut App) {
         if home_checkout(cx).as_ref() != Ok(self) {
             return;
         }
         let Some(hub) = fleet(cx) else { return };
         hub.update(cx, |_, cx| {
-            open_checkout(&self.panel, &self.target, Some(query), w, cx)
+            open_checkout(&self.panel, &self.target, destination, w, cx)
         });
     }
+}
+
+enum Destination {
+    Overview,
+    Git,
+    Browse(Browse),
 }
 
 fn open_checkout(
     panel: &Entity<Machines>,
     target: &Target,
-    query: Option<Browse>,
+    destination: Destination,
     w: &mut Window,
     cx: &mut Context<Fleet>,
 ) {
@@ -1206,14 +1291,29 @@ fn open_checkout(
             p.pending.is_none() && p.draft.is_none(),
             "Waiting for the computer"
         );
-        let action = match query {
-            Some(q) => Ui::OpenCheckoutBrowse(target.clone(), q),
-            None if p.state.parity => Ui::OpenCheckoutBrowse(target.clone(), Browse::Changes),
-            None => Ui::Select(target.clone()),
-        };
-        p.action(action, w, cx)?;
-        if !p.state.parity {
-            p.send(Op::Repository(Repo::Status))?;
+        match destination {
+            Destination::Browse(query) => {
+                p.action(Ui::OpenCheckoutBrowse(target.clone(), query), w, cx)?
+            }
+            Destination::Overview | Destination::Git => {
+                ensure!(
+                    p.confirm.is_none()
+                        && p.access == Access::Development
+                        && target.session == 0
+                        && target.generation == p.state.generation
+                        && p.state
+                            .checkouts
+                            .get(&target.project)
+                            .is_some_and(|rows| rows.iter().any(|row| row.0 == target.checkout)),
+                    "Choose an available checkout"
+                );
+                p.action(Ui::Select(target.clone()), w, cx)?;
+                p.checkout_tool =
+                    matches!(destination, Destination::Git).then_some(CheckoutTool::Git);
+                // Status establishes the revision for Git actions. The shared
+                // summary and viewer issue their own non-authorizing reads.
+                p.send(Op::Repository(Repo::Status))?;
+            }
         }
         cx.notify();
         Ok::<_, anyhow::Error>(())

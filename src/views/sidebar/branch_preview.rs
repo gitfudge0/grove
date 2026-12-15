@@ -30,11 +30,8 @@ impl Sidebar {
             return None;
         }
         let source = self.checkout_panel.remote_source.clone()?;
-        let changes = checkout_row("remote-local", "View changes", "unified", window, cx)
-            .on_click(cx.listener({
-                let source = source.clone();
-                move |this, _, w, cx| this.open_remote_diff(&source, w, cx)
-            }))
+        let changes = self
+            .remote_change_rows(&source, window, cx)
             .into_any_element();
         Some((
             self.render_branch_history_entry(

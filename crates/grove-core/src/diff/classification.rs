@@ -5,7 +5,9 @@ use fs_err as fs;
 use std::path::Path;
 
 /// Parent category shared by checkout summaries and filtered diffs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangeGroup {
     Code,
@@ -40,12 +42,13 @@ impl ChangeGroup {
 }
 
 /// A missing child means the path stays directly in its parent, without an "Other" guess.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "ChangeMappings")]
 pub struct ChangeClassifier {
     rules: Vec<ChangeRule>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChangeRule {
     path: String,
@@ -64,8 +67,11 @@ impl ChangeClassifier {
     /// Optional checkout-local overrides. Read off the UI thread with the changed-file snapshot.
     /// Malformed/oversize mappings are logged and fall back as a whole; no files are excluded.
     pub fn load(checkout: &str) -> Self {
-        let path = Path::new(checkout).join(".grove/change-categories.json");
-        match fs::File::open(&path) {
+        Self::load_file(&Path::new(checkout).join(".grove/change-categories.json"))
+    }
+
+    pub fn load_file(path: &Path) -> Self {
+        match fs::File::open(path) {
             Ok(file) => {
                 use std::io::Read;
                 let mut bytes = Vec::new();
@@ -86,7 +92,13 @@ impl ChangeClassifier {
     }
 
     pub(super) fn from_json(bytes: &[u8]) -> Result<Self, String> {
-        let config: ChangeMappings = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    }
+}
+
+impl TryFrom<ChangeMappings> for ChangeClassifier {
+    type Error = String;
+    fn try_from(config: ChangeMappings) -> Result<Self, String> {
         if config.rules.len() > 256
             || config.rules.iter().any(|rule| {
                 rule.path.is_empty()
@@ -106,7 +118,9 @@ impl ChangeClassifier {
             rules: config.rules,
         })
     }
+}
 
+impl ChangeClassifier {
     pub fn classify(&self, path: &str) -> (ChangeGroup, Option<String>) {
         use ChangeGroup::{Code, Config, Docs, Tests, Uncategorized};
 
