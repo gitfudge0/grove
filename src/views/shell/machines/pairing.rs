@@ -133,11 +133,13 @@ impl Machines {
         self.code_error = None;
         self.status.clear();
         self.focus.focus(w, cx);
-        let id = self.service.read(cx).host.identity.clone();
+        let host = &self.service.read(cx).host;
+        let id = host.identity.clone();
+        let saved = host.book.hosts.values().flatten().cloned().collect();
         cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { pair_code::find(&id, &digits) })
+                .spawn(async move { pair_code::find(&id, &digits, saved) })
                 .await;
             let mut pending = match result {
                 Ok(pending) => pending,
@@ -202,59 +204,42 @@ impl Machines {
         .detach();
         Ok(())
     }
-    pub(super) fn scan(&mut self, cx: &mut Context<Self>) {
-        self.found.clear();
-        self.number = None;
-        self.epoch += 1;
-        let epoch = self.epoch;
-        self.status = "Looking for nearby computers…".into();
-        let local = self.service.read(cx).host.identity.public.clone();
-        cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_executor()
-                .spawn(async move { nearby::scan(&local) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if epoch != this.epoch {
-                    return;
-                }
-                this.found = found.unwrap_or_default();
-                this.status = if this.found.is_empty() {
-                    "No computers found. Check Wi-Fi or use an invitation.".into()
-                } else {
-                    String::new()
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
     pub(super) fn nearby(
         &mut self,
         key: String,
-        route: String,
+        routes: Vec<String>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.epoch += 1;
         let epoch = self.epoch;
         let identity = self.service.read(cx).host.identity.clone();
-        let (address, pin) = (route.clone(), key.clone());
+        self.discovery = None;
+        let pin = key.clone();
         self.status = "Connecting…".into();
         cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut link = Link::connect(&address, &identity, &pin)?;
+                    // Only retry before submitting a request. A failed comparison
+                    // or declined request must never cause another prompt.
+                    let (mut link, route) = routes
+                        .into_iter()
+                        .find_map(|address| {
+                            Link::connect(&address, &identity, &pin)
+                                .ok()
+                                .map(|link| (link, address))
+                        })
+                        .context("No reachable address for this computer")?;
                     link.put(&format!(
                         "nearby/{}",
                         computer_name().chars().take(14).collect::<String>()
                     ))?;
                     let number = link.compare(true)?;
-                    Ok::<_, anyhow::Error>((link, number))
+                    Ok::<_, anyhow::Error>((link, number, route))
                 })
                 .await;
-            let Ok((mut link, number)) = result else {
+            let Ok((mut link, number, route)) = result else {
                 let _ = this.update(cx, |this, cx| {
                     if this.epoch == epoch {
                         this.status = "Could not verify the computer. Search again.".into();

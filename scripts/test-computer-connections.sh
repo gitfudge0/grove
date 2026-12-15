@@ -2,8 +2,8 @@
 # Run as a normal user. Only change networking inside fresh user/network namespaces.
 set -euo pipefail
 if [[ ${1:-} != --isolated ]]; then
-  [[ $# == 2 && -x $2 && $1 =~ ^(lan-recovery|relay-recovery|lan|lan-udp|nearby|relay|code|code-(relay|udp|tcp|both|blocked|wrong|decline|cancel|direct|work|providers|offline))$ ]] || {
-    echo "Usage: $0 {lan-recovery|relay-recovery|lan|lan-udp|nearby|relay|code[-relay|-udp|-tcp|-both|-blocked|-wrong|-decline|-cancel|-direct|-work|-providers|-offline]} /path/to/grove-test-binary" >&2
+  [[ $# == 2 && -x $2 && $1 =~ ^(lan-recovery|relay-recovery|lan|lan-udp|nearby|relay|code|code-(ip6|mdns|relay|udp|tcp|both|blocked|wrong|decline|cancel|direct|work|providers|offline))$ ]] || {
+    echo "Usage: $0 {lan-recovery|relay-recovery|lan|lan-udp|nearby|relay|code[-ip6|-mdns|-relay|-udp|-tcp|-both|-blocked|-wrong|-decline|-cancel|-direct|-work|-providers|-offline]} /path/to/grove-test-binary" >&2
     exit 2
   }
   mkdir -p .grove-artifacts
@@ -59,12 +59,24 @@ if [[ "$1" =~ ^(relay-recovery|relay|code-(relay|tcp|udp|both|direct))$ ]]; then
 else
   hostcmd=()
 fi
-peer ip addr add 10.52.1.2/24 brd + dev peer0
-if [[ "$1" =~ ^(lan-udp|code-(udp|tcp|both|blocked|offline))$ ]]; then
+if [[ "$1" == code-ip6 ]]; then
+  ip addr del 10.52.1.1/24 dev lan
+  ip -6 addr add fe80::101/64 dev lan nodad
+  peer ip -6 addr add fe80::102/64 dev peer0 nodad
+else
+  peer ip addr add 10.52.1.2/24 brd + dev peer0
+fi
+if [[ "$1" =~ ^(lan-udp|code-(mdns|udp|tcp|both|blocked|offline))$ ]]; then
   nft add table inet groveqa
   nft 'add chain inet groveqa input { type filter hook input priority 0; policy accept; }'
   if [[ "$1" != code-tcp ]]; then nft add rule inet groveqa input udp dport 47220 counter drop; fi
-  if [[ "$1" != code-udp && "$1" != lan-udp ]]; then nft add rule inet groveqa input tcp dport 47219 counter drop; fi
+  if [[ "$1" == code-udp ]]; then
+    # Ignore unsolicited announcements as well as browse responses.
+    peer nft add table inet no_mdns
+    peer nft 'add chain inet no_mdns input { type filter hook input priority 0; policy accept; }'
+    peer nft add rule inet no_mdns input udp dport 5353 counter drop
+  fi
+  if [[ "$1" != code-mdns && "$1" != code-udp && "$1" != lan-udp ]]; then nft add rule inet groveqa input tcp dport 47219 counter drop; fi
 fi
 if [[ "$1" == code-offline ]]; then export GROVE_TEST_RELAY_ENDPOINT=10.52.1.1:8443; fi
 if [[ "$1" == nearby ]]; then export GROVE_NETWORK_NEARBY=1; fi
@@ -99,7 +111,7 @@ wait "$h"
 unset h
 tail -n 8 "$out/"*.log
 test -f "$out/done"
-if [[ "$1" =~ ^(lan-udp|code-(udp|tcp|both|blocked|offline))$ ]]; then
+if [[ "$1" =~ ^(lan-udp|code-(mdns|udp|tcp|both|blocked|offline))$ ]]; then
   nft list table inet groveqa | tee "$out/firewall"
   grep -Eq 'counter packets [1-9]' "$out/firewall"
 fi

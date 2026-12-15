@@ -6,6 +6,8 @@ Use the [project UI skill](../.agents/skills/grove-ui/SKILL.md) for implementati
 
 ## Connected computers
 
+- Nearby computers appear as they respond on local and private networks. Keep one row per identity in discovery order. Search again preserves recent results. Expire stale addresses after 15 seconds and remove the row when no address remains. Distinguish a search with no replies from unavailable discovery. Leave manual connection and invitation controls available. Stop searching when the user leaves nearby discovery or starts pairing.
+
 - Pairing uses the desktop illustration for sharing and the laptop for connecting. Align the six digits in two groups of three. Keep one accessible editor for typing, selection and paste. Show remaining time on the sharing computer and attach validation to the editor on the connecting computer.
 - Keep the current computer above grouped destinations. Separate each saved computer’s activation target from its management menu. Display all three access levels with their consequences before approving a code request. The approval action names the chosen level.
 - The connection flow uses taller primary and secondary form actions, quiet header and footer actions and a centered content column. Home identifies the selected remote destination above the existing composer and only indicates readiness when launch is available.

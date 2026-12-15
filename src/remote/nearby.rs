@@ -1,8 +1,12 @@
 //! Discovery contains no capabilities. Only the encrypted connection supplies
 //! the verification number and the public key to which access is granted.
+mod mdns;
+mod search;
 mod tailscale;
 use super::*;
 use if_addrs::{IfAddr, Ifv4Addr};
+pub(super) use search::start as scan_code;
+pub use search::{watch, Update};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 const DISCOVERY: u16 = PORT + 1;
 const QUERY: &[u8] = b"grove-nearby/1";
@@ -32,24 +36,33 @@ impl Beacon {
         self.1.elapsed() < Duration::from_secs(300)
     }
     pub fn start(key: String) -> Result<Self> {
-        Self::listen(key, QUERY.to_vec())
+        Self::listen(key, None)
     }
     pub(super) fn code(key: String, bucket: u8) -> Result<Self> {
-        Self::listen(key, code_query(bucket))
+        Self::listen(key, Some(bucket))
     }
-    fn listen(key: String, query: Vec<u8>) -> Result<Self> {
+    fn listen(key: String, bucket: Option<u8>) -> Result<Self> {
         let socket = UdpSocket::bind(("0.0.0.0", DISCOVERY))?;
         socket.set_read_timeout(Some(Duration::from_millis(250)))?;
         let start = Instant::now();
         let enabled = Arc::new(AtomicBool::new(true));
         let running = enabled.clone();
         thread::spawn(move || {
-            let peers = tailscale::peers();
+            let query = bucket.map(code_query).unwrap_or_else(|| QUERY.to_vec());
+            let _advertisement = mdns::advertise(&key, &computer_name(), bucket);
+            let mut peers = tailscale::current();
+            let mut refresh = Instant::now();
             let response = serde_json::to_vec(&(key, computer_name())).unwrap();
             let mut buf = [0; 128];
             while running.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(300) {
+                if refresh.elapsed() >= Duration::from_millis(250) {
+                    peers = tailscale::current();
+                    refresh = Instant::now();
+                }
                 if let Ok((n, from)) = socket.recv_from(&mut buf) {
-                    if buf[..n] == query
+                    if running.load(Ordering::Acquire)
+                        && start.elapsed() < Duration::from_secs(300)
+                        && buf[..n] == query
                         && (local_peer(from)
                             || matches!(from, SocketAddr::V4(a) if peers.contains(a.ip())))
                     {
@@ -100,6 +113,35 @@ fn interfaces() -> Vec<Ifv4Addr> {
     candidates(addresses, default)
 }
 
+// Bind only scoped link-local addresses. A wildcard IPv6 listener would
+// also expose the service on globally routed and unrelated interfaces.
+pub(super) fn refresh_links(links: &mut BTreeMap<std::net::SocketAddrV6, TcpListener>) {
+    let Ok(interfaces) = if_addrs::get_if_addrs() else {
+        return;
+    };
+    let active = interfaces
+        .into_iter()
+        .filter(|i| i.is_oper_up())
+        .filter_map(|i| {
+            let IfAddr::V6(a) = i.addr else { return None };
+            let index = i.index.filter(|index| *index != 0)?;
+            a.ip.is_unicast_link_local()
+                .then(|| std::net::SocketAddrV6::new(a.ip, PORT, 0, index))
+        })
+        .take(12)
+        .collect::<std::collections::BTreeSet<_>>();
+    links.retain(|address, _| active.contains(address));
+    for address in active {
+        if let std::collections::btree_map::Entry::Vacant(entry) = links.entry(address) {
+            if let Ok(socket) = TcpListener::bind(address) {
+                if socket.set_nonblocking(true).is_ok() {
+                    entry.insert(socket);
+                }
+            }
+        }
+    }
+}
+
 pub fn routes() -> Vec<String> {
     interfaces()
         .into_iter()
@@ -114,95 +156,9 @@ fn probe(ip: Ipv4Addr, destination: Ipv4Addr) -> std::io::Result<(UdpSocket, Ipv
     Ok((socket, destination))
 }
 
-pub fn scan(local: &str) -> Result<Vec<(String, String, String)>> {
-    scan_query(local, QUERY)
-}
 fn code_query(bucket: u8) -> Vec<u8> {
     format!("grove-code/1/{}", char::from(bucket)).into_bytes()
 }
-pub(super) fn scan_code(local: &str, bucket: u8) -> Result<Vec<(String, String, String)>> {
-    scan_query(local, &code_query(bucket))
-}
-fn scan_query(local: &str, query: &[u8]) -> Result<Vec<(String, String, String)>> {
-    let mut probes = interfaces()
-        .into_iter()
-        .filter_map(|a| {
-            let target = a
-                .broadcast
-                .filter(Ipv4Addr::is_private)
-                .unwrap_or(Ipv4Addr::BROADCAST);
-            probe(a.ip, target).ok()
-        })
-        .collect::<Vec<_>>();
-    // Keep the original limited broadcast as a fallback for platforms
-    // without interface information, plus loopback for same-host pairing.
-    if probes.is_empty() {
-        probes.push(probe(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST)?);
-    }
-    if let Ok(local) = probe(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST) {
-        probes.push(local);
-    }
-    for ip in tailscale::peers() {
-        if let Ok((socket, target)) = probe(Ipv4Addr::UNSPECIFIED, ip) {
-            if socket.connect((target, DISCOVERY)).is_ok() {
-                probes.push((socket, target));
-            }
-        }
-    }
-    Ok(discover(local, &probes, DISCOVERY, query))
-}
-
-fn discover(
-    local: &str,
-    probes: &[(UdpSocket, Ipv4Addr)],
-    port: u16,
-    query: &[u8],
-) -> Vec<(String, String, String)> {
-    let mut found = BTreeMap::new();
-    let mut buf = [0; 512];
-    for _ in 0..2 {
-        for (socket, target) in probes {
-            if socket.peer_addr().is_ok() {
-                let _ = socket.send(query);
-            } else {
-                let _ = socket.send_to(query, (*target, port));
-            }
-        }
-        // One time budget for all interfaces. Bound work per socket so
-        // a noisy adapter cannot starve the remaining networks.
-        let round = Instant::now();
-        while round.elapsed() < Duration::from_millis(650) && found.len() < 24 {
-            for (rank, (socket, _)) in probes.iter().enumerate() {
-                let Ok((n, addr)) = socket.recv_from(&mut buf) else {
-                    continue;
-                };
-                if addr.port() != port
-                    || !(local_peer(addr) || socket.peer_addr().ok() == Some(addr))
-                {
-                    continue;
-                }
-                let Ok((key, name)) = serde_json::from_slice::<(String, String)>(&buf[..n]) else {
-                    continue;
-                };
-                if key != local
-                    && valid_key(&key)
-                    && found.get(&key).is_none_or(|&(old, _, _)| rank < old)
-                {
-                    found.insert(key, (rank, label(&name), format!("{}:{PORT}", addr.ip())));
-                    if found.len() == 24 {
-                        break;
-                    }
-                }
-            }
-            thread::sleep(Duration::from_millis(15));
-        }
-    }
-    found
-        .into_iter()
-        .map(|(key, (_, name, route))| (key, name, route))
-        .collect()
-}
-
 pub(super) fn valid_key(key: &str) -> bool {
     key.len() == 43
         && key
@@ -304,11 +260,31 @@ fn discovery_ignores_self_and_deduplicates_repeated_responses() {
             server.send_to(&reply, peer).unwrap();
         }
     });
-    let probes = [probe(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST).unwrap()];
-    let results = discover(&"a".repeat(43), &probes, port, QUERY);
-    responder.join().unwrap();
+    let mut probes = vec![probe(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST).unwrap()];
+    let (tx, rx) = mpsc::sync_channel(8);
+    let (stop, cancel) = mpsc::channel();
+    let start = Instant::now();
+    let worker = thread::spawn(move || {
+        search::round(
+            &"a".repeat(43),
+            &mut probes,
+            port,
+            &tx,
+            &cancel,
+            None,
+            false,
+        )
+    });
+    let Update::Found(key, name, route) = rx.recv_timeout(Duration::from_secs(1)).unwrap() else {
+        panic!("expected host")
+    };
+    eprintln!("first result {:?}", start.elapsed());
     assert_eq!(
-        results,
-        vec![("b".repeat(43), "Host".into(), format!("127.0.0.1:{PORT}"))]
+        (key, name, route),
+        ("b".repeat(43), "Host".into(), format!("127.0.0.1:{PORT}"))
     );
+    assert!(rx.recv_timeout(Duration::from_millis(40)).is_err());
+    stop.send(()).unwrap();
+    assert!(!worker.join().unwrap());
+    responder.join().unwrap();
 }

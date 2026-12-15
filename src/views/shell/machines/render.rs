@@ -217,7 +217,7 @@ impl Render for Machines {
                     let detail = if relay::configured() {
                         "Grove tries the local network first, then the encrypted relay."
                     } else {
-                        "Both computers must be on the same network."
+                        "Use a shared local or private network."
                     };
                     let instructions = "On your other computer, choose Share this computer, then Show pairing code.";
                     let methods = b!("chev-right", "Invitation, nearby or SSH", Ui::Alternatives);
@@ -275,12 +275,12 @@ impl Render for Machines {
                         nearby = nearby.child(note(self.status.clone()).w_full());
                     }
                     let mut routes = pairing_ui::group();
-                    for (n, (key, name, address)) in self.found.iter().enumerate() {
+                    for (n, computer) in self.found.iter().enumerate() {
                         routes = routes.child(devices::destination(
                             "laptop",
-                            name,
-                            address,
-                            Ui::Nearby(key.clone(), address.clone()),
+                            &computer.name,
+                            computer.primary(),
+                            Ui::Nearby(computer.key.clone(), computer.primary().to_owned()),
                             n == 0,
                             cx,
                         ));
@@ -344,9 +344,9 @@ impl Render for Machines {
                 let scope = if ssh {
                     "SSH only"
                 } else if relay::configured() {
-                    "Local network and encrypted internet relay"
+                    "Local and private networks, encrypted internet relay"
                 } else {
-                    "Local network only"
+                    "Local and private networks"
                 };
                 let mut sharing = stack();
                 let mut trailing_controls = None;

@@ -3,6 +3,7 @@
 mod archive_panel;
 mod artifact_panel;
 mod conversation;
+mod discovery;
 mod drafts;
 pub(crate) mod fleet;
 mod side_chat;
@@ -208,7 +209,8 @@ pub(crate) struct Machines {
     service: Entity<Service>,
     managed: bool,
     page: Page,
-    found: Vec<(String, String, String)>,
+    found: Vec<discovery::Computer>,
+    discovery: Option<gpui::Task<()>>,
     number: Option<String>,
     separate: bool,
     focus: FocusHandle,
@@ -346,6 +348,7 @@ impl Machines {
             managed: false,
             page: Page::Hub,
             found: vec![],
+            discovery: None,
             number: None,
             separate,
             argument,
@@ -459,6 +462,8 @@ impl Machines {
     fn disconnect(&mut self, cx: &App) {
         self.remember(cx);
         self.buffer.clear();
+        self.discovery = None;
+        self.found.clear();
         self.monitor = None;
         self.phase = LinkPhase::Connecting;
         self.worker = None;
@@ -1187,6 +1192,8 @@ impl Machines {
             Ui::Page(page) => {
                 self.focus.focus(w, cx);
                 self.epoch += 1;
+                self.discovery = None;
+                self.found.clear();
                 self.page = page;
                 self.finding = false;
                 self.cancel_pairing = None;
@@ -1218,6 +1225,8 @@ impl Machines {
                         self.invitation.read(cx).focus_handle(cx).focus(w, cx)
                     } else {
                         self.epoch += 1;
+                        self.discovery = None;
+                        self.found.clear();
                         self.status.clear();
                         self.code_input.read(cx).focus_handle(cx).focus(w, cx)
                     }
@@ -1289,7 +1298,14 @@ impl Machines {
                     "Link copied. Paste it on the other computer, then compare numbers.".into();
             }
             Ui::Advertise => self.service.update(cx, |s, cx| s.advertise(cx))?,
-            Ui::Nearby(key, route) => self.nearby(key, route, w, cx),
+            Ui::Nearby(key, route) => {
+                let computer = self
+                    .found
+                    .iter()
+                    .find(|row| row.key == key && row.primary() == route)
+                    .context("Computer changed. Select it again.")?;
+                self.nearby(key, computer.addresses(), w, cx);
+            }
             Ui::Allow(number, access) => self
                 .service
                 .update(cx, |s, cx| s.allow(number, access, cx))?,
@@ -1433,7 +1449,7 @@ impl Machines {
                     );
                     self.invitation.update(cx, |i, cx| i.set_value("", w, cx));
                     self.page = Page::Connect;
-                    self.nearby(key.to_owned(), address.to_owned(), w, cx);
+                    self.nearby(key.to_owned(), vec![address.to_owned()], w, cx);
                     return Ok(());
                 }
                 ensure!(

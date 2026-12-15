@@ -7,6 +7,7 @@ use std::sync::{Mutex, Weak};
 pub struct Control {
     stopped: AtomicBool,
     retry: AtomicBool,
+    hints: Mutex<Option<(Instant, Vec<String>)>>,
     routes: Mutex<Option<Vec<String>>>,
     sockets: Mutex<Vec<Weak<wire::Cancellation>>>,
 }
@@ -14,6 +15,11 @@ pub struct Control {
 pub struct Handle(pub Arc<Control>);
 
 impl Handle {
+    pub fn suggest_routes(&self, routes: Vec<String>) {
+        *self.0.hints.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), routes));
+        self.retry();
+    }
+
     pub fn update_routes(&self, routes: Vec<String>) {
         *self.0.routes.lock().unwrap_or_else(|e| e.into_inner()) = Some(routes);
         self.retry();
@@ -41,6 +47,17 @@ impl Drop for Handle {
 }
 
 impl Control {
+    // Use each set of unverified hints for a single reconnect cycle.
+    pub(super) fn take_hints(&self) -> Vec<String> {
+        self.hints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(when, _)| when.elapsed() < Duration::from_secs(15))
+            .map(|(_, addresses)| addresses)
+            .unwrap_or_default()
+    }
+
     pub(super) fn take_routes(&self) -> Option<Vec<String>> {
         self.routes.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
@@ -61,4 +78,19 @@ impl Control {
         }
         socket
     }
+}
+
+#[test]
+fn nearby_hints_are_temporary_and_do_not_replace_saved_routes() {
+    let handle = Handle(Arc::new(Control::default()));
+    handle.update_routes(vec!["saved".into()]);
+    handle.suggest_routes(vec!["hint".into()]);
+    assert_eq!(handle.0.take_hints(), ["hint"]);
+    assert!(handle.0.take_hints().is_empty());
+    assert_eq!(handle.0.take_routes().unwrap(), ["saved"]);
+    *handle.0.hints.lock().unwrap() = Some((
+        Instant::now() - Duration::from_secs(16),
+        vec!["expired".into()],
+    ));
+    assert!(handle.0.take_hints().is_empty());
 }

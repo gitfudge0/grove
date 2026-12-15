@@ -98,3 +98,44 @@ fn live_peer_is_a_discovery_destination() {
         .unwrap();
     assert!(peers().contains(&expected));
 }
+
+// Never wait for the CLI in the LAN or beacon loop. Share a single outstanding
+// refresh across scans. Expire old membership even if a refresh fails.
+pub(super) fn current() -> Vec<Ipv4Addr> {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    struct Cache {
+        value: Vec<Ipv4Addr>,
+        updated: Option<Instant>,
+        busy: bool,
+    }
+    static CACHE: Mutex<Cache> = Mutex::new(Cache {
+        value: Vec::new(),
+        updated: None,
+        busy: false,
+    });
+    let mut cache = CACHE.lock().unwrap();
+    let age = cache.updated.map(|t| t.elapsed()).unwrap_or(Duration::MAX);
+    if !cache.busy && age >= Duration::from_secs(5) {
+        cache.busy = true;
+        if std::thread::Builder::new()
+            .name("grove-peer-refresh".into())
+            .spawn(|| {
+                let value = peers();
+                *CACHE.lock().unwrap() = Cache {
+                    value,
+                    updated: Some(Instant::now()),
+                    busy: false,
+                };
+            })
+            .is_err()
+        {
+            cache.busy = false;
+        }
+    }
+    if age >= Duration::from_secs(6) {
+        Vec::new()
+    } else {
+        cache.value.clone()
+    }
+}

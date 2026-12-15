@@ -246,7 +246,7 @@ impl Link {
                 .take_while(|_| !cancel.cancelled());
             let socket = addresses
                 .find_map(|addr| {
-                    let timeout = if addr.is_ipv4() && addr.port() == super::PORT {
+                    let timeout = if addr.port() == super::PORT {
                         Duration::from_millis(1200)
                     } else {
                         Duration::from_secs(5)

@@ -47,6 +47,13 @@ pub fn monitor(
         }
         let mut last = String::new();
         let mut candidates = routes.clone();
+        if code.is_empty() {
+            for hint in control.take_hints().into_iter().rev() {
+                if !candidates.contains(&hint) {
+                    candidates.insert(0, hint);
+                }
+            }
+        }
         if let Some(addr) = &preferred {
             candidates.sort_by_key(|r| r != addr);
         }
@@ -64,6 +71,10 @@ pub fn monitor(
                         break;
                     }
                 };
+            if !routes.contains(&route) {
+                // Only keep a discovered route after the pinned connection succeeds.
+                routes.insert(0, route.clone());
+            }
             code.clear();
             connection += 1;
             let mut healthy_since = None;

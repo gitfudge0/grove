@@ -222,8 +222,13 @@ pub struct Pending {
     pub key: String,
     pub routes: Vec<String>,
 }
-fn request(id: &Identity, digits: &str, pin: &str, route: String) -> Result<Pending> {
-    let mut link = Link::connect(&route, id, pin)?;
+fn request(
+    mut link: Link,
+    id: &Identity,
+    digits: &str,
+    pin: &str,
+    route: String,
+) -> Result<Pending> {
     link.put(&"pair-code/1")?;
     prove(&mut link, digits, true)?;
     let (key, relay): (String, Option<String>) = link.get()?;
@@ -247,24 +252,39 @@ fn request(id: &Identity, digits: &str, pin: &str, route: String) -> Result<Pend
     })
 }
 
-pub fn find(id: &Identity, digits: &str) -> Result<Pending> {
+pub fn find(id: &Identity, digits: &str, saved: Vec<String>) -> Result<Pending> {
     let digits = parse(digits)?;
     let bucket = digits.as_bytes()[0];
     let start = Instant::now();
-    for (pin, _, route) in nearby::scan_code(&id.public, bucket).unwrap_or_default() {
-        if start.elapsed().as_secs() > 5 {
+    let search = nearby::scan_code(id.public.clone(), saved, Some(bucket));
+    let mut attempted = std::collections::BTreeSet::new();
+    while start.elapsed() < Duration::from_secs(6) {
+        let Ok(nearby::Update::Found(pin, _, route)) = search.recv_timeout(Duration::from_secs(2))
+        else {
             break;
+        };
+        if attempted.contains(&pin) {
+            continue;
         }
-        if let Ok(pending) = request(id, &digits, &pin, route) {
-            return Ok(pending);
+        // An unreachable endpoint may have a working alternate. Once a proof
+        // starts, never spend another guess on the same direct identity.
+        if let Ok(link) = Link::connect(&route, id, &pin) {
+            attempted.insert(pin.clone());
+            if let Ok(pending) = request(link, id, &digits, &pin, route) {
+                return Ok(pending);
+            }
         }
     }
+    drop(search);
     if relay::configured() {
         for (pin, route) in relay::lookup(bucket)? {
             if start.elapsed().as_secs() > 25 {
                 break;
             }
-            if let Ok(pending) = request(id, &digits, &pin, route) {
+            let Ok(link) = Link::connect(&route, id, &pin) else {
+                continue;
+            };
+            if let Ok(pending) = request(link, id, &digits, &pin, route) {
                 return Ok(pending);
             }
         }

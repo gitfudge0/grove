@@ -253,6 +253,17 @@ impl Shell {
                     this.focus.focus(w, cx);
                 }
             }
+            if !this.machines_open {
+                if let Some(panel) = &this.machines {
+                    panel.update(cx, |p, _| {
+                        if p.discovery.take().is_some() {
+                            p.found.clear();
+                            p.status.clear();
+                            p.alternatives = false;
+                        }
+                    });
+                }
+            }
             cx.notify()
         })
         .detach();

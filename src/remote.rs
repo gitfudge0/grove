@@ -379,10 +379,19 @@ impl Listener {
         let live = running.clone();
         thread::spawn(move || {
             let mut workers = Vec::<thread::JoinHandle<()>>::new();
+            let mut links = BTreeMap::new();
+            let mut refresh = Instant::now();
             while live.load(Ordering::Acquire) {
+                if direct && Instant::now() >= refresh {
+                    nearby::refresh_links(&mut links);
+                    refresh = Instant::now() + Duration::from_secs(5);
+                }
                 workers.retain(|w| !w.is_finished());
                 if workers.len() < 12 {
-                    if let Ok((socket, _)) = listener.accept() {
+                    if let Some((socket, _)) = std::iter::once(&listener)
+                        .chain(links.values())
+                        .find_map(|socket| socket.accept().ok())
+                    {
                         let (id, mut tx, live) = (id.clone(), tx.clone(), live.clone());
                         workers.push(thread::spawn(move || {
                             let _ = serve(socket, &id, &mut tx, &live);

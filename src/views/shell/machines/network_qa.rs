@@ -169,6 +169,29 @@ fn computers_network_qa() {
                     .unwrap();
                 } else {
                     cx.background_executor().timer(Duration::from_secs(2)).await;
+                    if nearby {
+                        cx.update_window(win.into(), |_, w, cx| {
+                            panel.update(cx, |p, cx| {
+                                assert_eq!(p.found.len(), 1);
+                                p.action(Ui::Scan, w, cx).unwrap();
+                                assert_eq!(p.found.len(), 1, "refresh cleared the live row");
+                                cx.notify();
+                            });
+                        })
+                        .unwrap();
+                        cx.background_executor()
+                            .timer(Duration::from_millis(350))
+                            .await;
+                        if capture {
+                            assert!(std::process::Command::new("import")
+                                .arg("-window")
+                                .arg(&title)
+                                .arg(out.join("client-refreshed.png"))
+                                .status()
+                                .unwrap()
+                                .success());
+                        }
+                    }
                     let link = std::fs::read_to_string(out.join("link")).unwrap();
                     cx.update_window(win.into(), |_, w, cx| {
                         if mode == "code" {
@@ -196,9 +219,13 @@ fn computers_network_qa() {
                                 return;
                             }
                             if nearby {
-                                let (key, _, addr) =
-                                    p.found.first().expect("missing nearby host").clone();
-                                p.action(Ui::Nearby(key, addr), w, cx).unwrap();
+                                let host = p.found.first().expect("missing nearby host");
+                                p.action(
+                                    Ui::Nearby(host.key.clone(), host.primary().to_owned()),
+                                    w,
+                                    cx,
+                                )
+                                .unwrap();
                                 return;
                             }
                             p.invitation.update(cx, |i, cx| i.set_value(link, w, cx));
@@ -361,6 +388,10 @@ fn computers_network_qa() {
                                 return false;
                             }
                             assert!(!failure);
+                            if mode == "code-ip6" {
+                                let addr = p.route.parse::<std::net::SocketAddrV6>().unwrap();
+                                assert!(addr.ip().is_unicast_link_local() && addr.scope_id() != 0);
+                            }
                             assert_eq!(
                                 p.route.starts_with("relay:"),
                                 relay::configured() && mode != "code-direct"
