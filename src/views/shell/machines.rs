@@ -1895,20 +1895,7 @@ impl Machines {
                 self.send(Op::Inspect)?;
             }
             Ui::Call(op) => {
-                if matches!(
-                    op,
-                    Op::Repository(
-                        Repo::Status
-                            | Repo::Diff
-                            | Repo::Worktrees
-                            | Repo::Files(_)
-                            | Repo::Read(_)
-                            | Repo::Browse(..)
-                    ) | Op::TerminalPage(_)
-                        | Op::Input(_)
-                        | Op::Resize(..)
-                        | Op::Prompt(_)
-                ) {
+                if can_send_directly(&op) {
                     self.send(op)?
                 } else {
                     self.focus.focus(w, cx);
@@ -1942,6 +1929,33 @@ impl Machines {
         Ok(())
     }
 }
+fn can_send_directly(op: &Op) -> bool {
+    matches!(op, Op::Launch(name) if name == "Terminal")
+        || matches!(
+            op,
+            Op::Repository(
+                Repo::Status
+                    | Repo::Diff
+                    | Repo::Worktrees
+                    | Repo::Files(_)
+                    | Repo::Read(_)
+                    | Repo::Browse(..)
+            ) | Op::TerminalPage(_)
+                | Op::Input(_)
+                | Op::Resize(..)
+                | Op::Prompt(_)
+        )
+}
+
+#[test]
+fn terminal_launch_skips_confirmation_but_scripts_and_agents_require_it() {
+    assert!(can_send_directly(&Op::Launch("Terminal".into())));
+    assert!(!can_send_directly(&Op::Script("build".into())));
+    for agent in ["Codex", "Claude"] {
+        assert!(!can_send_directly(&Op::Launch(agent.into())));
+    }
+}
+
 fn checkout_parent(query: &Browse) -> Option<Browse> {
     match query {
         Browse::Hunk(..) => Some(Browse::Changes),

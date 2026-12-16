@@ -1271,9 +1271,8 @@ impl RemoteCheckout {
             .unwrap_or_default()
     }
 
-    /// Open the existing confirmation on the exact selected host. No process
-    /// starts until the user confirms from that destination.
-    pub(crate) fn review_launch(&self, script: Option<&str>, w: &mut Window, cx: &mut App) {
+    /// Revalidate the selected host before opening a terminal or reviewing a script.
+    pub(crate) fn launch_from_home(&self, script: Option<&str>, w: &mut Window, cx: &mut App) {
         if home_checkout(cx).as_ref() != Ok(self) {
             return;
         }

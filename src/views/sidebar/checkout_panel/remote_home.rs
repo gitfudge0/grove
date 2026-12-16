@@ -210,7 +210,7 @@ impl Sidebar {
             .child(files)
             .child(
                 checkout_row("checkout-terminal", "Open Terminal", "terminal", window, cx)
-                    .on_click(move |_, w, cx| terminal.review_launch(None, w, cx)),
+                    .on_click(move |_, w, cx| terminal.launch_from_home(None, w, cx)),
             );
         let scripts = checkout.scripts(cx);
         if !scripts.is_empty() {
@@ -225,7 +225,7 @@ impl Sidebar {
                 body = body.child(
                     div().id(("remote-home-script", i)).child(
                         checkout_row("remote-script-action", label, "play", window, cx)
-                            .on_click(move |_, w, cx| source.review_launch(Some(&id), w, cx)),
+                            .on_click(move |_, w, cx| source.launch_from_home(Some(&id), w, cx)),
                     ),
                 );
             }

@@ -946,17 +946,6 @@ impl Sidebar {
                 }
             }
             Action::AddTerminal => {
-                if crate::remote::local::enabled() {
-                    match crate::views::shell::machines::fleet::home_checkout(cx) {
-                        Ok(source) => source.review_launch(None, window, cx),
-                        Err(message) => {
-                            self.runtime.read(cx).toast.clone().update(cx, |toast, cx| {
-                                toast.set_toast(message, cx);
-                            })
-                        }
-                    }
-                    return;
-                }
                 if self.mode == ViewMode::Grid {
                     self.mode = self.last_mode;
                 }
