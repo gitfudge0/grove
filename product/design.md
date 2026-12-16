@@ -575,6 +575,8 @@ Selected native Codex and Claude sessions show a Context card below Checkout,
 in the space used by Commit activity on Home. The card shows provider/model
 identity, occupancy, a compact measurement footer and relevant unavailable,
 loading, error, compaction or last-known states. It has no inner scroll area.
+Remote Checkout omits Session history. Its Context section leads with tokens left, a segmented occupancy meter, total capacity and percent used. At 80% usage the count, fill and percentage turn amber. Account allowances appear separately below. Refresh stays in the heading. Remote artifacts show one line per group with the latest title and a file or external-link glyph. Groups start collapsed. The version control reveals only older revisions with their version and age. Keep full titles and opening destinations accessible.
+
 The existing composer meter remains compact. Data and refresh actions belong to
 the selected provider session; switching sessions must never reuse another
 session’s measurement.

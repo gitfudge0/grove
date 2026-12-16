@@ -7,6 +7,14 @@ use crate::{
 };
 use grove_core::provider::SavedSession;
 
+fn token_count(value: u64) -> String {
+    let mut text = value.to_string();
+    for index in (1..text.len()).rev().skip(2).step_by(3) {
+        text.insert(index, ',');
+    }
+    text
+}
+
 pub(super) struct Conversation {
     session: Entity<CodexSession>,
     pub(super) view: Entity<CodexView>,
@@ -334,13 +342,54 @@ impl Machines {
         };
         let state = &active.session.read(cx).state;
         let mut panel = render::checkout_body();
-        if let Some(usage) = state.saved.context {
-            panel = panel.child(render::note(format!(
-                "{} of {} tokens · {}%",
-                usage.used,
-                usage.window,
-                usage.percent()
-            )));
+        if let Some(usage) = state.saved.context.filter(|u| u.window > 0) {
+            let color = if usage.percent() >= 80 {
+                c::AMBER()
+            } else {
+                c::FG()
+            };
+            let fraction = (usage.used as f32 / usage.window as f32).min(1.);
+            const SEGMENTS: usize = 26;
+            let meter = div()
+                .flex()
+                .gap(rpx(SPACE_XS))
+                .children((0..SEGMENTS).map(|i| {
+                    let fill = (fraction * SEGMENTS as f32 - i as f32).clamp(0., 1.);
+                    div().flex_1().h(rpx(SPACE_XL)).bg(c::BORDER()).child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(fill))
+                            .bg(if usage.percent() >= 80 {
+                                color
+                            } else {
+                                c::FG_MUTE()
+                            }),
+                    )
+                }));
+            panel = panel
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(rpx(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(rpx(TEXT_DISPLAY))
+                                .text_color(color)
+                                .child(token_count(usage.window.saturating_sub(usage.used))),
+                        )
+                        .child(render::note("tokens left")),
+                )
+                .child(meter)
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(render::note(format!("{} total", token_count(usage.window))))
+                        .child(
+                            render::note(format!("{}% used", usage.percent())).text_color(color),
+                        ),
+                );
         }
         if let Some(details) = &state.saved.context_details {
             for category in &details.categories {
@@ -359,28 +408,58 @@ impl Machines {
         if let Some(usage) = &state.account_usage {
             for limit in &usage.windows {
                 if let Some(remaining) = limit.remaining_percent {
-                    panel = panel.child(render::note(format!(
-                        "{} · {remaining:.0}% remaining",
-                        limit.name
-                    )));
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .gap(rpx(SPACE_SM))
+                            .mt(rpx(SPACE_SM))
+                            .pt(rpx(SPACE_LG))
+                            .border_t_1()
+                            .border_color(c::BORDER())
+                            .child(render::note(format!("{} limit", limit.name)).min_w_0())
+                            .child(
+                                render::note(format!("{remaining:.0}% remaining"))
+                                    .text_color(c::FG())
+                                    .flex_shrink_0(),
+                            ),
+                    );
                 }
             }
         }
         let target = self.target.clone();
-        panel.child(
-            form_action("remote-context-refresh", "Refresh context", false, w, cx)
-                .icon(gpui_component::Icon::default().path("icons/refresh.svg"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.matches_session(&target) {
-                        if let Err(e) =
-                            this.send(Op::Session(crate::remote::SessionCommand::RefreshContext))
-                        {
-                            this.status = e.to_string();
-                        }
-                        cx.notify();
-                    }
-                })),
+        let refresh = components::transcript_action(
+            "remote-context-refresh",
+            "Refresh context",
+            false,
+            w,
+            cx,
         )
+        .icon_only()
+        .child(icon("refresh", ICON_MD, c::FG_DIM()))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if this.matches_session(&target) {
+                if let Err(e) =
+                    this.send(Op::Session(crate::remote::SessionCommand::RefreshContext))
+                {
+                    this.status = e.to_string();
+                }
+                cx.notify();
+            }
+        }));
+        div()
+            .flex()
+            .flex_col()
+            .gap(rpx(SPACE_SM))
+            .child(crate::views::sidebar::checkout_divider(
+                "remote-context-divider",
+            ))
+            .child(
+                crate::views::sidebar::checkout_section_heading("remote-context-header", "Context")
+                    .justify_between()
+                    .child(refresh),
+            )
+            .child(panel)
     }
     pub(super) fn conversation_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         let launch = self.draft.as_ref().and_then(|d| d.launch.as_ref());

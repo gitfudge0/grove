@@ -426,12 +426,8 @@ impl Machines {
             }
             section = section.child(row);
             if expanded && count > 1 {
-                for (index, item) in versions.iter().enumerate() {
-                    let label = format!(
-                        "v{}{}",
-                        count - index,
-                        if index == 0 { " · Latest" } else { "" }
-                    );
+                for (index, item) in versions.iter().enumerate().skip(1) {
+                    let label = format!("v{}", count - index);
                     section =
                         section.child(div().flex().pl(rpx(SPACE_2XL)).child(self.artifact_button(
                             item,
@@ -454,18 +450,49 @@ impl Machines {
     ) -> impl IntoElement + use<> {
         use grove_core::artifacts::{Artifact, FileOpening};
         let mut detail = version.clone().unwrap_or_else(|| row.kind.clone());
-        if let Some(ext) = row.extension.as_deref() {
-            match Artifact::download_opening(ext) {
-                Some(FileOpening::Browser) => detail = format!("Open in browser · {detail}"),
-                Some(FileOpening::External) => detail = format!("Open in app · {detail}"),
-                _ => {}
+        let opening = row
+            .extension
+            .as_deref()
+            .and_then(Artifact::download_opening);
+        let glyph = match opening {
+            Some(FileOpening::Browser) => {
+                detail = format!("Open in browser · {detail}");
+                "external-link"
             }
-        }
-        if row.updated_at > 0 {
+            Some(FileOpening::External) => {
+                detail = format!("Open in app · {detail}");
+                "external-link"
+            }
+            _ => "file",
+        };
+        let age = (row.updated_at > 0)
+            .then(|| crate::views::codex_view::relative_message_time(row.updated_at));
+        if let Some(age) = &age {
             detail.push_str(" · ");
-            detail.push_str(&crate::views::codex_view::relative_message_time(
-                row.updated_at,
-            ));
+            detail.push_str(age);
+        }
+        let mut content = div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .flex_1()
+            .gap(rpx(SPACE_MD));
+        if let Some(label) = &version {
+            content = content
+                .justify_between()
+                .text_size(rpx(TEXT_SMALL))
+                .text_color(c::FG_DIM())
+                .child(label.clone())
+                .children(age);
+        } else {
+            content = content.child(icon(glyph, ICON_MD, c::FG_DIM())).child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_color(c::FG())
+                    .child(row.title.clone()),
+            );
         }
         let id = row.id.clone();
         transcript_action(
@@ -479,33 +506,8 @@ impl Machines {
         .min_w_0()
         .flex_1()
         .justify_start()
-        .gap(rpx(SPACE_MD))
-        .h(rpx(CONTROL_H * 2.))
-        .child(crate::views::components::description_icon(icon(
-            "file",
-            ICON_MD,
-            c::FG_DIM(),
-        )))
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .text_color(c::FG())
-                        .child(row.title.clone()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(detail),
-                ),
-        )
+        .h(rpx(CONTROL_H))
+        .child(content)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.start_download(id.clone(), cx);
         }))

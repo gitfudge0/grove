@@ -270,14 +270,7 @@ impl Render for Machines {
         if show_artifacts && self.state.parity && self.access >= Access::Agents {
             checkout = checkout
                 .children(self.child_activity(cx))
-                .child(
-                    checkout_group("remote-session-history-divider", "Session history")
-                        .child(self.render_archive(w, cx)),
-                )
-                .child(
-                    checkout_group("remote-context-divider", "Context")
-                        .child(self.session_details(w, cx)),
-                );
+                .child(self.session_details(w, cx));
         }
         let mut page = div()
             .w_full()

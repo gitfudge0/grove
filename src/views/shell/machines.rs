@@ -1,6 +1,5 @@
 //! Machine picker, sharing, and isolated remote views. Never put the remote
 //! runtime in Shell's local shortcut path.
-mod archive_panel;
 mod artifact_panel;
 mod conversation;
 mod discovery;
