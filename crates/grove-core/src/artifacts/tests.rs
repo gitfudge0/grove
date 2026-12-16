@@ -230,3 +230,31 @@ fn visual_history_uses_transcript_order_and_scopes_lineage_to_the_owner() {
         assert_eq!(artifact_groups(&rows).len(), 4);
     }
 }
+
+#[test]
+fn inline_publication_matches_only_identical_deliveries() {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let root = tempfile::tempdir().unwrap();
+        let mut saved = delivered("catalog", "project", root.path(), "board.html");
+        saved.provider = provider;
+        saved.visuals.push(serde_json::from_value(serde_json::json!({"scope":"scope","visual_id":"board","revision_id":"revision","publication_id":"publication","source_digest":visuals::digest(b"project board.html"),"item_id":"publish","turn_id":"turn","title":"Board"})).unwrap());
+        for rows in [
+            conversation_artifacts(&saved),
+            remote_artifacts(&saved, true),
+        ] {
+            assert_eq!(rows.len(), 1);
+            let text = "[Open](board.html)\n\nSee [details](board.html).\n\n[Other](other.html)";
+            let filtered = DeliveryLinks::parse(text, "reply")
+                .filtered(text, |k| rows[0].delivery_links.iter().any(|v| v == k));
+            assert_eq!(
+                filtered.as_deref(),
+                Some("See [details](board.html).\n\n[Other](other.html)")
+            );
+        }
+        assert!(remote_artifacts(&saved, false)[0].delivery_links.is_empty());
+        fs_err::write(root.path().join("board.html"), "project board.html\n").unwrap();
+        assert_eq!(remote_artifacts(&saved, true).len(), 1);
+        fs_err::write(root.path().join("board.html"), "changed").unwrap();
+        assert_eq!(conversation_artifacts(&saved).len(), 2);
+    }
+}

@@ -79,6 +79,7 @@ pub(super) struct PreparedItem {
     pub(super) tool: bool,
     pub(super) detail: std::cell::OnceCell<gpui::SharedString>,
     pub(super) detail_markdown: std::cell::OnceCell<gpui::SharedString>,
+    pub(super) delivery_links: std::cell::OnceCell<grove_core::artifacts::DeliveryLinks>,
     pub(super) snippet_source_digest: std::cell::OnceCell<u64>,
     pub(super) label_width:
         std::cell::RefCell<Option<(String, gpui::TextStyle, gpui::Pixels, gpui::Pixels)>>,
@@ -91,6 +92,7 @@ impl PreparedItem {
             source,
             detail: std::cell::OnceCell::default(),
             detail_markdown: std::cell::OnceCell::default(),
+            delivery_links: Default::default(),
             snippet_source_digest: std::cell::OnceCell::default(),
             label_width: std::cell::RefCell::default(),
         }

@@ -251,26 +251,42 @@ impl Render for Machines {
         let show_artifacts = native && self.checkout_open && self.state.artifact_support;
         let stack_checkout = (tools || show_artifacts)
             && w.viewport_size().width < rpx(MODAL_W_XL).to_pixels(w.rem_size());
-        if show_artifacts {
+        let session_details = show_artifacts && self.state.parity && self.access >= Access::Agents;
+        let (plans, artifacts) = self.artifact_sections();
+        let agents = session_details.then(|| self.child_activity(cx)).flatten();
+        let has_agents = agents.is_some();
+        if show_artifacts && plans {
+            checkout = checkout
+                .child(crate::views::sidebar::checkout_section_heading(
+                    "remote-plan",
+                    "Plan",
+                ))
+                .child(self.render_artifacts(true, w, cx));
+        }
+        checkout = checkout.children(agents);
+        if show_artifacts && artifacts {
+            if plans || has_agents {
+                checkout = checkout.child(crate::views::sidebar::checkout_divider(
+                    "remote-artifacts-divider",
+                ));
+            }
             checkout = checkout
                 .child(crate::views::sidebar::checkout_section_heading(
                     "remote-artifacts-header",
                     "Artifacts",
                 ))
-                .child(self.render_artifacts(w, cx));
+                .child(self.render_artifacts(false, w, cx));
         }
         if tools {
-            if show_artifacts {
+            if show_artifacts && (plans || artifacts || has_agents) {
                 checkout = checkout.child(crate::views::sidebar::checkout_divider(
                     "remote-changes-divider",
                 ));
             }
             checkout = checkout.child(self.checkout_sections(shared_rows, w, cx));
         }
-        if show_artifacts && self.state.parity && self.access >= Access::Agents {
-            checkout = checkout
-                .children(self.child_activity(cx))
-                .child(self.session_details(w, cx));
+        if session_details {
+            checkout = checkout.child(self.session_details(w, cx));
         }
         let mut page = div()
             .w_full()

@@ -112,66 +112,34 @@ impl Sidebar {
             let artifact = &state.rows[group[0]];
             let count = group.len();
             let item = artifact.clone();
-            let primary = checkout_action(
+            use crate::views::components::{artifact_action, artifact_details, artifact_line};
+            let destination = match artifact.file_opening() {
+                Some(grove_core::artifacts::FileOpening::Browser) => "Browser",
+                Some(grove_core::artifacts::FileOpening::External) => "External app",
+                _ => "Grove",
+            };
+            let primary = artifact_action(
                 format!("checkout-artifact-{}", item.id),
-                if count > 1 {
-                    format!("Open latest version of {}", item.title)
-                } else {
-                    item.title.clone()
-                },
-                false,
+                format!("Open {} in {destination}", item.title),
+                None,
                 window,
                 cx,
             )
             .debug_selector(|| "checkout-artifact-row".into())
-            .icon_only()
-            .flex_1()
-            .min_w_0()
-            .h(rpx(ROW_H))
-            .px(rpx(SPACE_2XL))
-            .child(crate::views::components::description_icon(icon(
-                "file",
-                ICON_MD,
-                c::FG_DIM(),
-            )))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(c::FG())
-                    .child(item.title.clone()),
-            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_catalog_document((*item).clone(), window, cx);
             }));
-            let row = div().w_full().flex().items_center().child(primary);
-            if count == 1 {
-                section = section.child(row);
-                continue;
-            }
             let key = artifact.group_id().to_owned();
             let expanded = state.expanded.contains(&key);
             let verb = if expanded { "Collapse" } else { "Expand" };
-            let toggle = checkout_action(
+            let toggle = artifact_action(
                 format!("checkout-versions-{key}"),
-                format!("{verb} {count} versions of {}", artifact.title),
-                false,
+                format!("{verb} details and versions of {}", artifact.title),
+                Some((count, expanded)),
                 window,
                 cx,
             )
             .debug_selector(move || format!("checkout-artifact-toggle-{position}"))
-            .icon_only()
-            .flex_shrink_0()
-            .h(rpx(ROW_H))
-            .px(rpx(SPACE_LG))
-            .gap(rpx(SPACE_SM))
-            .child(div().text_size(rpx(TEXT_SMALL)).child(format!("v{count}")))
-            .child(icon(
-                if expanded { "chev-down" } else { "chev-right" },
-                ICON_SM,
-                c::FG_DIM(),
-            ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let open = &mut this.checkout_panel.artifacts.expanded;
                 if !open.remove(&key) {
@@ -179,13 +147,21 @@ impl Sidebar {
                 }
                 cx.notify();
             }));
-            section = section.child(row.child(toggle));
+            section =
+                section.child(artifact_line(&artifact.title, primary, toggle).px(rpx(SPACE_2XL)));
             if expanded {
-                for (offset, &index) in group.iter().enumerate() {
+                section = section.child(
+                    artifact_details(
+                        &artifact.title,
+                        &format!("{} · {destination}", artifact.kind),
+                        artifact.updated_at,
+                    )
+                    .mx(rpx(SPACE_2XL)),
+                );
+                for (offset, &index) in group.iter().enumerate().skip(1) {
                     section = section.child(version_row(
                         state.rows[index].clone(),
                         count - offset,
-                        offset == 0,
                         window,
                         cx,
                     ));
@@ -199,24 +175,22 @@ impl Sidebar {
 fn version_row(
     item: Arc<Artifact>,
     number: usize,
-    latest: bool,
+
     window: &Window,
     cx: &mut Context<Sidebar>,
 ) -> gpui_component::button::Button {
-    let metadata = if latest {
-        "Latest".to_string()
-    } else if item.updated_at > 0 {
+    let metadata = if item.updated_at > 0 {
         crate::views::codex_view::relative_message_time(item.updated_at)
     } else {
         String::new()
     };
-    let color = if latest { c::BLUE() } else { c::FG_DIM() };
+    let color = c::FG_DIM();
     let marker = div()
         .size(rpx(DOT_MD))
         .rounded_full()
         .border_1()
         .border_color(color)
-        .bg(if latest { color } else { c::FIELD_FILL() });
+        .bg(c::FIELD_FILL());
     let rail = div()
         .h_full()
         .w(rpx(STATUS_DOT_COL_W))
@@ -367,13 +341,13 @@ mod tests {
         );
         assert!(
             cx.debug_bounds("checkout-artifacts-divider").unwrap().top()
-                >= cx.debug_bounds("checkout-terminal").unwrap().bottom()
+                < cx.debug_bounds("checkout-terminal").unwrap().top()
         );
         cx.simulate_click(row.center(), gpui::Modifiers::default());
         cx.run_until_parked();
         let url = gpui::http_client::Url::from_file_path(report.canonicalize().unwrap()).unwrap();
         assert_eq!(cx.opened_url().as_deref(), Some(url.as_str()));
-        assert!(cx.debug_bounds("checkout-artifact-toggle-0").is_none());
+        assert!(cx.debug_bounds("checkout-artifact-toggle-0").is_some());
         session.update(cx, |session, cx| {
             add_version_fixture(&mut session.state.saved);
             cx.notify();
@@ -381,7 +355,7 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("checkout-artifact-version").is_none());
         // The newly created PDF is newer than every fixture revision.
-        assert!(cx.debug_bounds("checkout-artifact-toggle-0").is_none());
+        assert!(cx.debug_bounds("checkout-artifact-toggle-0").is_some());
         let toggle = cx.debug_bounds("checkout-artifact-toggle-1").unwrap();
         cx.simulate_click(toggle.center(), gpui::Modifiers::default());
         cx.run_until_parked();

@@ -38,6 +38,10 @@ pub struct Row {
     /// Opaque anchor for the transcript. Older hosts only exposed the panel.
     #[serde(default)]
     pub anchor: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivery_links: Vec<String>,
+    #[serde(default)]
+    pub is_plan: bool,
     pub id: String,
     pub group: String,
     pub title: String,
@@ -193,6 +197,8 @@ fn row(a: &Artifact, saved: &SavedSession) -> Option<Row> {
             .or_else(|| a.transcript_item())
             .filter(|s| !s.is_empty())
             .map(anchor),
+        delivery_links: a.delivery_links.clone(),
+        is_plan: plan.is_some(),
         id: id(a, plan),
         group: B64.encode(Sha256::digest(a.group_id().as_bytes())),
         title: a

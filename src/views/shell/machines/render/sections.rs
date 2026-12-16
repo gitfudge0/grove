@@ -141,7 +141,19 @@ impl Machines {
                     "Waiting for checkout…"
                 })
                 .into_any_element()
-            }))
+            }));
+        if parity {
+            card = card
+                .child(checkout_divider("remote-pr-divider"))
+                .child(checkout_section_heading("remote-pr-header", "Pull request"))
+                .child(item(
+                    "remote-pr",
+                    "View pull request".into(),
+                    "git-pull-request",
+                    open(Browse::PullRequest),
+                ));
+        }
+        card = card
             .child(checkout_divider("remote-git-divider"))
             .child(checkout_section_heading("remote-git-header", "Git"))
             .child(if let Some(trigger) = shared_branch {
@@ -266,17 +278,6 @@ impl Machines {
                     ));
                 }
             }
-        }
-        if parity {
-            card = card
-                .child(checkout_divider("remote-pr-divider"))
-                .child(checkout_section_heading("remote-pr-header", "Pull request"))
-                .child(item(
-                    "remote-pr",
-                    "View pull request".into(),
-                    "git-pull-request",
-                    open(Browse::PullRequest),
-                ));
         }
         card = card
             .child(checkout_divider("remote-tools-divider"))

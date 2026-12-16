@@ -40,6 +40,7 @@ impl Artifact {
             .and_then(|mut file| file.write_all(bytes))
             .map_err(|e| e.to_string())?;
         let item = Self {
+            delivery_links: Vec::new(),
             id: path.to_string_lossy().into_owned(),
             title,
             kind,

@@ -349,7 +349,27 @@ impl Machines {
         Ok(())
     }
 
-    pub(super) fn render_artifacts(&self, w: &Window, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn artifact_sections(&self) -> (bool, bool) {
+        let panel = &self.artifacts;
+        if !self.online
+            || panel.error.is_some()
+            || panel.pending.is_some()
+            || panel.download.is_some()
+        {
+            return (false, true);
+        }
+        (
+            panel.rows.iter().any(|row| row.is_plan),
+            panel.rows.iter().any(|row| !row.is_plan),
+        )
+    }
+
+    pub(super) fn render_artifacts(
+        &self,
+        plans: bool,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
         let panel = &self.artifacts;
         let mut section = render::checkout_body();
         if !self.online {
@@ -384,48 +404,41 @@ impl Machines {
                 cx,
             ));
         }
-        if panel.rows.is_empty() {
-            return section.child(render::note("No artifacts yet"));
-        }
+
         for versions in panel.rows.chunk_by(|a, b| a.group == b.group) {
             let latest = &versions[0];
+            if latest.is_plan != plans {
+                continue;
+            }
             let count = versions.len();
             let expanded = panel.expanded.contains(&latest.group);
-            let mut row = div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .child(self.artifact_button(latest, None, w, cx));
-            if count > 1 {
-                let group = latest.group.clone();
-                let verb = if expanded { "Collapse" } else { "Expand" };
-                row = row.child(
-                    transcript_action(
-                        format!("remote-versions-{group}"),
-                        format!("{verb} {count} versions of {}", latest.title),
-                        false,
-                        w,
-                        cx,
-                    )
-                    .icon_only()
-                    .flex_shrink_0()
-                    .gap(rpx(SPACE_SM))
-                    .child(format!("v{count}"))
-                    .child(icon(
-                        if expanded { "chev-down" } else { "chev-right" },
-                        ICON_SM,
-                        c::FG_DIM(),
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.artifacts.expanded.remove(&group) {
-                            this.artifacts.expanded.insert(group.clone());
-                        }
-                        cx.notify()
-                    })),
-                );
-            }
-            section = section.child(row);
-            if expanded && count > 1 {
+            use crate::views::components::{artifact_action, artifact_details, artifact_line};
+            let group = latest.group.clone();
+            let verb = if expanded { "Collapse" } else { "Expand" };
+            let toggle = artifact_action(
+                format!("remote-versions-{group}"),
+                format!("{verb} details and versions of {}", latest.title),
+                Some((count, expanded)),
+                w,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.artifacts.expanded.remove(&group) {
+                    this.artifacts.expanded.insert(group.clone());
+                }
+                cx.notify()
+            }));
+            section = section.child(artifact_line(
+                &latest.title,
+                self.artifact_button(latest, None, w, cx),
+                toggle,
+            ));
+            if expanded {
+                section = section.child(artifact_details(
+                    &latest.title,
+                    &format!("{} · {}", latest.kind, destination(latest)),
+                    latest.updated_at,
+                ));
                 for (index, item) in versions.iter().enumerate().skip(1) {
                     let label = format!("v{}", count - index);
                     section =
@@ -448,69 +461,45 @@ impl Machines {
         w: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        use grove_core::artifacts::{Artifact, FileOpening};
-        let mut detail = version.clone().unwrap_or_else(|| row.kind.clone());
-        let opening = row
-            .extension
-            .as_deref()
-            .and_then(Artifact::download_opening);
-        let glyph = match opening {
-            Some(FileOpening::Browser) => {
-                detail = format!("Open in browser · {detail}");
-                "external-link"
-            }
-            Some(FileOpening::External) => {
-                detail = format!("Open in app · {detail}");
-                "external-link"
-            }
-            _ => "file",
-        };
-        let age = (row.updated_at > 0)
-            .then(|| crate::views::codex_view::relative_message_time(row.updated_at));
-        if let Some(age) = &age {
-            detail.push_str(" · ");
-            detail.push_str(age);
-        }
-        let mut content = div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .flex_1()
-            .gap(rpx(SPACE_MD));
-        if let Some(label) = &version {
-            content = content
-                .justify_between()
-                .text_size(rpx(TEXT_SMALL))
-                .text_color(c::FG_DIM())
-                .child(label.clone())
-                .children(age);
-        } else {
-            content = content.child(icon(glyph, ICON_MD, c::FG_DIM())).child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_color(c::FG())
-                    .child(row.title.clone()),
-            );
-        }
         let id = row.id.clone();
-        transcript_action(
-            format!("remote-artifact-{}-{id}", version.is_some()),
-            format!("Open {} · {detail}", row.title),
-            false,
-            w,
-            cx,
-        )
-        .icon_only()
-        .min_w_0()
-        .flex_1()
-        .justify_start()
-        .h(rpx(CONTROL_H))
-        .child(content)
-        .on_click(cx.listener(move |this, _, _, cx| {
+        let label = format!(
+            "Open {} {} in {}",
+            row.title,
+            version.as_deref().unwrap_or_default(),
+            destination(row)
+        );
+        let key = format!("remote-artifact-{}-{id}", version.is_some());
+        let button = if let Some(version) = version {
+            transcript_action(key, label, false, w, cx)
+                .icon_only()
+                .flex_1()
+                .min_w_0()
+                .justify_between()
+                .child(version)
+                .when(row.updated_at > 0, |b| {
+                    b.child(crate::views::codex_view::relative_message_time(
+                        row.updated_at,
+                    ))
+                })
+        } else {
+            crate::views::components::artifact_action(key, label, None, w, cx)
+        };
+        button.on_click(cx.listener(move |this, _, _, cx| {
             this.start_download(id.clone(), cx);
         }))
+    }
+}
+
+fn destination(row: &Row) -> &'static str {
+    use grove_core::artifacts::{Artifact, FileOpening};
+    match row
+        .extension
+        .as_deref()
+        .and_then(Artifact::download_opening)
+    {
+        Some(FileOpening::Browser) => "Browser",
+        Some(FileOpening::External) => "External app",
+        _ => "Grove",
     }
 }
 

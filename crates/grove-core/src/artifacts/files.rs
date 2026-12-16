@@ -76,12 +76,59 @@ fn deliverable(brief: &str) -> Option<(String, String)> {
     Some((title, link.url.clone()))
 }
 
+fn link_key(message: &str, url: &str) -> String {
+    crate::visuals::digest(format!("{message}\0{url}").as_bytes())
+}
+
+/// Cache standalone link ranges per immutable transcript item. Matching against
+/// the inventory can change asynchronously without parsing Markdown every frame.
+#[derive(Default, Debug, Clone)]
+pub struct DeliveryLinks(Vec<(std::ops::Range<usize>, String)>);
+impl DeliveryLinks {
+    pub fn parse(text: &str, message: &str) -> Self {
+        let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm()) else {
+            return Self::default();
+        };
+        Self(
+            root.children()
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter_map(|node| {
+                    let Node::Paragraph(p) = node else {
+                        return None;
+                    };
+                    let [Node::Link(link)] = p.children.as_slice() else {
+                        return None;
+                    };
+                    let pos = p.position.as_ref()?;
+                    Some((
+                        pos.start.offset..pos.end.offset,
+                        link_key(message, &link.url),
+                    ))
+                })
+                .collect(),
+        )
+    }
+    pub fn filtered(&self, text: &str, matches: impl Fn(&str) -> bool) -> Option<String> {
+        let mut result = None;
+        for (range, key) in &self.0 {
+            if matches(key) {
+                result
+                    .get_or_insert_with(|| text.to_owned())
+                    .replace_range(range.clone(), "");
+            }
+        }
+        result.map(|s| s.trim_matches(['\r', '\n']).to_owned())
+    }
+}
+
 pub(super) fn collect(out: &mut Inventory<'_>) {
     let saved = out.saved;
     let roots = Arc::new(crate::rich_plan::plan_roots(saved));
     let published_items: std::collections::HashSet<_> =
         saved.visuals.iter().map(|r| r.item_id.as_str()).collect();
-    let published_paths: std::collections::HashSet<_> = saved
+    let published_paths: std::collections::HashMap<_, _> = saved
         .items
         .iter()
         .filter(|item| {
@@ -92,8 +139,13 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
                 .as_str()
                 .is_some_and(|id| published_items.contains(id))
         })
-        .filter_map(|item| item["arguments"]["path"].as_str())
-        .filter_map(|path| validated_file(&Path::new(&saved.cwd).join(path), &roots).ok())
+        .filter_map(|item| {
+            let path = item["arguments"]["path"].as_str()?;
+            Some((
+                validated_file(&Path::new(&saved.cwd).join(path), &roots).ok()?,
+                item["id"].as_str()?,
+            ))
+        })
         .collect();
     for item in saved
         .items
@@ -129,28 +181,56 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         let Ok(path) = validated_file(&raw, &roots) else {
             continue;
         };
-        if published_paths.contains(&path) {
-            continue;
-        }
         let Some((kind, _)) = format(&path) else {
             continue;
         };
+        let html = (kind == "HTML" && (!published_items.is_empty() || out.search_content))
+            .then(|| crate::visuals::read_local(&path, &roots, crate::visuals::DOCUMENT_LIMIT).ok())
+            .flatten();
+        // File writers often append a final line ending to inline HTML.
+        let source = html.as_deref().filter(|b| !b.is_empty());
+        let digest = source.map(crate::visuals::digest);
+        let without_eol = source
+            .and_then(|bytes| {
+                bytes
+                    .strip_suffix(b"\r\n")
+                    .or_else(|| bytes.strip_suffix(b"\n"))
+            })
+            .map(crate::visuals::digest);
+        if let Some(publication) = saved.visuals.iter().rev().find(|r| {
+            published_paths.get(&path).copied() == Some(r.item_id.as_str())
+                || digest.as_ref() == Some(&r.source_digest)
+                || without_eol.as_ref() == Some(&r.source_digest)
+        }) {
+            if let Some(row) = out
+                .rows
+                .get_mut(&format!("visual:{}", publication.publication_id))
+            {
+                if let Some(id) = item["id"].as_str() {
+                    row.delivery_links.push(link_key(id, &url));
+                }
+                continue;
+            }
+        }
         let content = if out.search_content
             && (matches!(kind, "HTML" | "Markdown" | "Text")
                 || matches!(
                     path.extension().and_then(|e| e.to_str()),
                     Some("csv" | "tsv")
                 )) {
-            crate::visuals::read_local(&path, &roots, crate::visuals::DOCUMENT_LIMIT)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .map_or_default(|text| {
-                    if kind == "HTML" {
-                        readable_html(&text)
-                    } else {
-                        text
-                    }
-                })
+            (if kind == "HTML" {
+                html
+            } else {
+                crate::visuals::read_local(&path, &roots, crate::visuals::DOCUMENT_LIMIT).ok()
+            })
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map_or_default(|text| {
+                if kind == "HTML" {
+                    readable_html(&text)
+                } else {
+                    text
+                }
+            })
         } else {
             String::new()
         };

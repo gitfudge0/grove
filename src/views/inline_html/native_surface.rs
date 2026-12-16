@@ -106,11 +106,10 @@ pub(in crate::views) fn attachment(
                                         .debug_selector(|| "html-artifact-format".into())
                                         .text_size(rpx(TEXT_MICRO))
                                         .text_color(c::FG_DIM())
-                                        .child(format!(
-                                            "{} · {}",
-                                            if loading { "Loading artifact…" } else { kind },
-                                            title
-                                        )),
+                                        .child(
+                                            if loading { "Loading artifact…" } else { kind }
+                                                .to_owned(),
+                                        ),
                                 ),
                         ),
                 )

@@ -181,6 +181,12 @@ impl Sidebar {
         let files = checkout_row("remote-home-files", "Browse files", "folder", window, cx)
             .on_click(cx.listener(|this, _, w, cx| this.toggle_files(w, cx)));
         body = body
+            .child(checkout_divider("remote-home-pr-divider"))
+            .child(checkout_section_heading(
+                "remote-home-pr-heading",
+                "Pull request",
+            ))
+            .child(pr)
             .child(checkout_divider("checkout-divider"))
             .child(checkout_git_heading());
         let git_source = checkout.clone();
@@ -200,13 +206,8 @@ impl Sidebar {
         body = body
             .child(branch)
             .child(git)
-            .child(checkout_divider("remote-home-pr-divider"))
-            .child(checkout_section_heading(
-                "remote-home-pr-heading",
-                "Pull request",
-            ))
-            .child(pr)
             .child(checkout_divider("remote-home-files-divider"))
+            .child(checkout_section_heading("remote-home-tools", "Checkout"))
             .child(files)
             .child(
                 checkout_row("checkout-terminal", "Open Terminal", "terminal", window, cx)

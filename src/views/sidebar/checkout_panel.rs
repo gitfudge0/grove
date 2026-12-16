@@ -864,6 +864,8 @@ impl Sidebar {
             .py(rpx(SPACE_SM))
             .gap(rpx(SPACE_XS));
         let mut changes_section = div().flex().flex_col().min_w_0();
+        let mut tools = div().flex().flex_col().min_w_0();
+        let mut has_tools = false;
         let mut git_section = div().flex().flex_col().min_w_0();
         let mut has_changes = false;
         let mut has_git = false;
@@ -936,7 +938,8 @@ impl Sidebar {
                 }
                 let project = cx.global::<SettingsState>().store.script_project(&path);
                 let target = path.clone();
-                card = card.child(
+                has_tools = true;
+                tools = tools.child(
                     checkout_row("checkout-finder", "Open in Finder", "folder", window, cx)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.act(Action::Reveal(target.clone()), window, cx);
@@ -944,7 +947,7 @@ impl Sidebar {
                 );
                 let terminal_path = path.clone();
                 let terminal_focus = self.checkout_panel.trigger_focus["terminal"].clone();
-                card = card.child(
+                tools = tools.child(
                     checkout_row("checkout-terminal", "Open Terminal", "terminal", window, cx)
                         .with_focus_handle(terminal_focus)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1432,7 +1435,8 @@ impl Sidebar {
                 }
             } else {
                 let target = targets.first().cloned();
-                card = card.child(
+                has_tools = true;
+                tools = tools.child(
                     checkout_row("checkout-finder", "Choose checkout", "folder", window, cx)
                         .with_focus_handle(self.checkout_panel.trigger_focus["checkout"].clone())
                         .child(icon("chev-down", ICON_SM, c::FG_DIM()))
@@ -1495,33 +1499,6 @@ impl Sidebar {
                 pr_section = self.render_checkout_pr(path, None, window, cx);
             }
         }
-        if !self.dashboard_open && !self.is_zen() {
-            card = card.children(self.render_conversation_artifacts(window, cx));
-        }
-        if has_changes {
-            card = card
-                .child(checkout_divider("checkout-changes-divider"))
-                .child(if let Some(path) = &tools_path {
-                    self.render_change_tools_heading(path, true, window, cx)
-                } else {
-                    checkout_section_heading("checkout-changes-heading", "Local changes")
-                        .into_any_element()
-                })
-                .child(changes_section);
-        }
-        if has_git {
-            card = card
-                .child(checkout_divider("checkout-divider"))
-                .child(git_section);
-        }
-        if let Some(pr) = pr_section {
-            card = card.child(pr);
-        }
-        if let Some(scripts) = scripts_section {
-            card = card
-                .child(checkout_divider("checkout-scripts-divider"))
-                .child(scripts);
-        }
         let plan = (!self.dashboard_open)
             .then(|| self.render_checkout_plan(window, cx))
             .flatten();
@@ -1537,6 +1514,39 @@ impl Sidebar {
                 ))
                 .children(plan)
                 .children(agents);
+        }
+        if !self.dashboard_open && !self.is_zen() {
+            card = card.children(self.render_conversation_artifacts(window, cx));
+        }
+        if has_changes {
+            card = card
+                .child(checkout_divider("checkout-changes-divider"))
+                .child(if let Some(path) = &tools_path {
+                    self.render_change_tools_heading(path, true, window, cx)
+                } else {
+                    checkout_section_heading("checkout-changes-heading", "Local changes")
+                        .into_any_element()
+                })
+                .child(changes_section);
+        }
+        if let Some(pr) = pr_section {
+            card = card.child(pr);
+        }
+        if has_git {
+            card = card
+                .child(checkout_divider("checkout-divider"))
+                .child(git_section);
+        }
+        if has_tools {
+            card = card
+                .child(checkout_divider("checkout-tools-divider"))
+                .child(checkout_section_heading("checkout-tools", "Checkout"))
+                .child(tools);
+        }
+        if let Some(scripts) = scripts_section {
+            card = card
+                .child(checkout_divider("checkout-scripts-divider"))
+                .child(scripts);
         }
         let mut panel = div()
             .id("checkout-panel")

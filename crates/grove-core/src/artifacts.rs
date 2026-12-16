@@ -4,6 +4,7 @@ mod documents;
 pub use documents::current_change;
 mod downloaded;
 mod files;
+pub use files::DeliveryLinks;
 pub mod legacy;
 pub mod legacy_reports;
 use crate::{
@@ -29,6 +30,8 @@ pub struct Artifact {
     pub session_key: String,
     pub updated_at: u64,
     pub content: Arc<str>,
+    /// Opaque message and URL pairs for standalone links to this publication.
+    pub delivery_links: Vec<String>,
     target: Target,
     series: Option<String>,
     sequence: (usize, usize),
@@ -243,6 +246,7 @@ impl Inventory<'_> {
                 updated_at,
                 content: content.into(),
                 target,
+                delivery_links: Vec::new(),
                 series: None,
                 sequence: (0, 0),
                 project: self.saved.project.clone(),

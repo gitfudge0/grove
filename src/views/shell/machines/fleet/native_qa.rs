@@ -667,6 +667,8 @@ fn artifact_fixture(request: Request) -> Response {
             ]
             .into_iter()
             .map(|(id, group, title)| Row {
+                delivery_links: Vec::new(),
+                is_plan: false,
                 anchor: Some(crate::remote::artifacts::anchor(if id == "1" {
                     "a"
                 } else {

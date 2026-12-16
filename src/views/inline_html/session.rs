@@ -53,6 +53,8 @@ impl HtmlSession {
             scroll,
             paused: Rc::default(),
             auto: AutoOpen::default(),
+            delivery_links: Default::default(),
+            delivery_scan: None,
             identity: None,
         }
     }
@@ -64,6 +66,35 @@ impl HtmlSession {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if state.saved.visuals.is_empty() {
+            self.delivery_scan = None;
+            self.delivery_links.clear();
+        } else {
+            let key = grove_core::artifacts::conversation_artifact_key(&state.saved);
+            if self.delivery_scan.as_ref().map(|s| s.0) != Some(key) {
+                self.delivery_links.clear();
+                let saved = state.saved.clone();
+                self.delivery_scan = Some((
+                    key,
+                    cx.spawn(async move |this, cx| {
+                        let links = cx
+                            .background_spawn(async move {
+                                grove_core::artifacts::remote_artifacts(&saved, true)
+                                    .into_iter()
+                                    .flat_map(|a| a.delivery_links)
+                                    .collect()
+                            })
+                            .await;
+                        let _ = this.update(cx, |session, cx| {
+                            if session.delivery_scan.as_ref().map(|s| s.0) == Some(key) {
+                                session.delivery_links = links;
+                                cx.notify();
+                            }
+                        });
+                    }),
+                ));
+            }
+        }
         let identity = (state.saved.thread_id.clone(), state.cleared_conversations);
         if self
             .identity

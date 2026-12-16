@@ -320,6 +320,32 @@ impl CodexView {
         } else {
             data.text.clone()
         };
+        let text = if kind == "agentMessage" && text == data.text && text.contains("](") {
+            let local = &self.html.read(cx).delivery_links;
+            let remote = self
+                .remote
+                .as_ref()
+                .and_then(|r| r.upgrade())
+                .map(|r| r.read(cx).transcript_artifacts(cx.entity_id()).0);
+            item["id"]
+                .as_str()
+                .and_then(|id| {
+                    data.delivery_links
+                        .get_or_init(|| grove_core::artifacts::DeliveryLinks::parse(&text, id))
+                        .filtered(&text, |key| {
+                            local.contains(key)
+                                || remote.as_ref().is_some_and(|rows| {
+                                    rows.values()
+                                        .flatten()
+                                        .any(|row| row.delivery_links.iter().any(|k| k == key))
+                                })
+                        })
+                })
+                .map(Into::into)
+                .unwrap_or(text)
+        } else {
+            text
+        };
         let approval = self.plan_receipt(state, item, &text);
         let question_pairs = (kind == "userMessage")
             .then(|| codex::echoed_question_pairs(&data.text, &item["groveAnswerLayout"]))

@@ -521,6 +521,8 @@ struct DocumentResponse {
 }
 
 pub(super) struct HtmlSession {
+    pub(in crate::views) delivery_links: std::collections::HashSet<String>,
+    delivery_scan: Option<(u64, gpui::Task<()>)>,
     export_owner: String,
     legacy: bool,
     report_readonly: bool,

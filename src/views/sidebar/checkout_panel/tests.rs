@@ -1341,7 +1341,7 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
         let pr = cx.debug_bounds("checkout-pr").unwrap();
         let commit = cx.debug_bounds("checkout-commit-publish").unwrap();
         let changes = cx.debug_bounds("checkout-changes").unwrap();
-        assert!(changes.bottom() <= commit.top() && commit.bottom() <= pr.top());
+        assert!(changes.bottom() <= pr.top() && pr.bottom() <= commit.top());
         assert!(cx.debug_bounds("describe-changes").is_none());
         let local_more = cx.debug_bounds("checkout-local-tools").unwrap();
         assert_eq!(local_more.right(), scripts_more.right());
@@ -1351,10 +1351,11 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
         let pr_heading = cx.debug_bounds("checkout-pr-heading").unwrap();
         let scripts_heading = cx.debug_bounds("checkout-scripts-heading").unwrap();
         assert!(changes_heading.bottom() <= changes.top());
-        assert!(changes.bottom() <= git_heading.top());
+        assert!(changes.bottom() <= pr_heading.top());
         assert!(git_heading.bottom() <= commit.top());
-        assert!(commit.bottom() <= pr_heading.top() && pr_heading.bottom() <= pr.top());
-        assert!(pr.bottom() <= scripts_heading.top());
+        assert!(pr_heading.bottom() <= pr.top() && pr.bottom() <= git_heading.top());
+        let tools = cx.debug_bounds("checkout-tools").unwrap();
+        assert!(commit.bottom() <= tools.top() && tools.bottom() <= scripts_heading.top());
 
         assert!(cx.debug_bounds("checkout-local-heading").is_none());
         assert!(cx.debug_bounds("checkout-pr-heading").is_some());
@@ -1396,7 +1397,7 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
         assert!(cx.debug_bounds("checkout-pr-resolve").is_none());
         let commit = cx.debug_bounds("checkout-commit-publish").unwrap();
         let changes = cx.debug_bounds("checkout-changes").unwrap();
-        assert!(changes.bottom() <= commit.top() && commit.bottom() <= expanded.top());
+        assert!(changes.bottom() <= expanded.top() && expanded.bottom() <= commit.top());
         for group in [diff::ChangeGroup::Code, diff::ChangeGroup::Docs] {
             cx.update(|window, cx| {
                 let _ = window.draw(cx);
