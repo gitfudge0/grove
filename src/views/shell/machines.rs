@@ -1125,7 +1125,7 @@ impl Machines {
                                     .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
                             }
                         }
-                        self.status = msg;
+                        self.status = feedback::completion_status(sent.as_ref(), msg);
                         if matches!(sent, Some(Op::Repository(_))) {
                             let submitted = match &sent {
                                 Some(Op::Repository(Repo::Commit(value))) => {

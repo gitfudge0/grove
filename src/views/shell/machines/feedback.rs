@@ -13,6 +13,13 @@ use crate::{
     views::status::{self, StatusKind},
 };
 
+pub(super) fn completion_status(op: Option<&Op>, message: String) -> String {
+    match op {
+        Some(Op::Continue(_, true) | Op::Queue(_, QueueAction::Steer(_))) => String::new(),
+        _ => message,
+    }
+}
+
 pub(super) fn working(
     id: &'static str,
     label: impl Into<gpui::SharedString>,
@@ -168,6 +175,20 @@ fn checkout_label(repo: &Repo) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steering_acknowledgments_stay_out_of_checkout() {
+        for op in [
+            Op::Continue("adjust".into(), true),
+            Op::Queue(4, QueueAction::Steer(1)),
+        ] {
+            assert!(completion_status(Some(&op), "Dispatched to host".into()).is_empty());
+        }
+        assert_eq!(
+            completion_status(Some(&Op::Queue(4, QueueAction::Resume)), "Resumed".into()),
+            "Resumed"
+        );
+    }
 
     #[test]
     fn dashboard_launch_is_quiet_with_or_without_attachments() {
