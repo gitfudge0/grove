@@ -510,7 +510,11 @@ impl Sidebar {
                 }
             }
             for row in remote {
-                sessions = sessions.child(self.remote_session_row(row, cx));
+                sessions = sessions.child(self.remote_session_row(
+                    row,
+                    self.context_width(window, cx),
+                    cx,
+                ));
                 count += 1;
             }
             for id in refs {
@@ -989,36 +993,60 @@ mod tests {
 
     struct RemoteCardProbe(Entity<Sidebar>);
     impl Render for RemoteCardProbe {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             self.0.update(cx, |sidebar, cx| {
-                sidebar.remote_session_row(remote_row("office", "Done"), cx)
+                sidebar.remote_session_row(
+                    remote_row("office", "Done"),
+                    Sidebar::logical_window_width(window),
+                    cx,
+                )
             })
         }
     }
 
     #[gpui::test]
-    fn remote_computer_name_has_a_dedicated_line_below_status(cx: &mut gpui::TestAppContext) {
+    fn remote_computer_leads_the_header_without_displacing_checkout_or_provider(
+        cx: &mut gpui::TestAppContext,
+    ) {
         cx.update(init);
         let (_, cx) = cx.add_window_view(|window, cx| {
             let runtime = cx.new(Runtime::new);
             RemoteCardProbe(cx.new(|cx| Sidebar::new(runtime, window, cx)))
         });
-        for width in [220., 256., 360.] {
+        for width in [220., 248., 296., 376.] {
             cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(240.)));
             draw(cx);
             let card = cx.debug_bounds("remote-office-launch-1").unwrap();
             let status = cx
                 .debug_bounds("session-list-status-remote-office-launch-1")
                 .unwrap();
-            let computer = cx.debug_bounds("session-list-computer").unwrap();
+            let computer = cx
+                .debug_bounds("session-list-computer-remote-office-launch-1")
+                .unwrap();
+            let project = cx
+                .debug_bounds("session-list-context-remote-office-launch-1")
+                .unwrap();
+            let worktree = cx
+                .debug_bounds("session-list-worktree-remote-office-launch-1")
+                .unwrap();
+            let provider = cx
+                .debug_bounds("session-list-agent-remote-office-launch-1")
+                .unwrap();
+            let title = cx
+                .debug_bounds("session-list-title-remote-office-launch-1")
+                .unwrap();
             let done = cx
                 .debug_bounds("close-session-remote-office-launch-1")
                 .unwrap();
             assert!(done.right() <= card.right());
             assert!(done.left() >= status.right());
-            assert!(computer.top() >= status.bottom());
-            assert_eq!(computer.left(), status.left());
-            assert!(computer.bottom() <= card.bottom());
+            assert!(computer.left() > title.left());
+            assert!(computer.bottom() <= title.top() && title.bottom() <= status.top());
+            for pair in [computer, project, worktree, provider].windows(2) {
+                assert!(pair[0].size.width > gpui::px(0.));
+                assert!(pair[0].right() <= pair[1].left());
+            }
+            assert_eq!(provider.right(), title.right());
             assert!(computer.right() <= card.right() && card.right() <= gpui::px(width));
         }
     }

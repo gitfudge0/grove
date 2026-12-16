@@ -645,6 +645,15 @@ fn assert_session_list_cards(cx: &mut gpui::TestAppContext, list_only: bool) {
             let worktree = cx.debug_bounds(worktree_id).unwrap();
             let status = cx.debug_bounds(status_id).unwrap();
             let done = cx.debug_bounds(done_id).unwrap();
+            let computer = cx
+                .debug_bounds(if project_id == "session-list-context-1" {
+                    "session-list-computer-1"
+                } else {
+                    "session-list-computer-2"
+                })
+                .unwrap();
+            assert!(computer.left() > title.left() && computer.right() <= project.left());
+            assert!(computer.bottom() <= title.top());
             assert!(project.bottom() <= title.top());
             assert!(worktree.bottom() <= title.top());
             assert!(worktree.left() >= project.right());

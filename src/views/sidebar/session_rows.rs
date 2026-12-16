@@ -17,6 +17,9 @@ use crate::views::tokens::{
 use gpui::prelude::{FluentBuilder, InteractiveElement, IntoElement, ParentElement, Styled};
 use gpui::{div, AnyElement, App, Context, StatefulInteractiveElement, Window};
 
+// Below this rail width the four glyphs alone would crowd out the labels.
+const SESSION_FULL_HEADER_W: f32 = 240.;
+const SESSION_LABEL_MIN_W: f32 = 32.;
 const SESSION_ROW_H: f32 = 43.0;
 const SESSION_ROW_RADIUS: f32 = 7.0;
 
@@ -26,6 +29,8 @@ struct ListCard {
     id: u64,
     key: String,
     selected: bool,
+    compact: bool,
+    computer: String,
     symbol: gpui::Div,
     header_project: String,
     header_worktree: String,
@@ -60,6 +65,8 @@ impl ListCard {
             id,
             key,
             selected,
+            compact,
+            computer,
             symbol,
             header_project,
             header_worktree,
@@ -73,6 +80,14 @@ impl ListCard {
             let label = format!("{name}-{key}");
             move || label.clone()
         };
+        // Preserve the visible project count when a long primary name truncates.
+        let (project, count) = header_project
+            .rsplit_once(" + ")
+            .filter(|(_, suffix)| suffix.parse::<usize>().is_ok())
+            .map_or((header_project.as_str(), None), |(name, count)| {
+                (name, Some(format!(" + {count}")))
+            });
+        let label_min = if compact { 0. } else { SESSION_LABEL_MIN_W };
         row.relative()
             .group("session-row")
             .h_auto()
@@ -101,11 +116,30 @@ impl ListCard {
                             .min_w_0()
                             .h(rpx(SESSION_LIST_HEADER_H))
                             .gap(rpx(SPACE_SM))
-                            .child(symbol)
+                            .child(div().flex_shrink_0().child(icon(
+                                "laptop",
+                                ICON_SM,
+                                c::FG_DIM(),
+                            )))
                             .child(
                                 div()
                                     .min_w_0()
+                                    .when(!compact, |label| label.flex_shrink_0())
+                                    .max_w(gpui::relative(0.30))
                                     .truncate()
+                                    .text_size(rpx(TEXT_MICRO))
+                                    .line_height(rpx(SESSION_LIST_FOOTER_H))
+                                    .text_color(c::FG_DIM())
+                                    .id(("session-list-computer", id))
+                                    .debug_selector(selector("session-list-computer"))
+                                    .child(computer),
+                            )
+                            .when(!compact, |row| row.child(symbol))
+                            .child(
+                                div()
+                                    .min_w(rpx(label_min))
+                                    .flex()
+                                    .overflow_hidden()
                                     .text_size(rpx(TEXT_MICRO))
                                     .line_height(rpx(SESSION_LIST_FOOTER_H))
                                     .font_weight(gpui::FontWeight::MEDIUM)
@@ -113,17 +147,22 @@ impl ListCard {
                                     .group_hover("session-row", |label| label.text_color(c::FG()))
                                     .id(("session-list-context", id))
                                     .debug_selector(selector("session-list-context"))
-                                    .child(header_project),
+                                    .child(div().min_w_0().truncate().child(project.to_owned()))
+                                    .when_some(count, |row, count| {
+                                        row.child(div().flex_shrink_0().child(count))
+                                    }),
                             )
-                            .child(div().flex_shrink_0().ml(rpx(SPACE_SM)).child(icon(
-                                "git-branch",
-                                ICON_SM,
-                                c::FG_DIM(),
-                            )))
+                            .when(!compact, |row| {
+                                row.child(div().flex_shrink_0().child(icon(
+                                    "git-branch",
+                                    ICON_SM,
+                                    c::FG_DIM(),
+                                )))
+                            })
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .flex_grow(1.)
+                                    .min_w(rpx(label_min))
                                     .truncate()
                                     .text_size(rpx(TEXT_MICRO))
                                     .line_height(rpx(SESSION_LIST_FOOTER_H))
@@ -224,6 +263,7 @@ impl Sidebar {
     pub(super) fn remote_session_row(
         &self,
         entry: crate::views::shell::machines::fleet::RemoteRow,
+        rail_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let crate::views::shell::machines::fleet::RemoteRow {
@@ -271,32 +311,12 @@ impl Sidebar {
                 cx,
             )
             .aria_selected(selected);
-        let device = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .min_w_0()
-            .h(rpx(SESSION_LIST_FOOTER_H))
-            .gap(rpx(SPACE_SM))
-            .text_size(rpx(TEXT_MICRO))
-            .line_height(rpx(SESSION_LIST_FOOTER_H))
-            .text_color(c::FG_DIM())
-            .debug_selector(|| "session-list-computer".into())
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(icon("laptop", ICON_SM, c::FG_DIM())),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(single_line_session_title(&computer)),
-            );
         let body = ListCard {
             id,
             key: key.clone(),
             selected,
+            compact: rail_width < SESSION_FULL_HEADER_W,
+            computer: single_line_session_title(&computer),
             symbol: crate::views::components::project_symbol(card.identity, ICON_MD),
             header_project: single_line_session_title(&card.project),
             header_worktree: single_line_session_title(&card.branch),
@@ -311,7 +331,7 @@ impl Sidebar {
                 .map(|(done, total)| task_glance::count_progress(id, done, total)),
             close,
         }
-        .render(row, [device.into_any_element()], cx);
+        .render(row, [], cx);
         div()
             .px(rpx(SPACE_LG))
             .child(list_card_fill(body, &key, selected, &card.status, cx))
@@ -477,10 +497,15 @@ impl Sidebar {
                 || (meta.project.clone(), name.clone()),
                 |scope| (scope.projects.clone(), scope.shared.clone()),
             );
+            let computer = if cfg!(target_os = "macos") {
+                "This Mac"
+            } else {
+                "This computer"
+            };
             let row = self.row(
                 format!("session-{}", id.raw()),
                 format!(
-                    "{title} · {full_context} · {status}{tasks_suffix} · {} · {age} · {} session{}",
+                    "{title} · {computer} · {full_context} · {status}{tasks_suffix} · {} · {age} · {} session{}",
                     diff.0,
                     meta.agent.label(),
                     number.filter(|number| *number <= 9).map_or_else(
@@ -529,6 +554,8 @@ impl Sidebar {
                 id: id.raw(),
                 key: id.raw().to_string(),
                 selected,
+                compact: self.context_width(window, cx) < SESSION_FULL_HEADER_W,
+                computer: computer.into(),
                 symbol: crate::views::components::project_symbol_for_path(
                     &meta.wt_path,
                     ICON_MD,
