@@ -201,6 +201,36 @@ impl CodexView {
         cx.notify();
     }
 
+    pub(crate) fn recover_home_draft(
+        &mut self,
+        draft: &RemoteDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_unsent_input(cx) {
+            self.recovered_home_drafts.push(draft.clone());
+            cx.notify();
+            return;
+        }
+        self.images.clone_from(&draft.selection.images);
+        self.remote_files.clone_from(&draft.selection.files);
+        self.remote_destination.clone_from(&draft.destination);
+        for url in &self.images {
+            if let Some(image) = image_from_url(url) {
+                self.previews.insert(url.clone(), image);
+            }
+        }
+        self.input.update(cx, |input, cx| {
+            input.set_value(draft.text.clone(), window, cx)
+        });
+        self.restore_image_tokens(window, cx);
+        self.session.update(cx, |s, cx| {
+            s.send(Action::Draft(draft.text.clone()), cx);
+            s.send(Action::DraftImages(self.images.clone()), cx);
+        });
+        cx.notify();
+    }
+
     fn matches_remote_draft(&self, draft: &RemoteDraft, cx: &gpui::App) -> bool {
         self.attachment_destination(cx) == draft.destination
             && self.input.read(cx).value().as_ref() == draft.text
@@ -224,6 +254,10 @@ impl CodexView {
         if !self.matches_remote_draft(draft, cx) {
             return;
         }
+        self.clear_remote_composer(window, cx);
+    }
+
+    pub(super) fn clear_remote_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.remote_rejected = None;
         self.input.update(cx, |i, cx| i.set_value("", window, cx));
         self.remote_failure = None;

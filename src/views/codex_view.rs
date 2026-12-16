@@ -754,6 +754,7 @@ pub struct CodexView {
     remote_files: Vec<std::path::PathBuf>,
     remote_destination: Option<String>,
     remote_failure: Option<String>,
+    recovered_home_drafts: Vec<crate::views::shell::machines::RemoteDraft>,
     remote_rejected: Option<Box<crate::views::shell::machines::RemoteDraft>>,
     remote_submission: Option<SubmissionMode>,
     pub(crate) dashboard_tray: Option<Entity<super::sidebar::dashboard::DestinationTray>>,

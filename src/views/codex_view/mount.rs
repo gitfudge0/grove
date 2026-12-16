@@ -447,6 +447,7 @@ impl CodexView {
             remote_files: Vec::new(),
             remote_destination: None,
             remote_failure: None,
+            recovered_home_drafts: Vec::new(),
             remote_rejected: None,
             remote_submission: None,
             dashboard_pending: false,

@@ -174,15 +174,18 @@ impl CodexView {
                 let Some(draft) = self.remote_draft(cx) else {
                     return;
                 };
-                f.update(cx, |f, cx| {
+                let clear = f.update(cx, |f, cx| {
                     let open = open_transcript
                         || cx
                             .global::<crate::settings::SettingsState>()
                             .store
                             .after_session_start
                             == grove_core::storage::AfterSessionStart::OpenSession;
-                    f.submit(draft, open, window, cx)
+                    f.submit(draft, open, window, cx) && !open
                 });
+                if clear {
+                    self.clear_remote_composer(window, cx);
+                }
                 return;
             }
             if !self.remote_files.is_empty()

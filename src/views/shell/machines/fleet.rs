@@ -318,7 +318,7 @@ impl Fleet {
                 return true;
             }
             panel.update(cx, |p, cx| {
-                p.disconnect(cx);
+                p.disconnect(w, cx);
                 cx.notify();
             });
             false
@@ -467,7 +467,7 @@ impl Fleet {
         open: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         // A repeated keyboard submission must not leave a stale busy error.
         if self
             .selected
@@ -475,7 +475,7 @@ impl Fleet {
             .and_then(|k| self.clients.get(k))
             .is_some_and(|panel| panel.read(cx).draft.is_some())
         {
-            return;
+            return false;
         }
         let result = (|| -> Result<()> {
             let prompt = draft.prompt.clone();
@@ -549,6 +549,7 @@ impl Fleet {
                         cx,
                     );
                     draft.launch = Some((card, conversation));
+                    draft.cleared_on_home = !open;
                 }
                 cx.notify();
                 Ok::<_, anyhow::Error>(())
@@ -559,8 +560,10 @@ impl Fleet {
             }
             Ok(())
         })();
+        let accepted = result.is_ok();
         self.note = result.err().map(|e| e.to_string()).unwrap_or_default();
-        cx.notify()
+        cx.notify();
+        accepted
     }
 }
 #[derive(Clone)]

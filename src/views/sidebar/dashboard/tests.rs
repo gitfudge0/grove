@@ -1464,3 +1464,63 @@ fn dashboard_quietly_tracks_adopted_codex_and_claude_sessions(cx: &mut gpui::Tes
         });
     }
 }
+
+#[gpui::test]
+fn dashboard_suggestions_meet_the_stationary_composer(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_global(crate::zoom::CurrentPtyDims::default());
+        cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
+    });
+    let (fixture, cx) = cx.add_window_view(settled_inset_dashboard);
+    cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(900.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        settle_inset_dashboard_preparation(&fixture, cx);
+        let sidebar = fixture.read(cx).0.read(cx);
+        sidebar
+            .dashboard
+            .as_ref()
+            .unwrap()
+            .view
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let before = cx.debug_bounds("codex-composer").unwrap();
+    cx.simulate_input("$");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let menu = cx.debug_bounds("codex-composer-options").unwrap();
+    assert_eq!(cx.debug_bounds("codex-composer").unwrap(), before);
+    assert!(
+        (menu.bottom() - before.top()).abs() <= gpui::px(1.),
+        "{menu:?} {before:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    assert!(cx.debug_bounds("codex-composer-options").is_none());
+    assert_eq!(cx.debug_bounds("codex-composer").unwrap(), before);
+    // A clipped popup can report correct layout bounds but reject pointer input.
+    cx.simulate_input("rev");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let option = cx.debug_bounds("codex-composer-option-0").unwrap();
+    cx.simulate_click(option.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    assert!(cx.debug_bounds("codex-composer-options").is_none());
+    assert_eq!(cx.debug_bounds("codex-composer").unwrap(), before);
+}

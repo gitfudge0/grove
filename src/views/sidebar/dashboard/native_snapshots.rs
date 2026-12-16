@@ -51,6 +51,7 @@ fn dashboard_native_snapshots() {
     });
     for (state, width) in [
         ("normal", 1100.),
+        ("skills", 1100.),
         ("narrow", 560.),
         ("worktree-menu", 1100.),
         ("project-menu", 1100.),
@@ -98,6 +99,26 @@ fn dashboard_native_snapshots() {
             let _ = window.draw(cx);
         })
         .unwrap();
+        if state == "skills" {
+            cx.update_window(window.into(), |_, window, cx| {
+                let dashboard = sidebar
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .dashboard
+                    .as_ref()
+                    .unwrap();
+                dashboard.view.focus_handle(cx).focus(window, cx);
+                let _ = window.draw(cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("$").unwrap(), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                let _ = window.draw(cx);
+            })
+            .unwrap();
+        }
         if state.ends_with("hover") {
             let idx = usize::from(state == "worktree-hover");
             cx.update_window(window.into(), |_, window, cx| {

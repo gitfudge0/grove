@@ -339,6 +339,9 @@ impl CodexView {
             );
         }
         composer_tray(window)
+            .when(self.dashboard_tray.is_some(), |tray| {
+                tray.mb_0().pb(rpx(SPACE_LG))
+            })
             .when(attached_above, gpui::Styled::rounded_none)
             .id("codex-composer-options")
             .debug_selector(|| "codex-composer-options".into())

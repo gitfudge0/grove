@@ -338,6 +338,23 @@ impl CodexView {
                         | grove_core::codex::SubmissionMode::Steer
                 )
             );
+        let recovery = (!self.recovered_home_drafts.is_empty()).then(|| {
+            form_action(
+                "restore-home-draft",
+                "Restore unsent draft",
+                false,
+                window,
+                cx,
+            )
+            .disabled(self.has_unsent_input(cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                if !this.has_unsent_input(cx) {
+                    if let Some(draft) = this.recovered_home_drafts.pop() {
+                        this.recover_home_draft(&draft, window, cx);
+                    }
+                }
+            }))
+        });
         let transfer = pending
             .map(|label| {
                 composer_tray(window)
@@ -559,8 +576,8 @@ impl CodexView {
                         )
                 }))
         });
-        let choices = (!self.composer_collapsed && self.suggestion_choices(state, cx).is_some())
-            .then(|| {
+        let mut choices =
+            (!self.composer_collapsed && self.suggestion_choices(state, cx).is_some()).then(|| {
                 self.composer_choices(
                     lower_attached || !state.saved.rewind_drafts.is_empty(),
                     state,
@@ -568,6 +585,21 @@ impl CodexView {
                     cx,
                 )
             });
+        // Keep transient Home suggestions out of the centered column's height.
+        let home_choices = if self.dashboard_tray.is_some() {
+            choices.take().map(|menu| {
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(gpui::relative(1.0))
+                    .flex()
+                    .flex_col()
+                    .child(menu)
+            })
+        } else {
+            None
+        };
         let collapsed = self.composer_collapsed;
         let composer_min_h = if self.dashboard_tray.is_some() {
             DASHBOARD_COMPOSER_MIN_H
@@ -797,8 +829,11 @@ impl CodexView {
                     // Short panes scroll attached controls instead of clipping them.
                     .min_h_0()
                     .max_h_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.composer_rail_scroll)
+                    // Home scrolls at the page level. A second scroll mask here
+                    // would clip suggestions that extend above the rail.
+                    .when(self.dashboard_tray.is_none(), |rail| {
+                        rail.overflow_y_scroll().track_scroll(&self.composer_rail_scroll)
+                    })
                     .w_full()
                     .when(focused_launch && self.dashboard_tray.is_none(), |rail| rail.pt(rpx(SPACE_3XL)))
                     .px(rpx(content_inset))
@@ -827,8 +862,11 @@ impl CodexView {
                             .when_some(rewind_drafts, gpui::ParentElement::child)
                             .when_some(choices, gpui::ParentElement::child)
                             .when(!self.queue_motion_rows.is_empty(), |rail| rail.child(queued))
+                            .when_some(recovery, gpui::ParentElement::child)
                             .when_some(dashboard_status, gpui::ParentElement::child)
                             .child(div().w_full().flex().flex_col().flex_shrink_0()
+                            .relative()
+                            .when_some(home_choices, gpui::ParentElement::child)
                             .when_some(transfer,gpui::ParentElement::child)
                             .children(self.render_reference_preview(composer_attached, window, cx))
                             .child(

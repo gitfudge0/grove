@@ -197,6 +197,7 @@ pub(crate) struct RemoteDraft {
     pub selection: std::sync::Arc<attachments::Selection>,
 }
 struct HomeDraft {
+    cleared_on_home: bool,
     captured: RemoteDraft,
     operation: String,
     generation: String,
@@ -545,7 +546,7 @@ impl Machines {
         }
     }
 
-    fn disconnect(&mut self, cx: &App) {
+    fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.remember(cx);
         self.buffer.clear();
         self.discovery = None;
@@ -556,7 +557,19 @@ impl Machines {
         self.archive = None;
         self.artifacts = Default::default();
         self.conversations.clear();
-        self.draft = None;
+        if let Some(d) = self
+            .draft
+            .take()
+            .filter(|d| d.cleared_on_home && !d.accepted)
+        {
+            let _ = d.captured.view.update(cx, |view, cx| {
+                view.recover_home_draft(&d.captured, w, cx);
+                view.transfer_failed(
+                    "Connection closed. Check the conversation before retrying.",
+                    cx,
+                );
+            });
+        }
         self.epoch += 1;
         self.key.clear();
         self.route.clear();
@@ -585,7 +598,7 @@ impl Machines {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.disconnect(cx);
+        self.disconnect(w, cx);
         self.routes = routes.clone();
         self.key = key.clone();
         self.target = self.positions.get(&key).cloned().unwrap_or_default();
@@ -622,7 +635,7 @@ impl Machines {
     fn acknowledge_before_switch(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         // The receipt is authoritative even if history hasn't echoed the
         // message yet. Only clear the captured composer if it still matches.
-        if let Some(d) = self.draft.take() {
+        if let Some(d) = self.draft.take().filter(|d| !d.cleared_on_home) {
             let _ = d
                 .captured
                 .view
@@ -630,15 +643,17 @@ impl Machines {
         }
     }
 
-    fn fail_draft(&mut self, error: &str, cx: &mut Context<Self>) {
+    fn fail_draft(&mut self, error: &str, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(d) = self.draft.take() {
             if d.launch.is_some() {
                 fleet::launch_failed(cx.entity(), cx);
             }
-            let _ = d
-                .captured
-                .view
-                .update(cx, |view, cx| view.transfer_failed(error, cx));
+            let _ = d.captured.view.update(cx, |view, cx| {
+                if d.cleared_on_home {
+                    view.recover_home_draft(&d.captured, w, cx);
+                }
+                view.transfer_failed(error, cx)
+            });
         }
     }
     fn receive(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
@@ -717,7 +732,7 @@ impl Machines {
                     self.status = e.to_string()
                 } else if !self.separate {
                     let key = self.key.clone();
-                    self.disconnect(cx);
+                    self.disconnect(w, cx);
                     self.page = Page::Hub;
                     fleet::use_computer(key, w, cx);
                 }
@@ -743,7 +758,7 @@ impl Machines {
                 self.diagnostic = Some(msg);
             }
             Update::Reply(Response::Denied) => {
-                self.disconnect(cx);
+                self.disconnect(w, cx);
                 self.phase = LinkPhase::Denied;
                 self.status =
                     "Access removed or invitation expired. Pair again on the host.".into();
@@ -791,7 +806,7 @@ impl Machines {
                         || d.session
                             .is_some_and(|id| !s.sessions.iter().any(|r| r.0 == id))
                 }) {
-                    self.fail_draft("Host or session changed. Your draft is still here.", cx);
+                    self.fail_draft("Host or session changed. Your draft is still here.", w, cx);
                 }
                 if self.target.generation != s.generation {
                     self.remember(cx);
@@ -888,10 +903,13 @@ impl Machines {
                                         .insert((s.generation.clone(), s.selected), conversation);
                                 }
                             }
-                            let _ = d
-                                .captured
-                                .view
-                                .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
+                            // A new Home draft may even have identical text.
+                            if !d.cleared_on_home {
+                                let _ = d
+                                    .captured
+                                    .view
+                                    .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
+                            }
                         }
                         self.status.clear();
                     } else if confirmed {
@@ -902,6 +920,7 @@ impl Machines {
                     } else if accepted == Some(false) || failed || timed_out {
                         self.fail_draft(
                             "Prompt not confirmed. Check the conversation before retrying.",
+                            w,
                             cx,
                         );
                         self.status="Prompt not confirmed. Check the conversation before retrying. Your draft is still here.".into();
@@ -1030,10 +1049,12 @@ impl Machines {
                                 if d.launch.is_some() {
                                     fleet::launch_failed(cx.entity(), cx);
                                 }
-                                let _ = d
-                                    .captured
-                                    .view
-                                    .update(cx, |v, cx| v.transfer_rejected(&e, &d.captured, cx));
+                                let _ = d.captured.view.update(cx, |v, cx| {
+                                    if d.cleared_on_home {
+                                        v.recover_home_draft(&d.captured, w, cx);
+                                    }
+                                    v.transfer_rejected(&e, &d.captured, cx)
+                                });
                             }
                         }
                         if matches!(sent, Some(Op::Catalog { .. } | Op::Start { .. })) {
@@ -1091,7 +1112,7 @@ impl Machines {
                             if !msg.contains("Dispatched")
                                 || self.draft.as_ref().is_some_and(|d| d.launch.is_some())
                             {
-                                self.fail_draft(&msg, cx);
+                                self.fail_draft(&msg, w, cx);
                             }
                             self.status = msg;
                             return;
@@ -1328,6 +1349,7 @@ impl Machines {
             .map(str::to_owned);
         self.pending = Some(op);
         self.draft = Some(HomeDraft {
+            cleared_on_home: false,
             outgoing,
             previous_user,
             accepted: false,
@@ -1624,7 +1646,7 @@ impl Machines {
             Ui::Back => {
                 self.awaiting_checkout = false;
                 if !self.managed {
-                    self.disconnect(cx);
+                    self.disconnect(w, cx);
                 }
                 if self.separate {
                     w.remove_window()
@@ -1790,7 +1812,7 @@ impl Machines {
                     .clone();
                 self.connect(key, routes, String::new(), w, cx);
             }
-            Ui::Disconnect => self.disconnect(cx),
+            Ui::Disconnect => self.disconnect(w, cx),
             Ui::OpenCheckoutBrowse(target, query) => {
                 ensure!(
                     self.online
