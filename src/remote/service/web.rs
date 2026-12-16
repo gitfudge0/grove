@@ -27,6 +27,8 @@ pub(super) struct Gateway {
     pub revision: Arc<AtomicU64>,
     live: Arc<AtomicBool>,
     origin: String,
+    local: bool,
+    network: bool,
     authority: String,
     tls: Option<Arc<rustls::ServerConfig>>,
 }
@@ -86,6 +88,21 @@ impl Gateway {
             revision: Arc::new(AtomicU64::new(1)),
             live: Arc::new(AtomicBool::new(true)),
             authority: origin[scheme.len() + 3..].to_owned(),
+            // A user-specified origin can point at a reverse proxy or even
+            // another service on this host. Never send a login secret there.
+            local: secure.is_none()
+                && bound.ip().is_loopback()
+                && origin == format!("http://{bound}"),
+            network: secure.is_some()
+                && !bound.ip().is_loopback()
+                && match url.host() {
+                    Some(url::Host::Ipv4(ip)) => !(ip.is_loopback() || ip.is_unspecified()),
+                    Some(url::Host::Ipv6(ip)) => !(ip.is_loopback() || ip.is_unspecified()),
+                    Some(url::Host::Domain(name)) => {
+                        name != "localhost" && !name.ends_with(".localhost")
+                    }
+                    None => false,
+                },
             origin,
             tls: secure,
         };
@@ -116,10 +133,52 @@ impl Gateway {
         if args == ["web-stop"] {
             self.live.store(false, Ordering::Release);
         }
-        self.auth
+        let mut auth = self
+            .auth
             .lock()
-            .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
-            .command(&args, workspace)
+            .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
+        // A settings page may outlive the selected workspace. Check its
+        // expected ID on the host before minting either kind of link.
+        let command = match args.as_slice() {
+            ["web-open" | "web-invite-details", expected] => {
+                ensure!(
+                    expected.parse::<u64>()? == workspace,
+                    "Active workspace changed"
+                );
+                &args[..1]
+            }
+            _ => args.as_slice(),
+        };
+        match command {
+            ["web-open"] => {
+                ensure!(
+                    self.local,
+                    "One-click login requires a direct loopback address"
+                );
+                Ok(format!("{}/#open={}", self.origin, auth.launch(workspace)))
+            }
+            ["web-invite"] | ["web-invite-details"] => {
+                ensure!(
+                    self.network,
+                    "Pairing links require a network HTTPS address"
+                );
+                let (code, id) = auth.challenge(workspace, true)?;
+                let url = format!("{}/#pair={code}", self.origin);
+                if args[0] == "web-invite-details" {
+                    Ok(json!({"url":url,"id":id}).to_string())
+                } else {
+                    Ok(url)
+                }
+            }
+            ["web-status"] => {
+                let mut status = auth.status(workspace);
+                status["origin"] = json!(self.origin);
+                status["local"] = json!(self.local);
+                status["network"] = json!(self.network);
+                Ok(status.to_string())
+            }
+            _ => auth.command(&args, workspace),
+        }
     }
     fn accept(&self, tcp: TcpStream) -> Result<()> {
         tcp.set_nonblocking(false)?;
@@ -216,14 +275,34 @@ impl Gateway {
             let json = |s: &mut dyn Write, data: serde_json::Value, extra: &str| {
                 respond(s, "200 OK", "application/json", &data.to_string(), extra)
             };
+            let agent = field("user-agent")?;
             match path {
-                "/api/v1/pair" => {
+                "/api/v1/open" if self.local => {
                     let input: serde_json::Value = serde_json::from_slice(&body)?;
                     let result = self
                         .auth
                         .lock()
                         .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
-                        .begin(input["code"].as_str().unwrap_or_default());
+                        .redeem(input["secret"].as_str().unwrap_or_default(), agent, token);
+                    if let Ok(session) = result {
+                        return json(&mut stream, json!({}), &cookie(&session, 28800));
+                    }
+                }
+                "/api/v1/pair" => {
+                    let input: serde_json::Value = serde_json::from_slice(&body)?;
+                    let result = {
+                        let mut auth = self
+                            .auth
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
+                        let pair = auth.begin(input["code"].as_str().unwrap_or_default(), agent);
+                        // A browser stores one cookie per origin. Retire its previous
+                        // grant when a valid pairing replaces that cookie.
+                        if pair.is_ok() {
+                            auth.logout(token);
+                        }
+                        pair
+                    };
                     if let Ok((session, number)) = result {
                         return json(
                             &mut stream,
@@ -293,4 +372,30 @@ fn respond(s: &mut dyn Write, status: &str, kind: &str, body: &str, extra: &str)
     write!(s,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'\r\n{extra}\r\n{body}",body.len())?;
     s.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_click_login_requires_exact_local_listener_and_expected_workspace() {
+        let start = |extra: &[&str]| {
+            let mut args = vec!["--web".into(), "127.0.0.1:0".into()];
+            args.extend(extra.iter().map(|s| s.to_string()));
+            Gateway::start(&args, mpsc::sync_channel(1).0).unwrap()
+        };
+        let local = start(&[]);
+        assert!(local.admin(&["web-open".into(), "3".into()], 2).is_err());
+        assert!(local
+            .admin(&["web-open".into(), "2".into()], 2)
+            .unwrap()
+            .starts_with(&format!("{}/#open=", local.origin)));
+        assert!(local.admin(&["web-invite".into()], 2).is_err());
+        local.admin(&["web-stop".into()], 2).unwrap();
+
+        let proxy = start(&["--origin", "http://localhost:12345"]);
+        assert!(proxy.admin(&["web-open".into()], 2).is_err());
+        proxy.admin(&["web-stop".into()], 2).unwrap();
+    }
 }

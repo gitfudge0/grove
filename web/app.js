@@ -39,6 +39,12 @@ const handle = async (path, data = {}) => {
   if (!r.ok) throw Object.assign(new Error('Access denied. Request a new code on the host.'), {denied:r.status===403})
   return r.json()
 }
+function pairingBusy(busy) {
+  for (const field of $('pairForm').querySelectorAll('p:not(#pairState), input, button')) {
+    field.hidden = busy
+  }
+  $('pairForm').querySelector('button').disabled = busy
+}
 function reset() {
   delete $('interact').dataset.stamp
   clearTimeout(timer)
@@ -51,18 +57,21 @@ function reset() {
   $('pair').hidden = false
   for (const id of ['feed','interact','pane','sessions','notice','tools','account','place','fileList']) $(id).replaceChildren()
   $('attachments').value = $('draft').value = $('code').value = ''
-  $('pairForm').querySelector('button').disabled = false
+  pairingBusy(false)
   $('pairState').textContent = ''
   session = state = currentHistory = currentFrame = null
   target = blank()
   awaiting.clear()
   uncertain.clear()
 }
-$('pairForm').onsubmit = async e => {
+$('pairForm').onsubmit = e => {
   e.preventDefault()
-  $('pairForm').querySelector('button').disabled = true
+  pair($('code').value.replace(/\s/g,''))
+}
+async function pair(code) {
+  pairingBusy(true)
   try {
-    const result = await handle('pair',{code:$('code').value.replace(/\s/g,'')})
+    const result = await handle('pair',{code})
     $('pairState').textContent = 'Confirm '+result.number+' on the host.\nWaiting for approval…'
     await connect()
   } catch (error) { reset(); $('pairState').textContent = error.message }
@@ -91,6 +100,7 @@ async function connect() {
   try {
     const account = await handle('session')
     if (account.waiting) {
+      pairingBusy(true)
       if (!$('pairState').textContent) $('pairState').textContent = 'Waiting for host approval…'
       timer = setTimeout(connect,1200)
       return
@@ -134,7 +144,14 @@ async function connect() {
       if(authorized) reconnect()
     }
   } catch(error) {
-    if(error.denied) { reset(); return }
+    if(error.denied) {
+      const revoked = authorized
+      const waiting = !revoked && $('pairForm').querySelector('button').disabled
+      reset()
+      if (revoked) $('pairState').textContent = 'Access revoked or expired. Reconnect from Grove.'
+      if (waiting) $('pairState').textContent = 'Request declined or expired. Start again from Grove.'
+      return
+    }
     reconnect()
   }
 }
@@ -314,7 +331,7 @@ function conversation(c,items=c.items) {
   const bottom=parent.scrollHeight-parent.scrollTop-parent.clientHeight<60
   const feed=$('feed')
   const rows=[]
-  if(c.revision&&items===c.items)rows.push(button('Load earlier messages',history))
+  if(c.revision&&items===c.items)rows.push(button('Load earlier messages',loadHistory))
   for(const row of items){
     if(!row||row.type==='agentMessage'&&!itemText(row))continue
     const node=el('article',null,row.type==='userMessage'?'user':'')
@@ -334,7 +351,7 @@ function conversation(c,items=c.items) {
   feed.replaceChildren(...rows)
   if(bottom)parent.scrollTop=parent.scrollHeight
 }
-async function history(){
+async function loadHistory(){
   const entered=key(), parts=[]
   let offset=0,more
   do{
@@ -740,7 +757,25 @@ canvas.onpaste=safely(async e=>{
   if(!/[\r\n]/.test(text)||confirm('Paste multiple lines into the host terminal?'))await type(text)
 })
 setInterval(()=>{if(ready)call('Inspect').catch(()=>ws?.close())},30000)
-connect()
+async function startBrowser() {
+  const fragment = new URLSearchParams(location.hash.slice(1))
+  if (!fragment.has('open') && !fragment.has('pair')) return connect()
+  // Remove single-use credentials before making any requests or navigating.
+  window.history.replaceState(null, '', location.pathname)
+  if (fragment.has('pair')) return pair(fragment.get('pair'))
+  pairingBusy(true)
+  $('pairState').textContent = 'Opening Grove…'
+  try {
+    await handle('open', {secret:fragment.get('open')})
+    await connect()
+  } catch (error) {
+    reset()
+    $('pairState').textContent = error.denied
+      ? 'This link is no longer valid. Open the browser again from Grove.'
+      : error.message
+  }
+}
+startBrowser()
 
 // The host validates the original schema again at dispatch. Never open a
 // provider URL or persist an answer in browser storage.

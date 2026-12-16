@@ -58,8 +58,21 @@ is required by desktop users.
 
 ## Browser access
 
-Web access starts disabled. To enable it on an already running host for
-loopback use
+Web access starts disabled. On the desktop, choose **Settings → Web access →
+Open in browser**. This starts the local listener at `127.0.0.1:47221` if needed
+and opens a one-use sign-in link in your default browser. The link expires in
+30 seconds and grants full access to the active workspace for up to eight hours.
+Use a trusted browser profile. **Copy** copies only the address. Turn access
+**Off** to disconnect all browsers or **Revoke** to disconnect one.
+
+For a phone, configure trusted network HTTPS as described below. Select
+**Show QR code** and scan it within five minutes. Check the number on both
+screens, select a permission level and approve the request within 90 seconds.
+Creating a new QR code or manual pairing code replaces the previous invitation.
+Pairing again in a signed-in browser ends its previous grant. On a network
+listener **Open in browser** opens the address without an automatic grant.
+
+For command-line setup on a running host, use
 
 ```sh
 grove server web-start --web 127.0.0.1:47221
@@ -83,12 +96,17 @@ session. Browser grants expire after eight hours or server restart.
 Revocation does not undo started work. Browser drafts live in tab-scoped
 session storage. Disconnect the browser explicitly on a shared device.
 
+For scripted use, `grove server web-open` prints a single-use full-access
+link only for a direct loopback HTTP listener. `grove server web-invite`
+prints a pairing link for a network HTTPS listener. Keep both links private.
+Use `grove server web-stop` before changing the listener.
+
 For network access supply an existing trusted PEM certificate and matching
 private key. The origin must exactly match the URL used by clients.
 For example, with a private DNS name and private interface
 
 ```sh
-grove server serve --web 192.168.1.25:47221 --origin https://grove.example.org:47221 --cert /path/fullchain.pem --key /path/key.pem
+grove server web-start --web 192.168.1.25:47221 --origin https://grove.example.org:47221 --cert /path/fullchain.pem --key /path/key.pem
 ```
 
 No router, DNS or firewall settings are changed. Restrict access to trusted

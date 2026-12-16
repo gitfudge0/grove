@@ -7,6 +7,7 @@ mod shortcuts;
 mod appearance;
 
 mod providers;
+mod web_access;
 
 use super::components;
 use super::status::{self, StatusKind};
@@ -68,17 +69,19 @@ enum Category {
     Terminal,
     Privacy,
     Machines,
+    WebAccess,
     About,
 }
 
 impl Category {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::General,
         Self::Agents,
         Self::Projects,
         Self::Terminal,
         Self::Privacy,
         Self::Machines,
+        Self::WebAccess,
         Self::About,
     ];
 
@@ -90,6 +93,7 @@ impl Category {
             Self::Terminal => "terminal",
             Self::Privacy => "lock",
             Self::Machines => "monitor",
+            Self::WebAccess => "project-globe",
             Self::About => "status-info",
         }
     }
@@ -102,6 +106,7 @@ impl Category {
             Self::Terminal => "Terminal",
             Self::Privacy => "Privacy",
             Self::Machines => "Computers",
+            Self::WebAccess => "Web access",
             Self::About => "About",
         }
     }
@@ -113,6 +118,7 @@ impl Category {
             Self::Terminal => Some("Terminal backend and shell environment"),
             Self::Privacy => Some("Usage data and diagnostics"),
             Self::Machines => Some("Connect to another Grove desktop"),
+            Self::WebAccess => Some("Use Grove in a browser on this computer or another device."),
             Self::About => Some("Grove version, updates, and release notes"),
         }
     }
@@ -186,6 +192,7 @@ pub struct SettingsPanel {
     open: bool,
     page: Page,
     category: Category,
+    web: web_access::State,
     canvas_width: Rc<Cell<Option<Pixels>>>,
     category_rail_focus: [FocusHandle; Category::ALL.len()],
     category_rail_scroll: ScrollHandle,
@@ -305,6 +312,7 @@ impl SettingsPanel {
             open: false,
             page: Page::Settings,
             category: Category::General,
+            web: Default::default(),
             canvas_width: Rc::new(Cell::new(None)),
             category_rail_focus: Category::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             category_rail_scroll: ScrollHandle::new(),
@@ -380,6 +388,7 @@ impl SettingsPanel {
         self.return_focus = window.focused(cx);
         self.open = true;
         self.page = Page::Settings;
+        self.watch_web(cx);
         self.standalone_shortcuts = false;
         self.nested_return_focus = None;
         self.error = None;
@@ -496,6 +505,7 @@ impl SettingsPanel {
         self.category_menu = None;
         self.category_menu_subscription = None;
         self.project_action_return = None;
+        self.web = Default::default();
         self.open = false;
         self.clear_creation();
         self.project_reveal = None;
@@ -588,7 +598,9 @@ impl SettingsPanel {
             cx.emit(SettingsPanelEvent::Machines);
             return;
         }
+        self.web = Default::default();
         self.category = category;
+        self.watch_web(cx);
         self.nested_return_focus = None;
         self.standalone_shortcuts = false;
         self.show(Page::Settings, cx);
@@ -909,6 +921,9 @@ impl SettingsPanel {
     fn settings_body(&self, window: &Window, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
         if self.category == Category::Projects {
             return self.projects_body(window, compact, cx);
+        }
+        if self.category == Category::WebAccess {
+            return self.web_body(window, compact, cx);
         }
         let store = &cx.global::<SettingsState>().store;
         let active_theme = grove_core::theme::current();
@@ -2022,7 +2037,9 @@ impl Render for SettingsPanel {
                                     || self.page == Page::Settings
                                         && !matches!(
                                             self.category,
-                                            Category::About | Category::Projects
+                                            Category::About
+                                                | Category::Projects
+                                                | Category::WebAccess
                                         ),
                                 |body| {
                                     body.child(

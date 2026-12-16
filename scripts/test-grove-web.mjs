@@ -6,6 +6,7 @@ import {resolve,join} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
+import {testWebAccess} from './grove-web-access.mjs'
 import {instrumentSocket,testInteractions} from './grove-web-interactions.mjs'
 
 const root=mkdtempSync(join(tmpdir(),'grove-web-'))
@@ -97,6 +98,7 @@ try{
   sessionId=(await send('Target.attachToTarget',{targetId,flatten:true})).sessionId
   await send('Runtime.enable')
   await send('Page.enable')
+  if(!provider&&!handoff)await testWebAccess({network,cli,evaluate,send,until,wait})
   if(!provider&&!handoff)await send('Page.addScriptToEvaluateOnNewDocument',{source:'('+instrumentSocket.toString()+')()'})
   await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
   await send('Page.navigate',{url})
