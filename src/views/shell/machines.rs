@@ -810,13 +810,29 @@ impl Machines {
                 }
                 if self.target.generation != s.generation {
                     self.remember(cx);
-                    if !self.target.generation.is_empty() {
-                        self.status = "Host restarted. Choose the session again.".into();
+                    let interrupted = self.target.session != 0;
+                    if let Some(next) = s.recover_target(&self.state, &self.target) {
+                        let draft = self.drafts.remove(&self.draft_key());
+                        self.target = next;
+                        if let Some(text) = draft {
+                            self.drafts.insert(self.draft_key(), text);
+                        }
+                        if !initial {
+                            let _ = self.send(Op::Inspect);
+                        }
+                    } else {
+                        self.target = Target {
+                            generation: s.generation.clone(),
+                            ..Default::default()
+                        };
+                        if interrupted {
+                            self.status =
+                                "Reconnected. The previous session is unavailable.".into();
+                            if self.managed {
+                                fleet::session_closed(cx.entity(), cx);
+                            }
+                        }
                     }
-                    self.target = Target {
-                        generation: s.generation.clone(),
-                        ..Default::default()
-                    };
                     self.restore(w, cx);
                     self.checkout_page = None;
                     self.result = None;

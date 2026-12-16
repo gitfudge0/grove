@@ -161,7 +161,7 @@ const blank = () => ({ generation:'', session:0, project:'', checkout:'', revisi
 let target = blank(), session, ws, state, subscription = 0, sequence = 0, retry = 500
 let ready = false, timer, capture = false, currentFrame, currentHistory, sending = false
 let pending = new Map(), awaiting = new Map(), uncertain = new Set()
-let authorized = false
+let authorized = false, watchdog, connecting = false
 const full = () => session?.access === 'Development'
 const agents = () => full() || session?.access === 'Agents'
 const key = (t = target) => JSON.stringify([session.peer,t.generation,t.project,t.checkout,t.session])
@@ -173,7 +173,7 @@ function saveDraft() {
 function restoreDraft() { $('draft').value = storage.getItem(draftKey()) || '' }
 $('draft').oninput = saveDraft
 const handle = async (path, data = {}) => {
-  const r = await fetch('/api/v1/'+path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const r = await fetch('/api/v1/'+path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:path==='session'?AbortSignal.timeout(12000):undefined})
   if (!r.ok) throw Object.assign(new Error('Access denied. Request a new code on the host.'), {denied:r.status===403})
   return r.json()
 }
@@ -184,6 +184,7 @@ function pairingBusy(busy) {
   $('pairForm').querySelector('button').disabled = busy
 }
 function reset() {
+  clearTimeout(watchdog)
   delete $('interact').dataset.stamp
   clearTimeout(timer)
   authorized = false
@@ -239,7 +240,31 @@ function reconnect() {
   timer = setTimeout(connect,retry)
   retry = Math.min(15000, retry * 2)
 }
+// The host sends snapshots at least every 15s. A sleeping laptop or broken
+// route can leave a socket apparently open without delivering a close event.
+function watch(link) {
+  clearTimeout(watchdog)
+  watchdog=setTimeout(()=>{
+    if(ws!==link)return
+    link.close()
+    lost(link)
+  },45000)
+}
+function lost(link) {
+  if(ws!==link)return
+  clearTimeout(watchdog)
+  ws=null
+  for(const job of pending.values()) {
+    if(job.write) uncertain.add(job.id)
+    job.reject(new Error(job.write?'Outcome unknown. Check the host before repeating.':'Connection lost.'))
+  }
+  pending.clear()
+  if(authorized) reconnect()
+}
+window.addEventListener('online',()=>{if(authorized&&!ws)connect()})
 async function connect() {
+  if(connecting)return
+  connecting=true
   clearTimeout(timer)
   try {
     const account = await handle('session')
@@ -249,6 +274,7 @@ async function connect() {
       timer = setTimeout(connect,1200)
       return
     }
+    if(session && account.peer!==session.peer) reset()
     session = account
     authorized = true
     $('pair').hidden = true
@@ -256,9 +282,11 @@ async function connect() {
     offline('Synchronizing…')
     const link = new WebSocket((location.protocol === 'https:'?'wss://':'ws://')+location.host+'/api/v1/ws')
     ws = link
+    watch(link)
     link.onopen = () => { if(ws===link) subscribe() }
     link.onmessage = e => {
       if(ws!==link) return
+      watch(link)
       // Preserve integer request identities that exceed JavaScript's 53-bit range.
       const message = JSON.parse(e.data, (_,value,context) => {
         if(typeof value==='number' && Number.isInteger(value) && !Number.isSafeInteger(value)
@@ -278,15 +306,7 @@ async function connect() {
       if (r.Error || r==='Denied') job.reject(new Error(r.Error || 'Access denied'))
       else job.resolve(r)
     }
-    link.onclose = () => {
-      if(ws!==link) return
-      for(const job of pending.values()) {
-        if(job.write) uncertain.add(job.id)
-        job.reject(new Error(job.write?'Outcome unknown. Check the host before repeating.':'Connection lost.'))
-      }
-      pending.clear()
-      if(authorized) reconnect()
-    }
+    link.onclose = () => lost(link)
   } catch(error) {
     if(error.denied) {
       const revoked = authorized
@@ -297,7 +317,7 @@ async function connect() {
       return
     }
     reconnect()
-  }
+  } finally { connecting=false }
 }
 function transmit(op,t,id,subscribe=false,attachments=null) {
   if(ws?.readyState!==WebSocket.OPEN || (!subscribe&&!ready)) throw new Error('Wait for the host to reconnect.')
@@ -392,15 +412,34 @@ function render(s,controls) {
   const first=!ready
   const previous=state
   state=s
-  if (!target.generation) {
-    const remembered=JSON.parse(storage.getItem('grove:target:'+session.peer)||'null')
-    const next=remembered?.generation===s.generation?remembered:{...blank(),generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||''}
-    select(next)
-    return
-  }
-  if(target.generation!==s.generation){
-    select({...blank(),generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||''})
-    notice('Host restarted. Choose a session again. Earlier drafts remain separate.')
+  const savedKey='grove:target:'+session.peer
+  if (!target.generation || target.generation!==s.generation) {
+    const remembered=JSON.parse(storage.getItem(savedKey)||'null')
+    const fallback={...blank(),generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||''}
+    if(!remembered || remembered.generation===s.generation){
+      select(remembered||fallback)
+      return
+    }
+    // Only remap a uniquely identified conversation in the original workspace.
+    // A terminal has no durable identity, even if its numeric ID is reused.
+    const scope=JSON.parse(storage.getItem('grove:scope:'+key(remembered))||'null')
+    const {project,checkout}=remembered
+    if(scope?.workspace && scope.workspace===s.workspace_identity &&
+       s.checkouts[project]?.some(([path])=>path===checkout)){
+      const matches=s.sessions.filter(([id,,cwd,p])=>cwd===checkout && p===project &&
+        scope.identity && s.session_identities?.[id]===scope.identity)
+      if(!remembered.session || matches.length===1){
+        const next={...blank(),generation:s.generation,project,checkout,session:remembered.session?matches[0][0]:0}
+        if(target.generation)saveDraft()
+        const draft=storage.getItem(draftKey(remembered))
+        if(draft && !storage.getItem(draftKey(next)))storage.setItem(draftKey(next),draft)
+        select(next)
+        if(uncertain.size)notice('Reconnected. Check the conversation before repeating the last action.')
+        return
+      }
+    }
+    select(fallback)
+    notice('Reconnected. The previous session is unavailable.')
     return
   }
   if(target.session&&s.selected!==target.session){
@@ -412,6 +451,9 @@ function render(s,controls) {
     select({...blank(),generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||''})
     return
   }
+  if(first)storage.setItem('grove:scope:'+key(),JSON.stringify({
+    workspace:s.workspace_identity,identity:s.session_identities?.[target.session]
+  }))
   target.turn=s.turn
   retry=500
   ready=true

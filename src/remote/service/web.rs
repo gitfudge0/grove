@@ -31,6 +31,7 @@ pub(super) struct Gateway {
     local: bool,
     network: bool,
     authority: String,
+    pub(super) restart_args: Vec<String>,
     tls: Option<Arc<rustls::ServerConfig>>,
 }
 
@@ -50,6 +51,23 @@ fn tls(cert: &str, key: &str) -> Result<Arc<rustls::ServerConfig>> {
 
 impl Gateway {
     pub fn start(args: &[String], tx: mpsc::SyncSender<Call>) -> Result<Self> {
+        Self::resume(args, tx, Vec::new())
+    }
+
+    pub(super) fn handover(&self) -> Result<Vec<local::BrowserResume>> {
+        let mut auth = self
+            .auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
+        self.live.store(false, Ordering::Release);
+        Ok(auth.handover())
+    }
+
+    pub(super) fn resume(
+        args: &[String],
+        tx: mpsc::SyncSender<Call>,
+        browsers: Vec<local::BrowserResume>,
+    ) -> Result<Self> {
         let value = |flag: &str| {
             args.iter()
                 .position(|s| s == flag)
@@ -83,8 +101,24 @@ impl Gateway {
                 "HTTP only on loopback"
             );
         }
+        // Retain only listener configuration, never grants, pairing secrets or PEM contents.
+        let mut restart_args = vec!["web-start".into(), "--web".into(), bound.to_string()];
+        for flag in ["--origin", "--cert", "--key"] {
+            if let Some(input) = value(flag) {
+                let path = if flag == "--origin" {
+                    input.clone()
+                } else {
+                    std::path::absolute(input)?
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| anyhow::anyhow!("Invalid TLS path"))?
+                };
+                restart_args.extend([flag.to_owned(), path]);
+            }
+        }
         let gateway = Self {
-            auth: Arc::default(),
+            restart_args,
+            auth: Arc::new(Mutex::new(Auth::resume(browsers))),
             tx,
             revision: Arc::new(AtomicU64::new(1)),
             live: Arc::new(AtomicBool::new(true)),
@@ -126,6 +160,13 @@ impl Gateway {
         });
         Ok(gateway)
     }
+    pub(super) fn in_use(&self) -> bool {
+        self.auth
+            .lock()
+            .map(|mut auth| auth.in_use())
+            .unwrap_or(true)
+    }
+
     pub fn admin(&self, args: &[String], workspace: u64) -> Result<String> {
         let args = args.iter().map(String::as_str).collect::<Vec<_>>();
         if args == ["web-url"] {
@@ -315,10 +356,13 @@ impl Gateway {
                     }
                 }
                 "/api/v1/logout" => {
-                    self.auth
+                    let mut auth = self
+                        .auth
                         .lock()
-                        .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
-                        .logout(token);
+                        .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
+                    ensure!(self.live.load(Ordering::Acquire), "Reconnecting");
+                    auth.logout(token);
+                    drop(auth);
                     return json(&mut stream, json!({}), &cookie("", 0));
                 }
                 _ => {}

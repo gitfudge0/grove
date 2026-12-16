@@ -298,6 +298,13 @@ impl SettingsPanel {
             .pt(rpx(SPACE_LG))
             .gap(rpx(SPACE_XL))
             .text_color(c::FG());
+        if web.error.is_some() && crate::remote::local::pending_sessions().is_some() {
+            return body
+                .child(detail(
+                    "Restart Grove to finish updating before managing web access.",
+                ))
+                .child(actions().child(self.restart_update(window, cx)));
+        }
         if let Some(error) = &web.error {
             body = body.child(
                 actions()

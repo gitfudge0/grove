@@ -64,7 +64,6 @@ use gpui::{
 };
 
 use assets::Assets;
-use views::shell::Shell;
 
 /// When set to `1`, runs the startup metric assertion and exits before opening a window.
 const SELFTEST_ENV: &str = "GROVE_GPUI_SELFTEST";
@@ -220,14 +219,7 @@ fn main() {
             // Root supplies native formatted-text drag selection and overlays.
             // Copy key bindings stay scoped to TextView/Input, preserving PTYs.
             let window = match cx.open_window(opts, |window, cx| {
-                let shell = cx.new(|cx| Shell::new(window, cx));
-                let handle = gpui::Focusable::focus_handle(shell.read(cx), cx);
-                window.focus(&handle, cx);
-                cx.new(|cx| {
-                    gpui_component::Root::new(shell, window, cx)
-                        .bordered(false)
-                        .bg(theme::alpha(theme::BG(), 0.0))
-                })
+                cx.new(|cx| views::package_update::startup(window, cx))
             }) {
                 Ok(window) => window,
                 Err(error) => {

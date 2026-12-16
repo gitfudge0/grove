@@ -19,6 +19,44 @@ mod tests {
         time::Duration,
     };
 
+    #[test]
+    fn recover_only_the_same_saved_conversation() {
+        use super::remote::{State, Target};
+        let old = State {
+            generation: "old".into(),
+            workspace_identity: "scope".into(),
+            session_identities: [(1, "saved".into())].into(),
+            ..Default::default()
+        };
+        let target = Target {
+            generation: "old".into(),
+            project: "repo".into(),
+            checkout: "wt".into(),
+            session: 1,
+            turn: Some("stale".into()),
+            revision: "old".into(),
+        };
+        let row = |id| (id, "same title".into(), "wt".into(), "repo".into());
+        let mut next = State {
+            generation: "new".into(),
+            workspace_identity: "scope".into(),
+            sessions: vec![row(1), row(9)],
+            checkouts: [("repo".into(), vec![("wt".into(), String::new())])].into(),
+            session_identities: [(1, "other".into()), (9, "saved".into())].into(),
+            ..Default::default()
+        };
+        let recovered = next.recover_target(&old, &target).unwrap();
+        assert_eq!(recovered.session, 9);
+        assert!(recovered.turn.is_none() && recovered.revision.is_empty());
+        next.session_identities.insert(1, "saved".into());
+        assert!(next.recover_target(&old, &target).is_none());
+        next.session_identities.clear();
+        assert!(next.recover_target(&old, &target).is_none());
+        next.session_identities.insert(9, "saved".into());
+        next.workspace_identity = "different".into();
+        assert!(next.recover_target(&old, &target).is_none());
+    }
+
     struct Host(Child);
     impl Drop for Host {
         fn drop(&mut self) {
@@ -97,6 +135,23 @@ mod tests {
         let Response::Started(_, id, _) = request(Op::Launch("Terminal".into()), 0) else {
             panic!()
         };
+        for mode in ["update-if-idle", "update-confirmed"] {
+            assert!(!command()
+                .args([mode, "stale"])
+                .output()
+                .unwrap()
+                .status
+                .success());
+        }
+        assert_eq!(
+            command()
+                .args(["update-if-idle", generation])
+                .output()
+                .unwrap()
+                .stdout
+                .trim_ascii(),
+            b"deferred"
+        );
         assert_eq!(retire(generation).stdout.trim_ascii(), b"deferred");
         // Outlast both the idle grace period and the previous CLI controller lease.
         std::thread::sleep(Duration::from_secs(6));
@@ -148,6 +203,15 @@ mod tests {
         let (key, code) = invite.split_once('.').unwrap();
         let peer = Identity::generate().unwrap();
         let status: serde_json::Value = serde_json::from_str(&admin(&["status"])).unwrap();
+        // A standalone server must reject even a fresh desktop confirmation.
+        for mode in ["update-if-idle", "update-confirmed"] {
+            assert!(!command()
+                .args([mode, status["generation"].as_str().unwrap()])
+                .output()
+                .unwrap()
+                .status
+                .success());
+        }
         let route = format!("127.0.0.1:{}", status["native_port"]);
         let connect = |secret| Client::connect(&route, &peer, key, secret);
         let inspect = Request {

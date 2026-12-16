@@ -34,20 +34,25 @@ A stale socket can be replaced only after obtaining that lock.
 
 **Update and restart Grove** installs the new application and relaunches the
 desktop. If you have unsent input when installation finishes, Grove leaves
-the window open and offers Restart Grove in Settings → About. Each launch checks the authenticated local server's build, including
-rebuilds with the same package version. Compatible clients can continue using
-an older server. A desktop-managed server accepts a retirement request only
-for its current generation. It retires immediately when idle. Otherwise it
-waits for clients to detach, sharing and browser access to close, and work
-including agents, queued prompts, side chats, terminals and jobs to finish.
-After five quiet seconds it exits. The next launch starts the installed build.
-Closing a window alone never cancels work to apply an update.
+the window open and offers Restart Grove in Settings → About. Each launch
+checks the local build, including rebuilds with the same package version.
 
-Older servers without the retirement check require a one-time confirmation
-in Settings → About. Finish active work before confirming. Independently
-started servers and paired computers remain under their owners' control.
-If the session protocols differ, Grove offers Retry while the old server
-finishes its work. A separately managed host needs a compatible release.
+Grove replaces an idle desktop-managed server automatically. If agents,
+terminals, other clients or jobs are active, choose **Later** to keep working
+or **Restart and update** to interrupt them and finish the update. Later
+keeps the update pending. Reopen Grove or use Settings → About to try again.
+A confirmation applies only to the server instance that prompted it.
+Worktree removal must finish before replacement.
+
+Grove restores the workspace, sharing mode and web listener on the new
+build. Open clients automatically retry and reconnect to the same saved conversation
+when its identity, workspace and checkout match. Unconfirmed actions are never
+resent. A stopped shell or interrupted provider turn cannot be resumed by
+reconnecting. Older builds may require a fresh sign-in, prompt even
+for unused listeners and require turning off custom web access before
+updating. Separately started servers and paired computers remain under
+their owners' control. Incompatible session protocols require a matching
+server before the workspace can open.
 
 For manual shutdown, `grove server stop` ends ordinary PTYs and
 stops provider processes. Restart loads persisted provider conversations with
@@ -110,7 +115,10 @@ user. These levels use the arguments `view`, `agents` and `full`.
 
 Use `grove server web-deny` to discard a request or
 `grove server web-revoke BROWSER_ID` with an ID from web-status to end one
-session. Browser grants expire after eight hours or server restart.
+session. Browser grants expire after eight hours. Managed updates between
+supporting builds transfer only active grant verifiers through private local
+IPC and a child pipe, retaining the original expiry and workspace. Manual
+server restarts, crashes and disabling web access require signing in again.
 `grove server web-stop` ends browser access independently of native sharing.
 Revocation does not undo started work. Browser drafts live in tab-scoped
 session storage. Disconnect the browser explicitly on a shared device.

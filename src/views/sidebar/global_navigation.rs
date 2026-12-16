@@ -124,10 +124,9 @@ impl Sidebar {
 
     pub(super) fn update_footer_action(&self, cx: &App) -> Option<(&'static str, &'static str)> {
         let upgrade = self.runtime.read(cx).upgrade.read(cx);
-        if restart_available(upgrade.state()) {
+        if restart_available(upgrade.state()) || crate::remote::local::pending_sessions().is_some()
+        {
             Some(("Restart required", "restart"))
-        } else if crate::remote::local::server_update() == crate::remote::local::Update::Legacy {
-            Some(("Local server update", "restart"))
         } else if upgrade.can_update() {
             Some(("View Grove update", "download"))
         } else {

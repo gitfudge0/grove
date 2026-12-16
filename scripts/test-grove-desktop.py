@@ -2,6 +2,8 @@
 
 Requires Xvfb, libXtst, xprop, ImageMagick import, Git and a built Grove.
 Pass --web after the binary path to check browser handoff with Chromium.
+Pass --update-from OLD_BINARY to exercise a managed upgrade across two builds.
+Add --idle to check automatic replacement with an unused web listener.
 Set GROVE_CAPTURE_DIR to retain screenshots. XVFB overrides the server path.
 """
 import os, subprocess as sp, tempfile, time, json, ctypes as c, pathlib as pl, sys, shutil
@@ -71,9 +73,73 @@ def close(gui):
             lib.XSendEvent(d, id, 0, 0, c.byref(e))
     lib.XFlush(d)
     assert gui.wait(timeout=10) == 0
+
+
+def check_update(previous, idle):
+    global gui
+    old = sp.Popen([previous, 'server', 'serve', '--desktop'], env=env, stdout=log, stderr=log)
+    try:
+        for _ in range(160):
+            if (root / 'private/runtime.sock').exists():
+                break
+            assert old.poll() is None
+            time.sleep(.1)
+        cmd('add', str(repo))
+        before = json.loads(cmd('status'))
+        assert before['managed'] and before['pid'] == old.pid
+        cmd('web-start', '--web', '127.0.0.1:0')
+        url = cmd('web-url')
+        if idle:
+            assert before.get('package_update')
+            gui = launch()
+        else:
+            target = dict(generation=before['generation'], session=0, project=str(repo),
+                          checkout=str(repo), turn=None, revision='')
+            event = json.loads(cmd('request', body=json.dumps(dict(
+                op={'Launch':'Terminal'}, target=target, id='w' * 43))))
+            assert 'Started' in event
+            gui = launch()
+            time.sleep(3)
+            capture('update-confirm')
+            click(694, 498)  # Later
+            capture('update-later')
+            assert json.loads(cmd('status'))['generation'] == before['generation']
+            assert json.loads(cmd('list'))['State']['sessions'][0][0] == event['Started'][1]
+            close(gui)
+            gui = launch()
+            time.sleep(3)
+            click(794, 498)  # Restart and update
+        old.wait(timeout=15)
+        for _ in range(100):
+            try:
+                after = json.loads(cmd('status'))
+                if after['generation'] != before['generation'] and cmd('web-url') == url:
+                    break
+            except sp.CalledProcessError:
+                pass
+            time.sleep(.2)
+        else:
+            raise AssertionError('Grove did not restore web access')
+        assert after['managed'] and int(after['build']) > int(before['build'])
+        assert json.loads(cmd('web-status'))['local']
+        assert str(repo) in json.loads(cmd('list'))['State']['projects']
+        time.sleep(1)
+        capture('update-recovered')
+        close(gui)
+        print('PASS automatic idle update restored the project and web URL' if idle else
+              'PASS Later retained the terminal and restart restored the project and web URL')
+    finally:
+        if old.poll() is None:
+            old.terminate()
+            old.wait()
+
+
 log = open(out / 'desktop.log', 'w')
 gui = None
 try:
+    if '--update-from' in sys.argv:
+        check_update(sys.argv[sys.argv.index('--update-from') + 1], '--idle' in sys.argv)
+        sys.exit(0)
     gui = launch()
     for i in range(120):
         if (root / 'private/runtime.sock').exists():

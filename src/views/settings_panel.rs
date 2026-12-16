@@ -228,7 +228,6 @@ pub struct SettingsPanel {
     theme_retry: Option<&'static str>,
     theme_focus: Vec<FocusHandle>,
     theme_anchors: Vec<gpui::ScrollAnchor>,
-    confirm_server_restart: bool,
     show_theme_notices: bool,
     _settings_observer: Subscription,
     _upgrade_observer: Subscription,
@@ -329,7 +328,6 @@ impl SettingsPanel {
                 .iter()
                 .map(|_| gpui::ScrollAnchor::for_handle(scroll.clone()))
                 .collect(),
-            confirm_server_restart: false,
             show_theme_notices: false,
             expanded_projects: HashSet::new(),
             project_disclosure_focus: std::collections::HashMap::new(),
@@ -500,7 +498,6 @@ impl SettingsPanel {
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_server_restart = false;
         if !self.open || self.project_operation_pending(cx) {
             return;
         }
@@ -586,7 +583,6 @@ impl SettingsPanel {
     }
 
     fn select_category(&mut self, category: Category, cx: &mut Context<Self>) {
-        self.confirm_server_restart = false;
         if self.project_operation_pending(cx) {
             return;
         }
@@ -614,7 +610,6 @@ impl SettingsPanel {
     }
 
     fn open_nested(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_server_restart = false;
         self.standalone_shortcuts = false;
         self.nested_return_focus = window.focused(cx);
         if page == Page::Archived {
@@ -923,91 +918,22 @@ impl SettingsPanel {
             .child(control)
     }
 
-    fn server_update_row(
+    fn restart_update(
         &self,
-        update: crate::remote::local::Update,
-        checking: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        use crate::remote::local::Update;
-        let confirm = self.confirm_server_restart;
-        let detail = match update {
-            Update::Deferred => "Grove will update the server after active work finishes and all windows, terminals and sharing close.",
-            Update::Legacy if confirm => "Restarting stops agents, terminals and sharing in all connected windows. Saved conversations remain available.",
-            Update::Legacy => "This older server needs a one-time restart. Finish active work first.",
-            Update::External => "This server is managed separately. Its owner controls updates.",
-            Update::Current => unreachable!(),
-        };
-        let actions =
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(rpx(SPACE_SM))
-                .when(update == Update::Legacy, |row| {
-                    let label = if confirm {
-                        "Stop work and restart"
-                    } else {
-                        "Restart local server"
-                    };
-                    row.when(confirm, |row| {
-                        row.child(
-                            self.button("cancel-server-restart", "Cancel", false, true)
-                                .child(crate::icons::icon("close", ICON_SM, c::FG_DIM()))
-                                .child("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_server_restart = false;
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .child(
-                        self.button(
-                            if confirm {
-                                "confirm-server-restart"
-                            } else {
-                                "legacy-server-restart"
-                            },
-                            label,
-                            false,
-                            !checking,
-                        )
-                        .child(crate::icons::icon(
-                            "restart",
-                            ICON_SM,
-                            if confirm {
-                                c::FORM_ERROR()
-                            } else {
-                                c::FG_DIM()
-                            },
-                        ))
-                        .child(label)
-                        .when(!checking, |button| {
-                            button.on_click(cx.listener(move |this, _, _, cx| {
-                                this.confirm_server_restart = !confirm;
-                                cx.notify();
-                                if !confirm {
-                                    return;
-                                }
-                                let runtime = this.runtime.clone();
-                                cx.spawn(async move |_, cx| {
-                                    let result = cx
-                                        .background_spawn(async {
-                                            crate::remote::local::restart_legacy()
-                                        })
-                                        .await;
-                                    runtime.update(cx, |runtime, cx| match result {
-                                        Ok(()) => runtime.request_exit(true, cx),
-                                        Err(e) => runtime.toast.update(cx, |toast, cx| {
-                                            toast.set_toast(e.to_string(), cx)
-                                        }),
-                                    });
-                                })
-                                .detach();
-                            }))
-                        }),
-                    )
-                });
-        Self::setting_row("Local server", detail, actions)
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui_component::button::Button {
+        components::form_action("settings-update-restart", "Restart Grove", true, window, cx)
+            .debug_selector(|| "settings-update-restart".into())
+            .icon(gpui_component::Icon::default().path("icons/restart.svg"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if restart_available(this.runtime.read(cx).upgrade.read(cx).state())
+                    || crate::remote::local::pending_sessions().is_some()
+                {
+                    this.runtime
+                        .update(cx, |runtime, cx| runtime.request_exit(true, cx));
+                }
+            }))
     }
 
     fn settings_body(&self, window: &Window, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -1356,7 +1282,16 @@ impl SettingsPanel {
         };
         let can_update = upgrade.can_update();
         let has_update = upgrade.available().is_some();
-        let can_restart = restart_available(upgrade.state());
+        let pending = crate::remote::local::pending_sessions().is_some();
+        let can_restart = restart_available(upgrade.state()) || pending;
+        let (status, status_kind) = if pending && !checking {
+            (
+                "Update pending. Restart Grove to finish.".to_owned(),
+                StatusKind::Warning,
+            )
+        } else {
+            (status, status_kind)
+        };
         let mut actions = div().flex().flex_wrap().gap(rpx(SPACE_SM));
         if matches!(upgrade.state(), UpgradeState::Skipped(_)) {
             actions = actions.child(
@@ -1377,26 +1312,10 @@ impl SettingsPanel {
                 })),
             );
         }
-        if can_restart {
-            actions = actions.child(
-                super::components::form_action(
-                    "settings-update-restart",
-                    "Restart Grove",
-                    true,
-                    window,
-                    cx,
-                )
-                .debug_selector(|| "settings-update-restart".into())
-                .icon(gpui_component::Icon::default().path("icons/restart.svg"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if restart_available(this.runtime.read(cx).upgrade.read(cx).state()) {
-                        this.runtime
-                            .update(cx, |runtime, cx| runtime.request_exit(true, cx));
-                    }
-                })),
-            );
+        if can_restart && !checking {
+            actions = actions.child(self.restart_update(window, cx));
         }
-        if has_update {
+        if has_update && !pending {
             actions = actions.child(
                 super::components::form_action(
                     "settings-update-now",
@@ -1473,8 +1392,12 @@ impl SettingsPanel {
                     .flex()
                     .flex_col()
                     .child(Self::section("Grove"))
-                    .when(update != Update::Current, |section| {
-                        section.child(self.server_update_row(update, checking, cx))
+                    .when(update == Update::External, |section| {
+                        section.child(Self::setting_row(
+                            "Local server",
+                            "This server is managed separately. Its owner controls updates.",
+                            div(),
+                        ))
                     })
                     .child(
                         status::label(

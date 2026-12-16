@@ -20,6 +20,11 @@ pub(super) fn inspect(
         generation: host.generation.clone(),
         computer: computer_name(),
         workspace: workspace.name.clone(),
+        workspace_identity: grove_core::visuals::digest(&serde_json::to_vec(&(
+            &host.identity.public,
+            &connection.peer,
+            grant.workspace,
+        ))?),
         parity: true,
         artifact_support: true,
         history_support: grant.access == Access::Development,
@@ -97,6 +102,20 @@ pub(super) fn inspect(
             Process::Terminal(_) => continue,
             Process::Agent(agent) => {
                 let snap = &agent.state;
+                if !snap.saved.key.is_empty() {
+                    let target = Target {
+                        checkout: cwd.clone(),
+                        session: id,
+                        ..Default::default()
+                    };
+                    let key = side_chat::Key::new(
+                        &connection.peer,
+                        grant.workspace,
+                        &target,
+                        &snap.saved,
+                    );
+                    s.session_identities.insert(id, key.identity());
+                }
                 s.activity.insert(id, snap.status.label().into());
                 if selected {
                     s.conversation = Some(Box::new(

@@ -30,7 +30,16 @@ pub fn run(args: Vec<String>) -> Result<()> {
     } else {
         PORT
     };
-    let desktop = args == ["serve", "--desktop"];
+    let resume = args == ["serve", "--desktop", "--resume-web"];
+    let desktop = resume || args == ["serve", "--desktop"];
+    let restored: Option<(Vec<String>, Vec<local::BrowserResume>)> = if resume {
+        use std::io::Read;
+        Some(serde_json::from_reader(
+            std::io::stdin().lock().take(128 * 1024),
+        )?)
+    } else {
+        None
+    };
     let root = config_dir()?;
     let deadline = Instant::now() + Duration::from_secs(12);
     let _owner = loop {
@@ -53,7 +62,11 @@ pub fn run(args: Vec<String>) -> Result<()> {
     local::listen(controls, host.identity.clone(), tx.clone(), live.clone())?;
     let (network, mut native) = channel::channel(64);
     let (web_tx, web_rx) = mpsc::sync_channel(32);
-    let mut gateway = if args.iter().any(|a| a == "--web") {
+    let mut gateway = if let Some((web_args, browsers)) = restored {
+        // Keep local access working even if a listener cannot be rebound.
+        // The launching desktop checks web-url before reporting success.
+        web::Gateway::resume(&web_args, web_tx.clone(), browsers).ok()
+    } else if args.iter().any(|a| a == "--web") {
         Some(web::Gateway::start(&args, web_tx.clone())?)
     } else {
         None
@@ -79,6 +92,33 @@ pub fn run(args: Vec<String>) -> Result<()> {
     while live.load(Ordering::Acquire) {
         if let Ok((args, reply, delivered)) = admin_rx.try_recv() {
             let result = match args.first().map(String::as_str) {
+                // Decide and stop on the command owner. No new job can slip between
+                // an idle check and shutdown, or inherit an earlier confirmation.
+                Some(mode @ ("update-if-idle" | "update-confirmed"))
+                    if desktop && args.len() == 2 && args[1] == host.generation =>
+                {
+                    if jobs.3.active() {
+                        Err(anyhow::anyhow!("Wait for worktree removal to finish"))
+                    } else if mode == "update-if-idle"
+                        && (!jobs.idle(&host, &runtime)
+                            || gateway.as_ref().is_some_and(web::Gateway::in_use))
+                    {
+                        Ok("deferred".into())
+                    } else {
+                        let resume = local::Listeners {
+                            direct: host.listener.as_ref().map(|_| control.direct),
+                            web: gateway.as_ref().map(|g| g.restart_args.clone()),
+                            browsers: gateway
+                                .as_ref()
+                                .map(web::Gateway::handover)
+                                .transpose()?
+                                .unwrap_or_default(),
+                        };
+                        let reply = serde_json::to_string(&resume)?;
+                        live.store(false, Ordering::Release);
+                        Ok(reply)
+                    }
+                }
                 Some("retire-if-idle") if desktop && args.get(1) == Some(&host.generation) => {
                     // The same thread admits commands and decides when to retire.
                     // A stale probe can never stop a newer generation.
@@ -203,12 +243,15 @@ struct Job {
 
 impl Jobs {
     fn can_retire(&self, host: &Host, runtime: &Runtime) -> bool {
-        host.listener.is_none()
-            && !host
-                .connections
-                .values()
-                .flatten()
-                .any(|flag| flag.strong_count() > 0)
+        host.listener.is_none() && self.idle(host, runtime)
+    }
+
+    fn idle(&self, host: &Host, runtime: &Runtime) -> bool {
+        !host
+            .connections
+            .values()
+            .flatten()
+            .any(|flag| flag.strong_count() > 0)
             && self.0.is_empty()
             && self.1.is_empty()
             && !self.2.active()

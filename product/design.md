@@ -7,10 +7,11 @@ Use the [project UI skill](../.agents/skills/grove-ui/SKILL.md) for implementati
 ## Connected computers
 
 Settings → About offers Update and restart Grove. Keep the restart action pending
-when a composer has unsent input at installation time. The desktop reconnects to a
-compatible busy server and shows when its update is deferred. Servers without
-automatic handover require confirmation that names the work a restart will
-interrupt. The desktop never automatically stops a separately managed server.
+when a composer has unsent input at installation time. On launch, apply the desktop and managed local server
+update together when idle. Before interrupting work, show one confirmation
+with the session count, interruption consequences, Later as the safe default
+and Restart and update. Later opens the workspace with the update pending.
+Never automatically stop a separately managed server.
 
 This computer selects the local Grove server. Closing the desktop detaches the
 window and leaves the server active. Native sharing and browser access have

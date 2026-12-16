@@ -137,7 +137,7 @@ impl Control {
                 book.grants.get_mut(*key).context("Unknown peer")?.access=access(level)?;
                 book.save()?;host.invalidate(key);host.book=book;
             }
-            ["status"]=>return Ok(serde_json::json!({"pid":std::process::id(),"build":local::BUILD,"managed":self.desktop_managed,"generation":host.generation,"revision":rt.revision(),"sessions":rt.sessions.len(),"sharing":host.listener.is_some(),"native_port":host.listener.as_ref().map(|listener|listener.1),"peers":host.book.grants.keys().collect::<Vec<_>>()}).to_string()),
+            ["status"]=>return Ok(serde_json::json!({"pid":std::process::id(),"build":local::BUILD,"managed":self.desktop_managed,"package_update":true,"generation":host.generation,"revision":rt.revision(),"sessions":rt.sessions.len(),"sharing":host.listener.is_some(),"native_port":host.listener.as_ref().map(|listener|listener.1),"peers":host.book.grants.keys().collect::<Vec<_>>()}).to_string()),
             ["stop"]=>{live.store(false,Ordering::Release);return Ok("Stopping Grove server".into())}
             ["settings",before,after]=>{
                 // Merge only fields touched by this desktop. A stale client cannot

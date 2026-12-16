@@ -208,6 +208,10 @@ try{
   assert.equal(readFileSync(join(project,'marker'),'utf8').trim(),'browser')
   const before=JSON.parse(cli('list')).State
   assert.equal(before.sessions.length,1)
+  await evaluate('window.previousSocket=testLink;testLink.close()')
+  await until('testLink!==previousSocket && testLink.snapshot?.response.State.selected && document.getElementById("network").textContent==="Connected"')
+  assert.equal(await evaluate('testLink.snapshot.response.State.selected'),before.sessions[0][0])
+  console.log('PASS automatic socket reconnect to the original running terminal')
   await testInteractions({evaluate,click,capture})
   await testLayout({send,evaluate,capture})
   await send('Page.reload')

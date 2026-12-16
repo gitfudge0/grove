@@ -79,7 +79,55 @@ fn browser_name(agent: &str) -> String {
     }
 }
 
+fn verifier(token: &str) -> String {
+    grove_core::visuals::digest(token.as_bytes())
+}
+
 impl Auth {
+    pub(super) fn handover(&mut self) -> Vec<local::BrowserResume> {
+        self.sweep();
+        let now = std::time::SystemTime::now();
+        std::mem::take(&mut self.sessions)
+            .into_iter()
+            .map(|(verifier, browser)| {
+                browser.live.store(false, Ordering::Release);
+                local::BrowserResume {
+                    verifier,
+                    name: browser.name,
+                    grant: browser.grant,
+                    peer: browser.peer,
+                    expires: now + browser.expires.saturating_duration_since(Instant::now()),
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn resume(browsers: Vec<local::BrowserResume>) -> Self {
+        let mut auth = Self::default();
+        for b in browsers {
+            let now = Instant::now();
+            let Ok(left) = b.expires.duration_since(std::time::SystemTime::now()) else {
+                continue;
+            };
+            auth.sessions.insert(
+                b.verifier,
+                Browser {
+                    peer: b.peer,
+                    grant: b.grant,
+                    name: b.name,
+                    live: Arc::new(AtomicBool::new(true)),
+                    expires: now + left.min(Duration::from_secs(28_800)),
+                },
+            );
+        }
+        auth
+    }
+
+    pub(super) fn in_use(&mut self) -> bool {
+        self.sweep();
+        self.pending.is_some() || !self.sessions.is_empty() || self.launch.is_some()
+    }
+
     pub fn sweep(&mut self) {
         if self
             .launch
@@ -132,7 +180,7 @@ impl Auth {
         self.launch = None;
         // Reopening in the same browser must preserve tab drafts and avoid
         // accumulating sessions. Never upgrade an existing restricted token.
-        if self.sessions.get(cookie).is_some_and(|s| {
+        if self.sessions.get(&verifier(cookie)).is_some_and(|s| {
             s.grant.workspace == workspace && s.grant.access == Access::Development
         }) {
             return Ok(cookie.to_owned());
@@ -158,7 +206,7 @@ impl Auth {
         ensure!(self.sessions.len() < 16, "Too many connected browsers");
         let peer = format!("browser-{}", random());
         self.sessions.insert(
-            token,
+            verifier(&token),
             Browser {
                 name,
                 peer: peer.clone(),
@@ -208,7 +256,7 @@ impl Auth {
 
     pub fn get(&mut self, token: &str) -> Option<Browser> {
         self.sweep();
-        self.sessions.get(token).cloned()
+        self.sessions.get(&verifier(token)).cloned()
     }
 
     pub fn waiting(&self, token: &str) -> bool {
@@ -221,6 +269,10 @@ impl Auth {
         if self.waiting(token) {
             self.pending = None;
         }
+        self.revoke(&verifier(token));
+    }
+
+    fn revoke(&mut self, token: &str) {
         if let Some(session) = self.sessions.remove(token) {
             session.live.store(false, Ordering::Release);
         }
@@ -278,7 +330,7 @@ impl Auth {
                     .context("Unknown browser")?
                     .0
                     .clone();
-                self.logout(&token);
+                self.revoke(&token);
             }
             ["web-stop"] => {
                 self.launch = None;
@@ -300,6 +352,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn managed_handover_preserves_scope_without_replaying_secrets() {
+        let mut auth = Auth::default();
+        let token = random();
+        let peer = auth
+            .grant(token.clone(), "Browser".into(), 7, Access::View)
+            .unwrap();
+        let old = auth.get(&token).unwrap();
+        let expired = random();
+        auth.grant(expired.clone(), "Other".into(), 3, Access::Development)
+            .unwrap();
+        let launch = auth.launch(7);
+        let mut grants = auth.handover();
+        assert!(!old.active());
+        assert!(!serde_json::to_string(&grants).unwrap().contains(&token));
+        grants
+            .iter_mut()
+            .find(|b| b.verifier == verifier(&expired))
+            .unwrap()
+            .expires = std::time::UNIX_EPOCH;
+        let mut resumed = Auth::resume(grants);
+        assert!(resumed.get(&expired).is_none());
+        assert!(resumed.redeem(&launch, "", "").is_err());
+        let browser = resumed.get(&token).unwrap();
+        assert_eq!(browser.peer, peer);
+        assert_eq!(browser.grant.workspace, 7);
+        assert_eq!(browser.grant.access, Access::View);
+        assert!(browser.expires <= old.expires + Duration::from_millis(1));
+        resumed.command(&["web-revoke", &peer], 7).unwrap();
+        assert!(!browser.active());
+        assert!(resumed.handover().is_empty());
+    }
+
+    #[test]
     fn pairing_is_limited_single_use_and_bound_to_workspace() {
         let mut auth = Auth::default();
         let code = auth.command(&["web-code"], 1).unwrap();
@@ -317,7 +402,7 @@ mod tests {
         assert!(auth.command(&approve, 1).is_err());
         let browser = auth.get(&token).unwrap();
         assert!(browser.active());
-        auth.sessions.get_mut(&token).unwrap().expires = Instant::now();
+        auth.sessions.get_mut(&verifier(&token)).unwrap().expires = Instant::now();
         assert!(auth.get(&token).is_none());
         assert!(!browser.active());
     }

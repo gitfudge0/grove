@@ -328,6 +328,9 @@ pub struct State {
     pub parity: bool,
     pub history_support: bool,
     pub draft_identity: String,
+    /// Opaque, peer-scoped identities for persisted conversations only.
+    pub session_identities: BTreeMap<u64, String>,
+    pub workspace_identity: String,
     pub side_chat: Option<SideChatState>,
     pub conversation: Option<Box<ConversationState>>,
     pub session_cards: BTreeMap<u64, SessionCard>,
@@ -359,6 +362,48 @@ pub struct State {
     pub question: Option<(u64, serde_json::Value, String)>,
     pub turn: Option<String>,
 }
+impl State {
+    /// Never match by runtime ID, title or position across generations.
+    pub fn recover_target(&self, previous: &State, target: &Target) -> Option<Target> {
+        if previous.generation != target.generation
+            || self.workspace_identity.is_empty()
+            || previous.workspace_identity != self.workspace_identity
+            || !self
+                .checkouts
+                .get(&target.project)?
+                .iter()
+                .any(|(path, _)| path == &target.checkout)
+        {
+            return None;
+        }
+        let session = if target.session == 0 {
+            0
+        } else {
+            let identity = previous
+                .session_identities
+                .get(&target.session)
+                .filter(|id| !id.is_empty())?;
+            let mut matches = self.sessions.iter().filter(|(id, _, cwd, project)| {
+                project == &target.project
+                    && cwd == &target.checkout
+                    && self.session_identities.get(id) == Some(identity)
+            });
+            let id = matches.next()?.0;
+            if matches.next().is_some() {
+                return None;
+            }
+            id
+        };
+        Some(Target {
+            generation: self.generation.clone(),
+            session,
+            project: target.project.clone(),
+            checkout: target.checkout.clone(),
+            ..Default::default()
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Response {
     SideHistory(String, usize, Vec<(String, String)>),

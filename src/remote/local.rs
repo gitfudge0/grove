@@ -62,7 +62,7 @@ pub fn admin(identity: &Identity, command: Vec<String>) -> Result<String> {
         version.starts_with(PROTOCOL)
             || matches!(
                 command.first().map(String::as_str),
-                Some("status" | "retire-if-idle" | "stop")
+                Some("status" | "retire-if-idle" | "update-if-idle" | "update-confirmed" | "stop")
             ),
         "Incompatible Grove session protocol"
     );
@@ -153,6 +153,25 @@ pub fn listen(
     Ok(())
 }
 
+/// Only a verifier crosses authenticated IPC and the replacement child's pipe.
+/// No plaintext cookies, invitations or one-use login links.
+#[derive(Serialize, Deserialize)]
+pub(super) struct BrowserResume {
+    pub verifier: String,
+    pub peer: String,
+    pub name: String,
+    pub grant: Grant,
+    pub expires: std::time::SystemTime,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Listeners {
+    pub direct: Option<bool>,
+    pub web: Option<Vec<String>>,
+    #[serde(default)]
+    pub browsers: Vec<BrowserResume>,
+}
+
 #[cfg(not(grove_server))]
 mod desktop {
     use super::*;
@@ -170,6 +189,12 @@ mod desktop {
         build: Option<String>,
         #[serde(default)]
         managed: bool,
+        #[serde(default)]
+        package_update: bool,
+        #[serde(default)]
+        sessions: usize,
+        #[serde(default)]
+        sharing: bool,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,9 +205,14 @@ mod desktop {
         External,
     }
 
-    static UPDATE: OnceLock<(Update, String)> = OnceLock::new();
+    static UPDATE: OnceLock<(Update, String, usize)> = OnceLock::new();
+
+    static APPLIED: AtomicBool = AtomicBool::new(false);
 
     pub fn server_update() -> Update {
+        if APPLIED.load(Ordering::Acquire) {
+            return Update::Current;
+        }
         UPDATE.get().map_or(Update::Current, |v| v.0)
     }
 
@@ -193,44 +223,108 @@ mod desktop {
         Ok(state)
     }
 
-    // Pre-handover servers cannot attest to idle state. Only an explicit
-    // confirmation may stop one, and only the instance the user saw.
-    pub fn restart_legacy() -> Result<()> {
-        let (Update::Legacy, generation) = UPDATE.get().context("No server update")? else {
-            bail!("Server has changed");
+    pub fn pending_sessions() -> Option<usize> {
+        let (_, _, sessions) = UPDATE.get()?;
+        let update = server_update();
+        matches!(update, Update::Deferred | Update::Legacy).then_some(*sessions)
+    }
+
+    // The first update from an older build cannot export listener arguments.
+    // Recover only known modes and exact loopback URLs, never infer TLS or
+    // broaden an SSH-only listener to a network listener.
+    fn previous_listeners(id: &Identity, current: &Status) -> Result<Listeners> {
+        let direct = if current.sharing {
+            let info: serde_json::Value =
+                serde_json::from_str(&admin(id, vec!["sharing".into()])?)?;
+            if info["enabled"].as_bool().context("Unknown sharing state")? {
+                Some(info["direct"].as_bool().context("Unknown sharing mode")?)
+            } else {
+                None
+            }
+        } else {
+            None
         };
-        let identity = SERVER.get().context("Local server unavailable")?;
-        let current = status(identity)?;
+        let web = match admin(id, vec!["web-url".into()]) {
+            Ok(url) => {
+                let addr = url.strip_prefix("http://")
+                    .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
+                    .filter(|addr| addr.ip().is_loopback())
+                    .context("Turn off custom web access before updating Grove, then re-enable it afterwards.")?;
+                Some(vec!["web-start".into(), "--web".into(), addr.to_string()])
+            }
+            Err(e) if e.to_string() == "Web access disabled" => None,
+            Err(e) => return Err(e),
+        };
+        Ok(Listeners {
+            direct,
+            web,
+            ..Default::default()
+        })
+    }
+
+    pub fn finish_update() -> Result<()> {
+        let (update, generation, _) = UPDATE.get().context("No pending update")?;
+        ensure!(pending_sessions().is_some(), "No pending update");
+        let id = SERVER.get().context("Local server unavailable")?;
+        let current = status(id)?;
         ensure!(
-            current.build.is_none() && current.generation == *generation,
-            "Server has changed"
+            current.generation == *generation
+                && (current.managed || (*update == Update::Legacy && current.build.is_none())),
+            "Grove has changed. Reopen the app to check for updates."
         );
-        admin(identity, vec!["stop".into()])?;
+        let listeners = if current.package_update {
+            serde_json::from_str(&admin(
+                id,
+                vec!["update-confirmed".into(), generation.clone()],
+            )?)?
+        } else {
+            let listeners = if *update == Update::Legacy {
+                Listeners::default()
+            } else {
+                previous_listeners(id, &current)?
+            };
+            // Pin the stop request to a single authenticated connection before
+            // rechecking the generation. A replacement cannot receive this stop.
+            let (link, _) = open(id)?;
+            ensure!(
+                status(id)?.generation == *generation,
+                "Grove changed during the update"
+            );
+            admin_request(link, vec!["stop".into()])?;
+            listeners
+        };
+        start(Some(generation), listeners)?;
+        APPLIED.store(true, Ordering::Release);
         Ok(())
     }
 
-    fn handover(identity: &Identity, current: &Status) -> Result<Option<Update>> {
+    enum Handover {
+        Attach(Update),
+        Replace(Listeners),
+    }
+
+    fn handover(identity: &Identity, current: &Status) -> Result<Handover> {
+        use Handover::*;
         let Some(build) = &current.build else {
-            return Ok(Some(Update::Legacy));
+            return Ok(Attach(Update::Legacy));
         };
-        if build == BUILD {
-            return Ok(Some(Update::Current));
-        }
         if !current.managed {
-            return Ok(Some(Update::External));
+            return Ok(Attach(Update::External));
         }
-        // An older desktop joining a newer runtime cannot request a downgrade.
-        if build.parse::<u128>()? > BUILD.parse::<u128>()? {
-            return Ok(Some(Update::Current));
+        if build == BUILD || build.parse::<u128>()? > BUILD.parse::<u128>()? {
+            return Ok(Attach(Update::Current));
         }
-        let response = admin(
-            identity,
-            vec!["retire-if-idle".into(), current.generation.clone()],
-        )?;
+        let command = if current.package_update {
+            "update-if-idle"
+        } else {
+            "retire-if-idle"
+        };
+        let response = admin(identity, vec![command.into(), current.generation.clone()])?;
         match response.as_str() {
-            "retiring" => Ok(None),
-            "deferred" => Ok(Some(Update::Deferred)),
-            _ => bail!("Unexpected server handover response"),
+            "deferred" => Ok(Attach(Update::Deferred)),
+            "retiring" => Ok(Replace(Listeners::default())),
+            _ if current.package_update => Ok(Replace(serde_json::from_str(&response)?)),
+            _ => bail!("Unexpected Grove update response"),
         }
     }
 
@@ -241,21 +335,85 @@ mod desktop {
         SERVER.get().is_some()
     }
 
-    pub fn bootstrap() -> Result<()> {
-        let exe = std::env::current_exe()?;
+    fn ready() -> Result<(Identity, Status)> {
         let key = config_dir()?.join("machine-key.json");
-        let ready = || -> Result<(Identity, Status)> {
-            let identity = serde_json::from_slice(&fs_err::read(&key)?)?;
-            let current = status(&identity)?;
-            Ok((identity, current))
-        };
+        let identity = serde_json::from_slice(&fs_err::read(&key)?)?;
+        let current = status(&identity)?;
+        Ok((identity, current))
+    }
+
+    fn start(previous: Option<&str>, listeners: Listeners) -> Result<(Identity, Status, Update)> {
+        let exe = std::env::current_exe()?;
+        let mut cmd = Command::new(&exe);
+        cmd.args(["server", "serve", "--desktop"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let resume = !listeners.browsers.is_empty();
+        if resume {
+            cmd.arg("--resume-web").stdin(Stdio::piped());
+        }
+        let mut child = cmd
+            .spawn()
+            .with_context(|| format!("Cannot start {}.", exe.display()))?;
+        let pipe = child.stdin.take();
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+        if let Some(pipe) = pipe {
+            serde_json::to_writer(pipe, &(&listeners.web, &listeners.browsers))?;
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            match ready() {
+                Ok((id, current)) if Some(current.generation.as_str()) != previous => {
+                    ensure!(
+                        current.compatible
+                            && current.managed
+                            && current.build.as_deref() == Some(BUILD),
+                        "A different Grove instance started during the update. Reopen Grove."
+                    );
+                    if let Some(direct) = listeners.direct {
+                        admin(&id, vec![if direct { "share" } else { "ssh-only" }.into()])
+                            .context("Grove updated but could not restore computer sharing")?;
+                    }
+                    if resume {
+                        admin(&id, vec!["web-url".into()])
+                            .context("Grove updated but could not restore web access")?;
+                    } else if let Some(web) = listeners.web {
+                        ensure!(
+                            web.first().is_some_and(|arg| arg == "web-start"),
+                            "Invalid web listener"
+                        );
+                        admin(&id, web)
+                            .context("Grove updated but could not restore web access")?;
+                    }
+                    return Ok((id, current, Update::Current));
+                }
+                _ if Instant::now() >= until => bail!("Grove did not finish restarting"),
+                _ => thread::sleep(Duration::from_millis(60)),
+            }
+        }
+    }
+
+    pub fn bootstrap() -> Result<()> {
         let existing = match ready() {
             Ok((id, current)) => match handover(&id, &current)? {
-                Some(update) => {
+                Handover::Attach(update) => {
                     ensure!(current.compatible, "The local server uses a different session protocol. Finish active work and close other Grove windows before retrying. Separately managed servers need a matching update.");
                     Some((id, current, update))
                 }
-                None => None,
+                Handover::Replace(listeners) => Some(start(Some(&current.generation), listeners)?),
             },
             Err(error)
                 if path()?.exists()
@@ -274,44 +432,9 @@ mod desktop {
         };
         let (identity, current, update) = match existing {
             Some(existing) => existing,
-            None => {
-                let mut cmd = Command::new(&exe);
-                cmd.args(["server", "serve", "--desktop"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                #[cfg(unix)]
-                {
-                    use std::os::unix::process::CommandExt;
-                    cmd.process_group(0);
-                }
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x08000000);
-                }
-                let mut child = cmd
-                    .spawn()
-                    .with_context(|| format!("Cannot start {}.", exe.display()))?;
-                thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                let until = Instant::now() + Duration::from_secs(20);
-                loop {
-                    match ready() {
-                        Ok((id, current)) if current.compatible => {
-                            break (id, current, Update::Current)
-                        }
-                        Ok(_) => bail!("The local server uses a different session protocol"),
-                        Err(e) if Instant::now() >= until => {
-                            return Err(e.context("Grove server did not start"))
-                        }
-                        _ => thread::sleep(Duration::from_millis(60)),
-                    }
-                }
-            }
+            None => start(None, Listeners::default())?,
         };
-        let _ = UPDATE.set((update, current.generation));
+        let _ = UPDATE.set((update, current.generation, current.sessions));
         SERVER
             .set(identity)
             .map_err(|_| anyhow::anyhow!("Already attached"))?;
