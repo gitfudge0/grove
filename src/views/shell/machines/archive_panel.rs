@@ -35,7 +35,7 @@ impl Machines {
                     cx.notify()
                 }))
         };
-        let mut section = render::panel().child(render::heading("Session history"));
+        let mut section = render::checkout_body();
         if let Some(Op::Archive(History::List(_))) = self.pending.as_ref() {
             section = section.child(feedback::working(
                 "remote-archive-list",

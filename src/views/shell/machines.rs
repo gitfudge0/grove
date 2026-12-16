@@ -976,7 +976,10 @@ impl Machines {
                             // conversation's text under its original session identity.
                             self.remember(cx);
                             self.side_chat_open = false;
-                            self.checkout_open = false;
+                            // Preserve a dismissal during launch, but open for a newly forked session.
+                            if self.draft.is_none() && self.target.session != session {
+                                self.checkout_open = true;
+                            }
                             self.archive = None;
                             self.artifacts = Default::default();
                             self.files_open = false;
@@ -1835,7 +1838,8 @@ impl Machines {
                 );
                 self.status.clear();
                 self.side_chat_open = false;
-                self.checkout_open = false;
+                self.checkout_open =
+                    checkout_on_selection(&self.target, &target, self.checkout_open);
                 self.archive = None;
                 self.artifacts = Default::default();
                 self.files_open = false;
@@ -1913,6 +1917,32 @@ fn checkout_parent(query: &Browse) -> Option<Browse> {
         }
         _ => None,
     }
+}
+
+fn checkout_on_selection(current: &Target, next: &Target, open: bool) -> bool {
+    if current.session == next.session && current.generation == next.generation {
+        open
+    } else {
+        next.session != 0
+    }
+}
+
+#[test]
+fn remote_checkout_opens_on_entry_and_respects_dismissal() {
+    let home = Target::default();
+    let first = Target {
+        session: 1,
+        ..Default::default()
+    };
+    let second = Target {
+        session: 2,
+        ..Default::default()
+    };
+    assert!(checkout_on_selection(&home, &first, false));
+    assert!(!checkout_on_selection(&first, &first, false));
+    assert!(checkout_on_selection(&first, &first, true));
+    assert!(checkout_on_selection(&first, &second, false));
+    assert!(!checkout_on_selection(&second, &home, true));
 }
 
 #[test]

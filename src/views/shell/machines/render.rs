@@ -6,7 +6,7 @@ use crate::views::{
 use gpui::Div;
 const SIDE_SPLIT_MIN_WIDTH: f32 = 1070.;
 const SIDE_CHAT_WIDTH: f32 = 400.;
-const CHECKOUT_WIDTH: f32 = 300.;
+const CHECKOUT_WIDTH: f32 = 280.;
 
 fn access_name(access: Access) -> &'static str {
     match access {
@@ -55,6 +55,26 @@ pub(super) fn panel() -> Div {
         .p(rpx(SPACE_3XL))
         .rounded(rpx(RADIUS_PANEL))
         .bg(c::BG_RAIL())
+}
+pub(super) fn checkout_group(id: &'static str, label: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .gap(rpx(SPACE_XS))
+        .child(crate::views::sidebar::checkout_divider(id))
+        .child(crate::views::sidebar::checkout_section_heading(
+            label, label,
+        ))
+}
+
+pub(super) fn checkout_body() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .gap(rpx(SPACE_SM))
+        .px(rpx(SPACE_2XL))
 }
 fn access_choices(selected: Access, cx: &Context<Machines>) -> Div {
     let mut choices = row();
@@ -221,27 +241,43 @@ impl Render for Machines {
         let mut composer = crate::views::components::composer_surface()
             .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
             .mx_auto();
-        let mut checkout = div()
-            .flex()
-            .flex_col()
-            .when(show_checkout, |d| d.p(rpx(SPACE_LG)))
-            .gap(rpx(SPACE_LG));
-        if show_checkout && !self.target.project.is_empty() {
-            checkout = checkout.child(self.checkout_sections(shared_rows, w, cx));
-        }
+        let mut checkout = crate::views::components::project_field_well(false, false)
+            .h_auto()
+            .justify_start()
+            .w_full()
+            .px_0()
+            .py(rpx(SPACE_SM));
+        let tools = show_checkout && !self.target.project.is_empty();
         let show_artifacts = native && self.checkout_open && self.state.artifact_support;
-        let stack_checkout = (show_checkout || show_artifacts)
+        let stack_checkout = (tools || show_artifacts)
             && w.viewport_size().width < rpx(MODAL_W_XL).to_pixels(w.rem_size());
         if show_artifacts {
-            if self.state.parity && self.access >= Access::Agents {
-                checkout = checkout.children(self.child_activity(cx));
+            checkout = checkout
+                .child(crate::views::sidebar::checkout_section_heading(
+                    "remote-artifacts-header",
+                    "Artifacts",
+                ))
+                .child(self.render_artifacts(w, cx));
+        }
+        if tools {
+            if show_artifacts {
+                checkout = checkout.child(crate::views::sidebar::checkout_divider(
+                    "remote-changes-divider",
+                ));
             }
-            checkout = checkout.child(self.render_artifacts(w, cx));
-            if self.state.parity && self.access >= Access::Agents {
-                checkout = checkout
-                    .child(self.render_archive(w, cx))
-                    .child(self.session_details(w, cx));
-            }
+            checkout = checkout.child(self.checkout_sections(shared_rows, w, cx));
+        }
+        if show_artifacts && self.state.parity && self.access >= Access::Agents {
+            checkout = checkout
+                .children(self.child_activity(cx))
+                .child(
+                    checkout_group("remote-session-history-divider", "Session history")
+                        .child(self.render_archive(w, cx)),
+                )
+                .child(
+                    checkout_group("remote-context-divider", "Context")
+                        .child(self.session_details(w, cx)),
+                );
         }
         let mut page = div()
             .w_full()
@@ -1244,18 +1280,14 @@ impl Render for Machines {
                                 .child(self.side_chat_panel(w, cx)),
                         )
                     })
-                    .when(show_artifacts || show_checkout, |d| {
+                    .when(show_artifacts || tools, |d| {
                         d.child(
                             div()
                                 .id("machine-checkout")
                                 .flex_shrink_0()
                                 .when(stack_checkout, |d| d.w_full().h(gpui::relative(0.4)))
-                                .when(!stack_checkout && show_checkout, |d| {
-                                    d.w(rpx(CHECKOUT_WIDTH)).h_full()
-                                })
-                                .when(!stack_checkout && !show_checkout, |d| {
-                                    d.w(gpui::relative(0.38))
-                                })
+                                .when(!stack_checkout, |d| d.w(rpx(CHECKOUT_WIDTH)).h_full())
+                                .p(rpx(SPACE_LG))
                                 .min_w_0()
                                 .overflow_y_scroll()
                                 .child(checkout),

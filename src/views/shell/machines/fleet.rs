@@ -492,7 +492,7 @@ impl Fleet {
             let choice = choice.clone();
             panel.update(cx, |p, cx| {
                 p.side_chat_open = false;
-                p.checkout_open = false;
+                p.checkout_open = true;
                 p.files_open = false;
                 p.remember(cx);
                 let snapshot = choice.snapshot(&p.key);

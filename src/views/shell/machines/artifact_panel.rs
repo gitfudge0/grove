@@ -73,6 +73,9 @@ impl Machines {
         sidebar: &Entity<crate::views::sidebar::Sidebar>,
         cx: &mut Context<Self>,
     ) {
+        if self.artifact_navigation.is_none() && !self.side_chat_open && !self.files_open {
+            self.checkout_open = true;
+        }
         self.artifact_navigation = Some(cx.observe(sidebar, |this, sidebar, cx| {
             if sidebar.read(cx).connected.as_ref() != Some(&cx.entity()) {
                 this.artifacts = Panel::default();
@@ -348,14 +351,7 @@ impl Machines {
 
     pub(super) fn render_artifacts(&self, w: &Window, cx: &Context<Self>) -> gpui::Div {
         let panel = &self.artifacts;
-        let mut section = render::panel().child(
-            div()
-                .flex()
-                .items_center()
-                .gap(rpx(SPACE_SM))
-                .child(icon("gallery", ICON_MD, c::FG_DIM()))
-                .child(render::heading("Artifacts")),
-        );
+        let mut section = render::checkout_body();
         if !self.online {
             return section.child(render::note("Disconnected"));
         }

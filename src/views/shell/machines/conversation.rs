@@ -280,7 +280,7 @@ impl Machines {
         if agents.is_empty() {
             return None;
         }
-        let mut panel = render::panel().child(render::heading("Agents"));
+        let mut panel = render::checkout_group("remote-agents-divider", "Agents");
         for agent in agents.iter().rev() {
             let expanded = active.child.as_ref().filter(|(id, _)| id == &agent.id);
             let target = self.target.clone();
@@ -333,7 +333,7 @@ impl Machines {
             return div();
         };
         let state = &active.session.read(cx).state;
-        let mut panel = render::panel().child(render::heading("Context"));
+        let mut panel = render::checkout_body();
         if let Some(usage) = state.saved.context {
             panel = panel.child(render::note(format!(
                 "{} of {} tokens · {}%",

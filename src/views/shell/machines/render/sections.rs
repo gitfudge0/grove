@@ -40,13 +40,7 @@ impl Machines {
         };
         let repo = |op| Ui::Call(Op::Repository(op));
         let open = |query| repo(Repo::Browse(query, 0));
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .rounded(rpx(RADIUS_PANEL))
-            .py(rpx(SPACE_LG))
-            .bg(c::FIELD_FILL());
+        let mut card = div().flex().flex_col().min_w_0().gap(rpx(SPACE_XS));
         let inset = || {
             div()
                 .flex()
