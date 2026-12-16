@@ -12,6 +12,7 @@ use tungstenite::{
     protocol::{Role, WebSocketConfig},
     Message, WebSocket,
 };
+mod assets;
 mod auth;
 mod socket;
 use auth::Auth;
@@ -228,25 +229,8 @@ impl Gateway {
             return reject(&mut stream);
         }
         let path = request.path.unwrap_or("");
-        if request.method == Some("GET") {
-            let asset = match path {
-                "/" => Some((
-                    "text/html; charset=utf-8",
-                    include_str!("../../../web/index.html"),
-                )),
-                "/app.js" => Some((
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../../web/app.js"),
-                )),
-                "/app.css" => Some((
-                    "text/css; charset=utf-8",
-                    include_str!("../../../web/app.css"),
-                )),
-                _ => None,
-            };
-            if let Some((kind, body)) = asset {
-                return respond(&mut stream, "200 OK", kind, body, "");
-            }
+        if request.method == Some("GET") && assets::serve(&mut stream, path)? {
+            return Ok(());
         }
         if field("origin")? != self.origin || !self.live.load(Ordering::Acquire) {
             return reject(&mut stream);
@@ -369,7 +353,18 @@ impl Gateway {
 }
 
 fn respond(s: &mut dyn Write, status: &str, kind: &str, body: &str, extra: &str) -> Result<()> {
-    write!(s,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'\r\n{extra}\r\n{body}",body.len())?;
+    respond_bytes(s, status, kind, body.as_bytes(), extra)
+}
+
+fn respond_bytes(
+    s: &mut dyn Write,
+    status: &str,
+    kind: &str,
+    body: &[u8],
+    extra: &str,
+) -> Result<()> {
+    write!(s,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'\r\n{extra}\r\n",body.len())?;
+    s.write_all(body)?;
     s.flush()?;
     Ok(())
 }

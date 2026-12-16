@@ -1,3 +1,7 @@
+import {icons,symbols} from './icons.js'
+import {renderRow,questionForm} from './conversation.js'
+import {setupPickers} from './pickers.js'
+
 // Grove Web v1. Each socket has an independent selection and ordered requests.
 const $ = id => document.getElementById(id)
 function el(tag, text, cls) {
@@ -15,6 +19,140 @@ function button(label, action, cls) {
 const safely = fn => async (...args) => {
   try { await fn(...args) } catch (error) { notice(error.message) }
 }
+// Only the compiled Grove sprite is parsed. Session data is inserted as text.
+const templates=new Map()
+function icon(name){
+  if(!Object.hasOwn(icons,name))name='terminal'
+  if(!templates.has(name)){
+    const template=document.createElement('template')
+    template.innerHTML=icons[name]
+    const glyph=template.content.firstElementChild
+    glyph.setAttribute('aria-hidden','true')
+    glyph.classList.add('icon',name)
+    templates.set(name,glyph)
+  }
+  return templates.get(name).cloneNode(true)
+}
+for(const control of document.querySelectorAll('[data-icon]')){
+  control.prepend(icon(control.dataset.icon))
+  control.title=control.getAttribute('aria-label')||control.title||control.textContent
+}
+
+function tool(label,glyph,action){
+  const control=button(label,action)
+  control.prepend(icon(glyph))
+  control.title=label
+  control.setAttribute('aria-label',label)
+  return control
+}
+function statusLine(card){
+  const status=card.status||'Idle'
+  const glyph=({done:'success',working:'working',failed:'failed',stopped:'stopped',
+    approval:'approval',question:'answer'})[status.toLowerCase()]||'idle'
+  const line=el('span',null,'status')
+  line.append(icon('status-'+glyph),status)
+  if(card.tasks)line.append(el('small',card.tasks.join('/')+' tasks'))
+  return line
+}
+// Keep the activity groups in native session_placement order.
+const sections=[
+  ['Needs you',['Approval needed','Answer needed','Needs you','Failed','Disconnected','Reconnecting','Usage limit','Unknown']],
+  ['Review',['Done','Review','Review · unread','Plan ready']],
+  ['Working',['Starting','Closing','Working','Waiting']],
+  ['Ready',[]]
+]
+function sessionCard(s,[id,label,cwd,project]){
+  const card=s.session_cards[id]||{}
+  const row=button('',()=>select({...blank(),generation:s.generation,session:id,checkout:cwd,project}),'session')
+  row.dataset.session=id
+  row.setAttribute('aria-current',String(id===target.session))
+  const meta=el('span',null,'meta')
+  const symbol=icon(symbols[card.identity?.symbol]||'folder')
+  symbol.dataset.color=card.identity?.color
+  meta.append(icon('laptop'),el('span',s.computer),symbol,el('span',card.project||filename(project)),icon('git-branch'),
+    el('span',card.branch||filename(cwd)),icon(card.agent?.toLowerCase()||'terminal'))
+  row.append(meta,el('span',card.title||label,'title'),statusLine(card))
+  row.title=[label,cwd,s.computer].join(' · ')
+  return row
+}
+function navigation(s,branch){
+  $('workspaceName').textContent=s.workspace||'Grove'
+  $('account').replaceChildren(icon('laptop'),el('span',s.computer+' · '+(full()?'Full access':agents()?'Agents':'View only')))
+  $('host').replaceChildren(icon('laptop'),el('span',s.computer))
+  const card=s.session_cards[target.session]
+  const place=$('place')
+  place.replaceChildren(el('span',[card?.project||filename(target.project),card?.branch||branch].filter(Boolean).join('  /  ')))
+  if(card)place.append(icon(card.agent?.toLowerCase()||'terminal'),el('strong',card.title),statusLine(card))
+  place.title=target.checkout
+  $('destination').textContent=target.project?s.computer+' is selected for your next session.':'Register a project on the host to get started.'
+  $('destination').hidden=!!target.project&&agents()
+  $('home').setAttribute('aria-current',String(!target.session))
+  const catalog=s.conversation?.catalog
+  const model=catalog?.model||catalog?.resolved_model
+  const selected=catalog?.models.find(m=>m.model===model)
+  const info=$('currentModel')
+  info.hidden=!model
+  info.replaceChildren()
+  if(model){
+    const effort=catalog.effort||catalog.resolved_effort
+    const label=[selected?.displayName||model,effort&&effort[0].toUpperCase()+effort.slice(1),catalog.reported_speed].filter(Boolean).join(' · ')
+    info.append(icon(s.conversation.provider.toLowerCase()),el('span',label))
+    info.title=label
+  }
+  const usage=s.conversation?.context
+  $('context').textContent=usage?.window?Math.round(100*usage.used/usage.window)+'%':''
+  $('context').title='Context used'
+  const list=$('sessions')
+  const stamp=JSON.stringify([target.session,s.computer,s.sessions,s.session_cards])
+  if(list.dataset.stamp!==stamp){
+    const focused=document.activeElement.dataset.session
+    list.dataset.stamp=stamp
+    const groups=sections.map(()=>[])
+    for(const row of s.sessions){
+      const group=sections.findIndex(([,statuses])=>statuses.includes(s.session_cards[row[0]]?.status))
+      groups.at(group).push(sessionCard(s,row))
+    }
+    list.replaceChildren()
+    groups.forEach((cards,i)=>{
+      if(cards.length)list.append(el('small',sections[i][0]),...cards)
+    })
+    if(!s.sessions.length)list.append(el('p','No sessions yet'))
+    if(focused)Array.from(list.children).find(row=>row.dataset.session===focused)?.focus({preventScroll:true})
+  }
+}
+function actions(s){
+  const tools=$('tools'),shortcuts=$('shortcuts'),panel=$('checkoutPanel')
+  const development=full()&&!!target.checkout
+  const finish=s.finishable_sessions.includes(target.session)
+  const stamp=JSON.stringify([key(),development,agents(),!!s.conversation,finish,s.history_support])
+  if(tools.dataset.stamp===stamp)return
+  tools.dataset.stamp=stamp
+  tools.replaceChildren()
+  shortcuts.replaceChildren()
+  panel.replaceChildren()
+  panel.hidden=!development
+  if(s.conversation&&s.history_support)shortcuts.append(tool('History','history',loadHistory))
+  if(s.conversation)shortcuts.append(tool('Artifacts','gallery',()=>artifacts()))
+  if(s.conversation&&agents())tools.append(tool('Side chat','message-circle',sideChat),tool('Session','more',sessionActions))
+  if(development){
+    const launch=()=>mutate({Launch:'Terminal'})
+    shortcuts.append(tool('Terminal','terminal',launch))
+    const toggle=tool('Toggle checkout panel','panel-right',()=>{
+      $('workspace').classList.toggle('hideCheckout')
+      toggle.setAttribute('aria-pressed',String(!$('workspace').classList.contains('hideCheckout')))
+    })
+    toggle.id='toggleCheckout'
+    toggle.setAttribute('aria-pressed',String(!$('workspace').classList.contains('hideCheckout')))
+    tools.append(toggle,tool('Files','folder',()=>files('')),tool('Checkout','diff',checkout),tool('Terminal','terminal',launch))
+    const block=el('div',null,'checkoutGroup')
+    block.append(el('small','Local changes'),tool('View changes','diff',checkout),el('hr'),
+      el('small','Git'),tool('Commits','history',()=>commits()),el('hr'),
+      el('small','Checkout'),tool('Files','folder',()=>files('')),tool('Open terminal','terminal',launch))
+    panel.append(block)
+  }
+  if(finish)tools.append(tool('Finish','check',()=>{if(confirm('End this session on '+s.computer+'?'))return mutate('FinishSession')}))
+}
+
 function notice(text = '') { $('notice').textContent = text }
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 const operationId = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').slice(0,43)
@@ -54,9 +192,15 @@ function reset() {
   ws = null
   $('panel').close()
   $('workspace').hidden = true
+  resetRail()
   $('pair').hidden = false
   for (const id of ['feed','interact','pane','sessions','notice','tools','account','place','fileList']) $(id).replaceChildren()
   $('attachments').value = $('draft').value = $('code').value = ''
+  syncDigits()
+  delete $('sessions').dataset.stamp
+  delete $('tools').dataset.stamp
+  $('checkoutPanel').replaceChildren()
+  $('shortcuts').replaceChildren()
   pairingBusy(false)
   $('pairState').textContent = ''
   session = state = currentHistory = currentFrame = null
@@ -180,6 +324,8 @@ function select(next) {
   capture=false
   $('panel').close()
   $('rail').classList.remove('open')
+  document.querySelector('main').inert=false
+  $('menu').setAttribute('aria-expanded','false')
   $('attachments').value=''
   $('fileList').textContent=''
   $('feed').replaceChildren()
@@ -193,8 +339,25 @@ function select(next) {
   offline('Synchronizing…')
   if(ws?.readyState===WebSocket.OPEN) subscribe()
 }
-$('menu').onclick=()=>$('rail').classList.add('open')
-$('dismiss').onclick=()=>$('rail').classList.remove('open')
+const narrow=matchMedia('(max-width:800px)')
+function resetRail(){
+  $('rail').classList.remove('open')
+  document.querySelector('main').inert=false
+  $('workspace').classList.remove('collapsed')
+}
+narrow.addEventListener('change',resetRail)
+function rail(open){
+  document.querySelector('main').inert=open&&narrow.matches
+  $('workspace').classList.toggle('collapsed',!open)
+  $('rail').classList.toggle('open',open)
+  $('menu').setAttribute('aria-expanded',String(open))
+  $(open?'dismiss':'menu').focus()
+}
+$('menu').onclick=()=>rail(true)
+$('dismiss').onclick=()=>rail(false)
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!e.defaultPrevented&&!$('panel').open&&$('rail').classList.contains('open')&&matchMedia('(max-width:800px)').matches)rail(false)
+})
 $('home').onclick=()=>select({...target,session:0,turn:null,revision:''})
 $('project').onchange=()=>select({...target,session:0,project:$('project').value,checkout:$('project').value,turn:null,revision:''})
 $('checkout').onchange=()=>select({...target,session:0,checkout:$('checkout').value,turn:null,revision:''})
@@ -206,6 +369,7 @@ function options(id,rows,value){
     select.replaceChildren(...rows.map(([id,text])=>new Option(text,id)))
   }
   if(value!=null)select.value=value
+  select.dispatchEvent(new Event("picker-sync"))
 }
 let catalogStamp=''
 async function catalog() {
@@ -253,50 +417,31 @@ function render(s,controls) {
   ready=true
   $('network').textContent='Connected'
   $('network').removeAttribute('data-offline')
-  $('account').textContent=s.computer+' · '+(full()?'Full access':agents()?'Agents':'View only')
   const branch=s.checkouts[target.project]?.find(([path])=>path===target.checkout)?.[1]
-  $('place').textContent=[s.computer,s.workspace,filename(target.project),branch].filter(Boolean).join(' / ')
-  $('place').title=target.checkout
-  $('destination').textContent=target.project?('On '+s.computer+' · '+target.checkout):'Register a project on the host to get started.'
-  const list=$('sessions')
-  list.replaceChildren()
-  for(const p of s.projects){
-    const rows=s.sessions.filter(r=>r[3]===p)
-    if(!rows.length)continue
-    list.append(el('h3',filename(p)))
-    for(const [id,label,cwd,project] of rows){
-      const card=s.session_cards[id]
-      const row=button('',()=>select({...blank(),generation:s.generation,session:id,checkout:cwd,project}),id===target.session?'selected':'')
-      row.append(el('span',card?.title||label),el('small',[card?.status,card?.branch,card?.tasks?.join('/')].filter(Boolean).join(' · ')))
-      row.title=label
-      list.append(row)
-    }
-  }
-  if(!s.sessions.length)list.append(el('p','No sessions yet'))
+  navigation(s,branch)
   $('intro').hidden=!!target.session
   $('targets').hidden=!!target.session
   $('terminal').hidden=!s.terminal
   $('composer').hidden=!agents()||s.terminal||!target.checkout
   $('provider').hidden=$('model').hidden=!!target.session
-  $('stop').hidden=$('mode').hidden=!target.session
+  $('mode').hidden=!target.session
+  $('stop').hidden=!target.session||!s.turn
   $('stop').disabled=!s.turn
   options('project',s.projects.map(p=>[p,filename(p)]),target.project)
   options('checkout',(s.checkouts[target.project]||[]).map(([p,b])=>[p,b||filename(p)]),target.checkout)
   options('provider',s.agents.map(a=>[a,a]))
   $('send').disabled=sending||(!target.session&&!$('provider').value)
-  const tools=$('tools')
-  tools.replaceChildren()
-  if(full()&&target.checkout)tools.append(button('Files',()=>files('')),button('Checkout',checkout),button('Terminal',()=>mutate({Launch:'Terminal'})))
-  if(s.conversation)tools.append(button('Artifacts',()=>artifacts()))
-  if(s.conversation&&agents())tools.append(button('Side chat',sideChat),button('Session',sessionActions))
-  if(s.finishable_sessions.includes(target.session))tools.append(button('Finish',()=>{if(confirm('End this session on '+s.computer+'?'))return mutate('FinishSession')}))
+  actions(s)
   if(s.terminal) terminal(s.terminal_frame)
   if(s.conversation){
-    if(first||previous?.conversation?.revision!==s.conversation.revision||previous?.conversation?.items?.length!==s.conversation.items.length)conversation(s.conversation)
+    if(first||previous?.conversation?.revision!==s.conversation.revision||
+       previous?.conversation?.items?.length!==s.conversation.items.length||
+       JSON.stringify(previous?.conversation?.periods)!==JSON.stringify(s.conversation.periods))conversation(s.conversation)
     interactions(s.conversation,controls)
     for(const [id,accepted] of Object.entries(s.prompt_receipts)){
       const item=awaiting.get(id)
       if(!item)continue
+      item.bubble?.remove()
       if(accepted)clearDraft(item)
       else notice('The provider rejected this message. Your draft is still here.')
       awaiting.delete(id)
@@ -326,28 +471,46 @@ function itemText(row){
   }
   return visible.trimEnd()
 }
+function displayRow(row,provider){
+  if(['agentMessage','userMessage'].includes(row.type))row={...row,text:itemText(row)}
+  return renderRow(row,provider)
+}
 function conversation(c,items=c.items) {
   const parent=$('content')
   const bottom=parent.scrollHeight-parent.scrollTop-parent.clientHeight<60
   const feed=$('feed')
   const rows=[]
-  if(c.revision&&items===c.items)rows.push(button('Load earlier messages',loadHistory))
-  for(const row of items){
-    if(!row||row.type==='agentMessage'&&!itemText(row))continue
-    const node=el('article',null,row.type==='userMessage'?'user':'')
-    if(['agentMessage','userMessage','providerNotice'].includes(row.type)){
-      node.append(el('strong',row.type==='userMessage'?'You':row.type==='providerNotice'?'Notice':c.provider))
-      for(const [i,part] of itemText(row).split('```').entries())node.append(i%2?el('pre',part):document.createTextNode(part))
-    }else if(Array.isArray(row.plan)){
-      for(const task of row.plan)node.append(el('div',(task.status==='completed'?'✓ ':'○ ')+(task.step||task.text||'')))
-    }else{
-      const details=el('details')
-      details.append(el('summary',row.type||'Activity'),el('pre',JSON.stringify(row,null,2)))
-      node.append(details)
+  const periods=new Map()
+  for(const [start,end,duration] of c.periods||[]){
+    if(end==null||duration==null||end>items.length||items[start]?.type!=='userMessage'||items[end-1]?.type!=='agentMessage')continue
+    const seconds=Math.round(duration/1000)
+    const label='Worked for '+(seconds>=60?Math.floor(seconds/60)+'m ':'')+seconds%60+'s'
+    const group=end-start>2?el('details',null,'work'):el('div',label,'work')
+    if(group.localName==='details'){
+      group.append(el('summary',label))
+      group.open=feed.querySelectorAll('.work')[periods.size]?.open||false
     }
-    rows.push(node)
+    periods.set(start,{group,end})
+  }
+  let active
+  for(const [index,row] of items.entries()){
+    if(!row)continue
+    if(active&&(index>=active.end-1||row.type==='userMessage'))active=null
+    const node=displayRow(row,c.provider)
+    if(node){
+      if(active)active.group.append(node)
+      else rows.push(node)
+    }
+    active=periods.get(index)||active
+    if(periods.has(index))rows.push(active.group)
+  }
+  for(const {group} of periods.values()){
+    if(group.localName==='details'&&group.childElementCount===1)rows.splice(rows.indexOf(group),1,el('div',group.textContent,'work'))
   }
   if(c.error)rows.push(el('p',c.error))
+  for(const item of awaiting.values()){
+    if(item.destination===key()&&item.bubble)rows.push(item.bubble)
+  }
   feed.replaceChildren(...rows)
   if(bottom)parent.scrollTop=parent.scrollHeight
 }
@@ -367,9 +530,8 @@ async function loadHistory(){
     show('History',()=>page(end))
     if(end>150)$('pane').append(button('Earlier',()=>page(end-150)))
     for(const row of all.slice(Math.max(0,end-150),end)){
-      const text=itemText(row)
-      if(!text&&row.type==='agentMessage')continue
-      $('pane').append(el('strong',row.type),el('pre',text||JSON.stringify(row)))
+      const node=displayRow(row,state.conversation?.provider)
+      if(node)$('pane').append(node)
     }
     if(end<all.length)$('pane').append(button('Later',()=>page(Math.min(all.length,end+150))))
   }
@@ -381,9 +543,11 @@ function interactions(c,controls){
   // The arrays contain only additional requests.
   const approval=c.approval??c.requests.approvals[0]
   const group=c.question??c.requests.questions[0]
-  const stamp=JSON.stringify([key(),c.epoch,approval,group,controls,c.requests,c.queued,c.queue,target.turn])
+  const stamp=JSON.stringify([key(),c.provider,c.epoch,approval,group,controls,c.requests,c.queued,c.queue,target.turn])
   if(box.dataset.stamp===stamp&&box.childElementCount)return
   box.dataset.stamp=stamp
+  const questionKey=JSON.stringify([key(),c.provider,c.epoch,group,target.turn])
+  const previous=box.querySelector('.questions')
   box.replaceChildren()
   if(!agents())return
   const t={...target}
@@ -405,37 +569,10 @@ function interactions(c,controls){
     }}},t)
     box.append(elicitation(request,reply))
   }
-  if(group){
-    const form=el('form')
-    const inputs=[]
-    for(const q of group.questions){
-      form.append(el('strong',q.text))
-      const choices=[]
-      let custom
-      for(const option of q.options){
-        const input=el('input')
-        input.type=q.multiple?'checkbox':'radio'
-        input.name=q.id;input.value=option.label
-        choices.push(input)
-        if(!q.multiple)input.onchange=()=>{if(custom)custom.value=''}
-        const label=el('label');label.append(input,document.createTextNode(option.label))
-        form.append(label)
-      }
-      if(q.allow_custom||!q.options.length){
-        const input=el('input'); input.name=q.id;input.placeholder=q.placeholder||'Your answer'
-        custom=input
-        input.setAttribute('aria-label',q.text)
-        if(!q.multiple)input.oninput=()=>{if(input.value)for(const choice of choices)choice.checked=false}
-        form.append(input)
-      }
-      inputs.push(q.id)
-    }
-    form.append(button('Send answers',()=>{
-      const data=new FormData(form)
-      const answers=Object.fromEntries(inputs.map(id=>[id,data.getAll(id).filter(Boolean)]))
-      return mutate({ReplyQuestion:[c.epoch,group.instance,group.id,answers]},t)
-    }))
-    form.onsubmit=e=>e.preventDefault()
+  if(group?.questions?.length){
+    const form=previous?.dataset.key===questionKey?previous:questionForm(group,c.provider,answers=>
+      mutate({ReplyQuestion:[c.epoch,group.instance,group.id,answers]},t))
+    form.dataset.key=questionKey
     box.append(form)
   }
   const queue=command=>mutate({Queue:[c.queue.revision,command]},t)
@@ -455,7 +592,18 @@ function interactions(c,controls){
   if(c.queue.resume)box.append(button('Resume queue',()=>queue('Resume')))
 }
 $('stop').onclick=safely(()=>mutate('Stop'))
-$('attachments').onchange=()=>{$('fileList').textContent=Array.from($('attachments').files,f=>f.name).join(' · ')}
+$('attachments').onchange=()=>{
+  $('fileList').replaceChildren(...Array.from($('attachments').files,(file,index)=>{
+    const chip=tool(file.name,'close',()=>{
+      const next=new DataTransfer()
+      Array.from($('attachments').files).forEach((f,i)=>{if(i!==index)next.items.add(f)})
+      $('attachments').files=next.files
+      $('attachments').onchange()
+    })
+    chip.setAttribute('aria-label','Remove '+file.name)
+    return chip
+  }))
+}
 function attachmentData(file){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader()
@@ -487,11 +635,26 @@ $('composer').onsubmit=safely(async e=>{
       else batch.files.push({name:[f.name],data:data.split(',')[1]})
     }
     if(key(t)!==key())throw new Error('Destination changed. Reattach files before sending.')
-    awaiting.set(id,{key:draftKey(t),text})
+    const item={key:draftKey(t),text,destination:key(t)}
+    awaiting.set(id,item)
+    if(t.session&&mode==='send'&&text.trim()){
+      item.bubble=renderRow({type:'userMessage',text,localPending:true})
+      $('feed').append(item.bubble)
+      $('content').scrollTop=$('content').scrollHeight
+    }
     const result=await call(op,true,t,id,files.length?batch:null)
-    if(result.Started&&key(t)===key())select({...t,session:result.Started[1],turn:null})
-    if(awaiting.has(id))notice('Waiting for the provider to confirm the message…')
+    if(result.Started&&key(t)===key()){
+      const next={...t,session:result.Started[1],turn:null}
+      item.destination=key(next)
+      select(next)
+      if(awaiting.has(id)&&text.trim()){
+        item.bubble=renderRow({type:'userMessage',text,localPending:true})
+        $('intro').hidden=true
+        $('feed').append(item.bubble)
+      }
+    }
   }catch(error){
+    awaiting.get(id)?.bubble?.remove()
     if(!uncertain.has(id))awaiting.delete(id)
     throw error
   }finally{sending=false;$('send').disabled=!ready}
@@ -504,14 +667,74 @@ function cleanup(){
   if(artifactUrl)URL.revokeObjectURL(artifactUrl)
   artifactUrl=null
 }
-function show(title,back){
+// One editable field owns selection, keyboard input, autofill and grouped paste.
+const codeInput=$('code')
+const slots=Array.from({length:6},()=>{
+  const slot=el('span')
+  slot.setAttribute('aria-hidden','true')
+  $('digits').append(slot)
+  return slot
+})
+function syncDigits(){
+  const start=codeInput.selectionStart,end=codeInput.selectionEnd
+  slots.forEach((slot,i)=>{
+    slot.textContent=codeInput.value[i]||''
+    const selected=i>=start&&i<end
+    slot.classList.toggle('chosen',selected)
+    slot.classList.toggle('current',selected||(start===end&&i===Math.min(start,5)))
+  })
+}
+codeInput.oninput=()=>{
+  const digits=codeInput.value.replaceAll(' ','')
+  if(!/^[0-9]{0,6}$/.test(digits)){
+    codeInput.value=slots.map(slot=>slot.textContent).join('')
+  }else if(digits!==codeInput.value){
+    const cursor=codeInput.value.slice(0,codeInput.selectionStart).replaceAll(' ','').length
+    codeInput.value=digits
+    codeInput.setSelectionRange(cursor,cursor)
+  }
+  syncDigits()
+}
+codeInput.onclick=e=>{
+  if(e.detail>1)return codeInput.select()
+  if(!e.detail||codeInput.selectionStart!==codeInput.selectionEnd)return
+  const i=slots.findIndex(slot=>slot.getBoundingClientRect().right>e.clientX)
+  const pos=i<0?6:i
+  codeInput.setSelectionRange(pos,pos)
+  syncDigits()
+}
+codeInput.onselectionchange=codeInput.onfocus=syncDigits
+syncDigits()
+
+function panelAction(glyph,label,action,cls){
+  const control=button('',action,cls)
+  control.append(icon(glyph),el('span',label))
+  control.title=label
+  return control
+}
+function diffView(text){
+  const view=el('pre',null,'source diff')
+  // Keep large patches selectable without creating an element per line.
+  if(text.length>512000){view.textContent=text;return view}
+  for(const line of text.split(/(?<=\n)/)){
+    const cls=line.startsWith('@@')?'hunk':line.startsWith('+')?'added':line.startsWith('-')?'removed':''
+    view.append(cls?el('span',line,cls):document.createTextNode(line))
+  }
+  return view
+}
+function show(title,back,kind='viewer',destination=''){
+  $('panel').dataset.kind=kind
+  $('panelTitle').title=title
+  $('back').setAttribute('aria-label',destination?'Back to '+destination:'Back')
   cleanup()
   capture=false
   $('panelTitle').textContent=title
   $('back').hidden=!back
   $('back').onclick=back?safely(back):null
   $('pane').replaceChildren()
+  $('pane').scrollTop=0
   if(!$('panel').open)$('panel').showModal()
+  else (back?$('back'):$('close')).focus()
   return paneVersion
 }
 $('close').onclick=()=>$('panel').close()
@@ -521,15 +744,19 @@ async function browse(query,offset=0) {
   return JSON.parse(r.Repository[0])
 }
 async function files(path,file=false,offset=0){
-  const version=show(path||target.checkout,path?()=>files(path.split(/[\\/]/).slice(0,-1).join('/')):null)
+  const parent=path.split(/[\\/]/).slice(0,-1).join('/')
+  const version=show(path||target.checkout,path?()=>files(parent):null,'viewer',parent||target.checkout)
   const page=await browse(file?{File:path}:{Directory:path},offset)
   if(version!==paneVersion)return
-  for(const [name,type] of page.rows)$('pane').append(button((type==='folder'?'▸ ':'')+filename(name),()=>files(name,type!=='folder')))
+  for(const [name,type] of page.rows){
+    $('pane').append(panelAction(type==='folder'?'folder':'file',filename(name),()=>files(name,type!=='folder'),'file'))
+  }
+  if(!page.rows.length&&!page.preview&&!page.text)$('pane').append(el('p',file?'Empty file':'Empty folder'))
   if(page.preview){
     const img=el('img');img.alt=path;img.src='data:image/png;base64,'+page.preview;$('pane').append(img)
   }
-  if(page.text)$('pane').append(el('pre',page.text))
-  if(page.next!=null)$('pane').append(button('Next page',()=>files(path,file,page.next)))
+  if(page.text)$('pane').append(el('pre',page.text,'source'))
+  if(page.next!=null)$('pane').append(panelAction('arrow-right','Next page',()=>files(path,file,page.next)))
 }
 async function checkout(){
   const version=show('Checkout · '+target.checkout)
@@ -538,13 +765,14 @@ async function checkout(){
   if(version!==paneVersion)return
   t.revision=revision
   const actions=el('div',null,'actions')
-  actions.append(button('Refresh',checkout),button('Diff',async()=>{
-    const n=show('Working changes',checkout)
+  actions.append(panelAction('refresh','Refresh',checkout),panelAction('diff','Diff',async()=>{
+    const n=show('Working changes',checkout,'viewer','Checkout')
     const r=await call({Repository:'Diff'})
-    if(n===paneVersion)$('pane').append(el('pre',r.Repository[0]||'No changes'))
-  }),button('History',()=>commits()))
-  for(const name of ['Stage','Unstage','Commit','Fetch','Pull','Push','Create','Remove']){
-    actions.append(button(({Stage:'Stage all',Unstage:'Unstage all',Create:'New worktree',Remove:'Remove worktree'})[name]||name,async()=>{
+    if(n===paneVersion)$('pane').append(diffView(r.Repository[0]||'No changes'))
+  }),panelAction('history','History',()=>commits()))
+  const commands={Stage:'plus',Unstage:'minus',Commit:'git',Fetch:'download',Pull:'download',Push:'git-push',Create:'git-branch',Remove:'trash'}
+  for(const [name,glyph] of Object.entries(commands)){
+    actions.append(panelAction(glyph,({Stage:'Stage all',Unstage:'Unstage all',Create:'New worktree',Remove:'Remove worktree'})[name]||name,async()=>{
       let op=name
       if(name==='Commit'||name==='Create'){
         const value=prompt(name==='Commit'?'Commit message':'Worktree name')
@@ -556,46 +784,51 @@ async function checkout(){
       if(version===paneVersion)await checkout()
     }))
   }
-  for(const [id,name] of state.project_scripts[t.project]||[])actions.append(button('Run '+name,()=>{if(confirm('Run '+name+' in '+t.checkout+'?'))return mutate({Script:id},t)}))
+  for(const [id,name] of state.project_scripts[t.project]||[])actions.append(panelAction('play','Run '+name,()=>{if(confirm('Run '+name+' in '+t.checkout+'?'))return mutate({Script:id},t)}))
   $('pane').append(actions,el('pre',summary))
   const changes=await browse('Changes')
   if(version!==paneVersion)return
   for(const [path,kind] of changes.rows){
     const row=el('div',null,'actions')
     const action=kind==='staged'?'Unstage':'Stage'
-    row.append(button(action,async()=>{
+    row.append(panelAction(commands[action],action,async()=>{
       await mutate({Repository:{Edit:{[action]:path}}},t)
       if(version===paneVersion)await checkout()
-    }),button(path,async()=>{
-      const n=show(path,checkout)
+    }),panelAction('file',path,async()=>{
+      const n=show(path,checkout,'viewer','Checkout')
       const page=await browse({Diff:path})
-      if(n===paneVersion)$('pane').append(el('pre',page.text))
-    }))
+      if(n===paneVersion)$('pane').append(diffView(page.text||'No changes'))
+    },'file'))
     $('pane').append(row)
   }
 }
 async function commits(offset=0){
-  const n=show('Commit history',checkout)
+  const n=show('Commit history',checkout,'viewer','Checkout')
   const page=await browse('History',offset)
   if(n!==paneVersion)return
-  for(const [sha,subject] of page.rows)$('pane').append(button(sha.slice(0,8)+' · '+subject,async()=>{
-    const v=show(sha,()=>commits(offset))
-    const detail=await browse({Commit:sha})
-    if(v===paneVersion)$('pane').append(el('pre',detail.text))
-  }))
-  if(page.next!=null)$('pane').append(button('Older commits',()=>commits(page.next)))
+  for(const [sha,subject] of page.rows){
+    const row=panelAction('git',subject,async()=>{
+      const v=show(sha,()=>commits(offset),'viewer','commit history')
+      const detail=await browse({Commit:sha})
+      if(v===paneVersion)$('pane').append(diffView(detail.text||'No changes'))
+    })
+    row.append(el('code',sha.slice(0,8),'sha'))
+    $('pane').append(row)
+  }
+  if(!page.rows.length)$('pane').append(el('p','No commits'))
+  if(page.next!=null)$('pane').append(panelAction('history','Older commits',()=>commits(page.next)))
 }
 function sessionActions(){
   const t={...target}
   const run=command=>mutate({Session:command},t).then(()=>$('panel').close())
-  show('Session')
-  $('pane').append(button('Rename',()=>{
+  show('Session',null,'session')
+  $('pane').append(panelAction('rename','Rename',()=>{
     const title=prompt('New session name')
     if(title?.trim())return run({Rename:title})
-  }),button('Compact',()=>run('Compact')),button('Refresh context',()=>run('RefreshContext')),
-  button('Refresh models',()=>mutate('RefreshModels',t)))
+  }),panelAction('collapse-all','Compact',()=>run('Compact')),panelAction('refresh','Refresh context',()=>run('RefreshContext')),
+  panelAction('refresh','Refresh models',()=>mutate('RefreshModels',t)))
   if(full())for(const [title,command] of [['Review changes','/review'],['Describe changes','/describe-changes']]){
-    for(const scope of ['local','pr'])$('pane').append(button(title+' · '+(scope==='pr'?'Pull request':'Local'),()=>{
+    for(const scope of ['local','pr'])$('pane').append(panelAction(command==='/review'?'eye':'edit',title+' · '+(scope==='pr'?'Pull request':'Local'),()=>{
       if(confirm('Send the captured changes to the provider on '+state.computer+'?'))return run({Changes:command+' '+scope})
     }))
   }
@@ -606,11 +839,11 @@ async function artifacts(offset=0){
   if(n!==paneVersion)return
   const {rows,next}=r.Artifacts.List
   if(!rows.length)$('pane').append(el('p','No published artifacts in this session.'))
-  for(const row of rows)$('pane').append(button(row.group+' · '+row.title,()=>openArtifact(row)))
-  if(next!=null)$('pane').append(button('More',()=>artifacts(next)))
+  for(const row of rows)$('pane').append(panelAction('gallery',row.group+' · '+row.title,()=>openArtifact(row)))
+  if(next!=null)$('pane').append(panelAction('arrow-right','More',()=>artifacts(next)))
 }
 async function openArtifact(row){
-  const n=show(row.title,()=>artifacts())
+  const n=show(row.title,()=>artifacts(),'viewer','artifacts')
   const parts=[]
   let offset=0,chunk
   do{
@@ -631,17 +864,17 @@ async function openArtifact(row){
     const t={...target}
     const change=action=>mutate({Plan:[plan.token,{Change:action}]},t)
     const actions=el('div',null,'actions')
-    actions.append(button('Send feedback',()=>{
+    actions.append(panelAction('message-circle','Send feedback',()=>{
       const text=prompt('Feedback for this result')
       if(text?.trim())return change({Feedback:text})
-    }),button('Regenerate',()=>{
+    }),panelAction('refresh','Regenerate',()=>{
       if(confirm('Capture the latest changes and regenerate?'))return change('Regenerate')
     }))
     if(plan.change.preview){
       const [url,body]=plan.change.preview
       const editor=el('textarea')
       editor.value=body
-      actions.append(editor,button('Update PR description',()=>{
+      actions.append(editor,panelAction('edit','Update PR description',()=>{
         if(confirm('Replace the description of '+url+' with the edited text?'))return change({Publish:editor.value})
       }))
     }
@@ -649,10 +882,10 @@ async function openArtifact(row){
   }else if(!plan?.change&&agents()&&plan?.token){
     const t={...target}
     const actions=el('div',null,'actions')
-    actions.append(button('Send feedback',()=>{
+    actions.append(panelAction('message-circle','Send feedback',()=>{
       const response=prompt('Feedback for this plan revision')
       if(response)return mutate({Plan:[plan.token,{Feedback:{answers:{},response}}]},t)
-    }),button('Approve & implement',()=>{
+    }),panelAction('check','Approve & implement',()=>{
       if(confirm('Approve '+row.title+' on '+state.computer+'?'))return mutate({Plan:[plan.token,'Approve']},t)
     }))
     $('pane').append(actions)
@@ -671,11 +904,12 @@ async function openArtifact(row){
   }else $('pane').append(el('pre',new TextDecoder().decode(data)))
 }
 function sideChat(){
-  const n=show('Side chat')
+  const n=show('Side chat',null,'chat')
   const list=el('div'),input=el('textarea')
   input.placeholder='Ask about this session'
+  input.setAttribute('aria-label',input.placeholder)
   const t={...target}
-  $('pane').append(list,input,button('Ask',async()=>{
+  $('pane').append(list,input,panelAction('send','Ask',async()=>{
     if(!input.value.trim())return
     await mutate({SideQuestion:input.value},t)
     input.value=''
@@ -684,15 +918,20 @@ function sideChat(){
     if(n!==paneVersion)return
     const chat=state.side_chat
     list.replaceChildren()
-    for(const [q,a] of chat?.messages||[])list.append(el('strong',q),el('pre',a))
-    if(chat?.busy)list.append(button('Stop',()=>mutate({StopSideChat:chat.request},t)))
+    for(const [q,a] of chat?.messages||[])list.append(el('div',q,'question'),el('div',a,'answer'))
+    if(chat?.busy)list.append(panelAction('stop','Stop',()=>mutate({StopSideChat:chat.request},t)))
     if(chat?.error)list.append(el('p',chat.error))
     sideTimer=setTimeout(update,500)
   }
   update()
 }
 const canvas=document.querySelector('canvas')
-const palette=['#18191f','#f77777','#8ed59b','#e8cc7b','#87aafa','#d5a2ee','#72cedd','#d6d7e1','#818694','#ff9494','#b2e6ac','#fff0a6','#aec7ff','#e3bbfb','#b7f5ff','#fff']
+const screen=el('div',null,'screen')
+canvas.replaceWith(screen)
+screen.append(canvas)
+// Default native terminal theme (Tokyo Night), independent of the chrome.
+const palette=['#1a1b26','#f7768e','#9ece6a','#e0af68','#7aa2f7','#bb9af7','#7dcfff','#c0caf5',
+  '#565f89','#f7768e','#9ece6a','#e0af68','#7aa2f7','#bb9af7','#7dcfff','#c0caf5']
 function color(n,fallback){
   if(!n)return fallback
   const i=n&255
@@ -704,36 +943,38 @@ function color(n,fallback){
 function paint(frame){
   const data=bytes(frame.cells),view=new DataView(data.buffer),ctx=canvas.getContext('2d')
   canvas.width=frame.cols*9;canvas.height=frame.rows*18
+  const face=getComputedStyle(canvas).fontFamily
   let cell=0
   for(let i=0;i<data.length;i+=14){
     const count=view.getUint16(i,true), code=view.getUint32(i+2,true)
-    let fg=color(view.getUint32(i+6,true),'#edecf4'),bg=color(view.getUint32(i+10,true),'#15171d')
+    let fg=color(view.getUint32(i+6,true),'#c0caf5'),bg=color(view.getUint32(i+10,true),'#1a1b26')
     if(code&0x40000000)[fg,bg]=[bg,fg]
-    ctx.font=(code>>>31?'bold ':'')+'14px monospace'
+    ctx.font=(code>>>31?'bold ':'')+'14px '+face
     for(let j=0;j<count;j++,cell++){
       const x=(cell%frame.cols)*9,y=Math.floor(cell/frame.cols)*18
       ctx.fillStyle=bg;ctx.fillRect(x,y,9,18)
       ctx.fillStyle=fg;ctx.fillText(String.fromCodePoint(code&0x1fffff),x,y+14)
     }
   }
-  if(!frame.cursor[2]){ctx.strokeStyle='#eee';ctx.strokeRect(frame.cursor[1]*9,frame.cursor[0]*18,8,17)}
+  if(!frame.cursor[2]){ctx.strokeStyle='#c0caf5';ctx.strokeRect(frame.cursor[1]*9,frame.cursor[0]*18,8,17)}
 }
 function terminal(frame){
   if(!frame)return
   const bar=$('termBar')
   if(!currentFrame){
     const input=el('input')
+    input.setAttribute('aria-label','Send a line')
     input.placeholder='Send a line'
-    bar.replaceChildren(button('Type in terminal',()=>{
+    bar.replaceChildren(panelAction('terminal','Type in terminal',()=>{
       if(!ready)return
       capture=true;canvas.focus();notice('Keyboard captured. Shift+Escape releases it.')
-    }),button('Fit',()=>mutate({Resize:[Math.max(4,Math.floor(($('content').clientHeight-100)/18)),Math.max(20,Math.floor(($('content').clientWidth-40)/9))]})),
-    button('Older',async()=>{
+    }),panelAction('expand-all','Fit',()=>mutate({Resize:[Math.max(4,Math.floor(($('content').clientHeight-bar.offsetHeight-28)/18)),Math.max(20,Math.floor((screen.clientWidth-4)/9))]})),
+    panelAction('history','Older',async()=>{
       const t={...target}
       const r=await call({TerminalPage:Math.min(state.terminal_frame.history,(currentFrame.offset||0)+currentFrame.rows)})
       if(key(t)===key()){currentFrame=r.TerminalPage;paint(currentFrame)}
-    }),button('Live',()=>{currentFrame=state.terminal_frame;paint(currentFrame)}),
-    input,button('Send line',async()=>{await type(input.value+'\r');input.value=''}))
+    }),panelAction('play','Live',()=>{currentFrame=state.terminal_frame;paint(currentFrame)}),
+    input,panelAction('send','Send line',async()=>{await type(input.value+'\r');input.value=''}))
   }
   if(!currentFrame?.offset){currentFrame=frame;paint(frame)}
 }
@@ -775,6 +1016,7 @@ async function startBrowser() {
       : error.message
   }
 }
+setupPickers(icon)
 startBrowser()
 
 // The host validates the original schema again at dispatch. Never open a

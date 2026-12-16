@@ -1,0 +1,96 @@
+/* Match CodexView's reading column, right-aligned user bubbles and prose. */
+.message {
+  max-width:760px;
+  margin:20px auto;
+  font-size:13px;
+  line-height:21px;
+  overflow-wrap:anywhere;
+}
+.message.user {
+  max-width:min(600px,100%);
+  width:fit-content;
+  margin-right:0;
+  padding:12px;
+  background:var(--rail);
+  border-radius:12px;
+}
+.message.pending {opacity:.78}
+.message .author {font-size:12px;line-height:18px;color:var(--muted);margin-bottom:8px}
+.message .prompt,.message .prose p {white-space:pre-wrap;color:var(--ink)}
+.message img {max-width:100%;max-height:32dvh;border-radius:6px}
+.message .prose>* {margin:0}
+.message .prose>*+* {margin-top:12px}
+.message :is(h1,h2,h3,h4,h5,h6) {font-size:14px;line-height:1.4;font-weight:600}
+.message h1 {font-size:18px}
+.message h2 {font-size:16px}
+.message :is(ul,ol) {padding-left:22px}
+.message li+li {margin-top:4px}
+.message a {color:var(--accent);text-underline-offset:2px}
+.message code {font:12px/18px var(--mono);padding:2px 4px;background:var(--rail);border-radius:4px}
+.message blockquote {border-left:2px solid var(--line);padding-left:12px;color:var(--muted)}
+.message .table-wrap {overflow:auto}
+.message table {border-collapse:collapse;text-align:left}
+.message :is(th,td) {border:1px solid var(--line);padding:4px 8px;vertical-align:top;min-width:64px}
+.message th,.code-block {background:var(--rail)}
+.code-block {border-radius:6px;overflow:hidden}
+.code-block>div {display:flex;align-items:center;padding:4px 8px;font-size:12px;color:var(--muted)}
+.code-block button {margin-left:auto}
+.message pre {font:12px/18px var(--mono);margin:0;overflow:auto;color:var(--ink)}
+.code-block pre {white-space:pre;padding:8px 12px 12px}
+
+.message summary {cursor:pointer}
+.message summary:hover {color:var(--ink)}
+.message.activity {font-size:12px;line-height:20px;margin-block:6px;color:var(--muted)}
+.activity small {font-size:12px}
+.activity span small {margin-left:8px}
+.activity .failed,.questions [role=alert] {color:var(--danger)}
+.activity pre {max-height:260px;margin:4px 0 8px}
+.tasks {border:1px solid var(--line);border-radius:6px;padding:8px 12px;font-size:12px}
+.tasks summary {font-weight:600}
+.tasks>div {display:flex;align-items:baseline;gap:8px;padding-top:4px}
+.task-status {flex:none;width:68px;color:var(--muted)}
+.tasks p {margin-top:4px}
+
+/* Keep request text and actions readable even with several outstanding forms. */
+#interact {overflow:auto;max-height:min(40dvh,380px);overflow-wrap:anywhere}
+#interact:not(:empty) {
+  padding:12px 16px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  margin-bottom:8px;
+  background:var(--bg);
+}
+#interact label,#interact strong {display:block}
+#interact label {padding:6px 8px;border-radius:4px}
+#interact label:has(input:is([type=radio],[type=checkbox])) {
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  cursor:pointer;
+}
+#interact label:hover {background:var(--hover)}
+#interact label:has(:checked:is(input)) {background:var(--active)}
+#interact input:is([type=radio],[type=checkbox]) {flex:none;margin:0;accent-color:var(--ink)}
+#interact input:not([type=radio],[type=checkbox]),#interact select {
+  display:block;
+  width:100%;
+  margin:4px 0;
+  background:var(--bg);
+}
+#interact select[multiple] {height:auto}
+#interact small {display:block;font-size:12px;color:var(--muted)}
+#interact .requestDetails {max-height:13dvh;overflow:auto;white-space:pre-wrap;margin:6px 0}
+#interact :is(form,.actions)+:is(form,.actions) {border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+#interact form>button {margin:6px 4px 0 0}
+#interact .actions span {flex:1;min-width:0}
+.questions .question-heading {font-size:12px;color:var(--warning);margin-bottom:4px}
+.questions section {white-space:pre-wrap}
+.questions section+section {border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.questions section>button {float:right}
+.questions strong {font-size:14px;margin-bottom:4px}
+.questions .actions {margin-top:8px}
+.questions .actions small {margin-right:auto}
+@media(max-height:500px){
+  #interact {max-height:32dvh}
+  #interact:not(:empty) {padding:6px 8px}
+}

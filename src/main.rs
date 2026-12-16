@@ -18,6 +18,7 @@ mod fonts;
 // Layout state remains part of the preserved workspace model.
 #[allow(dead_code)]
 mod grid;
+mod icon_catalog;
 mod icons;
 mod input_policy;
 mod keyboard_matrix;

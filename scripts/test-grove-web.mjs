@@ -7,7 +7,7 @@ import {setTimeout as sleep} from 'node:timers/promises'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
 import {testWebAccess} from './grove-web-access.mjs'
-import {instrumentSocket,testInteractions} from './grove-web-interactions.mjs'
+import {instrumentSocket,testInteractions,testLayout} from './grove-web-interactions.mjs'
 
 const root=mkdtempSync(join(tmpdir(),'grove-web-'))
 const bin=resolve(process.argv[2]||'target/debug/grove')
@@ -103,12 +103,14 @@ try{
   await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
   await send('Page.navigate',{url})
   await until('document.querySelector("#code")!==null && document.readyState==="complete"')
+  await capture('web-pair')
   await evaluate('document.querySelector("#code").value='+JSON.stringify(cli('web-code'))+';document.querySelector("#pairForm").requestSubmit()')
   await wait(()=>JSON.parse(cli('web-status')).pending)
   const pending=JSON.parse(cli('web-status')).pending
   await until('document.getElementById("pairState").textContent.includes('+JSON.stringify(pending)+')')
   const peer=cli('web-approve',pending,'full')
   await until('document.getElementById("network").textContent==="Connected"')
+  await evaluate('document.fonts.ready.then(()=>true)')
   await capture('web-home')
   if(handoff){
     const before=JSON.parse(cli('list')).State
@@ -154,11 +156,12 @@ try{
         await until('!!'+option)
         await evaluate(option+'.querySelector("input").click()')
         await capture('live-question-'+provider)
+        await click('Review response')
         await click('Send answers')
         await until('!document.querySelector("#interact form")')
       }
       for(let i=0;i<120;i++){
-        const ok=await evaluate('[...document.querySelectorAll("article:not(.user)")].some(row=>row.querySelector("strong") && row.textContent.slice(row.querySelector("strong").textContent.length).trim()==='+JSON.stringify(answer)+') && !document.getElementById("draft").value')
+        const ok=await evaluate('[...document.querySelectorAll("#feed .prose")].some(row=>row.textContent.trim()==='+JSON.stringify(answer)+') && !document.getElementById("draft").value')
         if(ok)return
         await sleep(750)
       }
@@ -180,8 +183,17 @@ try{
     console.log('PASS live '+provider+' first prompt, confirmation, reload, follow-up, same session')
   }else{
   await evaluate('const draft=document.getElementById("draft"); draft.value="retained text";draft.dispatchEvent(new Event("input"))')
+  await evaluate('document.querySelector("#project-picker").click()')
+  await until('document.querySelector("#project-picker").ariaExpanded==="true"')
+  await capture('web-project-picker')
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+  await until('document.activeElement.id==="project-picker"&&!document.querySelector(":popover-open")')
+  await evaluate('document.querySelector("#toggleCheckout").click()')
+  assert.equal(await evaluate('document.querySelector("#checkoutPanel").offsetWidth'),0)
+  await evaluate('document.querySelector("#toggleCheckout").click()')
   await click('Files')
   await until('document.querySelector("#pane")?.innerText.includes("sample.txt")')
+  await capture('web-files')
   await click('sample.txt')
   await until('document.querySelector("#pane")?.innerText.includes("Grove web QA")')
   await evaluate('document.querySelector("#panel").close()')
@@ -197,6 +209,7 @@ try{
   const before=JSON.parse(cli('list')).State
   assert.equal(before.sessions.length,1)
   await testInteractions({evaluate,click,capture})
+  await testLayout({send,evaluate,capture})
   await send('Page.reload')
   await wait(async()=>await evaluate('document.querySelector("#termBar input")!=null && document.getElementById("network").textContent==="Connected"'))
   assert.deepEqual(JSON.parse(cli('list')).State.sessions,before.sessions)

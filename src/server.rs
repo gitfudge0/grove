@@ -1,4 +1,5 @@
 //! Standalone Grove host. No window system or GPUI runtime is linked here.
+mod icon_catalog;
 #[allow(dead_code)]
 mod launcher;
 #[allow(dead_code)]

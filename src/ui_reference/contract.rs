@@ -139,6 +139,10 @@ pub fn export(theme: &str) -> Result<Snapshot, String> {
         ("src/fonts.rs", include_bytes!("../fonts.rs").as_slice()),
         ("src/icons.rs", include_bytes!("../icons.rs").as_slice()),
         (
+            "src/icon_catalog.rs",
+            include_bytes!("../icon_catalog.rs").as_slice(),
+        ),
+        (
             "reference/generate",
             include_bytes!("generate.rs").as_slice(),
         ),

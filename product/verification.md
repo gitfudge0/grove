@@ -3156,6 +3156,24 @@ A Linux retest used separate Grove homes on two XWayland desktops in a shared, i
 
 Remaining coverage includes physically distinct hosts, external network and firewall behavior, concurrent local and remote edits, long-lived sessions under latency, macOS and Windows. Verify full access with a disposable account before granting control over sensitive projects. Linux's Checkout toolbar spacing assertion also fails on the original checkout independently of remote machines.
 
+### Browser and native workspace comparison
+
+Run `node scripts/test-grove-web.mjs` against a current debug build with
+`GROVE_CAPTURE_DIR` pointing to an existing scratch directory. Compare the
+1440 × 738 dark session with the isolated Linux `remote_composer_native_qa`
+session using `GROVE_REMOTE_HOME_QA=1` and a 1× display. Check the same prompt,
+work duration, response, sidebar and composer. The browser fixture uses a
+disposable checkout and a simulated conversation. Connection controls, host
+permissions and checkout contents can differ. Check both themes and the drawer
+at narrow widths separately. Geometry checks alone cannot establish pixel parity.
+
+The Linux browser check exercised live Codex prompts, reload, follow-up and
+recovery after restarting the isolated host. Claude reported that it was signed
+out. Both providers' structured questions, approvals and form responses were
+exercised with browser fixtures. Authenticated Claude replies and live decision
+flows remain unverified. Other browser engines and physical mobile keyboards
+also need separate checks.
+
 ### Two-process computer connection checks
 
 Build the Linux test executable with `cargo test --bin grove --no-run` in a checkout without a compiled relay endpoint. Pass the executable path printed by Cargo as the second argument to `scripts/test-computer-connections.sh`. Keep the original `nearby`, `lan` and `relay` checks alongside the code scenarios below. Use an X11 display, unprivileged user and network namespaces, iproute2 and util-linux. Relay mode also needs OpenSSL and Node. Set `GROVE_NETWORK_CAPTURE=1` with ImageMagick available to capture the native manager. Results go under `.grove-artifacts/`.

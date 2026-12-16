@@ -1,0 +1,78 @@
+//! Only bundled, public assets are reachable before pairing.
+use super::{respond_bytes, Result, Write};
+use std::sync::LazyLock;
+
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+
+static ICONS: LazyLock<String> = LazyLock::new(|| {
+    let names = "plus minus close check chev-down chev-up chev-left chev-right send stop arrow-up arrow-left
+        arrow-right sidebar-collapse sidebar-expand panel-right monitor laptop paperclip terminal
+        gallery folder folder-open file git git-branch git-push diff refresh history download trash
+        play rename collapse-all expand-all eye edit message-circle search more codex claude opencode
+        status-success status-working status-idle status-attention status-failed status-approval
+        status-answer status-warning status-stopped queue steer list wifi link connect shield";
+    let symbols: Vec<_> = grove_core::storage::identity::SYMBOLS
+        .iter()
+        .map(|s| s.0)
+        .collect();
+    let icons: serde_json::Map<_, _> = names
+        .split_whitespace()
+        .chain(symbols.iter().copied())
+        .map(|name| {
+            (
+                name.to_owned(),
+                serde_json::Value::String(crate::icon_catalog::svg_for(name)),
+            )
+        })
+        .collect();
+    format!(
+        "export const symbols = {};\nexport const icons = {};",
+        serde_json::json!(symbols),
+        serde_json::Value::Object(icons)
+    )
+});
+
+pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
+    let (kind, bytes): (_, &[u8]) = match path {
+        "/" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../../../../web/index.html"),
+        ),
+        "/app.js" => (JS, include_bytes!("../../../../web/app.js")),
+        "/icons.js" => (JS, ICONS.as_bytes()),
+        "/conversation.js" => (JS, include_bytes!("../../../../web/conversation.js")),
+        "/pickers.js" => (JS, include_bytes!("../../../../web/pickers.js")),
+        "/app.css" => (CSS, include_bytes!("../../../../web/app.css")),
+        "/panels.css" => (CSS, include_bytes!("../../../../web/panels.css")),
+        "/conversation.css" => (CSS, include_bytes!("../../../../web/conversation.css")),
+        "/pickers.css" => (CSS, include_bytes!("../../../../web/pickers.css")),
+        "/laptop.svg" => (
+            "image/svg+xml",
+            include_bytes!("../../../../assets/computers/laptop.svg"),
+        ),
+        "/regular.ttf" => (
+            "font/ttf",
+            include_bytes!("../../../../assets/fonts/DMSans-Regular.ttf"),
+        ),
+        "/medium.ttf" => (
+            "font/ttf",
+            include_bytes!("../../../../assets/fonts/DMSans-Medium.ttf"),
+        ),
+        "/semibold.ttf" => (
+            "font/ttf",
+            include_bytes!("../../../../assets/fonts/DMSans-SemiBold.ttf"),
+        ),
+        "/bold.ttf" => (
+            "font/ttf",
+            include_bytes!("../../../../assets/fonts/DMSans-Bold.ttf"),
+        ),
+        "/mono.ttf" => (
+            "font/ttf",
+            include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf"),
+        ),
+        _ => return Ok(false),
+    };
+    respond_bytes(stream, "200 OK", kind, bytes, "")?;
+    Ok(true)
+}

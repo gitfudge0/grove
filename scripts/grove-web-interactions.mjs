@@ -70,6 +70,11 @@ export async function testInteractions({evaluate,click,capture}) {
       option.click()
       if(custom.value)throw Error("Stale custom answer")
     })()`)
+    await click('Review response')
+    assert.equal(await evaluate('testLink.reply.ReplyQuestion'),undefined)
+    await click('Edit')
+    assert.equal(await evaluate('document.querySelector(".questions input[type=radio]").checked'),true)
+    await click('Review response')
     await click('Send answers')
     assert.deepEqual(await evaluate('testLink.reply.ReplyQuestion'),[12,3,77,{q:['Oak']}])
     await evaluate(`(()=>{
@@ -83,4 +88,64 @@ export async function testInteractions({evaluate,click,capture}) {
     assert.deepEqual(await evaluate('testLink.reply.Respond.Form'),{epoch:12,id:9,action:'accept',content:{enabled:false,count:2,items:['oak']},fingerprint})
   }
   console.log('PASS Codex and Claude browser fixtures for approvals, questions and typed forms')
+}
+
+// Mirror the native remote_composer_native_qa conversation on the isolated
+// terminal subscription. No fixture message may reach the host.
+export async function testLayout({send,evaluate,capture}) {
+  await evaluate(`(()=>{
+    const link=window.testLink
+    link.fixture=true
+    const message=structuredClone(link.snapshot)
+    const state=message.response.State
+    const id=state.selected
+    const card=state.session_cards[id]
+    Object.assign(card,{project:'Grove',branch:'drafts',title:'Restore unsent messages',agent:'Codex',status:'Done'})
+    state.sessions.push([id+1,'Filter archived sessions','/Grove/search','/Grove'])
+    state.session_cards[id+1]={...card,title:'Filter archived sessions',branch:'search',agent:'Claude'}
+    state.computer='Office Mac'
+    state.workspace='Grove'
+    state.terminal=false
+    state.conversation={
+      provider:'codex',epoch:13,revision:2,queue:{},queued:[],periods:[[0,3,84000]],
+      catalog:{model:'gpt-5.4',effort:'high',reported_speed:'Standard',models:[{model:'gpt-5.4',displayName:'GPT-5.4'}]},
+      context:{used:32000,window:100000},requests:{questions:[],approvals:[],forms:[]},
+      items:[
+        {type:'userMessage',text:'If I switch sessions while typing, my draft disappears. Can you fix that and add a regression test?'},
+        {type:'agentMessage',text:'I traced the reset to the session switch. The composer was clearing its input before saving the previous draft.'},
+        {type:'agentMessage',text:'I fixed the draft loss. Each session now keeps its own text, cursor position and attachments when you switch away.\\n\\n**All 12 tests passed.** The new test switches from one session to another and back, then checks that the original draft is intact.'}
+      ]
+    }
+    link.onmessage({data:JSON.stringify(message)})
+  })()`)
+  assert.equal(await evaluate('document.querySelector(".work summary").textContent'),'Worked for 1m 24s')
+  assert.equal(await evaluate('document.querySelector(".prose strong").textContent'),'All 12 tests passed.')
+  for(const [width,height] of [[1440,738],[1440,900],[1280,800],[768,1024],[390,844]]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<800})
+    for(const value of ['light','dark']){
+      await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]})
+      await evaluate('document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))')
+      const dimensions=await evaluate(`(()=>{
+        const rect=id=>document.getElementById(id).getBoundingClientRect()
+        return [rect('rail').width,rect('send').height,rect('composer').width,document.documentElement.scrollWidth]
+      })()`)
+      assert.equal(dimensions[0],width>800?260:0)
+      assert.equal(dimensions[1],24)
+      assert(dimensions[2]>0&&dimensions[2]<=760)
+      assert.equal(dimensions[3],width)
+      if(width===1440&&height===738){
+        const bounds=await evaluate('document.querySelector("#composer").getBoundingClientRect().toJSON()')
+        assert.deepEqual([bounds.x,bounds.y,bounds.width,bounds.height],[342,574,760,126])
+      }
+      await capture('web-session-'+width+'x'+height+'-'+value)
+    }
+  }
+  await evaluate('document.getElementById("menu").click()')
+  assert.equal(await evaluate('document.querySelector("main").inert'),true)
+  assert.equal(await evaluate('document.querySelector("#rail .title").innerText'),'Restore unsent messages')
+  await capture('web-drawer')
+  await evaluate('document.getElementById("dismiss").click()')
+  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
+  await send('Emulation.setEmulatedMedia',{features:[]})
+  console.log('PASS native session fixture, both themes, desktop, tablet and mobile geometry')
 }
