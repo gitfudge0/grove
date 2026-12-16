@@ -376,9 +376,9 @@ impl Machines {
                             div()
                                 .text_size(rpx(TEXT_DISPLAY))
                                 .text_color(color)
-                                .child(token_count(usage.window.saturating_sub(usage.used))),
+                                .child(token_count(usage.used)),
                         )
-                        .child(render::note("tokens left")),
+                        .child(render::note("tokens used")),
                 )
                 .child(meter)
                 .child(
