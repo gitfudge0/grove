@@ -71,7 +71,7 @@ pub fn admin(identity: &Identity, command: Vec<String>) -> Result<String> {
 
 fn admin_request(mut link: Link, command: Vec<String>) -> Result<String> {
     link.put(&"admin")?;
-    link.exchange::<Result<String, String>>(&command, Duration::from_secs(20))?
+    link.exchange_once::<Result<String, String>>(&command, Duration::from_secs(20))?
         .map_err(anyhow::Error::msg)
 }
 
@@ -391,4 +391,23 @@ impl From<&pair_code::Window> for Code {
             exhausted: c.exhausted(),
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn admin_preserves_reply_when_server_closes_immediately() {
+    let identity = Identity::generate().unwrap();
+    let pin = identity.public.clone();
+    let (client, server) = ipc::UnixStream::pair().unwrap();
+    let worker = std::thread::spawn(move || {
+        let mut link = Link::local_handshake(server, &identity, None).unwrap();
+        assert_eq!(link.get::<String>().unwrap(), "admin");
+        assert_eq!(link.get::<Vec<String>>().unwrap(), ["web-status"]);
+        link.put(&Result::<String, String>::Err("Web access disabled".into()))
+            .unwrap();
+    });
+    let client = Link::local_handshake(client, &Identity::generate().unwrap(), Some(&pin)).unwrap();
+    let result = admin_request(client, vec!["web-status".into()]);
+    worker.join().unwrap();
+    assert_eq!(result.unwrap_err().to_string(), "Web access disabled");
 }

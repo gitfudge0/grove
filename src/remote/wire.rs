@@ -374,6 +374,18 @@ impl Link {
             .set_read_timeout(Some(Duration::from_secs(95)))?;
         self.get()
     }
+    // The peer can close immediately after replying. On macOS, restoring
+    // timeouts on that closed socket can replace the reply with EINVAL.
+    pub(super) fn exchange_once<T: DeserializeOwned>(
+        mut self,
+        request: &impl Serialize,
+        budget: Duration,
+    ) -> Result<T> {
+        self.socket.deadline(Some(Instant::now() + budget))?;
+        self.put(request)?;
+        self.get()
+    }
+
     pub(super) fn exchange<T: DeserializeOwned>(
         &mut self,
         request: &impl Serialize,
