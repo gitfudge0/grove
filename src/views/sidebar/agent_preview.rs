@@ -483,6 +483,18 @@ impl Sidebar {
                     .child(task.clone()),
             );
         }
+        if presentation.is_command {
+            content = content.child(
+                div()
+                    .id("agent-peek-command")
+                    .max_h(rpx(54.))
+                    .flex_shrink_0()
+                    .overflow_y_scroll()
+                    .font_family(crate::fonts::MONO_FAMILY)
+                    .text_size(rpx(TEXT_SMALL))
+                    .child(agent.activity.clone()),
+            );
+        }
         if let Some(empty_message) = empty_message {
             content = content.child(
                 div()

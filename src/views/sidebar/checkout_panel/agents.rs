@@ -12,7 +12,7 @@ use gpui::prelude::{
 };
 use gpui::{div, AnyElement, App, Context, SharedString, Window};
 
-pub(super) const AGENT_STATUS_W: f32 = ICON_MD;
+pub(super) const AGENT_STATUS_W: f32 = 82.;
 pub(super) const AGENT_LINE_H: f32 = 18.;
 
 impl Sidebar {
@@ -211,6 +211,7 @@ pub(super) fn checkout_agent_groups<'a>(
 pub(in crate::views::sidebar) struct AgentPresentation {
     pub(in crate::views::sidebar) name: String,
     pub(in crate::views::sidebar) activity: Option<String>,
+    pub(in crate::views::sidebar) is_command: bool,
     pub(in crate::views::sidebar) status: &'static str,
     pub(super) detail: String,
 }
@@ -222,6 +223,26 @@ fn normalized_agent_text(text: &str) -> String {
 fn informative_agent_activity(text: &str) -> Option<String> {
     let text = normalized_agent_text(text);
     (!text.is_empty() && !text.eq_ignore_ascii_case("Activity unavailable")).then_some(text)
+}
+
+// Only collapse a single quoted command argument. Keep ambiguous invocations intact.
+fn command_body(text: &str) -> Option<&str> {
+    let (shell, args) = text.trim().split_once(' ')?;
+    if !matches!(
+        shell,
+        "sh" | "bash" | "zsh" | "/bin/sh" | "/bin/bash" | "/bin/zsh" | "/usr/bin/bash"
+    ) {
+        return None;
+    }
+    let arg = args
+        .strip_prefix("-lc ")
+        .or_else(|| args.strip_prefix("-c "))?;
+    let quote = arg.chars().next()?;
+    if !matches!(quote, '\'' | '"') {
+        return None;
+    }
+    let body = arg.strip_prefix(quote)?.strip_suffix(quote)?;
+    (!body.trim().is_empty() && !body.contains(quote)).then_some(body)
 }
 
 pub(in crate::views::sidebar) fn checkout_agent_presentation(
@@ -247,19 +268,24 @@ pub(in crate::views::sidebar) fn checkout_agent_presentation(
         .map(normalized_agent_text)
         .filter(|s| !s.is_empty());
     let observed = informative_agent_activity(&agent.activity);
-    let activity = observed.or_else(|| task.clone());
+    let command = command_body(&agent.activity);
+    let activity = command
+        .map(normalized_agent_text)
+        .or_else(|| observed.clone())
+        .or_else(|| task.clone());
     let mut detail = format!("{name} · {status}");
     if let Some(task) = task {
         detail.push_str(" · Task: ");
         detail.push_str(&task);
     }
-    if let Some(observed) = informative_agent_activity(&agent.activity) {
+    if let Some(observed) = observed {
         detail.push_str(" · Latest observed activity: ");
         detail.push_str(&observed);
     }
     AgentPresentation {
         name,
         activity,
+        is_command: command.is_some(),
         status,
         detail,
     }
@@ -321,6 +347,7 @@ pub(in crate::views) fn checkout_agent_row(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
+                                .text_color(c::FG())
                                 .child(presentation.name),
                         )
                         .child(
@@ -334,12 +361,15 @@ pub(in crate::views) fn checkout_agent_row(
                                 .flex()
                                 .items_center()
                                 .justify_end()
+                                .gap(rpx(SPACE_SM))
+                                .text_size(rpx(TEXT_MICRO))
                                 .child(status_icon_sized(
                                     format!("checkout-agent-{}", agent.id).into(),
                                     presentation.status,
                                     ICON_MD,
                                     cx,
-                                )),
+                                ))
+                                .child(presentation.status),
                         ),
                 )
                 // Reserve one compact supporting line so activity updates keep rows stable.
@@ -351,6 +381,9 @@ pub(in crate::views) fn checkout_agent_row(
                         .min_w_0()
                         .truncate()
                         .text_size(rpx(TEXT_SMALL))
+                        .when(presentation.is_command, |line| {
+                            line.font_family(crate::fonts::MONO_FAMILY)
+                        })
                         .text_color(c::FG_DIM())
                         .group_hover("neutral-control", |text| text.text_color(c::FG()))
                         .child(presentation.activity.unwrap_or_default()),

@@ -109,7 +109,7 @@ fn checkout_agents_native_snapshots() {
 
                 let mut snapshot = grove_core::codex::Snapshot::new(saved);
                 snapshot.saved.items = vec![serde_json::json!({"type":"userMessage", "text":"Investigate authentication retries"}), serde_json::json!({"type":"reasoning", "text":"Thinking"})].into();
-                snapshot.saved.work_periods = vec![grove_core::codex::WorkPeriod { start_item: 0, end_item: None, duration_ms: None, subagents: vec![grove_core::codex::Subagent { id: "explorer".into(), name: "Explorer".into(), role: Some("Investigation".into()), task: Some("Investigate authentication retry failures and report the owning layer".into()), activity: "Reading authentication tests".into(), status: grove_core::codex::SubagentStatus::Working }] }];
+                snapshot.saved.work_periods = vec![grove_core::codex::WorkPeriod { start_item: 0, end_item: None, duration_ms: None, subagents: vec![grove_core::codex::Subagent { id: "explorer".into(), name: "Explorer".into(), role: Some("Investigation".into()), task: Some("Investigate authentication retry failures and report the owning layer".into()), activity: r#"/bin/zsh -lc "rg -n 'retry_after_rejection' tests/auth/retry.rs""#.into(), status: grove_core::codex::SubagentStatus::Working }] }];
                 for (id, name, status) in [
                     ("interrupted", "Interrupted agent", grove_core::codex::SubagentStatus::Interrupted),
                     ("done", "Completed agent", grove_core::codex::SubagentStatus::Completed),
@@ -142,6 +142,19 @@ fn checkout_agents_native_snapshots() {
         })
         .unwrap();
         let (sidebar, id) = owner.borrow().as_ref().unwrap().clone();
+        // Open Checkout after the first layout resolves the zoomed window width.
+        cx.update_window(window.into(), |_, window, cx| {
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.checkout_panel.width_override = Some(Sidebar::logical_window_width(window));
+                cx.notify();
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .unwrap();
         cx.update_window(window.into(), |_, window, cx| {
             sidebar.update(cx, |sidebar, cx| {
                 assert_eq!(
@@ -1069,6 +1082,28 @@ fn checkout_agent_presentation_uses_observed_text_without_duplicates() {
     assert_eq!(working.name, "Agent 1");
     assert_eq!(working.activity.as_deref(), Some("Inspecting tests"));
     assert!(working.detail.contains("Task: Fix retries"));
+    let mut shell = agent.clone();
+    shell.activity =
+        r#"/bin/zsh -lc "rg -n 'history.syncClient' src/views/shell/machines/conversation.rs""#
+            .into();
+    let row = checkout_agent_presentation(&shell);
+    assert!(row.is_command);
+    assert_eq!(
+        row.activity.as_deref(),
+        Some("rg -n 'history.syncClient' src/views/shell/machines/conversation.rs")
+    );
+    assert!(row.detail.contains(&shell.activity));
+    for literal in [
+        "report_activity",
+        "custom -c 'echo hi'",
+        "sh -c 'ls' 'arg'",
+        "bash -lc 'unfinished",
+    ] {
+        shell.activity = literal.into();
+        let row = checkout_agent_presentation(&shell);
+        assert!(!row.is_command);
+        assert_eq!(row.activity.as_deref(), Some(literal));
+    }
     for (status, label) in [
         (SubagentStatus::Completed, "Done"),
         (SubagentStatus::Failed, "Failed"),
