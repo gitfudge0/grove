@@ -990,16 +990,10 @@ impl Sidebar {
             .debug_selector(|| "dashboard-summary".into())
             .w_full()
             .max_w(rpx(CHAT_MAX_W))
-            .text_center();
-        let summary = if let Some(heading) = crate::views::shell::machines::fleet::home_heading(cx)
-        {
-            summary.child(heading)
-        } else {
-            summary
-                .text_size(rpx(TEXT_DISPLAY_LG))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child("Ship fast. Break faster.")
-        };
+            .text_center()
+            .text_size(rpx(TEXT_DISPLAY_LG))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .child("Ship fast. Break faster.");
         div()
             .id("dashboard-page")
             .debug_selector(|| "dashboard-page".into())

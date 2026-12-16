@@ -45,6 +45,14 @@ impl CodexView {
             .collect()
     }
     fn dashboard_preparation(&self, state: &codex::Snapshot, cx: &App) -> Vec<Preparation> {
+        use crate::views::shell::machines::fleet;
+        // Keep the same status slot without exposing local checkout preparation.
+        if self.dashboard_tray.is_some() && fleet::remote(cx) {
+            return fleet::home_pending_label(cx)
+                .into_iter()
+                .map(Preparation::working)
+                .collect();
+        }
         let mut entries = Vec::new();
         if let Some(tray) = &self.dashboard_tray {
             let (loading, error) = tray.read(cx).preparation();

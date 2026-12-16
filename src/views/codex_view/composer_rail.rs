@@ -792,9 +792,7 @@ impl CodexView {
             || self.pending_attachment_picker
             || self.edit_request_pending
             || state.saved.pending_edit.is_some();
-        let dashboard_status = self
-            .render_dashboard_status(state, window, cx)
-            .filter(|_| !remote);
+        let dashboard_status = self.render_dashboard_status(state, window, cx);
         div()
                     .id("codex-composer-rail")
                     .debug_selector(|| "codex-composer-rail".into())
