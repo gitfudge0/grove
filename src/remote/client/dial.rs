@@ -32,17 +32,51 @@ impl Drop for Attempts {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Health {
+    failures: std::collections::HashMap<String, Instant>,
+}
+
+impl Health {
+    pub(super) fn candidates(
+        &mut self,
+        saved: &[String],
+        hints: Vec<String>,
+        preferred: Option<&String>,
+    ) -> Vec<String> {
+        self.failures
+            .retain(|route, at| saved.contains(route) && at.elapsed() < Duration::from_secs(30));
+        let mut routes = saved.to_vec();
+        routes.sort_by_key(|route| (self.failures.contains_key(route), Some(route) != preferred));
+        for hint in hints.into_iter().rev() {
+            routes.retain(|route| route != &hint);
+            routes.insert(0, hint);
+        }
+        routes
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Refresh;
+impl std::fmt::Display for Refresh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Refreshing computer routes")
+    }
+}
+
 pub(super) fn connect(
     routes: &mut Vec<String>,
     identity: &Identity,
     key: &str,
     code: &str,
     control: &Control,
+    mut health: Option<&mut Health>,
 ) -> Result<Connected> {
     let (send, recv) = mpsc::channel();
     let mut active = Attempts(Vec::new());
     let mut next = Instant::now();
     let mut last = anyhow::anyhow!("Computer unreachable");
+    let mut network = (code.is_empty() && health.is_some()).then(recovery::Network::new);
     let limit = if code.is_empty() { 2 } else { 1 };
     // Try a different transport second, even with many stale LAN addresses.
     if limit == 2 && routes.len() > 2 && !routes[0].starts_with("relay:") {
@@ -80,6 +114,14 @@ pub(super) fn connect(
             }
         }
         let Ok((token, result)) = recv.recv_timeout(Duration::from_millis(100)) else {
+            // Only the foreground saved monitor consumes retry signals.
+            // A speculative direct probe must never steal a wakeup.
+            if network
+                .as_mut()
+                .is_some_and(|sample| sample.changed() || control.take_retry())
+            {
+                return Err(anyhow::Error::msg(Refresh));
+            }
             // A system resolver may outlive its deadline. The permit remains
             // with that thread, so repeated retries cannot spawn unbounded work.
             if active
@@ -89,7 +131,10 @@ pub(super) fn connect(
             {
                 let (_, token) = active.0.remove(0);
                 token.cancel();
-                routes.remove(0);
+                let failed = routes.remove(0);
+                if let Some(state) = health.as_deref_mut() {
+                    state.failures.insert(failed, Instant::now());
+                }
                 last = anyhow::anyhow!("Connection attempt timed out");
             }
             continue;
@@ -100,9 +145,19 @@ pub(super) fn connect(
         active.0.remove(index);
         let route = routes.remove(index);
         match result {
-            Ok(client) => return Ok((route, client, token)),
+            Ok(client) => {
+                if let Some(state) = health.as_deref_mut() {
+                    state.failures.remove(&route);
+                }
+                return Ok((route, client, token));
+            }
             Err(e) if e.is::<AccessDenied>() => return Err(e),
-            Err(e) => last = e,
+            Err(e) => {
+                if let Some(state) = health.as_deref_mut() {
+                    state.failures.insert(route, Instant::now());
+                }
+                last = e;
+            }
         }
     }
     Err(last)
@@ -133,6 +188,7 @@ fn healthy_route_wins_over_silent_handshake() {
         &key,
         "",
         &Control::default(),
+        None,
     )
     .unwrap();
     assert_eq!(route, expected);
@@ -143,4 +199,19 @@ fn healthy_route_wins_over_silent_handshake() {
         .unwrap();
     pending.read_to_end(&mut Vec::new()).unwrap();
     server.join().unwrap();
+}
+
+#[test]
+fn fresh_then_healthy_then_recently_failed() {
+    let mut health = Health::default();
+    let saved = vec!["old".to_string(), "good".into(), "new".into()];
+    health.failures.insert("old".into(), Instant::now());
+    assert_eq!(
+        health.candidates(&saved, vec!["new".into()], Some(&saved[0])),
+        ["new", "good", "old"]
+    );
+    health
+        .failures
+        .insert("old".into(), Instant::now() - Duration::from_secs(31));
+    assert_eq!(health.candidates(&saved, vec![], Some(&saved[0])), saved);
 }

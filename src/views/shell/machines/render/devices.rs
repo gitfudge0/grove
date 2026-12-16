@@ -86,6 +86,30 @@ fn menu_action(item: PopupMenuItem, owner: WeakEntity<Machines>, action: Ui) -> 
     })
 }
 
+fn recovery_label(diagnostic: Option<&str>, elapsed: Option<u64>) -> String {
+    let hint = match diagnostic.unwrap_or_default() {
+        error if error.contains("SSH failed") => "Check SSH access",
+        error if error.contains("reach Grove relay") => "Check internet access",
+        error if error.contains("available connection capacity") => "Waiting for a free connection",
+        error if error.contains("Action not sent") => "Action not sent",
+        error if error.contains("Checking the last action") => "Checking the last action",
+        "" => "",
+        _ => "Check that Grove is open and sharing",
+    };
+    let mut label = match elapsed {
+        Some(seconds) if seconds >= 3600 => {
+            format!("Reconnecting · Offline for {}h", seconds / 3600)
+        }
+        Some(seconds) if seconds >= 60 => format!("Reconnecting · Offline for {}m", seconds / 60),
+        _ => "Reconnecting".to_owned(),
+    };
+    if !hint.is_empty() {
+        label.push_str(" · ");
+        label.push_str(hint);
+    }
+    label
+}
+
 fn menu(
     key: &str,
     name: &str,
@@ -141,22 +165,130 @@ fn menu(
                 },
             );
         }
-        menu.item(menu_action(
-            PopupMenuItem::element(move |_, _| {
-                div()
-                    .id(label)
-                    .aria_label(label)
-                    .text_color(c::RED())
-                    .child(label)
-            })
-            .icon(
+        if grant.is_none() {
+            menu = menu.item(menu_action(
+                PopupMenuItem::new("Rename computer").icon(Icon::default().path("icons/edit.svg")),
+                owner.clone(),
+                Ui::Rename(key.clone()),
+            ));
+            let panel = fleet::fleet(cx).and_then(|f| f.read(cx).clients.get(&key).cloned());
+            if let Some(panel) = panel {
+                let client = panel.read(cx);
+                if client.phase == LinkPhase::Denied {
+                    menu = menu.item(menu_action(
+                        PopupMenuItem::new("Pair again")
+                            .icon(Icon::default().path("icons/connect.svg")),
+                        owner.clone(),
+                        Ui::Page(Page::Connect),
+                    ));
+                } else if client.online {
+                    let panel = panel.downgrade();
+                    menu = menu.item(
+                        PopupMenuItem::new("Test connection")
+                            .icon(Icon::default().path("icons/refresh.svg"))
+                            .on_click(move |_, _, cx| {
+                                let _ = panel.update(cx, |client, cx| {
+                                    if !client.online || client.checking {
+                                        return;
+                                    }
+                                    let Some(worker) = &client.worker else { return };
+                                    let (tx, rx) = futures::channel::oneshot::channel();
+                                    if worker
+                                        .try_send((
+                                            client.connection,
+                                            crate::remote::client::Job::Check(tx),
+                                        ))
+                                        .is_err()
+                                    {
+                                        client.check_result = Some("Busy · Try again");
+                                        cx.notify();
+                                        return;
+                                    }
+                                    client.checking = true;
+                                    let connection = client.connection;
+                                    cx.notify();
+                                    cx.spawn(async move |this, cx| {
+                                        let ok = rx.await.is_ok();
+                                        let _ = this.update(cx, |client, cx| {
+                                            if client.connection == connection && client.online {
+                                                client.checking = false;
+                                                client.check_result = Some(if ok {
+                                                    "Connection verified"
+                                                } else {
+                                                    "Check interrupted"
+                                                });
+                                                cx.notify();
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                });
+                            }),
+                    );
+                } else if client.monitor.is_some() {
+                    let panel = panel.downgrade();
+                    menu = menu.item(
+                        PopupMenuItem::new("Reconnect now")
+                            .icon(Icon::default().path("icons/refresh.svg"))
+                            .on_click(move |_, w, cx| {
+                                let _ = panel.update(cx, |client, cx| {
+                                    if !client.online && client.monitor.is_some() {
+                                        activate(client, Ui::Retry, w, cx);
+                                    }
+                                });
+                            }),
+                    );
+                    let owner = owner.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new("Search nearby")
+                            .icon(Icon::default().path("icons/wifi.svg"))
+                            .on_click(move |_, w, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    if this.page == Page::Hub {
+                                        activate(this, Ui::Page(Page::Connect), w, cx);
+                                        activate(this, Ui::Alternatives, w, cx);
+                                    }
+                                });
+                            }),
+                    );
+                }
+            }
+        }
+        let owner = owner.clone();
+        let action = action.clone();
+        let confirm = if grant.is_some() {
+            "Confirm revocation"
+        } else {
+            "Confirm removal"
+        };
+        menu.submenu_with_icon(
+            Some(
                 Icon::default()
                     .path(format!("icons/{glyph}.svg"))
                     .text_color(c::RED()),
             ),
-            owner.clone(),
-            action.clone(),
-        ))
+            label,
+            w,
+            cx,
+            move |menu, w, _| {
+                components::dropdown_menu(menu, w).item(menu_action(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .id(confirm)
+                            .aria_label(confirm)
+                            .text_color(c::RED())
+                            .child(confirm)
+                    })
+                    .icon(
+                        Icon::default()
+                            .path(format!("icons/{glyph}.svg"))
+                            .text_color(c::RED()),
+                    ),
+                    owner.clone(),
+                    action.clone(),
+                ))
+            },
+        )
     })
 }
 
@@ -226,24 +358,43 @@ pub(super) fn hub(this: &Machines, w: &Window, cx: &Context<Machines>) -> Div {
         let (state, label) = match client {
             Some(m) if m.online => (
                 StatusKind::Success,
-                format!("Connected · {}", route_name(&m.route)),
+                format!(
+                    "{} · {} · {}",
+                    if m.checking {
+                        "Checking…"
+                    } else {
+                        m.check_result.unwrap_or("Connected")
+                    },
+                    route_name(&m.route),
+                    access_name(m.access)
+                ),
             ),
-            Some(m) if m.key.is_empty() => {
+            Some(m) if m.phase == LinkPhase::Denied => {
                 (StatusKind::NeedsInput, "Access removed · Pair again".into())
             }
-            Some(m) if m.diagnostic.is_some() => {
-                (StatusKind::Disconnected, "Offline · Retrying".into())
+            Some(m) if m.phase == LinkPhase::Recovering => {
+                let elapsed = fleet
+                    .as_ref()
+                    .and_then(|f| f.read(cx).offline_since.get(key))
+                    .map(|at| at.elapsed().as_secs());
+                (
+                    StatusKind::Disconnected,
+                    recovery_label(m.diagnostic.as_deref(), elapsed),
+                )
             }
-            Some(_) => (StatusKind::Working, "Connecting…".into()),
+            Some(m) => (StatusKind::Working, format!("{}…", m.connection_label())),
             None => (StatusKind::Idle, "Saved".into()),
         };
         let name = host
             .book
-            .names
-            .get(key)
+            .label(key)
             .cloned()
             .unwrap_or_else(|| format!("Computer {}", key.chars().take(6).collect::<String>()));
-        let action = Ui::Open(key.clone());
+        let action = if client.is_some_and(|m| m.phase == LinkPhase::Denied) {
+            Ui::Page(Page::Connect)
+        } else {
+            Ui::Open(key.clone())
+        };
         saved =
             saved.child(
                 device_row(index == 0)
@@ -320,4 +471,27 @@ pub(super) fn authorized(this: &Machines, w: &Window, cx: &Context<Machines>) ->
         .pt(rpx(SPACE_2XL))
         .child(heading("Authorized computers"))
         .child(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recovery_label;
+
+    #[test]
+    fn recovery_labels_omit_raw_errors_and_distinguish_transport_failures() {
+        let message = "SSH failed. private-host-name · retrying in 3s";
+        assert_eq!(
+            recovery_label(Some(message), Some(61)),
+            "Reconnecting · Offline for 1m · Check SSH access"
+        );
+        assert_eq!(
+            recovery_label(Some("Cannot reach Grove relay"), None),
+            "Reconnecting · Check internet access"
+        );
+        assert_eq!(
+            recovery_label(Some("private-host-name"), Some(3600)),
+            "Reconnecting · Offline for 1h · Check that Grove is open and sharing"
+        );
+        assert_eq!(recovery_label(None, None), "Reconnecting");
+    }
 }

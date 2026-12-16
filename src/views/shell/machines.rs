@@ -174,6 +174,8 @@ enum Ui {
     Invite,
     CopyInvite,
     Revoke(String),
+    Rename(String),
+    SaveName,
     Forget(String),
     Pair,
     Route(String),
@@ -238,6 +240,8 @@ pub(crate) struct Machines {
     keyboard: FocusHandle,
     buffer: Vec<u8>,
     address: Entity<InputState>,
+    renaming: Option<String>,
+    alias: Entity<InputState>,
     invitation: Entity<InputState>,
     code_input: Entity<InputState>,
     code_error: Option<String>,
@@ -247,6 +251,8 @@ pub(crate) struct Machines {
     invite_access: Access,
     invite_error: Option<String>,
     countdown: Option<gpui::Task<()>>,
+    checking: bool,
+    check_result: Option<&'static str>,
     diagnostic: Option<String>,
     show_diagnostic: bool,
     input: Entity<InputState>,
@@ -305,13 +311,22 @@ impl Machines {
         cx.observe(&code_input, |_: &mut Self, _, cx| cx.notify())
             .detach();
         cx.subscribe_in(&code_input, w, |this, _, event: &InputEvent, w, cx| {
-            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+            if this.page != Page::Connect || this.alternatives || this.finding {
+                return;
+            }
+            let submit = match event {
+                InputEvent::Change => {
+                    render::digits::normalize(&this.code_input, w, cx);
+                    this.code_error = None;
+                    pair_code::parse(&this.code_input.read(cx).value()).is_ok()
+                }
+                InputEvent::PressEnter { shift: false, .. } => true,
+                _ => false,
+            };
+            if submit {
                 if let Err(e) = this.action(Ui::FindCode, w, cx) {
                     this.code_error = Some(e.to_string());
                 }
-            } else if matches!(event, InputEvent::Change) {
-                render::digits::normalize(&this.code_input, w, cx);
-                this.code_error = None;
             }
             cx.notify();
         })
@@ -401,6 +416,9 @@ impl Machines {
             address: cx.new(|cx| {
                 InputState::new(w, cx).placeholder("computer.local:47219 or ssh:computer")
             }),
+            renaming: None,
+            alias: cx
+                .new(|cx| InputState::new(w, cx).placeholder("Use the computer’s original name")),
             invitation,
             code_input,
             code_error: None,
@@ -410,6 +428,8 @@ impl Machines {
             invite_access: Access::Development,
             invite_error: None,
             countdown: None,
+            checking: false,
+            check_result: None,
             diagnostic: None,
             show_diagnostic: false,
             input,
@@ -627,6 +647,8 @@ impl Machines {
                 self.online = false;
                 self.phase = LinkPhase::Syncing;
                 self.connection = connection;
+                self.checking = false;
+                self.check_result = None;
                 self.route = route;
                 self.diagnostic = None;
                 self.show_diagnostic = false;
@@ -642,8 +664,29 @@ impl Machines {
                 self.access = access;
                 self.status = "Synchronizing…".into();
                 if self.managed {
-                    // Fleet only reads saved routes. A stale reconnect must never
-                    // restore a computer that the user has just forgotten.
+                    // Only remember an authenticated discovery result if the saved
+                    // entry still exists and has not changed during the dial.
+                    if !self.routes.contains(&self.route)
+                        && self
+                            .route
+                            .parse::<std::net::SocketAddrV4>()
+                            .is_ok_and(|a| a.port() == crate::remote::PORT && a.ip().is_private())
+                    {
+                        self.service.update(cx, |s, cx| {
+                            let mut book = s.host.book.clone();
+                            let Some(saved) = book.hosts.get_mut(&self.key) else {
+                                return;
+                            };
+                            if *saved != self.routes || saved.len() >= 16 {
+                                return;
+                            }
+                            saved.insert(0, self.route.clone());
+                            if book.save().is_ok() {
+                                s.host.book = book;
+                                cx.notify();
+                            }
+                        });
+                    }
                     return;
                 }
                 let key = self.key.clone();
@@ -1381,6 +1424,7 @@ impl Machines {
                 self.discovery = None;
                 self.found.clear();
                 self.page = page;
+                self.renaming = None;
                 self.finding = false;
                 self.cancel_pairing = None;
                 self.alternatives = false;
@@ -1615,6 +1659,36 @@ impl Machines {
                 let link = self.invitation_link(matches!(action, Ui::CopyInvite), cx)?;
                 cx.write_to_clipboard(ClipboardItem::new_string(link));
             }
+            Ui::Rename(key) => {
+                let book = &self.service.read(cx).host.book;
+                ensure!(book.hosts.contains_key(&key), "Computer removed");
+                let name = book.label(&key).cloned().unwrap_or_default();
+                self.renaming = Some(key);
+                self.status.clear();
+                self.alias.update(cx, |input, cx| {
+                    input.set_value(name, w, cx);
+                    input.focus(w, cx);
+                    input.set_selected_range(0..input.value().len(), cx);
+                });
+            }
+            Ui::SaveName => {
+                let key = self.renaming.clone().context("Choose a computer")?;
+                let value = self.alias.read(cx).value().to_string();
+                self.service.update(cx, |s, cx| -> Result<()> {
+                    let mut book = s.host.book.clone();
+                    book.rename(&key, &value)?;
+                    if local::enabled() {
+                        local::manage(vec!["rename-computer".into(), key, value])
+                            .map_err(anyhow::Error::msg)?;
+                    } else {
+                        book.save()?;
+                    }
+                    s.host.book = book;
+                    cx.notify();
+                    Ok(())
+                })?;
+                self.action(Ui::Page(Page::Hub), w, cx)?;
+            }
             Ui::Revoke(ref key) | Ui::Forget(ref key) => {
                 self.service.update(cx, |s, cx| -> Result<()> {
                     let mut book = s.host.book.clone();
@@ -1624,6 +1698,7 @@ impl Machines {
                     } else {
                         book.hosts.remove(key);
                         book.names.remove(key);
+                        book.aliases.remove(key);
                     }
                     book.save()?;
                     s.host.book = book;

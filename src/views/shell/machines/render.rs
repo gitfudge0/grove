@@ -259,7 +259,28 @@ impl Render for Machines {
                 .py(rpx(CONTROL_H))
                 .line_height(rpx(SPACE_20));
             if self.page == Page::Hub {
-                page = page.child(devices::hub(self, w, cx));
+                if self.renaming.is_some() {
+                    page = page.child(
+                        panel()
+                            .child(heading("Rename computer"))
+                            .child(form_field(
+                                "computer-alias",
+                                "Local name",
+                                &self.alias,
+                                None,
+                                w,
+                                cx,
+                            ))
+                            .child(note("Leave blank to use the original computer name."))
+                            .child(
+                                row()
+                                    .child(b!("close", "Cancel", Ui::Page(Page::Hub)))
+                                    .child(button("check", "Save".into(), Ui::SaveName, true)),
+                            ),
+                    );
+                } else {
+                    page = page.child(devices::hub(self, w, cx));
+                }
             }
             if self.page == Page::Connect {
                 if self.finding {
@@ -386,10 +407,7 @@ impl Render for Machines {
                 for key in host.book.hosts.keys() {
                     page = page.child(row().child(b!(
                         "link",
-                        format!(
-                            "Save address for {}",
-                            host.book.names.get(key).unwrap_or(key)
-                        ),
+                        format!("Save address for {}", host.book.label(key).unwrap_or(key)),
                         Ui::Route(key.clone())
                     )));
                 }

@@ -183,7 +183,6 @@ impl Machines {
                         .link
                         .put(&computer_name())
                         .and_then(|_| pending.link.wait_for_approval())
-                        .unwrap_or(false)
                 })
                 .await;
             let _ = this.update_in(cx, |this, w, cx| {
@@ -193,12 +192,15 @@ impl Machines {
                 this.finding = false;
                 this.cancel_pairing = None;
                 this.status.clear();
-                if accepted {
+                if matches!(accepted, Ok(true)) {
                     this.page = Page::Hub;
                     this.connect(pending.key, pending.routes, String::new(), w, cx)
                 } else {
-                    this.code_error =
-                        Some("Request declined or expired. Ask for a new code.".into());
+                    this.code_error = Some(if accepted.is_err() {
+                        "Approval could not be confirmed. Check the connection and request a new code."
+                    } else {
+                        "Request declined or expired. Ask for a new code."
+                    }.into());
                     this.code_input.read(cx).focus_handle(cx).focus(w, cx);
                 }
                 cx.notify()
@@ -267,18 +269,23 @@ impl Machines {
             }
             let accepted = cx
                 .background_executor()
-                .spawn(async move { link.wait_for_approval().unwrap_or(false) })
+                .spawn(async move { link.wait_for_approval() })
                 .await;
             let _ = this.update_in(cx, |this, w, cx| {
                 if this.epoch != epoch {
                     return;
                 }
                 this.number = None;
-                if accepted {
+                if matches!(accepted, Ok(true)) {
                     this.page = Page::Hub;
                     this.connect(key, vec![route], String::new(), w, cx)
                 } else {
-                    this.status = "Request declined or expired. Try again.".into()
+                    this.status = if accepted.is_err() {
+                        "Approval could not be confirmed. Check the connection and search again."
+                    } else {
+                        "Request declined or expired. Try again."
+                    }
+                    .into()
                 }
                 cx.notify()
             });

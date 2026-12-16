@@ -3,6 +3,7 @@
 use super::*;
 use std::time::Duration;
 
+const NO_RESULTS: &str = "Still looking… Choose Show nearby on the other computer.";
 const LIVE_FOR: Duration = Duration::from_secs(15);
 
 pub(super) struct Computer {
@@ -46,7 +47,7 @@ fn observe(
             *seen = now;
             return None;
         }
-        if row.routes.len() >= 4 {
+        if row.routes.len() >= 8 {
             return None;
         }
         row.routes.push((route, now));
@@ -103,6 +104,7 @@ impl Machines {
         self.discovery = Some(cx.spawn(async move |this, cx| {
             let updates = nearby::watch(local, saved);
             let start = Instant::now();
+            let mut next_expiry_check = start + Duration::from_millis(500);
             loop {
                 let mut batch = Vec::new();
                 let mut closed = false;
@@ -116,7 +118,9 @@ impl Machines {
                         }
                     }
                 }
-                if !batch.is_empty() || closed {
+                // Discovery rounds can be silent for several seconds.
+                if !batch.is_empty() || closed || Instant::now() >= next_expiry_check {
+                    next_expiry_check = Instant::now() + Duration::from_millis(500);
                     let active = this.update(cx, |this, cx| {
                         if epoch != this.epoch {
                             return false;
@@ -154,6 +158,9 @@ impl Machines {
         let now = Instant::now();
         let mut changed = expire(&mut self.found, now);
         let old_status = self.status.clone();
+        if changed && self.found.is_empty() && self.status.is_empty() {
+            self.status = NO_RESULTS.into();
+        }
         for update in batch {
             match update {
                 nearby::Update::Found(key, name, route) => {
@@ -167,7 +174,7 @@ impl Machines {
                     self.status = if !usable {
                         "Discovery unavailable. Search again or use an invitation."
                     } else if self.found.is_empty() {
-                        "No computers found yet. Still looking…"
+                        NO_RESULTS
                     } else {
                         ""
                     }
@@ -202,4 +209,22 @@ fn nearby_keeps_row_order_and_expires_only_stale_addresses() {
     assert_eq!(rows[0].primary(), "vpn");
     assert!(expire(&mut rows, now + LIVE_FOR + Duration::from_secs(5)));
     assert!(rows.is_empty());
+}
+
+#[test]
+fn discovery_keeps_all_eight_transport_candidates_for_one_identity() {
+    let mut rows = vec![];
+    let now = Instant::now();
+    for n in 0..9 {
+        observe(
+            &mut rows,
+            "key".into(),
+            "Studio".into(),
+            format!("10.0.0.{n}:47219"),
+            now,
+        );
+    }
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].addresses().len(), 8);
+    assert_eq!(rows[0].primary(), "10.0.0.0:47219");
 }

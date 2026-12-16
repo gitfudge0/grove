@@ -1,3 +1,7 @@
+## Remote computer setup and recovery
+
+Verify typed and pasted code lookup, cancellation, alias persistence, connection checks, nearby repair and removal confirmation in the native Computers screen on macOS, Linux and Windows. Time discovery and pairing separately from host approval. Exercise real LAN, SSH, Tailscale and relay routes across sleep and network changes. Run a 24-hour soak with worker and socket counts. Verify Codex and Claude independently with live sessions and interrupted submissions. Loopback handshake timings and simulated disconnects cover transport behavior only.
+
 ## Headless runtime verification
 
 The Linux desktop check launches a terminal through the GUI, sends a timed

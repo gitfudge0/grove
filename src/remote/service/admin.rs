@@ -91,6 +91,13 @@ impl Control {
             ["routes",json]=>{
                 let mut book=host.book.clone();
                 (book.hosts,book.names)=serde_json::from_str(json)?;
+                book.aliases.retain(|key,_| book.hosts.contains_key(key));
+                book.save()?;
+                host.book=book;
+            }
+            ["rename-computer",key,value]=>{
+                let mut book=host.book.clone();
+                book.rename(key,value)?;
                 book.save()?;
                 host.book=book;
             }

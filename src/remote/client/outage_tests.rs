@@ -229,3 +229,84 @@ fn remote_history_pending_errors_and_recovery_publish_once_per_poll() {
     }
     assert!(states[4].error.is_none() && states[4].history.is_some());
 }
+
+#[test]
+fn fresh_route_interrupts_silent_saved_handshake() {
+    let stale = TcpListener::bind("127.0.0.1:0").unwrap();
+    let fresh = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = Identity::generate().unwrap();
+    let key = host.public.clone();
+    let routes = vec![stale.local_addr().unwrap().to_string()];
+    let (_tx, rx) = mpsc::sync_channel(2);
+    let (events, _updates) = channel::channel(8);
+    let control = Arc::new(Control::default());
+    let handle = Handle(control.clone());
+    let worker = thread::spawn(move || {
+        monitor(
+            routes,
+            Identity::generate().unwrap(),
+            key,
+            String::new(),
+            rx,
+            events,
+            control,
+        )
+    });
+    let _silent = stale.accept().unwrap();
+    let start = Instant::now();
+    handle.suggest_routes(vec![fresh.local_addr().unwrap().to_string()]);
+    fresh.set_nonblocking(true).unwrap();
+    let socket = loop {
+        match fresh.accept() {
+            Ok((socket, _)) => break socket,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(16) =>
+            {
+                thread::sleep(Duration::from_millis(2))
+            }
+            Err(e) => panic!("fresh route unavailable after {:?}: {e}", start.elapsed()),
+        }
+    };
+    let elapsed = start.elapsed();
+    eprintln!("fresh route latency {elapsed:?}");
+    drop(handle);
+    drop(socket);
+    worker.join().unwrap();
+    assert!(elapsed < Duration::from_millis(250));
+}
+
+#[test]
+fn connection_check_waits_for_a_new_authenticated_snapshot() {
+    let host = Identity::generate().unwrap();
+    let key = host.public.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let routes = vec![listener.local_addr().unwrap().to_string()];
+    let (tx, rx) = mpsc::sync_channel(2);
+    let (events, _updates) = channel::channel(8);
+    let control = Arc::new(Control::default());
+    let handle = Handle(control.clone());
+    let worker = thread::spawn(move || {
+        monitor(
+            routes,
+            Identity::generate().unwrap(),
+            key,
+            String::new(),
+            rx,
+            events,
+            control,
+        )
+    });
+    let mut link = accept(&listener, &host);
+    let (reply, mut checked) = futures::channel::oneshot::channel();
+    tx.send((1, Job::Check(reply))).unwrap();
+    link.put(&Response::State(Box::default())).unwrap();
+    let poll = link.get::<Request>().unwrap();
+    assert!(matches!(poll.op, Op::Inspect | Op::InspectDelta));
+    assert!(checked.try_recv().unwrap().is_none());
+    link.put(&Response::State(Box::default())).unwrap();
+    block_on(checked).unwrap();
+    drop(handle);
+    drop(tx);
+    worker.join().unwrap();
+}

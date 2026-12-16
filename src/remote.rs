@@ -85,11 +85,33 @@ pub struct Grant {
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Book {
     #[serde(default)]
+    pub aliases: BTreeMap<String, String>,
+    #[serde(default)]
     pub names: BTreeMap<String, String>,
     pub hosts: BTreeMap<String, Vec<String>>,
     pub grants: BTreeMap<String, Grant>,
 }
 impl Book {
+    pub fn rename(&mut self, key: &str, value: &str) -> Result<()> {
+        ensure!(self.hosts.contains_key(key), "Computer removed");
+        let value = value.trim();
+        ensure!(
+            value.chars().count() <= 64 && !value.chars().any(char::is_control),
+            "Use up to 64 characters on one line"
+        );
+        if value.is_empty() {
+            self.aliases.remove(key);
+        } else {
+            self.aliases.insert(key.to_owned(), value.to_owned());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(grove_server))]
+    pub fn label(&self, key: &str) -> Option<&String> {
+        self.aliases.get(key).or_else(|| self.names.get(key))
+    }
+
     pub fn saved() -> Result<Self> {
         let path = config_dir()?.join("machines.json");
         if path.try_exists()? {
@@ -967,4 +989,19 @@ mod tests {
         }
         worker.join().unwrap();
     }
+}
+
+#[test]
+fn saved_computer_alias_is_local_to_the_key() {
+    let mut book: Book = serde_json::from_str(r#"{"hosts":{"a":["addr"]},"grants":{}}"#).unwrap();
+    book.rename("a", " Studio ").unwrap();
+    book.names.insert("a".into(), "Host".into());
+    let mut restored: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+    assert_eq!(restored.aliases["a"], "Studio");
+    assert!(restored.rename("b", "Other").is_err());
+    assert!(restored.rename("a", "bad\nname").is_err());
+    restored.rename("a", "").unwrap();
+    assert!(restored.aliases.is_empty());
+    assert_eq!(restored.names["a"], "Host");
+    assert_eq!(restored.hosts["a"], ["addr"]);
 }

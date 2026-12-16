@@ -33,14 +33,19 @@ The approved scope covers two ways to reach a running Grove server and full deve
 | D027 | Home and Computers wake the same per-computer monitor. A transport change fences commands by generation. Only the request actually transmitted can require receipt reconciliation. Report unsent queued work locally. An authenticated denial ends monitoring until the user pairs again. |
 | D028 | Give idle state exchanges a four-second total budget across partial reads and writes. Allow 30 seconds per ordinary exchange, with separate pairing and transfer handling. After five seconds of healthy snapshots, reset the randomized exponential retry delay. Interface changes and prolonged timer gaps interrupt backoff. |
 | D029 | Stagger up to two saved route attempts per monitor with a shared limit of twelve dial workers. Start the relay as the second candidate when available. Cancel losing sockets and retain the pinned device identity. Single-use invitations stay sequential. |
+| D030 | During saved connection attempts, fresh address hints, manual retries and network changes interrupt silent handshakes. Prefer fresh hints, then healthy saved addresses. Lower the priority of failed addresses for 30 seconds within the monitor. Keep invitation redemption sequential. |
 
 ## Connect two desktops
 
 1. On the sharing computer, open **Settings → Computers → Share this computer**. Check the workspace and network scope, then choose **Show pairing code**. Keep the Grove server running.
-2. On the other computer, choose **Connect to a computer**, enter the six digits and choose **Find computer**. Local discovery runs first. For Tailscale, run an updated Grove with the Tailscale CLI available on both computers. Code and nearby discovery also contact up to 64 online devices owned by your Tailscale account over IPv4 (UDP 47220 for discovery, TCP 47219 for Grove). Copied links still use LAN or configured relay routes. Internet fallback requires a configured relay on both computers.
+2. On the other computer, choose **Connect to a computer**, then type or paste the six digits. Lookup starts automatically. Use **Find computer** to retry. Local discovery runs first. For Tailscale, run an updated Grove with the Tailscale CLI available on both computers. Code and nearby discovery also contact up to 64 online devices owned by your Tailscale account over IPv4 (UDP 47220 for discovery, TCP 47219 for Grove). Copied links still use LAN or configured relay routes. Internet fallback requires a configured relay on both computers.
 3. On the sharing computer, approve only the request you initiated. **Full access** is selected initially and permits file changes, commands, scripts, terminals and Git as your OS user. Choose **Agents** for agent control including edits and commands, or **View only** to read shared sessions. Decline unexpected requests. Request a new code after expiration or cancellation.
 4. The main window returns to Home with the paired computer selected. Check the **computer**, **project** and **worktree** under the prompt. Pick the agent and model inside the composer. Use the paperclip to add images, files or folders to a launch or follow-up. Check the destination before sending. Grove follows **After starting a session**. If you stay on Home, choose the session in the sidebar. Ctrl+Enter on Linux and Windows or Cmd+Enter on macOS opens the conversation for this launch.
 5. With full access, select the **Files** folder icon on Home or in a connected agent session to explore the selected worktree. Expand folders and select a file to read its source or preview an image. Back or Escape returns to your draft. Older hosts without paged reads retain the session path controls. Open **Checkout** for Git actions or **Terminal** to start a terminal in this checkout. Select the original session in the sidebar to return to your follow-up. Use **Type in terminal** for direct keyboard input and Shift+Escape to release it. **Send line** adds a carriage return. Review checkout **Status** before making changes. After a lost connection, inspect the session before repeating a command.
+
+### Maintaining a saved computer
+
+Open the computer menu in **Computers**. **Rename computer** sets a local name for this identity. Clear it to restore the name sent by the host. **Test connection** waits for a new authenticated status response on the current connection. **Reconnect now** wakes its existing monitor. **Search nearby** opens discovery so a computer advertising a new address can be found without forgetting it. A recovered connection still has to match its saved key. If access was removed, use **Pair again** and request approval on the host. Removing a saved computer and revoking a controller on the host each require confirmation.
 
 ### Finding a computer
 
@@ -48,7 +53,7 @@ Grove sends IPv4 discovery queries on active private interfaces and to up to 64 
 
 Wi-Fi and Ethernet work without any VPN. On private networks such as WireGuard and ZeroTier, discovery depends on multicast, broadcast or a known reachable private address. Grove does not enumerate subnets. Tailscale is optional. Its peer list refreshes in the background while discovery is active. When network isolation prevents discovery, try an invitation, SSH or a configured relay.
 
-A discovery reply is an address hint. Grove checks the computer's key when connecting and still requires pairing approval. Saved computers keep their existing routes. A fresh address can help an offline monitor reconnect without replacing the saved address book.
+A discovery reply is an address hint. Grove checks the computer's key when connecting and still requires pairing approval. Saved computers keep their existing routes. After the pinned host authenticates, Grove can remember a new private IPv4 address on port 47219 if the saved entry is unchanged and has fewer than 16 routes. Existing routes are preserved.
 
 ### Remote artifacts
 

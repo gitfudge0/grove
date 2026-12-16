@@ -13,6 +13,7 @@ pub use control::Handle;
 
 pub enum Job {
     Command(Request),
+    Check(futures::channel::oneshot::Sender<()>),
     // Home reads must never retarget session polling or consume command replies.
     HomeBrowse(
         Target,
@@ -49,46 +50,56 @@ pub fn monitor(
     let mut connection = 0u64;
     let mut preferred = None;
     let mut network = recovery::Network::new();
-    loop {
+    let mut health = dial::Health::default();
+    'reconnect: loop {
+        control.take_retry();
         if control.stopped() {
             return;
         }
         if let Some(updated) = control.take_routes() {
             routes = updated;
             preferred = None;
+            health = dial::Health::default();
         }
         let mut last = String::new();
-        let mut candidates = routes.clone();
-        if code.is_empty() {
-            for hint in control.take_hints().into_iter().rev() {
-                if !candidates.contains(&hint) {
-                    candidates.insert(0, hint);
-                }
-            }
-        }
-        if let Some(addr) = &preferred {
-            candidates.sort_by_key(|r| r != addr);
-        }
+        let mut candidates = if code.is_empty() {
+            health.candidates(&routes, control.take_hints(), preferred.as_ref())
+        } else {
+            routes.clone()
+        };
         while !candidates.is_empty() {
-            let (route, mut client, mut socket) =
-                match dial::connect(&mut candidates, &identity, &key, &code, &control) {
-                    Ok(c) => c,
-                    Err(e) if e.is::<AccessDenied>() => {
-                        // An authenticated refusal applies to this key on every transport.
-                        let _ = block_on(events.send(Update::Reply(Response::Denied)));
-                        return;
-                    }
-                    Err(e) => {
-                        last = e.to_string();
-                        break;
-                    }
-                };
+            let (route, mut client, mut socket) = match dial::connect(
+                &mut candidates,
+                &identity,
+                &key,
+                &code,
+                &control,
+                Some(&mut health),
+            ) {
+                Ok(c) => c,
+                Err(e) if e.is::<dial::Refresh>() => {
+                    preferred = None;
+                    health = dial::Health::default();
+                    backoff = 1;
+                    continue 'reconnect;
+                }
+                Err(e) if e.is::<AccessDenied>() => {
+                    // An authenticated refusal applies to this key on every transport.
+                    let _ = block_on(events.send(Update::Reply(Response::Denied)));
+                    return;
+                }
+                Err(e) => {
+                    last = e.to_string();
+                    break;
+                }
+            };
             if !routes.contains(&route) {
                 // Only keep a discovered route after the pinned connection succeeds.
                 routes.insert(0, route.clone());
             }
             code.clear();
             connection += 1;
+            let mut check: Option<futures::channel::oneshot::Sender<()>> = None;
             let mut healthy_since = None;
             let mut current_route = route.clone();
             control.take_retry();
@@ -141,6 +152,9 @@ pub fn monitor(
                 };
                 match client.call(&request) {
                     Ok(Response::State(mut state)) => {
+                        if let Some(reply) = check.take() {
+                            let _ = reply.send(());
+                        }
                         if healthy_since.get_or_insert_with(Instant::now).elapsed()
                             >= Duration::from_secs(5)
                         {
@@ -202,6 +216,7 @@ pub fn monitor(
                 if network.changed() {
                     next_probe = Instant::now();
                     preferred = None;
+                    health = dial::Health::default();
                 }
                 match rx.recv_timeout(Duration::from_millis(750)) {
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -246,12 +261,20 @@ pub fn monitor(
                                     })
                                     .take(12)
                                     .collect();
-                                dial::connect(&mut direct, &identity, &key, "", &control).ok()
+                                dial::connect(&mut direct, &identity, &key, "", &control, None).ok()
                             }));
                         }
                         continue;
                     }
                     Err(_) => continue,
+                    Ok((generation, Job::Check(reply))) => {
+                        // Let the next authenticated poll prove liveness without
+                        // retargeting the session or issuing a second request.
+                        if generation == connection {
+                            check = Some(reply);
+                        }
+                        continue;
+                    }
                     Ok((generation, Job::HomeBrowse(target, query, reply))) => {
                         if generation != connection || reply.is_canceled() {
                             continue;
@@ -404,6 +427,7 @@ pub fn monitor(
         while !control.take_retry() && !control.stopped() {
             if network.changed() {
                 preferred = None;
+                health = dial::Health::default();
                 backoff = 1;
                 break;
             }

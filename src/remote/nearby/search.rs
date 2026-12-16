@@ -52,13 +52,19 @@ pub(in crate::remote) fn start(local: String, saved: Vec<String>, bucket: Option
 }
 
 fn saved_ips(saved: &[String]) -> BTreeSet<Ipv4Addr> {
-    saved
+    let mut peers = BTreeSet::new();
+    for ip in saved
         .iter()
         .filter_map(|r| r.parse::<std::net::SocketAddrV4>().ok())
         .filter(|a| a.ip().is_private() && a.port() == PORT)
         .map(|a| *a.ip())
-        .take(64)
-        .collect()
+    {
+        peers.insert(ip);
+        if peers.len() == 64 {
+            break;
+        }
+    }
+    peers
 }
 
 type Probes = Vec<(UdpSocket, Ipv4Addr)>;
@@ -209,4 +215,14 @@ fn only_saved_private_grove_endpoints_receive_unicast() {
         saved_ips(&saved.map(str::to_owned)),
         BTreeSet::from([Ipv4Addr::new(10, 0, 0, 2)])
     );
+}
+
+#[test]
+fn duplicate_saved_routes_do_not_exhaust_the_peer_budget() {
+    let mut saved = vec!["10.0.0.1:47219".to_owned(); 64];
+    saved.extend((2..=65).map(|n| format!("10.0.0.{n}:47219")));
+    let ips = saved_ips(&saved);
+    assert_eq!(ips.len(), 64);
+    assert!(ips.contains(&Ipv4Addr::new(10, 0, 0, 64)));
+    assert!(!ips.contains(&Ipv4Addr::new(10, 0, 0, 65)));
 }

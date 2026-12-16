@@ -103,6 +103,7 @@ pub(crate) struct Computers(pub Entity<Fleet>);
 impl gpui::Global for Computers {}
 pub(crate) struct Fleet {
     pub(super) clients: std::collections::BTreeMap<String, Entity<Machines>>,
+    pub(super) offline_since: HashMap<String, Instant>,
     choices: HashMap<String, Choice>,
     selected: Option<String>,
     pub(super) note: String,
@@ -216,6 +217,7 @@ impl Shell {
             Fleet {
                 service,
                 clients: Default::default(),
+                offline_since: HashMap::new(),
                 choices: HashMap::new(),
                 selected: local::enabled().then(|| local::KEY.to_owned()),
                 note: String::new(),
@@ -321,6 +323,7 @@ impl Fleet {
             });
             false
         });
+        self.offline_since.retain(|key, _| hosts.contains_key(key));
         self.choices.retain(|key, _| hosts.contains_key(key));
         for (key, routes) in hosts {
             if let Some(panel) = self.clients.get(&key) {
@@ -345,6 +348,13 @@ impl Fleet {
             let mut last = None;
             cx.observe(&panel, move |this, panel, cx| {
                 let client = panel.read(cx);
+                // Record only a transition from an established session. A failed
+                // startup attempt tells us nothing about the last successful link.
+                if client.online || client.key.is_empty() || client.phase == LinkPhase::Denied {
+                    this.offline_since.remove(&id);
+                } else if last.is_some() && !this.offline_since.contains_key(&id) {
+                    this.offline_since.insert(id.clone(), Instant::now());
+                }
                 let mut notices = Vec::new();
                 if client.online {
                     let s = &client.state;
@@ -397,12 +407,17 @@ impl Fleet {
         }
         let book = &self.service.read(cx).host.book;
         let label = book
-            .names
-            .get(key)
+            .label(key)
             .or_else(|| book.hosts.get(key).and_then(|v| v.first()))
             .cloned()
             .unwrap_or_else(|| "Removed computer".into());
-        if book.names.values().filter(|n| **n == label).count() > 1 {
+        if book
+            .hosts
+            .keys()
+            .filter(|k| book.label(k) == Some(&label))
+            .count()
+            > 1
+        {
             format!("{} · {}", label, key.chars().take(6).collect::<String>())
         } else {
             label
