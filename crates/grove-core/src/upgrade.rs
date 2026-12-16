@@ -66,6 +66,8 @@ pub enum UpgradeError {
     MalformedChecksum,
     #[error("release has no .dmg asset")]
     NoDmgAsset,
+    #[error("Could not replace the installed Grove executable. Update it using your package manager. {0}")]
+    ReplaceBinary(#[source] std::io::Error),
     #[error("current_exe")]
     CurrentExe(#[source] std::io::Error),
     #[error("could not resolve running .app bundle from {0}")]
@@ -309,7 +311,19 @@ fn have(bin: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Shallow-clone the release tag and `cargo install --path . --force`. Avoids root.
+// Stage beside the running executable so the launcher, desktop and next
+// local server all resolve to the same build. Never truncate a running image.
+fn replace_binary(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let directory = destination
+        .parent()
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+    let staged = tempfile::NamedTempFile::new_in(directory)?;
+    fs::copy(source, staged.path())?;
+    staged.as_file().sync_all()?;
+    staged.persist(destination).map_err(|err| err.error)?;
+    Ok(())
+}
+
 fn apply_source(release: &Release, progress: &(dyn Fn(Stage) + Send + Sync)) -> Result<()> {
     if !have("git") || !have("cargo") {
         return Err(UpgradeError::MissingBuildTools);
@@ -354,10 +368,23 @@ fn apply_source(release: &Release, progress: &(dyn Fn(Stage) + Send + Sync)) -> 
 
         progress(Stage::Building);
         run(
-            Command::new("cargo").args(["install", "--path", &tmp.to_string_lossy(), "--force"]),
+            Command::new("cargo")
+                .args(["install", "--path"])
+                .arg(tmp)
+                .arg("--root")
+                .arg(tmp.join("installed"))
+                .args(["--bin", "grove", "--locked"]),
             "cargo install",
         )?;
 
+        progress(Stage::Installing);
+        let exe = std::env::current_exe().map_err(UpgradeError::CurrentExe)?;
+        replace_binary(
+            &tmp.join("installed/bin")
+                .join(format!("grove{}", std::env::consts::EXE_SUFFIX)),
+            &exe,
+        )
+        .map_err(UpgradeError::ReplaceBinary)?;
         progress(Stage::Done);
         Ok(())
     })();
@@ -786,6 +813,19 @@ mod tests {
             dmg_sha256_url: None,
             target_commitish: String::new(),
         }
+    }
+
+    #[test]
+    fn failed_staging_preserves_the_launcher_and_success_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("grove");
+        let next = dir.path().join("new");
+        fs::write(&installed, "old").unwrap();
+        assert!(replace_binary(&next, &installed).is_err());
+        assert_eq!(fs::read(&installed).unwrap(), b"old");
+        fs::write(&next, "new").unwrap();
+        replace_binary(&next, &installed).unwrap();
+        assert_eq!(fs::read(&installed).unwrap(), b"new");
     }
 
     #[test]

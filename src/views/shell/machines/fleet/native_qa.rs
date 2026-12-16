@@ -23,6 +23,8 @@ fn remote_composer_native_qa() {
         config.as_os_str()
     );
     assert!(!config.exists());
+    let steering = std::env::var_os("GROVE_STEER_QA").is_some();
+    let claude = std::env::var("GROVE_STEER_QA").as_deref() == Ok("claude");
     let home_qa = std::env::var_os("GROVE_REMOTE_HOME_QA").is_some();
     let compact = home_qa && std::env::var_os("GROVE_COMPACT_CHECKOUT_QA").is_some();
     let mut store = grove_core::storage::Store::default();
@@ -64,7 +66,7 @@ fn remote_composer_native_qa() {
             service.update(cx,|s,_|s.host.book.names.insert(key.clone(),"Office Mac".into()));
             let target=Target{project:"/Grove".into(),checkout:"/Grove/drafts".into(),generation:"g".into(),session:1,..Default::default()};
             let mut snap=Snapshot::new(SavedSession::empty("qa".into(),Provider::Codex,"Grove".into(),target.checkout.clone()));
-            snap.status=Status::Done;
+            snap.status=if steering { Status::Working } else { Status::Done };
             snap.saved.title=Some("Restore unsent messages".into());
             snap.model=Some("gpt-5.4".into());
             snap.effort=Some("high".into());
@@ -75,13 +77,27 @@ fn remote_composer_native_qa() {
             snap.saved.items.push(json!({"type":"agentMessage","id":"a","text":"I traced the reset to the session switch. The composer was clearing its input before saving the previous draft."}));
             snap.saved.items.push(json!({"type":"agentMessage","id":"b","text":"I fixed the draft loss. Each session now keeps its own text, cursor position and attachments when you switch away.\n\n**All 12 tests passed.** The new test switches from one session to another and back, then checks that the original draft is intact."}));
             snap.saved.work_periods.push(grove_core::provider::WorkPeriod{start_item:0,end_item:Some(3),duration_ms:Some(84000),subagents:vec![]});
+            if steering {
+                snap.saved.items.truncate(1);
+                snap.saved.work_periods[0].end_item=None;
+                snap.saved.work_periods[0].duration_ms=None;
+                let mut thought=json!({"type":"reasoning","id":"r","summary":[]});
+                if claude {
+                    snap.saved.provider=Provider::Claude;
+                } else {
+                    thought["status"]=json!("inProgress");
+                }
+                snap.saved.items.push(thought);
+            }
             panel.update(cx,|p,cx|{
                 p.key=key.clone();p.managed=true;p.online=true;p.access=Access::Development;p.target=target.clone();
                 p.state=State{detailed_catalogs:true,attachment_support:true,side_chat:Some(Default::default()),selected:1,computer:"Office Mac".into(),generation:"g".into(),projects:vec![target.project.clone()],agents:vec!["Codex".into(),"Claude".into()],checkouts:[(target.project.clone(),vec![(target.checkout.clone(),"drafts".into())])].into(),conversation:Some(Box::new(ConversationState::capture(&snap,p.access))),..Default::default()};
                 for (id,title,agent,branch) in [(1,"Restore unsent messages",Agent::Codex,"drafts"),(2,"Filter archived sessions",Agent::Claude,"search")]{
+                    let agent=if id==1 && claude {Agent::Claude} else {agent};
+                    let status=if id==1 && steering {"Working"} else {"Done"};
                     p.state.finishable_sessions.push(id);
                     p.state.sessions.push((id,title.into(),format!("/Grove/{branch}"),target.project.clone()));
-                    p.state.session_cards.insert(id,SessionCard{project:"Grove".into(),title:title.into(),branch:branch.into(),agent,status:"Done".into(),identity:grove_core::storage::identity::ProjectIdentity::for_path("/Grove"),tasks:None});
+                    p.state.session_cards.insert(id,SessionCard{project:"Grove".into(),title:title.into(),branch:branch.into(),agent,status:status.into(),identity:grove_core::storage::identity::ProjectIdentity::for_path("/Grove"),tasks:None});
                 }
                 p.sync_conversation(w,cx);
             });
@@ -174,7 +190,7 @@ fn remote_composer_native_qa() {
                                 "search"=>f.choices.get_mut("qa").unwrap().target.checkout="/Grove/search".into(),
                                 "restricted"=>panel.update(cx,|p,_|p.access=Access::Agents),
                                 "offline"=>panel.update(cx,|p,_|p.online=false),
-                                "back-local"=>f.selected=None,
+                                "back-local"=>f.selected=Some(local::KEY.into()),
                                 "session"=>{
                                     panel.update(cx,|p,cx|{
                                         p.access=Access::Development;
@@ -296,6 +312,10 @@ fn remote_composer_native_qa() {
             }
             if std::env::var_os("GROVE_REMOTE_FEEDBACK_QA").is_some() {
                 let (tx,rx)=mpsc::sync_channel(4);
+                if steering {
+                    cx.background_executor().timer(std::time::Duration::from_millis(850)).await;
+                    assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join("thinking.png")).status().unwrap().success());
+                }
                 let text="Image 1  Find out why search loses focus after I clear a filter. Include a regression test and explain why the input moved when the results were refreshed.";
                 let image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
                 let draft = cx.update(|cx| RemoteDraft {
@@ -305,17 +325,18 @@ fn remote_composer_native_qa() {
                 cx.update_window(win.into(), |_,_,cx| {
                     panel.update(cx,|p,cx| {
                         p.worker=Some(tx);
-                        p.follow_up(&p.target.clone(),draft.clone(),grove_core::codex::SubmissionMode::Send,cx).unwrap();
+                        p.follow_up(&p.target.clone(),draft.clone(),if steering { grove_core::codex::SubmissionMode::Steer } else { grove_core::codex::SubmissionMode::Send },cx).unwrap();
                         assert_eq!(p.pending_prompt(),Some(text));
                         let item=p.pending_message(draft.view.entity_id()).unwrap();
                         assert_eq!(grove_core::provider::item_text(item),text);
+                        assert_eq!(item["localSteering"] == true, steering);
                         assert_eq!(item["localPending"],true);
                         assert_eq!(p.conversation_pending_label(),None);
                         assert!(p.fork_message(item["id"].as_str().unwrap(),cx).is_none());
                     });
                 }).unwrap();
                 let (_,client::Job::Command(req))=rx.try_recv().unwrap() else { panic!("Missing follow-up") };
-                assert!(matches!(req.op,Op::Prompt(_)));
+                assert!(matches!(req.op,Op::Prompt(_)) && !steering || matches!(req.op,Op::Continue(_,true)) && steering);
                 for name in ["follow-up","launch","home"] {
                     cx.background_executor().timer(std::time::Duration::from_millis(850)).await;
                     assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{name}.png"))).status().unwrap().success());

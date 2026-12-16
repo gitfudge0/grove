@@ -489,12 +489,13 @@ impl CodexView {
                             .text_color(c::FG_DIM())
                             .child(
                                 if kind == "userMessage"
-                                    && self.bubble_entrances.iter().any(|pending| {
-                                        pending.optimistic.as_ref().is_some_and(|bubble| {
-                                            bubble["id"] == item["id"]
-                                                && bubble["localSteering"] == true
-                                        })
-                                    })
+                                    && (item["localSteering"] == true
+                                        || self.bubble_entrances.iter().any(|pending| {
+                                            pending.optimistic.as_ref().is_some_and(|bubble| {
+                                                bubble["id"] == item["id"]
+                                                    && bubble["localSteering"] == true
+                                            })
+                                        }))
                                 {
                                     "You · Steering…".to_owned()
                                 } else if tool {

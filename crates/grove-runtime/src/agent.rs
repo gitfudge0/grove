@@ -119,6 +119,20 @@ impl Agent {
         changed
     }
 
+    pub fn blocks_upgrade(&self) -> bool {
+        let s = &self.state;
+        self.pending.is_some()
+            || s.status.busy()
+            || s.turn_id.is_some()
+            || s.reconnecting
+            || !s.queued_prompts.is_empty()
+            || !s.queue_sending.is_empty()
+            || !s.queue_steering.is_empty()
+            || !s.questions.is_empty()
+            || !s.approvals.is_empty()
+            || !s.elicitations.is_empty()
+    }
+
     pub fn archive(&mut self) -> Result<()> {
         if let Some(connection) = self.transport.take() {
             let (stopped, archived) = connection.handle.stop_archiving();
@@ -140,6 +154,30 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upgrades_wait_for_codex_and_claude_work_and_unsettled_turns() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut agent = Agent::dormant(SavedSession::empty(
+                "test".into(),
+                provider,
+                "test".into(),
+                "/tmp".into(),
+            ));
+            assert!(!agent.blocks_upgrade());
+            for status in [Status::Starting, Status::Working, Status::Waiting] {
+                agent.state.status = status;
+                assert!(agent.blocks_upgrade());
+            }
+            agent.state.status = Status::Done;
+            agent.state.turn_id = Some("turn".into());
+            assert!(agent.blocks_upgrade());
+            agent.state.turn_id = None;
+            assert!(!agent.blocks_upgrade());
+            agent.state.queue_sending.push(42);
+            assert!(agent.blocks_upgrade());
+        }
+    }
+
     #[test]
     fn codex_and_claude_wait_for_idle_and_recheck_authority() {
         for provider in [Provider::Codex, Provider::Claude] {

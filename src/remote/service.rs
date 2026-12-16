@@ -30,7 +30,18 @@ pub fn run(args: Vec<String>) -> Result<()> {
     } else {
         PORT
     };
-    let _owner = Ownership::acquire(&config_dir()?)?;
+    let desktop = args == ["serve", "--desktop"];
+    let root = config_dir()?;
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let _owner = loop {
+        match Ownership::acquire(&root) {
+            Ok(owner) => break owner,
+            Err(_) if desktop && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(e),
+        }
+    };
     // Capture once on the host before recovery can start a provider.
     grove_core::env_path::prepare_initial_environment();
     grove_core::env_path::initialize_login_environment();
@@ -48,6 +59,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         None
     };
     let mut control = admin::Control::default();
+    control.desktop_managed = desktop;
+    let mut deferred = false;
+    let mut idle_since = None;
     control.direct = args.iter().any(|a| a == "--share");
     if args.iter().any(|a| a == "--share" || a == "--ssh-only") {
         host.listener = Some(Listener::start_on(
@@ -63,8 +77,19 @@ pub fn run(args: Vec<String>) -> Result<()> {
     };
     let mut jobs = Jobs::default();
     while live.load(Ordering::Acquire) {
-        if let Ok((args, reply)) = admin_rx.try_recv() {
+        if let Ok((args, reply, delivered)) = admin_rx.try_recv() {
             let result = match args.first().map(String::as_str) {
+                Some("retire-if-idle") if desktop && args.get(1) == Some(&host.generation) => {
+                    // The same thread admits commands and decides when to retire.
+                    // A stale probe can never stop a newer generation.
+                    if gateway.is_none() && jobs.can_retire(&host, &runtime) {
+                        live.store(false, Ordering::Release);
+                        Ok("retiring".into())
+                    } else {
+                        deferred = true;
+                        Ok("deferred".into())
+                    }
+                }
                 Some(command) if command.starts_with("tree-") => {
                     jobs.3.manage(&mut runtime, &args, &jobs.0)
                 }
@@ -91,6 +116,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
             };
             let _ = reply.send(result.map_err(|e| e.to_string()));
             if !live.load(Ordering::Acquire) {
+                // The admin worker must flush the shutdown acknowledgement
+                // before the process returns and drops its worker threads.
+                let _ = delivered.recv_timeout(Duration::from_secs(2));
                 break;
             }
         }
@@ -133,6 +161,17 @@ pub fn run(args: Vec<String>) -> Result<()> {
         if let Some(web) = &gateway {
             web.revision.store(runtime.revision(), Ordering::Release);
         }
+        // A client owns its current generation until it detaches. Do not
+        // invalidate a live view, its drafts or a pending confirmation.
+        if deferred {
+            if gateway.is_some() || !jobs.can_retire(&host, &runtime) {
+                idle_since = None;
+            } else if idle_since.get_or_insert_with(Instant::now).elapsed()
+                >= Duration::from_secs(5)
+            {
+                live.store(false, Ordering::Release);
+            }
+        }
         thread::sleep(Duration::from_millis(10));
     }
     host.listener = None;
@@ -163,6 +202,29 @@ struct Job {
 }
 
 impl Jobs {
+    fn can_retire(&self, host: &Host, runtime: &Runtime) -> bool {
+        host.listener.is_none()
+            && !host
+                .connections
+                .values()
+                .flatten()
+                .any(|flag| flag.strong_count() > 0)
+            && self.0.is_empty()
+            && self.1.is_empty()
+            && !self.2.active()
+            && !self.3.active()
+            && !host.side_chats.borrow().busy()
+            && runtime
+                .sessions
+                .iter()
+                .all(|(id, session)| match &session.process {
+                    Process::Terminal(term) => term.exit.is_some(),
+                    Process::Agent(agent) => {
+                        !agent.blocks_upgrade() && !host.submissions.unsettled(*id, &agent.state)
+                    }
+                })
+    }
+
     fn poll(&mut self, host: &mut Host, rt: &mut Runtime) {
         self.3.poll(rt);
         self.2.poll(rt);

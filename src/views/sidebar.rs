@@ -572,6 +572,13 @@ impl Sidebar {
         self.settings_panel = Some(panel);
         cx.notify();
     }
+    fn defer_update_restart(&self, cx: &App) -> bool {
+        self.dashboard
+            .as_ref()
+            .is_some_and(|d| d.view.read(cx).has_unsent_input(cx))
+            || super::shell::machines::fleet::has_unsent_input(cx)
+    }
+
     pub fn new(runtime: Entity<Runtime>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         remote_workflow::register(cx);
         let rt = runtime.read(cx);
@@ -602,6 +609,17 @@ impl Sidebar {
                 cx.notify();
             }),
             cx.observe(&upgrade, |_, _, cx| cx.notify()),
+            cx.subscribe(&upgrade, |this, _, _: &crate::entities::upgrade::Installed, cx| {
+                // Installation can finish long after the user clicked Update.
+                // Keep the explicit restart action available if they resumed typing.
+                if this.defer_update_restart(cx) {
+                    this.runtime.read(cx).toast.clone().update(cx, |toast, cx| {
+                        toast.set_toast("Update installed. Finish your drafts, then restart Grove from Settings → About.", cx);
+                    });
+                } else {
+                    this.runtime.update(cx, |runtime, cx| runtime.request_exit(true, cx));
+                }
+            }),
             cx.observe(&shell_environment, |this, _, cx| {
                 this.available = WORKTREE_LAUNCH_AGENTS.map(Agent::available);
                 cx.notify();

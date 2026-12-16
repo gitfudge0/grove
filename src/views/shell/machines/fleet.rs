@@ -193,6 +193,11 @@ pub(crate) fn home_heading(cx: &App) -> Option<gpui::Div> {
             .child(feedback::working("remote-home-request", label, cx)),
         );
     }
+    // The local server also has a fleet key. Keep Home's standard heading
+    // once any pending request feedback has cleared.
+    if key == local::KEY {
+        return None;
+    }
     let (title, detail) = match fleet.ready(cx) {
         Ok(_) => (
             "Ready to work",
@@ -201,6 +206,20 @@ pub(crate) fn home_heading(cx: &App) -> Option<gpui::Div> {
         Err(_) => ("Remote computer", format!("{name} is selected.")),
     };
     Some(super::render::pairing_ui::guide(false, title, &detail))
+}
+
+pub(crate) fn has_unsent_input(cx: &App) -> bool {
+    fleet(cx).is_some_and(|fleet| {
+        fleet.read(cx).clients.values().any(|client| {
+            let client = client.read(cx);
+            client.draft.is_some()
+                || client.pending.as_ref().is_some_and(|op| !op.passive())
+                || client.conversations.values().any(|conversation| {
+                    conversation.view.read(cx).has_unsent_input(cx)
+                        || !conversation.side_chat.input.read(cx).value().is_empty()
+                })
+        })
+    })
 }
 
 pub(crate) fn remote(cx: &App) -> bool {

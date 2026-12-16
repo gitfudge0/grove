@@ -9,6 +9,13 @@ use uds_windows as ipc;
 
 pub const ROUTE: &str = "grove-local:1";
 pub const KEY: &str = "local-runtime";
+// The protocol major determines compatibility. Package versions can change
+// without changing the wire format. Echo the exact banner for older hosts.
+const PROTOCOL: &str = "grove-ipc/1/";
+pub(super) const BUILD: &str = match option_env!("GROVE_BUILD_ID") {
+    Some(build) => build,
+    None => "standalone",
+};
 const VERSION: &str = concat!("grove-ipc/1/", env!("CARGO_PKG_VERSION"));
 
 pub fn path() -> Result<PathBuf> {
@@ -29,32 +36,50 @@ impl wire::Stream for ipc::UnixStream {
     }
 }
 
-fn open(identity: &Identity) -> Result<Link> {
+fn open(identity: &Identity) -> Result<(Link, String)> {
     let socket = ipc::UnixStream::connect(path()?)?;
     let mut link = Link::local_handshake(socket, identity, Some(&identity.public))?;
     let version: String = link.get()?;
-    ensure!(
-        version == VERSION,
-        "Incompatible Grove server {version}. Stop it before updating."
-    );
-    Ok(link)
+    // Management stays available across session protocol upgrades.
+    ensure!(version.starts_with("grove-ipc/"), "Unknown local service");
+    Ok((link, version))
 }
 pub fn connect(identity: &Identity) -> Result<Client> {
-    let mut link = open(identity)?;
+    let (mut link, version) = open(identity)?;
+    ensure!(
+        version.starts_with(PROTOCOL),
+        "Incompatible Grove session protocol"
+    );
     let grant = link
-        .exchange::<Option<Grant>>(&VERSION, Duration::from_secs(5))?
+        .exchange::<Option<Grant>>(&version, Duration::from_secs(5))?
         .context("Server denied access")?;
     Ok(Client { link, grant })
 }
 
 pub fn admin(identity: &Identity, command: Vec<String>) -> Result<String> {
-    let mut link = open(identity)?;
+    let (link, version) = open(identity)?;
+    ensure!(
+        version.starts_with(PROTOCOL)
+            || matches!(
+                command.first().map(String::as_str),
+                Some("status" | "retire-if-idle" | "stop")
+            ),
+        "Incompatible Grove session protocol"
+    );
+    admin_request(link, command)
+}
+
+fn admin_request(mut link: Link, command: Vec<String>) -> Result<String> {
     link.put(&"admin")?;
     link.exchange::<Result<String, String>>(&command, Duration::from_secs(20))?
         .map_err(anyhow::Error::msg)
 }
 
-pub type Admin = (Vec<String>, mpsc::Sender<Result<String, String>>);
+pub type Admin = (
+    Vec<String>,
+    mpsc::Sender<Result<String, String>>,
+    mpsc::Receiver<()>,
+);
 pub fn listen(
     admin: mpsc::SyncSender<Admin>,
     identity: Identity,
@@ -108,10 +133,13 @@ pub fn listen(
                                 return link.put(&result);
                             }
                             let (reply, rx) = mpsc::channel();
+                            let (sent, delivered) = mpsc::channel();
                             control
-                                .try_send((request, reply))
+                                .try_send((request, reply, delivered))
                                 .map_err(|_| anyhow::anyhow!("Server busy"))?;
-                            return link.put(&rx.recv_timeout(Duration::from_secs(15))?);
+                            link.put(&rx.recv_timeout(Duration::from_secs(15))?)?;
+                            let _ = sent.send(());
+                            return Ok(());
                         }
                         ensure!(version == VERSION, "Incompatible client");
                         serve_authenticated(link, String::new(), &mut sender, &alive)
@@ -134,6 +162,78 @@ mod desktop {
         sync::{Mutex, OnceLock},
     };
 
+    #[derive(Deserialize)]
+    struct Status {
+        generation: String,
+        #[serde(skip)]
+        compatible: bool,
+        build: Option<String>,
+        #[serde(default)]
+        managed: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Update {
+        Current,
+        Deferred,
+        Legacy,
+        External,
+    }
+
+    static UPDATE: OnceLock<(Update, String)> = OnceLock::new();
+
+    pub fn server_update() -> Update {
+        UPDATE.get().map_or(Update::Current, |v| v.0)
+    }
+
+    fn status(identity: &Identity) -> Result<Status> {
+        let (link, version) = open(identity)?;
+        let mut state: Status = serde_json::from_str(&admin_request(link, vec!["status".into()])?)?;
+        state.compatible = version.starts_with(PROTOCOL);
+        Ok(state)
+    }
+
+    // Pre-handover servers cannot attest to idle state. Only an explicit
+    // confirmation may stop one, and only the instance the user saw.
+    pub fn restart_legacy() -> Result<()> {
+        let (Update::Legacy, generation) = UPDATE.get().context("No server update")? else {
+            bail!("Server has changed");
+        };
+        let identity = SERVER.get().context("Local server unavailable")?;
+        let current = status(identity)?;
+        ensure!(
+            current.build.is_none() && current.generation == *generation,
+            "Server has changed"
+        );
+        admin(identity, vec!["stop".into()])?;
+        Ok(())
+    }
+
+    fn handover(identity: &Identity, current: &Status) -> Result<Option<Update>> {
+        let Some(build) = &current.build else {
+            return Ok(Some(Update::Legacy));
+        };
+        if build == BUILD {
+            return Ok(Some(Update::Current));
+        }
+        if !current.managed {
+            return Ok(Some(Update::External));
+        }
+        // An older desktop joining a newer runtime cannot request a downgrade.
+        if build.parse::<u128>()? > BUILD.parse::<u128>()? {
+            return Ok(Some(Update::Current));
+        }
+        let response = admin(
+            identity,
+            vec!["retire-if-idle".into(), current.generation.clone()],
+        )?;
+        match response.as_str() {
+            "retiring" => Ok(None),
+            "deferred" => Ok(Some(Update::Deferred)),
+            _ => bail!("Unexpected server handover response"),
+        }
+    }
+
     static SERVER: OnceLock<Identity> = OnceLock::new();
     static BASE: Mutex<Option<String>> = Mutex::new(None);
 
@@ -144,14 +244,20 @@ mod desktop {
     pub fn bootstrap() -> Result<()> {
         let exe = std::env::current_exe()?;
         let key = config_dir()?.join("machine-key.json");
-        let ready = || -> Result<Identity> {
+        let ready = || -> Result<(Identity, Status)> {
             let identity = serde_json::from_slice(&fs_err::read(&key)?)?;
-            admin(&identity, vec!["status".into()])?;
-            Ok(identity)
+            let current = status(&identity)?;
+            Ok((identity, current))
         };
-        let identity = match ready() {
-            Ok(id) => id,
-            Err(error) => {
+        let existing = match ready() {
+            Ok((id, current)) => match handover(&id, &current)? {
+                Some(update) => {
+                    ensure!(current.compatible, "The local server uses a different session protocol. Finish active work and close other Grove windows before retrying. Separately managed servers need a matching update.");
+                    Some((id, current, update))
+                }
+                None => None,
+            },
+            Err(error)
                 if path()?.exists()
                     && !error.chain().any(|cause| {
                         cause.downcast_ref::<io::Error>().is_some_and(|e| {
@@ -160,12 +266,17 @@ mod desktop {
                                 io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
                             )
                         })
-                    })
-                {
-                    return Err(error.context("Cannot attach to the existing Grove server"));
-                }
+                    }) =>
+            {
+                return Err(error.context("Cannot attach to the existing Grove server"))
+            }
+            Err(_) => None,
+        };
+        let (identity, current, update) = match existing {
+            Some(existing) => existing,
+            None => {
                 let mut cmd = Command::new(&exe);
-                cmd.args(["server", "serve"])
+                cmd.args(["server", "serve", "--desktop"])
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null());
@@ -188,7 +299,10 @@ mod desktop {
                 let until = Instant::now() + Duration::from_secs(20);
                 loop {
                     match ready() {
-                        Ok(id) => break id,
+                        Ok((id, current)) if current.compatible => {
+                            break (id, current, Update::Current)
+                        }
+                        Ok(_) => bail!("The local server uses a different session protocol"),
                         Err(e) if Instant::now() >= until => {
                             return Err(e.context("Grove server did not start"))
                         }
@@ -197,6 +311,7 @@ mod desktop {
                 }
             }
         };
+        let _ = UPDATE.set((update, current.generation));
         SERVER
             .set(identity)
             .map_err(|_| anyhow::anyhow!("Already attached"))?;

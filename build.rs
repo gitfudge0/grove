@@ -4,6 +4,12 @@ mod version;
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(grove_server)");
     version::emit();
+    // Dirty rebuilds can share both the package version and Git revision.
+    let build = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock before Unix epoch")
+        .as_nanos();
+    println!("cargo:rustc-env=GROVE_BUILD_ID={build}");
     // Reference tooling compiles each validated generated document independently.
     // No generated document is interpreted or loaded by the production app.
     println!("cargo:rustc-check-cfg=cfg(grove_reference_capture)");

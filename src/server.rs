@@ -28,6 +28,91 @@ mod tests {
 
     #[test]
     #[ignore = "Needs the unified GROVE_QA_EXECUTABLE"]
+    fn managed_upgrade_is_generation_bound_and_waits_for_terminals() {
+        use std::io::Write;
+        use std::process::Stdio;
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        assert!(Command::new("git")
+            .args(["init", "-q"])
+            .arg(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let exe = std::env::var_os("GROVE_QA_EXECUTABLE").unwrap();
+        let command = || {
+            let mut cmd = Command::new(&exe);
+            cmd.arg("server")
+                .env("GROVE_CONFIG_DIR", root.path())
+                .env("HOME", root.path());
+            cmd
+        };
+        let mut host = Host(command().args(["serve", "--desktop"]).spawn().unwrap());
+        let status = || command().arg("status").output().unwrap();
+        for _ in 0..100 {
+            if status().status.success() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let info: serde_json::Value = serde_json::from_slice(&status().stdout).unwrap();
+        assert_eq!(info["managed"], true);
+        let generation = info["generation"].as_str().unwrap();
+        let retire = |id: &str| command().args(["retire-if-idle", id]).output().unwrap();
+        assert!(!retire("stale").status.success());
+        assert!(command().arg("add").arg(&repo).status().unwrap().success());
+        let request = |op, session| {
+            let mut child = command()
+                .arg("request")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let req = Request {
+                op,
+                id: super::remote::random(),
+                target: super::remote::Target {
+                    project: repo.to_string_lossy().into_owned(),
+                    checkout: repo.to_string_lossy().into_owned(),
+                    generation: generation.into(),
+                    session,
+                    ..Default::default()
+                },
+            };
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(&serde_json::to_vec(&req).unwrap())
+                .unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            serde_json::from_slice::<Response>(&out.stdout).unwrap()
+        };
+        let Response::Started(_, id, _) = request(Op::Launch("Terminal".into()), 0) else {
+            panic!()
+        };
+        assert_eq!(retire(generation).stdout.trim_ascii(), b"deferred");
+        // Outlast both the idle grace period and the previous CLI controller lease.
+        std::thread::sleep(Duration::from_secs(6));
+        assert!(host.0.try_wait().unwrap().is_none());
+        request(Op::FinishSession, id);
+        for _ in 0..100 {
+            if let Some(exit) = host.0.try_wait().unwrap() {
+                assert!(exit.success());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("idle server did not retire");
+    }
+
+    #[test]
+    #[ignore = "Needs the unified GROVE_QA_EXECUTABLE"]
     fn unified_native_reconnect() {
         let root = tempfile::tempdir().unwrap();
         let exe = std::env::var_os("GROVE_QA_EXECUTABLE").unwrap();

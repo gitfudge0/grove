@@ -6,6 +6,12 @@ Use the [project UI skill](../.agents/skills/grove-ui/SKILL.md) for implementati
 
 ## Connected computers
 
+Settings → About offers Update and restart Grove. Keep the restart action pending
+when a composer has unsent input at installation time. The desktop reconnects to a
+compatible busy server and shows when its update is deferred. Servers without
+automatic handover require confirmation that names the work a restart will
+interrupt. The desktop never automatically stops a separately managed server.
+
 This computer selects the local Grove server. Closing the desktop detaches the
 window and leaves the server active. Native sharing and browser access have
 independent lifetimes. Both clients identify the host and checkout, retain
@@ -725,7 +731,9 @@ An acknowledged question receipt shows “Response sent” beside the provider, 
 
 The sidebar footer shows an amber download-to-tray icon immediately left of Usage
 when a Grove update can be installed. After installation, a restart icon takes
-its place until the app restarts. Otherwise the control is absent. Usage and
+its place until the app restarts. The restart icon also opens About when
+a legacy local server requires confirmation. Truncate long version text before
+it reaches the controls. Otherwise the update control is absent. Usage and
 Settings keep their positions. The control has an accessible name and an
 identifying tooltip, and opens Settings → About for explicit installation or restart.
 

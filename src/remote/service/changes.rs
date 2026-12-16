@@ -144,6 +144,10 @@ impl Analysis {
 }
 
 impl Analyses {
+    pub(super) fn active(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     pub fn poll(&mut self, rt: &mut Runtime) {
         let mut changed = false;
         self.0.retain(|id, analysis| {

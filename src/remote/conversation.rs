@@ -99,6 +99,7 @@ impl ConversationState {
                         json!({"type":"agentMessage","id":item["id"],"text":text})
                     }
                 }
+                Some("reasoning") => super::activity::project(item, access),
                 Some("plan") => {
                     json!({"id":item["id"],"type":"plan","plan":item["plan"],"explanation":item["explanation"]})
                 }
@@ -246,6 +247,29 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn thinking_survives_recent_and_paged_history_without_private_content() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut host = session(provider);
+            let mut item = json!({"type":"reasoning","id":"r","summary":[],"content":["private"]});
+            if provider == Provider::Codex {
+                item["status"] = json!("inProgress");
+            }
+            host.saved.items.push(item.clone());
+            for access in [Access::Agents, Access::Development] {
+                let recent = ConversationState::capture(&host, access);
+                let paged = super::super::history::project(&item, access, false);
+                assert_eq!(recent.items, vec![paged.clone()]);
+                assert_eq!(paged["type"], "reasoning");
+                assert_eq!(paged.get("status"), item.get("status"));
+                assert!(paged.get("content").is_none());
+            }
+            assert!(ConversationState::capture(&host, Access::View)
+                .items
+                .is_empty());
+        }
+    }
+
     #[test]
     fn projected_turns_preserve_roles_tasks_and_client_drafts_for_both_providers() {
         for provider in [Provider::Codex, Provider::Claude] {

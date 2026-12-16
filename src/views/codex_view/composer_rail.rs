@@ -333,7 +333,13 @@ impl CodexView {
             .and_then(|p| p.conversation_pending_label())
             .or_else(|| (uploading && self.remote.is_none()).then_some("Sending attachments…"));
         let previewing_draft = pending_prompt == Some(self.input.read(cx).value().as_ref())
-            && self.remote_submission == Some(grove_core::codex::SubmissionMode::Send);
+            && matches!(
+                self.remote_submission,
+                Some(
+                    grove_core::codex::SubmissionMode::Send
+                        | grove_core::codex::SubmissionMode::Steer
+                )
+            );
         let transfer = pending
             .map(|label| {
                 composer_tray(window)

@@ -1249,8 +1249,15 @@ impl Machines {
             Op::Outgoing(Box::new(op.clone()), draft.selection.clone())
         };
         self.enqueue(&self.target, outgoing, operation.clone())?;
-        let outgoing = matches!(op, Op::Prompt(_))
-            .then(|| draft.pending_bubble(&format!("remote-pending-{operation}")));
+        // Queued prompts stay in the queue. A steer enters the transcript
+        // immediately and follows the same receipt/echo lifecycle as a send.
+        let outgoing = matches!(op, Op::Prompt(_) | Op::Continue(_, true)).then(|| {
+            let mut message = draft.pending_bubble(&format!("remote-pending-{operation}"));
+            if matches!(op, Op::Continue(_, true)) {
+                message["localSteering"] = true.into();
+            }
+            message
+        });
         let previous_user = self
             .state
             .conversation

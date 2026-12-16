@@ -378,6 +378,15 @@ pub(super) fn fingerprint(saved: &grove_core::provider::SavedSession) -> [u8; 32
     digest.finalize().into()
 }
 impl Submissions {
+    pub(super) fn unsettled(&self, session: u64, snap: &grove_core::provider::Snapshot) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|entry| entry.session == session)
+            .any(|entry| outcome(snap, entry.submission).is_none())
+    }
+
     // Only a rejected Send from this controller may replace its own unchanged
     // retry draft. A fresh upload can have different temporary host paths.
     pub fn may_send(

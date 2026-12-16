@@ -33,6 +33,9 @@ pub struct Upgrade {
     apply_task: Option<Task<()>>,
 }
 
+pub struct Installed;
+impl gpui::EventEmitter<Installed> for Upgrade {}
+
 impl Upgrade {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let launch = cx.spawn(async move |this, cx| {
@@ -270,6 +273,9 @@ impl Upgrade {
 
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Stage>();
         let tag = release.tag.clone();
+        // Linux current_exe can end in " (deleted)" after atomic replacement.
+        #[cfg(not(target_os = "macos"))]
+        let restart_path = std::env::current_exe().ok();
         let apply = cx.background_spawn(async move {
             let cb = move |stage: Stage| {
                 let _ = tx.unbounded_send(stage);
@@ -294,6 +300,13 @@ impl Upgrade {
             }
             let _ = this.update(cx, |this, cx| {
                 this.state = apply_finished(&this.state, result);
+                if matches!(this.state, UpgradeState::Updated) {
+                    #[cfg(not(target_os = "macos"))]
+                    if let Some(path) = restart_path {
+                        cx.set_restart_path(path);
+                    }
+                    cx.emit(Installed);
+                }
                 cx.notify();
             });
         }));

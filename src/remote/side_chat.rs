@@ -194,6 +194,10 @@ impl Chat {
 pub(super) struct Chats(BTreeMap<Key, Chat>);
 
 impl Chats {
+    pub(super) fn busy(&self) -> bool {
+        self.0.values().any(Chat::busy)
+    }
+
     pub fn revoke(&mut self, peer: &str) {
         self.0.retain(|key, _| key.peer != peer);
     }

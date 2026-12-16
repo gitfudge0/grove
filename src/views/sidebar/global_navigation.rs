@@ -126,6 +126,8 @@ impl Sidebar {
         let upgrade = self.runtime.read(cx).upgrade.read(cx);
         if restart_available(upgrade.state()) {
             Some(("Restart required", "restart"))
+        } else if crate::remote::local::server_update() == crate::remote::local::Update::Legacy {
+            Some(("Local server update", "restart"))
         } else if upgrade.can_update() {
             Some(("View Grove update", "download"))
         } else {
@@ -586,10 +588,11 @@ impl Sidebar {
                             .flex()
                             .items_center()
                             .gap(rpx(SPACE_SM))
-                            .child(div().truncate().child("Grove"))
+                            .child(div().flex_shrink_0().child("Grove"))
                             .child(
                                 div()
-                                    .flex_shrink_0()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(rpx(TEXT_SMALL))
                                     .text_color(c::FG_DIM())
                                     .child(format!("v{}", crate::BUILD_VERSION)),

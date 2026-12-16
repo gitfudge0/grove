@@ -107,15 +107,34 @@ fn main() {
         gpui_linux::set_xft_text_scale(platform::text_preferences::initial_scale());
     }
     logging::init();
-    if let Err(error) = remote::local::bootstrap() {
-        eprintln!("grove: {error:#}");
-        std::process::exit(1);
-    }
+    let startup_error = remote::local::bootstrap().err();
     // Before `app::boot` so a panic inside boot is still reported; only the scrubbed location is sent.
     telemetry::install_panic_hook();
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut gpui::App| {
+            if let Some(error) = startup_error {
+                eprintln!("grove: {error:#}");
+                let result = cx.open_window(WindowOptions::default(), |window, cx| {
+                    let answer = window.prompt(
+                        gpui::PromptLevel::Warning,
+                        &format!("Grove couldn’t connect to the local server.\n\n{error}"),
+                        None,
+                        &["Quit", "Retry"],
+                        cx,
+                    );
+                    cx.spawn(async move |cx| {
+                        let retry = matches!(answer.await, Ok(1));
+                        cx.update(|cx| if retry { cx.restart() } else { cx.quit() });
+                    })
+                    .detach();
+                    cx.new(|_| gpui::EmptyView)
+                });
+                if result.is_err() {
+                    cx.quit();
+                }
+                return;
+            }
             app::boot(cx);
             let reduce_motion = cx
                 .global::<settings::SettingsState>()

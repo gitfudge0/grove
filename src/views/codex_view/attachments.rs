@@ -80,6 +80,16 @@ impl CodexView {
         })
     }
 
+    pub(crate) fn has_unsent_input(&self, cx: &gpui::App) -> bool {
+        !self.input.read(cx).value().is_empty()
+            || !self.images.is_empty()
+            || !self.remote_files.is_empty()
+            || self.reference.is_some()
+            || self.pending_image_pastes > 0
+            || self.pending_attachment_picker
+            || self.queue_editor.is_some()
+    }
+
     pub(super) fn sending_attachments(&self, cx: &Context<Self>) -> bool {
         if let Some(remote) = &self.remote {
             return remote

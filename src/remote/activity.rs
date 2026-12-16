@@ -11,6 +11,8 @@ pub(super) fn project(item: &Value, access: Access) -> Value {
     let mut out = json!({});
     let fields: &[&str] = match item["type"].as_str().unwrap_or_default() {
         "reasoning" if item["summary"].as_array().is_some_and(|a| !a.is_empty()) => &["summary"],
+        // An identified block can show Thinking even without a public summary.
+        "reasoning" if item["id"].is_string() => &[],
         "subAgentActivity" => &["name", "activity", "agentId", "role", "text", "task"],
         "commandExecution" => &["command", "aggregatedOutput", "exitCode", "commandActions"],
         "fileChange" => &["changes", "diff", "output"],

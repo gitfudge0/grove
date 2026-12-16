@@ -960,9 +960,11 @@ fn worktree_round_trip(cx: &mut gpui::TestAppContext, provider: grove_core::code
         });
         let _ = window.draw(cx);
     });
+    cx.update(|_, cx| assert!(!sidebar.read(cx).defer_update_restart(cx)));
     cx.simulate_input("Keep this Dashboard draft");
     cx.run_until_parked();
     let (session_id, view_id) = cx.update(|_, cx| {
+        assert!(sidebar.read(cx).defer_update_restart(cx));
         let d = sidebar.read(cx).dashboard.as_ref().unwrap();
         assert_eq!(
             d.session.read(cx).state.saved.draft,

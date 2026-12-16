@@ -28,9 +28,28 @@ grove server list
 
 The local socket requires the installation key. Protect the configuration
 directory and its backups. The server holds an exclusive configuration lock.
-A stale socket can be replaced only after obtaining that lock. An incompatible
-client must reconnect with the matching build. Before updating, finish active
-work and run `grove server stop`. Explicit shutdown ends ordinary PTYs and
+A stale socket can be replaced only after obtaining that lock.
+
+### Desktop updates
+
+**Update and restart Grove** installs the new application and relaunches the
+desktop. If you have unsent input when installation finishes, Grove leaves
+the window open and offers Restart Grove in Settings → About. Each launch checks the authenticated local server's build, including
+rebuilds with the same package version. Compatible clients can continue using
+an older server. A desktop-managed server accepts a retirement request only
+for its current generation. It retires immediately when idle. Otherwise it
+waits for clients to detach, sharing and browser access to close, and work
+including agents, queued prompts, side chats, terminals and jobs to finish.
+After five quiet seconds it exits. The next launch starts the installed build.
+Closing a window alone never cancels work to apply an update.
+
+Older servers without the retirement check require a one-time confirmation
+in Settings → About. Finish active work before confirming. Independently
+started servers and paired computers remain under their owners' control.
+If the session protocols differ, Grove offers Retry while the old server
+finishes its work. A separately managed host needs a compatible release.
+
+For manual shutdown, `grove server stop` ends ordinary PTYs and
 stops provider processes. Restart loads persisted provider conversations with
 new runtime IDs. It cannot guarantee continuation of an interrupted turn or
 shell. Never repeat an uncertain action without checking the session first.
