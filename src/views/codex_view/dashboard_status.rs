@@ -88,27 +88,6 @@ impl CodexView {
                 }));
             }
         }
-        for (session, _) in &self.dashboard_handoffs {
-            let Some(session) = session.upgrade() else {
-                continue;
-            };
-            let session = session.read(cx);
-            if !session.dashboard_launch_pending() {
-                continue;
-            }
-            let provider = session.state.saved.provider.label();
-            let label = if session.state.status == codex::Status::Starting {
-                format!("Connecting to {provider}…")
-            } else {
-                format!("Sending first message to {provider}…")
-            };
-            let project = &session.state.saved.project;
-            entries.push(Preparation::working(if project.is_empty() {
-                label
-            } else {
-                format!("{label} · {project}")
-            }));
-        }
         entries
     }
 

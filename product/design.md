@@ -28,7 +28,7 @@ connection state beside the active destination.
 
 - Home and Computers distinguish Connecting, Synchronizing, Reconnecting and Access removed. Enable remote actions after a fresh state arrives. Retry wakes the existing monitor. Keep drafts and the last known session context during a transient outage. Clear inaccessible content on revocation and require pairing again.
 - Local and remote agent sessions share the conversation, composer, status groups and session card layout. A remote card adds a laptop icon followed by the computer name on a separate line immediately below status. Keep this line visible in both selected and unselected states.
-- For Codex and Claude, show an outgoing prompt as one slightly dimmed user bubble until the host transcript replaces it. Keep routine delivery checks and conversation synchronization out of the composer. Preserve attachment progress and actionable failures.
+- For Codex and Claude, show an outgoing prompt as one slightly dimmed user bubble until the host transcript replaces it. Keep routine delivery checks and conversation synchronization out of the composer. Local and remote Dashboard launches use the provisional sidebar card and, when opened, the captured prompt without a launch or attachment progress tray. Preserve follow-up attachment progress and actionable failures.
 - On Home, keep destination controls below the composer and omit a separate connected-computer activity list. The standard picker reflects the selected computer’s models and settings. Attachment chips belong to their destination. Keep the draft available when transfer fails or confirmation is lost.
 
 ## Foundations

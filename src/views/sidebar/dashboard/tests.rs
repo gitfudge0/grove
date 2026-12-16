@@ -1369,7 +1369,7 @@ fn dashboard_destination_controls_size_to_content(cx: &mut gpui::TestAppContext)
     });
 }
 #[gpui::test]
-fn dashboard_status_follows_adopted_codex_and_claude_sessions(cx: &mut gpui::TestAppContext) {
+fn dashboard_quietly_tracks_adopted_codex_and_claude_sessions(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -1435,8 +1435,8 @@ fn dashboard_status_follows_adopted_codex_and_claude_sessions(cx: &mut gpui::Tes
             let _ = window.draw(cx);
         });
         assert!(
-            cx.debug_bounds("dashboard-status-entry-0").is_some(),
-            "the replacement Dashboard shows connection progress"
+            cx.debug_bounds("dashboard-status-entry-0").is_none(),
+            "the replacement Dashboard keeps connection progress off the fresh composer"
         );
         // Clear the actor-owned handoff, without touching the fresh draft.
         cx.update(|_, cx| {

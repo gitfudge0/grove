@@ -97,10 +97,10 @@ fn operation_label(op: &Op, attachments: bool) -> Option<&'static str> {
         Op::Configure { .. } => "Saving settings…",
         Op::RefreshModels | Op::Catalog { refresh: true, .. } => "Refreshing models…",
         Op::Catalog { .. } => "Loading models…",
-        Op::Start { .. } | Op::Prompt(_) | Op::Continue(..) if attachments => {
-            "Sending attachments…"
-        }
-        Op::Start { .. } | Op::Launch(_) | Op::LaunchRoots(..) => "Starting session…",
+        // The provisional sidebar card and transcript already represent startup.
+        Op::Start { .. } => return None,
+        Op::Prompt(_) | Op::Continue(..) if attachments => "Sending attachments…",
+        Op::Launch(_) | Op::LaunchRoots(..) => "Starting session…",
         Op::Prompt(_) | Op::Continue(_, true) => return None,
         Op::SideQuestion(_) => "Sending question…",
         Op::OlderSide(_) => "Loading earlier messages…",
@@ -168,6 +168,20 @@ fn checkout_label(repo: &Repo) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_launch_is_quiet_with_or_without_attachments() {
+        for agent in ["codex", "claude"] {
+            let start = Op::Start {
+                agent: agent.into(),
+                model: Default::default(),
+                settings: Default::default(),
+                prompt: "Review this image".into(),
+            };
+            assert_eq!(operation_label(&start, true), None);
+            assert_eq!(operation_label(&start, false), None);
+        }
+    }
 
     #[test]
     fn keep_prompt_delivery_quiet_but_show_transfers_and_queue_actions() {

@@ -329,9 +329,7 @@ impl CodexView {
             .map(|(panel, _)| panel);
         let pending_prompt = conversation.and_then(|p| p.pending_prompt());
         let sending = pending_prompt.is_some();
-        let pending = conversation
-            .and_then(|p| p.conversation_pending_label())
-            .or_else(|| (uploading && self.remote.is_none()).then_some("Sending attachments…"));
+        let pending = conversation.and_then(|p| p.conversation_pending_label());
         let previewing_draft = pending_prompt == Some(self.input.read(cx).value().as_ref())
             && matches!(
                 self.remote_submission,
