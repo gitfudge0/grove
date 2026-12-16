@@ -620,6 +620,17 @@ impl Machines {
         })
         .detach();
     }
+    fn acknowledge_before_switch(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // The receipt is authoritative even if history hasn't echoed the
+        // message yet. Only clear the captured composer if it still matches.
+        if let Some(d) = self.draft.take() {
+            let _ = d
+                .captured
+                .view
+                .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
+        }
+    }
+
     fn fail_draft(&mut self, error: &str, cx: &mut Context<Self>) {
         if let Some(d) = self.draft.take() {
             if d.launch.is_some() {
@@ -971,6 +982,12 @@ impl Machines {
                                 self.fork_draft = self
                                     .fork_message(id, cx)
                                     .map(|d| (generation.clone(), session, d));
+                            }
+                            if matches!(
+                                sent,
+                                Some(Op::Session(crate::remote::SessionCommand::Fork { .. }))
+                            ) {
+                                self.acknowledge_before_switch(w, cx);
                             }
                             // Terminal creation also reports Started. Keep the source
                             // conversation's text under its original session identity.
@@ -1329,6 +1346,9 @@ impl Machines {
         self.send_to(&self.target.clone(), op)
     }
     fn send_to(&mut self, target: &Target, op: Op) -> Result<()> {
+        if matches!(op, Op::Session(crate::remote::SessionCommand::Fork { .. })) {
+            ensure_send_confirmed(self.draft.as_ref().map(|d| d.accepted))?;
+        }
         self.enqueue(target, op.clone(), random())?;
         if matches!(op, Op::Input(_) | Op::Resize(..)) {
             self.screen.live(self.state.terminal_frame.as_ref());
@@ -1823,19 +1843,17 @@ impl Machines {
             }
             Ui::Select(target) => {
                 ensure!(self.pending.is_none(), "Wait for the current action");
-                if self.draft.is_some()
-                    && self.target.session == target.session
-                    && self.target.generation == target.generation
-                {
+                if !should_select_session(
+                    &self.target,
+                    &target,
+                    self.draft.as_ref().map(|d| d.accepted),
+                )? {
                     return Ok(());
                 }
+                self.acknowledge_before_switch(w, cx);
                 self.buffer.clear();
                 self.focus.focus(w, cx);
                 self.remember(cx);
-                self.fail_draft(
-                    "Session changed. Check the conversation before retrying.",
-                    cx,
-                );
                 self.status.clear();
                 self.side_chat_open = false;
                 self.checkout_open =
@@ -1916,6 +1934,45 @@ fn checkout_parent(query: &Browse) -> Option<Browse> {
             Some(Browse::Directory(parent.into()))
         }
         _ => None,
+    }
+}
+
+// Switching the inspected session also switches which receipts the host reports.
+fn ensure_send_confirmed(accepted: Option<bool>) -> Result<()> {
+    ensure!(
+        accepted != Some(false),
+        "Waiting for the host to confirm your message"
+    );
+    Ok(())
+}
+
+fn should_select_session(current: &Target, next: &Target, accepted: Option<bool>) -> Result<bool> {
+    if accepted.is_some() {
+        if current.session == next.session && current.generation == next.generation {
+            return Ok(false);
+        }
+        ensure_send_confirmed(accepted)?;
+    }
+    Ok(true)
+}
+
+#[test]
+fn remote_selection_waits_for_receipt_but_not_history() {
+    let source = Target {
+        session: 1,
+        ..Default::default()
+    };
+    let fork = Target {
+        session: 2,
+        ..Default::default()
+    };
+    assert!(ensure_send_confirmed(Some(false)).is_err());
+    assert!(ensure_send_confirmed(Some(true)).is_ok());
+    assert!(should_select_session(&source, &fork, Some(false)).is_err());
+    assert!(should_select_session(&source, &fork, Some(true)).unwrap());
+    assert!(should_select_session(&source, &fork, None).unwrap());
+    for accepted in [false, true] {
+        assert!(!should_select_session(&source, &source, Some(accepted)).unwrap());
     }
 }
 
