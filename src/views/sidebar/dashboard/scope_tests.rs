@@ -216,7 +216,7 @@ fn dashboard_scope_changed_preserves_codex_and_claude_drafts_and_blocks_missing_
                         Provider::Codex
                     };
                     s.state.saved.draft = "Retain this exact task".into();
-                    s.state.saved.draft_images = vec!["fixture-image".into()];
+                    s.state.saved.draft_images = vec!["fixture-image".into()].into();
                     s.state.saved.composer.model = Some("fixture-model".into());
                     s.state.saved.composer.effort = Some("high".into());
                     s.state.saved.config_args = vec!["fixture-config".into()];

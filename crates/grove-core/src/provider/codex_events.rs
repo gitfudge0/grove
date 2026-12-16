@@ -402,7 +402,7 @@ impl Snapshot {
                 if index > 1024 {
                     return false;
                 }
-                let item = &mut self.saved.items[at];
+                let item = self.saved.items.edit_item(at);
                 if !item[key].is_array() {
                     item[key] = json!([]);
                 }
@@ -501,7 +501,7 @@ impl Snapshot {
                         self.saved.items.len() - 1
                     });
                 let key = if output { "aggregatedOutput" } else { "text" };
-                let item = &mut self.saved.items[at];
+                let item = self.saved.items.edit_item(at);
                 append_json_text(&mut item[key], p["delta"].as_str().unwrap_or_default());
             }
             _ => return false,

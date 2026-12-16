@@ -147,6 +147,7 @@ impl CodexView {
                 }
                 if self.images == images {
                     self.images.clear();
+                    self.previews.clear();
                 }
             }
             self.reference = None;
@@ -226,6 +227,7 @@ impl CodexView {
             }
             if reference_matches && self.images == self.submitted_images {
                 self.images.clear();
+                self.previews.clear();
             }
         }
         if self

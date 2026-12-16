@@ -678,7 +678,7 @@ fn accepted_steering_clears_only_submitted_draft_after_recovery() {
         let mut actor = actor();
         actor.process = Some(fixture_process());
         actor.state.saved.draft = "sent".into();
-        actor.state.saved.draft_images = sent_images.clone();
+        actor.state.saved.draft_images = sent_images.clone().into();
         actor
             .submit_mode(
                 42,
@@ -713,7 +713,7 @@ fn queued_acceptance_clears_only_matching_composer_after_recovery() {
         let mut actor = actor();
         actor.process = Some(fixture_process());
         actor.state.saved.draft = draft.into();
-        actor.state.saved.draft_images = images.clone();
+        actor.state.saved.draft_images = images.clone().into();
         actor
             .submit_mode(42, "sent".into(), images.clone(), SubmissionMode::Queue)
             .unwrap();
@@ -745,7 +745,7 @@ fn rejected_steering_preserves_retry_draft_after_recovery() {
         let mut actor = actor();
         actor.process = Some(fixture_process());
         actor.state.saved.draft = "retry".into();
-        actor.state.saved.draft_images = images.clone();
+        actor.state.saved.draft_images = images.clone().into();
         actor
             .submit_mode(42, "retry".into(), images.clone(), SubmissionMode::Steer)
             .unwrap();
@@ -1046,7 +1046,7 @@ fn inline_edit_preserves_composer_through_restore_and_submission_ack() {
     let mut fixture = edit_fixture();
     let image = "data:image/png;base64,aGVsbG8=".to_owned();
     fixture.actor.state.saved.draft = "Unrelated draft".into();
-    fixture.actor.state.saved.draft_images = vec![image.clone()];
+    fixture.actor.state.saved.draft_images = vec![image.clone()].into();
     fixture
         .actor
         .action(Action::EditMessageInline {
@@ -1284,7 +1284,7 @@ fn rewind_without_files_works_without_git_and_preserves_complete_drafts_durably(
         text: "literal quote".into(),
     };
     fixture.actor.state.saved.draft = "Unrelated draft".into();
-    fixture.actor.state.saved.draft_images = vec!["original-image".into()];
+    fixture.actor.state.saved.draft_images = vec!["original-image".into()].into();
     fixture.actor.state.saved.draft_reference = Some(reference.clone());
     fixture
         .actor

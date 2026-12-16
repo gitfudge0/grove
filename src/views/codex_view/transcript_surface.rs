@@ -136,8 +136,12 @@ impl CodexView {
         let response_ends = &transcript.response_ends;
         let minimap_entries = &transcript.minimap_entries;
         let mut minimap_anchors = Vec::new();
-        // The first rendered child at or after each item, for jump-to-start.
-        let mut item_children = vec![0; state.saved.items.len() - history_start];
+        // Only the pending jump needs the first child at or after its item.
+        let jump_target = self
+            .pending_history_jump
+            .take()
+            .map(|i| i.max(history_start));
+        let mut jump_child = None;
         let mut message_child = 0;
         let mut rendered_selection_keys = HashSet::new();
         let mut rendered_slot_keys = HashSet::new();
@@ -242,7 +246,9 @@ impl CodexView {
                 message_child += 1;
             }
             if index < state.saved.items.len() {
-                item_children[index - history_start] = message_child;
+                if jump_target == Some(index) {
+                    jump_child = Some(message_child);
+                }
                 let blocks = self.question_blocks_at(index, state, question_width, window, cx);
                 message_child += blocks.len();
                 messages = messages.children(blocks);
@@ -700,11 +706,8 @@ impl CodexView {
                 message_child += rows.len();
             }
         }
-        if let Some(index) = self.pending_history_jump.take() {
-            let child = item_children
-                .get(index.saturating_sub(history_start))
-                .copied()
-                .unwrap_or(message_child.saturating_sub(1));
+        if jump_target.is_some() {
+            let child = jump_child.unwrap_or(message_child.saturating_sub(1));
             self.jump_to_message(child, window, cx);
         }
         self.prune_idle_snippets(&rendered_selection_keys);

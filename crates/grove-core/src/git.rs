@@ -935,7 +935,12 @@ fn worktree_git_state_with_age(
         "running git command"
     );
     let status = worktree_status(std::path::Path::new(path), max_age).ok()?;
+    Some(parse_worktree_status(&status, || worktree_diff_stat(path)))
+}
+
+fn parse_worktree_status(status: &str, diff_stat: impl FnOnce() -> (u32, u32)) -> WorktreeGitState {
     let mut state = WorktreeGitState::default();
+    let mut tracked_changes = false;
     for record in status.split('\0') {
         if let Some(counts) = record.strip_prefix("# branch.ab ") {
             for token in counts.split_whitespace() {
@@ -948,14 +953,30 @@ fn worktree_git_state_with_age(
             }
         } else if !record.starts_with('#') && !record.is_empty() {
             state.dirty = true;
+            // Untracked entries do not contribute to git diff HEAD.
+            tracked_changes |= !record.starts_with("? ");
         }
     }
-    if state.dirty {
-        let (added, removed) = worktree_diff_stat(path);
+    if tracked_changes {
+        let (added, removed) = diff_stat();
         state.added = added;
         state.removed = removed;
     }
-    Some(state)
+    state
+}
+
+#[test]
+fn untracked_only_status_skips_diff_but_still_marks_dirty() {
+    let state = parse_worktree_status("# branch.ab +2 -1\0? new file\0", || {
+        panic!("unexpected diff")
+    });
+    assert!(state.dirty);
+    assert_eq!(
+        (state.ahead, state.behind, state.added, state.removed),
+        (2, 1, 0, 0)
+    );
+    let mixed = parse_worktree_status("1 .M tracked\0? new file\0", || (4, 5));
+    assert_eq!((mixed.added, mixed.removed), (4, 5));
 }
 
 /// Any failure yields `(0, 0)` rather than a stale or bogus number.

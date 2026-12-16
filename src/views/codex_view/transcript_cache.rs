@@ -57,16 +57,30 @@ impl RichMessageIndex {
 /// provider updates can share this without keeping their old snapshot visible.
 pub(super) struct PreparedTranscript {
     pub(super) content: [u64; 2],
-    pub(super) id_index: rustc_hash::FxHashMap<String, usize>,
     pub(super) item_data: Vec<Rc<PreparedItem>>,
-    pub(super) commentary: Vec<bool>,
-    activity_prefix: Vec<usize>,
-    pub(super) task_key: u64,
-    pub(super) has_timestamp: bool,
     pub(super) response_groups: Vec<Rc<ResponseGroup>>,
     pub(super) response_ends: Vec<Option<usize>>,
     pub(super) response_prose: Vec<Option<usize>>,
     pub(super) minimap_entries: Vec<MessageMinimapEntry>,
+    pub(super) structure: Rc<TranscriptStructure>,
+}
+
+impl std::ops::Deref for PreparedTranscript {
+    type Target = TranscriptStructure;
+
+    fn deref(&self) -> &Self::Target {
+        &self.structure
+    }
+}
+
+/// Indexes that survive text-only updates. Keep the reuse predicate in sync
+/// with every input read by these indexes and WorkIndex.
+pub(super) struct TranscriptStructure {
+    pub(super) id_index: rustc_hash::FxHashMap<String, usize>,
+    pub(super) commentary: Vec<bool>,
+    activity_prefix: Vec<usize>,
+    pub(super) task_key: u64,
+    pub(super) has_timestamp: bool,
     nearest_user: Vec<usize>,
     work_keys: rustc_hash::FxHashMap<usize, String>,
     next_nonuser: Vec<usize>,
@@ -325,7 +339,7 @@ impl TranscriptRenderCache {
         });
         let work = previous
             .filter(|old| {
-                Rc::ptr_eq(&old.prepared, &prepared)
+                Rc::ptr_eq(&old.prepared.structure, &prepared.structure)
                     && old.state.status.busy() == state.status.busy()
                     && old.state.saved.work_periods.len() == state.saved.work_periods.len()
                     && old
@@ -409,42 +423,6 @@ impl TranscriptRenderCache {
                     .unwrap_or_else(|| Rc::new(PreparedItem::new(item.clone())))
             })
             .collect();
-        let mut id_index = rustc_hash::FxHashMap::default();
-        for (index, item) in items.iter().enumerate() {
-            if let Some(id) = item["id"].as_str() {
-                id_index.entry(id.to_owned()).or_insert(index);
-            }
-        }
-        let mut commentary = vec![false; items.len()];
-        let mut following_activity = false;
-        for index in (0..items.len()).rev() {
-            let item = &items[index];
-            if item["type"] == "userMessage" {
-                following_activity = false;
-            }
-            if item["type"] == "agentMessage" {
-                commentary[index] = match item["phase"].as_str() {
-                    Some("commentary") => true,
-                    Some("final_answer") => false,
-                    _ => following_activity,
-                };
-                following_activity = true;
-            } else if item_data[index].tool {
-                following_activity = true;
-            }
-        }
-        let mut activity_prefix = Vec::with_capacity(items.len() + 1);
-        activity_prefix.push(0);
-        for (index, item) in items.iter().enumerate() {
-            activity_prefix.push(
-                activity_prefix[index]
-                    + usize::from(
-                        (item_data[index].tool && !tasks::is_checklist(item)) || commentary[index],
-                    ),
-            );
-        }
-        let task_key = task_cache_key(items);
-        let has_timestamp = items.iter().any(|item| item["groveReceivedAt"].is_u64());
         let unchanged = previous.map_or(0, |old| {
             old.item_data
                 .iter()
@@ -489,6 +467,81 @@ impl TranscriptRenderCache {
         });
         let tail_entries = message_minimap_entries_from(items, restart, Some(&item_data));
         minimap_entries.extend(tail_entries);
+        let structure = previous
+            .filter(|old| {
+                old.item_data.len() == items.len()
+                    && old.item_data[unchanged..]
+                        .iter()
+                        .zip(&item_data[unchanged..])
+                        .all(|(old, new)| {
+                            if Rc::ptr_eq(old, new) {
+                                return true;
+                            }
+                            let a = old.source.as_ref();
+                            let b = new.source.as_ref();
+                            old.tool == new.tool
+                                && a["id"] == b["id"]
+                                && a["type"] == b["type"]
+                                && a["phase"] == b["phase"]
+                                && a["groveReceivedAt"].is_u64() == b["groveReceivedAt"].is_u64()
+                                && !tasks::is_checklist(a)
+                                && !tasks::is_checklist(b)
+                        })
+            })
+            .map_or_else(
+                || Rc::new(TranscriptStructure::new(items, &item_data)),
+                |old| old.structure.clone(),
+            );
+        PreparedTranscript {
+            content,
+            item_data,
+            response_groups,
+            response_ends,
+            response_prose,
+            minimap_entries,
+            structure,
+        }
+    }
+}
+
+impl TranscriptStructure {
+    fn new(items: &[codex::TranscriptItem], item_data: &[Rc<PreparedItem>]) -> Self {
+        let mut id_index = rustc_hash::FxHashMap::default();
+        for (index, item) in items.iter().enumerate() {
+            if let Some(id) = item["id"].as_str() {
+                id_index.entry(id.to_owned()).or_insert(index);
+            }
+        }
+        let mut commentary = vec![false; items.len()];
+        let mut following_activity = false;
+        for index in (0..items.len()).rev() {
+            let item = &items[index];
+            if item["type"] == "userMessage" {
+                following_activity = false;
+            }
+            if item["type"] == "agentMessage" {
+                commentary[index] = match item["phase"].as_str() {
+                    Some("commentary") => true,
+                    Some("final_answer") => false,
+                    _ => following_activity,
+                };
+                following_activity = true;
+            } else if item_data[index].tool {
+                following_activity = true;
+            }
+        }
+        let mut activity_prefix = Vec::with_capacity(items.len() + 1);
+        activity_prefix.push(0);
+        for (index, item) in items.iter().enumerate() {
+            activity_prefix.push(
+                activity_prefix[index]
+                    + usize::from(
+                        (item_data[index].tool && !tasks::is_checklist(item)) || commentary[index],
+                    ),
+            );
+        }
+        let task_key = task_cache_key(items);
+        let has_timestamp = items.iter().any(|item| item["groveReceivedAt"].is_u64());
         let mut nearest_user = Vec::with_capacity(items.len() + 1);
         let mut latest_user = 0;
         for (index, item) in items.iter().enumerate() {
@@ -512,18 +565,12 @@ impl TranscriptRenderCache {
                 index
             };
         }
-        PreparedTranscript {
-            content,
+        Self {
             id_index,
-            item_data,
             commentary,
             activity_prefix,
             task_key,
             has_timestamp,
-            response_groups,
-            response_ends,
-            response_prose,
-            minimap_entries,
             nearest_user,
             work_keys,
             next_nonuser,

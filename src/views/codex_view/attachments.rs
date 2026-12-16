@@ -183,18 +183,14 @@ impl CodexView {
         }
         self.images.clone_from(&draft.images);
         self.reference.clone_from(&draft.reference);
-        for url in &self.images {
-            if let Some(image) = image_from_url(url) {
-                self.previews.insert(url.clone(), image);
-            }
-        }
+        self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
         self.input.update(cx, |input, cx| {
             input.set_value(draft.text.clone(), window, cx)
         });
         self.restore_image_tokens(window, cx);
         self.session.update(cx, |s, cx| {
             s.state.saved.draft = draft.text;
-            s.state.saved.draft_images = draft.images;
+            s.state.saved.draft_images = draft.images.into();
             s.state.saved.draft_reference = draft.reference;
             cx.notify();
         });
@@ -215,11 +211,7 @@ impl CodexView {
         self.images.clone_from(&draft.selection.images);
         self.remote_files.clone_from(&draft.selection.files);
         self.remote_destination.clone_from(&draft.destination);
-        for url in &self.images {
-            if let Some(image) = image_from_url(url) {
-                self.previews.insert(url.clone(), image);
-            }
-        }
+        self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
         self.input.update(cx, |input, cx| {
             input.set_value(draft.text.clone(), window, cx)
         });
@@ -264,6 +256,7 @@ impl CodexView {
         self.remote_files.clear();
         self.remote_destination = None;
         self.images.clear();
+        self.previews.clear();
         self.reference = None;
         self.session.update(cx, |s, cx| {
             s.send(Action::Draft(String::new()), cx);
@@ -555,6 +548,9 @@ impl CodexView {
             }
         });
         self.images.remove(index);
+        if index < self.previews.len() {
+            self.previews.remove(index);
+        }
         self.restore_image_tokens(window, cx);
         let text = self.input.read(cx).value().to_string();
         if self.queue_editor.is_none() {
@@ -578,6 +574,14 @@ impl CodexView {
     pub(super) fn paste_images(
         &mut self,
         images: Vec<gpui::Image>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.paste_shared_images(images.into_iter().map(Arc::new).collect(), window, cx);
+    }
+    pub(super) fn paste_shared_images(
+        &mut self,
+        images: Vec<Arc<gpui::Image>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -688,7 +692,7 @@ impl CodexView {
                                 });
                                 inserted += prefix.len() + value.len() + 1;
                                 this.picked_tokens.push(ComposerToken { value, decoration });
-                                this.previews.insert(url.clone(), image);
+                                this.previews.push(Some(image));
                                 this.images.push(url);
                             }
                             if selection != (cursor..cursor) {
@@ -730,7 +734,9 @@ impl CodexView {
     }
 }
 
-fn prepare_images(images: Vec<gpui::Image>) -> Result<Vec<(String, Arc<gpui::Image>)>, String> {
+fn prepare_images(
+    images: Vec<Arc<gpui::Image>>,
+) -> Result<Vec<(String, Arc<gpui::Image>)>, String> {
     use std::io::Cursor;
     if images.len() > 10
         || images
@@ -770,16 +776,17 @@ fn prepare_images(images: Vec<gpui::Image>) -> Result<Vec<(String, Arc<gpui::Ima
                 decoded
                     .write_to(&mut bytes, image::ImageFormat::Png)
                     .map_err(|error| format!("Couldn't prepare pasted image: {error}"))?;
-                gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.into_inner())
+                Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Png,
+                    bytes.into_inner(),
+                ))
             } else {
                 image
             };
-            let url = format!(
-                "data:{};base64,{}",
-                image.format.mime_type(),
-                STANDARD.encode(image.bytes())
-            );
-            Ok((url, Arc::new(image)))
+            let mut url = format!("data:{};base64,", image.format.mime_type());
+            url.reserve(image.bytes().len().div_ceil(3) * 4);
+            STANDARD.encode_string(image.bytes(), &mut url);
+            Ok((url, image))
         })
         .collect()
 }

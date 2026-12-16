@@ -37,7 +37,7 @@ fn saved() -> SavedSession {
         items: Vec::new().into(),
         work_periods: Vec::new(),
         draft: String::new(),
-        draft_images: Vec::new(),
+        draft_images: Default::default(),
         draft_reference: None,
         config_args: Vec::new(),
         native_config_version: 1,

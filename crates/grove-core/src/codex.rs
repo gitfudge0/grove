@@ -978,7 +978,7 @@ impl Actor {
         } else {
             let (text, images) = edit.composer_draft.unwrap_or((edit.text, edit.images));
             saved.draft = text;
-            saved.draft_images = images;
+            saved.draft_images = images.into();
         }
         saved.context = None;
         saved.context_details = None;
@@ -1046,7 +1046,7 @@ impl Actor {
             .is_some_and(|reference| reference.serialize(&self.state.saved.draft) == text);
         if !reference {
             self.state.saved.draft.clone_from(&text);
-            self.state.saved.draft_images.clone_from(&images);
+            self.state.saved.draft_images = images.clone().into();
         }
         let pending = Pending::Turn {
             submission,

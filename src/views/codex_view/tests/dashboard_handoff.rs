@@ -51,7 +51,7 @@ fn dashboard_pending_handoff_locks_mounted_draft_and_releases_on_failure(
                     session.state.saved.provider = provider;
                     session.state.saved.thread_id = None;
                     session.state.saved.draft = "Original launched prompt".into();
-                    session.state.saved.draft_images = view.images.clone();
+                    session.state.saved.draft_images = view.images.clone().into();
                     session.state.saved.draft_reference = Some(reference.clone());
                 });
                 view.launch_dashboard(window, cx);
@@ -126,7 +126,7 @@ fn dashboard_pending_submit_dispatches_once_when_unmounted_for_both_providers(
         state.status = Status::Starting;
         state.saved.draft = "Launch from the unmounted Dashboard".into();
         let image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1sAAAAASUVORK5CYII=".to_string();
-        state.saved.draft_images = vec![image.clone()];
+        state.saved.draft_images = vec![image.clone()].into();
         let reference = codex::ReferenceDraft {
             id: "quoted-source".into(),
             thread_id: Some("source".into()),

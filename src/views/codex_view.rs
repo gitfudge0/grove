@@ -872,7 +872,7 @@ pub struct CodexView {
     stop_confirmation_timer: Option<gpui::Task<()>>,
     conversation_focus: FocusHandle,
     images: Vec<String>,
-    previews: HashMap<String, Arc<gpui::Image>>,
+    previews: Vec<Option<Arc<gpui::Image>>>,
     transcript_previews:
         rustc_hash::FxHashMap<(usize, usize), (codex::TranscriptItem, Arc<gpui::Image>)>,
     pending_image_pastes: usize,
@@ -1244,8 +1244,7 @@ impl CodexView {
         match name {
             "attachments" => {
                 let url="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".to_owned();
-                self.previews
-                    .insert(url.clone(), image_from_url(&url).unwrap());
+                self.previews.push(image_from_url(&url));
                 self.images.push(url);
                 self.remote_files = vec!["notes.md".into(), "fixtures/".into()];
                 self.input.update(cx, |i, cx| {

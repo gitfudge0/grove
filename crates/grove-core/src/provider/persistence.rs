@@ -554,7 +554,7 @@ type DiskWorker = (PendingState, std::thread::JoinHandle<()>);
 #[derive(Default)]
 pub(crate) struct Background {
     worker: Option<DiskWorker>,
-    last: Option<(u64, Vec<u8>)>,
+    last: Option<(u64, Vec<u8>, super::saved_session::DraftImages)>,
     #[cfg(test)]
     directory: Option<PathBuf>,
 }
@@ -608,10 +608,15 @@ impl Background {
             .clone()
     }
     pub(crate) fn schedule(&mut self, saved: &SavedSession) -> Result<(), String> {
-        let head = strip_head(saved);
+        // Keep the immutable payload out of the comparison JSON. The actual
+        // writer still persists the full head for recovery.
+        let mut head = strip_head(saved);
+        let images = std::mem::take(&mut head.draft_images);
         let metadata = serde_json::to_vec(&(head, nested(saved))).map_err(|e| e.to_string())?;
-        let stamp = (saved.items.revision(), metadata);
-        if self.last.as_ref() == Some(&stamp) {
+        let stamp = (saved.items.revision(), metadata, images);
+        if self.last.as_ref().is_some_and(|(revision, meta, images)| {
+            *revision == stamp.0 && meta == &stamp.1 && images.shares_storage(&stamp.2)
+        }) {
             return Ok(());
         }
         self.enqueue(saved)?;
@@ -937,6 +942,25 @@ mod tests {
         assert!(!load(&head_path(dir.path())).unwrap().items.is_empty());
         persist(&saved, dir.path()).unwrap();
         assert_saved(&load(&head_path(dir.path())).unwrap(), &saved);
+    }
+    #[test]
+    fn image_only_changes_persist_without_payload_in_comparison_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut background = Background::default();
+        background.directory = Some(dir.path().to_owned());
+        let mut saved = saved();
+        saved.draft_images.push("x".repeat(1024 * 1024));
+        background.schedule(&saved).unwrap();
+        let (_, metadata, images) = background.last.as_ref().unwrap();
+        assert!(metadata.len() < 1024 * 1024);
+        assert!(images.shares_storage(&saved.draft_images));
+        saved.draft_images[0] = "replacement".into();
+        background.schedule(&saved).unwrap();
+        drop(background);
+        assert_eq!(
+            load(&head_path(dir.path())).unwrap().draft_images,
+            ["replacement"]
+        );
     }
     #[test]
     fn background_flush_and_drop_preserve_latest_snapshot_and_errors() {

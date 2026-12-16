@@ -33,9 +33,9 @@ struct File {
     data: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
-struct Batch {
+struct Batch<I = Vec<String>> {
     files: Vec<File>,
-    images: Vec<String>,
+    images: I,
 }
 
 fn valid_component(s: &str) -> bool {
@@ -167,7 +167,7 @@ fn pack(selection: &Selection) -> Result<Vec<u8>> {
     }
     let bytes = serde_json::to_vec(&Batch {
         files,
-        images: selection.images.clone(),
+        images: &selection.images,
     })?;
     ensure!(bytes.len() <= MAX_BODY, "Attachments too large");
     Ok(bytes)
@@ -689,7 +689,7 @@ mod tests {
             "file\nname",
             "duplicate",
         ] {
-            let batch = Batch {
+            let batch: Batch = Batch {
                 images: vec![],
                 files: ["duplicate", name]
                     .into_iter()
@@ -830,7 +830,7 @@ mod tests {
                 SavedSession::empty(random(), provider, "project".into(), "/checkout".into());
             let session = cx.new(|cx| CodexSession::draft_pending(saved, cx));
             let base = tempfile::tempdir().unwrap();
-            let data = serde_json::to_vec(&Batch {
+            let data = serde_json::to_vec(&Batch::<Vec<String>> {
                 files: vec![File {
                     name: vec!["notes.md".into()],
                     data: Some(STANDARD.encode("draft")),

@@ -275,7 +275,7 @@ fn activity_reply_queue_and_steer_preserve_identical_main_draft() {
     actor.state.status = Status::Working;
     actor.state.turn_id = Some("busy".into());
     actor.state.saved.draft = "same text".into();
-    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()];
+    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor.state.saved.draft_reference = Some(ReferenceDraft {
         id: "reference".into(),
         thread_id: Some("source-thread".into()),
@@ -361,7 +361,7 @@ fn project_prompt_preserves_composer_and_uses_native_queue() {
     actor.state.turn_id = Some("busy".into());
     actor.state.saved.draft = "same text".into();
     actor.state.saved.draft_reference = Some(reference("preserved"));
-    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()];
+    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor
         .action(Action::ProjectPrompt {
             id: 41,
@@ -558,13 +558,13 @@ fn interrupted_queue_requires_explicit_resume_and_survives_rejection() {
 fn rejected_submission_is_exact_and_survives_retry_until_new_outcome() {
     let mut actor = actor();
     actor.state.saved.draft = "Retry my draft".into();
-    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()];
+    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     // The actor may reject after the UI queued against a stale idle snapshot.
     assert!(actor
         .action(Action::Submit {
             id: 41,
             text: "Retry my draft".into(),
-            images: actor.state.saved.draft_images.clone()
+            images: actor.state.saved.draft_images.to_vec()
         })
         .is_err());
     assert_eq!(actor.state.rejected_submission, Some(41));
@@ -577,7 +577,7 @@ fn rejected_submission_is_exact_and_survives_retry_until_new_outcome() {
             kind: Pending::Turn {
                 submission: Some(42),
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
@@ -597,7 +597,7 @@ fn rejected_submission_is_exact_and_survives_retry_until_new_outcome() {
             kind: Pending::Turn {
                 submission: Some(43),
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
@@ -616,14 +616,14 @@ fn rejected_submission_is_exact_and_survives_retry_until_new_outcome() {
 fn unrelated_turn_ack_cannot_acknowledge_a_ui_submission() {
     let mut actor = actor();
     actor.state.saved.draft = "UI draft".into();
-    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()];
+    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor.pending.insert(
         1,
         Request {
             kind: Pending::Turn {
                 submission: None,
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
@@ -638,13 +638,13 @@ fn unrelated_turn_ack_cannot_acknowledge_a_ui_submission() {
             kind: Pending::Turn {
                 submission: Some(41),
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
     );
     actor.state.saved.draft = "UI draft".into();
-    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()];
+    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor
         .message(json!({"id":2,"error":{"message":"busy"}}))
         .unwrap();
@@ -657,7 +657,7 @@ fn unrelated_turn_ack_cannot_acknowledge_a_ui_submission() {
             kind: Pending::Turn {
                 submission: Some(42),
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
@@ -675,7 +675,7 @@ fn unrelated_turn_ack_cannot_acknowledge_a_ui_submission() {
             kind: Pending::Turn {
                 submission: None,
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
@@ -690,14 +690,14 @@ fn unrelated_turn_ack_cannot_acknowledge_a_ui_submission() {
 fn prompt_acknowledgement_changes_only_after_successful_turn_response() {
     let mut actor = actor();
     let before_submission = actor.state.clone();
-    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()];
+    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor.pending.insert(
         8,
         Request {
             kind: Pending::Turn {
                 submission: None,
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
@@ -716,7 +716,7 @@ fn prompt_acknowledgement_changes_only_after_successful_turn_response() {
             kind: Pending::Turn {
                 submission: None,
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
@@ -744,7 +744,7 @@ fn pending_start_blocks_second_prompt_without_turn_identity() {
             kind: Pending::Turn {
                 submission: None,
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },

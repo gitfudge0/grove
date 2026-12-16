@@ -105,23 +105,58 @@ pub struct TranscriptItems {
     values: Arc<Vec<TranscriptItem>>,
     #[serde(skip, default = "next_revision")]
     revision: u64,
+    // Last shared snapshot and earliest index touched by tracked writes.
+    #[serde(skip)]
+    edit_base: Option<(u64, usize)>,
 }
 impl TranscriptItems {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    /// A missed intermediate snapshot or arbitrary mutable borrow falls back
+    /// to equality, so sibling branches cannot reuse each other's appended rows.
+    pub fn common_prefix_len(&self, previous: &Self) -> usize {
+        if self.revision == previous.revision {
+            return previous.len();
+        }
+        let start = self
+            .edit_base
+            .filter(|(base, _)| *base == previous.revision)
+            .map_or(0, |(_, index)| index);
+        start
+            + previous[start..]
+                .iter()
+                .zip(self[start..].iter())
+                .take_while(|(a, b)| a == b)
+                .count()
+    }
+    fn changing_from(&mut self, index: usize) -> &mut Vec<TranscriptItem> {
+        if Arc::strong_count(&self.values) > 1 {
+            self.edit_base = Some((self.revision, index));
+        } else if let Some((_, start)) = &mut self.edit_base {
+            *start = (*start).min(index);
+        }
+        self.revision = next_revision();
+        Arc::make_mut(&mut self.values)
+    }
+    pub(crate) fn edit_item(&mut self, index: usize) -> &mut TranscriptItem {
+        assert!(index < self.len());
+        &mut self.changing_from(index)[index]
+    }
     pub fn push(&mut self, item: impl Into<TranscriptItem>) {
-        self.deref_mut().push(item.into());
+        self.changing_from(self.len()).push(item.into());
     }
     pub fn extend<I>(&mut self, items: I)
     where
         I: IntoIterator,
         I::Item: Into<TranscriptItem>,
     {
-        self.deref_mut().extend(items.into_iter().map(Into::into));
+        self.changing_from(self.len())
+            .extend(items.into_iter().map(Into::into));
     }
     /// Clearing a conversation never needs a copy of the discarded payload.
     pub fn clear(&mut self) {
+        self.edit_base = None;
         self.values = Arc::new(Vec::new());
         self.revision = next_revision();
     }
@@ -153,6 +188,7 @@ impl Deref for TranscriptItems {
 }
 impl DerefMut for TranscriptItems {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        self.edit_base = None;
         self.revision = next_revision();
         Arc::make_mut(&mut self.values)
     }
@@ -193,6 +229,7 @@ impl FromIterator<TranscriptItem> for TranscriptItems {
         Self {
             values: Arc::new(Vec::from_iter(items)),
             revision: next_revision(),
+            edit_base: None,
         }
     }
 }
@@ -261,6 +298,28 @@ impl PartialEq<Vec<Value>> for SharedValues {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn append_prefix_handles_branches_and_untracked_edits() {
+        let base: TranscriptItems = vec![json!("a")].into();
+        let mut left = base.clone();
+        left.push(json!("b"));
+        left.extend([json!("c")]);
+        assert_eq!(left.edit_base, Some((base.revision(), 1)));
+        assert_eq!(left.common_prefix_len(&base), 1);
+        let mut right = base.clone();
+        right.push(json!("d"));
+        assert_eq!(left.common_prefix_len(&right), 1);
+        let before = left.clone();
+        *left.edit_item(2) = json!("stream").into();
+        assert_eq!(left.common_prefix_len(&before), 2);
+        *left.edit_item(1) = json!("earlier").into();
+        assert_eq!(left.common_prefix_len(&before), 1);
+        left[0] = json!("different").into();
+        assert_eq!(left.common_prefix_len(&base), 0);
+        right.clear();
+        assert_eq!(right.common_prefix_len(&base), 0);
+    }
+
     #[test]
     fn edits_share_untouched_payloads_and_preserve_previous_snapshots() {
         let original: TranscriptItems = vec![json!({"id":"image", "result":{"content":[{"type":"image","data":"large image payload".repeat(10000)}]}}), json!({"id":"prose", "text":"before"})].into();

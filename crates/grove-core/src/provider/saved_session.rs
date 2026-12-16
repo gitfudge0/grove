@@ -102,7 +102,7 @@ pub struct SavedSession {
     #[serde(default)]
     pub draft: String,
     #[serde(default)]
-    pub draft_images: Vec<String>,
+    pub draft_images: DraftImages,
     #[serde(default)]
     pub draft_reference: Option<ReferenceDraft>,
     #[serde(default)]
@@ -266,7 +266,8 @@ impl SavedSession {
                     None
                 }
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         fork.draft_reference = None;
         fork.session_review = SessionReview::default();
         fork.side_chats.clear();
@@ -334,7 +335,7 @@ impl SavedSession {
             self.rewind_drafts.push(SavedComposerDraft {
                 id,
                 text: std::mem::take(&mut self.draft),
-                images: std::mem::take(&mut self.draft_images),
+                images: std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.draft_images).0),
                 reference: self.draft_reference.take(),
             });
         }
@@ -352,7 +353,7 @@ impl SavedSession {
         } else {
             self.draft = text;
         }
-        self.draft_images = images;
+        self.draft_images = images.into();
     }
     pub(crate) fn restore_rewind_draft(&mut self, id: &str) -> Result<(), String> {
         let index = self
@@ -362,7 +363,9 @@ impl SavedSession {
             .ok_or("This saved draft is no longer available.")?;
         let mut draft = self.rewind_drafts.remove(index);
         std::mem::swap(&mut self.draft, &mut draft.text);
-        std::mem::swap(&mut self.draft_images, &mut draft.images);
+        draft.images = std::sync::Arc::unwrap_or_clone(
+            std::mem::replace(&mut self.draft_images, draft.images.into()).0,
+        );
         std::mem::swap(&mut self.draft_reference, &mut draft.reference);
         if !draft.text.is_empty() || !draft.images.is_empty() || draft.reference.is_some() {
             self.rewind_drafts.insert(index, draft);
@@ -460,7 +463,7 @@ impl SavedSession {
             items: TranscriptItems::default(),
             work_periods: Vec::new(),
             draft: String::new(),
-            draft_images: Vec::new(),
+            draft_images: Default::default(),
             draft_reference: None,
             config_args: Vec::new(),
             native_config_version: 1,
@@ -523,4 +526,50 @@ impl SavedSession {
             self.draft_reference = None;
         }
     }
+}
+
+/// Provider snapshots share encoded attachments until the draft changes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DraftImages(std::sync::Arc<Vec<String>>);
+impl DraftImages {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub(super) fn shares_storage(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl From<Vec<String>> for DraftImages {
+    fn from(images: Vec<String>) -> Self {
+        Self(std::sync::Arc::new(images))
+    }
+}
+impl std::ops::Deref for DraftImages {
+    type Target = Vec<String>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for DraftImages {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+impl<T: ?Sized> PartialEq<T> for DraftImages
+where
+    Vec<String>: PartialEq<T>,
+{
+    fn eq(&self, other: &T) -> bool {
+        self.0.as_ref() == other
+    }
+}
+#[test]
+fn draft_images_share_snapshot_bytes_and_preserve_json() {
+    let mut images: DraftImages = vec!["url".to_string()].into();
+    let snapshot = images.clone();
+    assert!(images.shares_storage(&snapshot));
+    images.push("new".into());
+    assert_eq!(serde_json::to_string(&snapshot).unwrap(), r#"["url"]"#);
+    assert_eq!(images.len(), 2);
 }

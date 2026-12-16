@@ -249,7 +249,7 @@ impl Actor {
             Action::EditMessageInline { index, message_id } => {
                 let draft = (
                     self.state.saved.draft.clone(),
-                    self.state.saved.draft_images.clone(),
+                    self.state.saved.draft_images.to_vec(),
                 );
                 self.edit_message(index, message_id, Some(draft))?;
             }
@@ -483,7 +483,7 @@ impl Actor {
                         draft_images.clone_from(&images);
                     }
                 }
-                self.state.saved.draft_images = images;
+                self.state.saved.draft_images = images.into();
             }
             Action::Metadata { project, roots } => {
                 self.state.saved.project = project;

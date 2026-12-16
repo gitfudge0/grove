@@ -178,13 +178,7 @@ impl CodexView {
     pub(super) fn restore_queue_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = self.queue_editor.take() {
             self.images = editor.images;
-            for url in &self.images {
-                if !self.previews.contains_key(url) {
-                    if let Some(image) = image_from_url(url) {
-                        self.previews.insert(url.clone(), image);
-                    }
-                }
-            }
+            self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
             self.picked_tokens = editor.tokens;
             self.input.update(cx, |input, cx| {
                 input.set_value(editor.draft.clone(), window, cx);
@@ -246,13 +240,7 @@ impl CodexView {
                     editor.tokens.clone_from(&self.picked_tokens);
                     editor.loaded = true;
                     self.images = prompt.images.clone();
-                    for url in &self.images {
-                        if !self.previews.contains_key(url) {
-                            if let Some(image) = image_from_url(url) {
-                                self.previews.insert(url.clone(), image);
-                            }
-                        }
-                    }
+                    self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
                     self.picked_tokens.clear();
                     let text = if let Some((reference, reply)) = reference_prompt(&prompt.text) {
                         editor.reference = Some(reference);

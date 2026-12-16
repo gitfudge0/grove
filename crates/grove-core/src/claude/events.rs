@@ -746,7 +746,7 @@ impl Actor {
                     && self.state.saved.draft_reference.is_none()
                 {
                     self.state.saved.draft = prompt.text;
-                    self.state.saved.draft_images = prompt.images;
+                    self.state.saved.draft_images = prompt.images.into();
                 }
             }
             self.input_uuid = None;
@@ -1018,16 +1018,16 @@ impl Actor {
                 let Some(id) = self.blocks.get(&index) else {
                     return;
                 };
-                let Some(item) = self
+                let Some(at) = self
                     .state
                     .saved
                     .items
-                    .iter_mut()
-                    .rev()
-                    .find(|item| item["id"] == *id)
+                    .iter()
+                    .rposition(|item| item["id"] == *id)
                 else {
                     return;
                 };
+                let item = self.state.saved.items.edit_item(at);
                 let delta = &event["delta"];
                 if let Some(text) = delta["text"].as_str() {
                     provider::append_json_text(&mut item["text"], text);

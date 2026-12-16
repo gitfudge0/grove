@@ -59,11 +59,7 @@ impl CodexView {
         cx: &mut Context<Self>,
     ) {
         self.images.clone_from(&state.saved.draft_images);
-        self.previews = self
-            .images
-            .iter()
-            .filter_map(|url| image_from_url(url).map(|image| (url.clone(), image)))
-            .collect();
+        self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
         self.reference.clone_from(&state.saved.draft_reference);
         self.reference_expanded = false;
         self.picked_tokens.clear();
@@ -101,7 +97,7 @@ impl CodexView {
                 s.state.saved.rewind_drafts.push(previous);
             }
             s.state.saved.draft = draft.text;
-            s.state.saved.draft_images = draft.images;
+            s.state.saved.draft_images = draft.images.into();
             s.state.saved.draft_reference = draft.reference;
             cx.notify();
         });

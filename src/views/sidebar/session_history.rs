@@ -123,31 +123,37 @@ impl Sidebar {
             return;
         }
         let workspace = self.active_workspace;
-        let store = &cx.global::<SettingsState>().store;
-        let sessions = self
-            .session_history
-            .iter()
-            .filter(|saved| history_in_scope(store, workspace, &saved.project, &saved.cwd, None))
-            .cloned()
-            .collect::<Vec<_>>();
         self.history_search_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
+            // Resolve ownership only after the debounce. Keep enough to search,
+            // without copying draft images or other saved session metadata.
+            let Ok(sessions) = this.update(cx, |this, cx| {
+                let scope = HistoryScope::new(&cx.global::<SettingsState>().store, workspace);
+                this.session_history
+                    .iter()
+                    .filter(|saved| scope.includes(&saved.project, &saved.cwd, None))
+                    .map(|saved| (saved.key.clone(), saved.items.clone()))
+                    .collect::<Vec<_>>()
+            }) else {
+                return;
+            };
             let search_query = query.clone();
             let matches = cx
                 .background_spawn(async move {
                     let mut matches = HashMap::new();
-                    for metadata in sessions {
-                        let saved = if metadata.items.is_empty() {
-                            grove_core::codex::load_history_session(&metadata.key).ok()
+                    for (key, items) in sessions {
+                        let items = if items.is_empty() {
+                            let Ok(saved) = grove_core::codex::load_history_session(&key) else {
+                                continue;
+                            };
+                            saved.items
                         } else {
-                            Some(metadata)
+                            items
                         };
-                        if let Some(saved) = saved {
-                            if let Some(excerpt) = transcript_match(&saved, &search_query) {
-                                matches.insert(saved.key, excerpt);
-                            }
+                        if let Some(excerpt) = transcript_match(&items, &search_query) {
+                            matches.insert(key, excerpt);
                         }
                     }
                     matches
@@ -288,10 +294,9 @@ impl Sidebar {
         use gpui_component::{input::Input, Sizable};
         let store = &cx.global::<SettingsState>().store;
         let query = self.history_search.read(cx).value().trim().to_lowercase();
+        let scope = HistoryScope::new(store, self.active_workspace);
         let in_scope = |project: &str, cwd: &str, apply_filter: bool| {
-            history_in_scope(
-                store,
-                self.active_workspace,
+            scope.includes(
                 project,
                 cwd,
                 if apply_filter {
@@ -308,28 +313,19 @@ impl Sidebar {
                     .is_none_or(|filter| filter == agent)
                 && (query.is_empty() || history_matches(&query, title, project, cwd))
         };
+        let registry = self.runtime.read(cx).registry.read(cx);
+        let live_keys = registry
+            .all()
+            .iter()
+            .filter_map(|meta| registry.codex(meta.id))
+            .map(|session| session.read(cx).state.saved.key.as_str())
+            .collect::<HashSet<_>>();
         let all_native = self
             .session_history
             .iter()
             .filter(|saved| {
-                in_scope(&saved.project, &saved.cwd, false)
-                    && !self
-                        .runtime
-                        .read(cx)
-                        .registry
-                        .read(cx)
-                        .all()
-                        .iter()
-                        .any(|m| {
-                            self.runtime
-                                .read(cx)
-                                .registry
-                                .read(cx)
-                                .codex(m.id)
-                                .is_some_and(|session| {
-                                    session.read(cx).state.saved.key == saved.key
-                                })
-                        })
+                !live_keys.contains(saved.key.as_str())
+                    && in_scope(&saved.project, &saved.cwd, false)
             })
             .collect::<Vec<_>>();
         let all_cli = self
@@ -369,24 +365,17 @@ impl Sidebar {
                 )
             })
             .collect::<Vec<_>>();
-        let checkout_names: HashMap<String, String> = records
-            .iter()
-            .map(|s| s.cwd.as_str())
-            .chain(cli_records.iter().map(|s| s.cwd.as_str()))
-            .map(|cwd| {
-                let owner = grove_core::session_meta::project_owner(&store.projects, cwd).ok();
-                (
-                    cwd.to_string(),
-                    history_checkout_name(cwd, owner.map(|p| p.path.as_str())),
-                )
-            })
-            .collect();
         let selected_native = records
             .iter()
             .find(|s| matches!(&self.session_history_selected, Some(HistorySelection::Native(key)) if key == &s.key));
         let selected_cli = cli_records
             .iter()
             .find(|s| matches!(&self.session_history_selected, Some(HistorySelection::Cli(key)) if key == &s.key));
+        let checkout = selected_native
+            .map(|s| &s.cwd)
+            .or_else(|| selected_cli.map(|s| &s.cwd))
+            .map(|cwd| history_checkout_name(cwd, scope.owner(cwd)))
+            .unwrap_or_default();
         let project_label = self
             .history_project_filter
             .as_ref()
@@ -671,7 +660,7 @@ impl Sidebar {
             let header = history_detail_header(
                 s.title.as_deref().unwrap_or(&s.label),
                 &s.project,
-                &checkout_names[&s.cwd],
+                &checkout,
                 cx.global::<SettingsState>()
                     .store
                     .project_appearance(&s.cwd)
@@ -700,7 +689,7 @@ impl Sidebar {
             let header = history_detail_header(
                 s.title.as_deref().unwrap_or(&s.label),
                 &s.project,
-                &checkout_names[&s.cwd],
+                &checkout,
                 cx.global::<SettingsState>()
                     .store
                     .project_appearance(&s.cwd)
@@ -815,12 +804,11 @@ fn history_checkout_name(cwd: &str, project_path: Option<&str>) -> String {
         .to_string()
 }
 
-fn transcript_match(saved: &grove_core::codex::SavedSession, query: &str) -> Option<String> {
+fn transcript_match(items: &grove_core::provider::TranscriptItems, query: &str) -> Option<String> {
     if query.is_empty() {
         return None;
     }
-    saved
-        .items
+    items
         .iter()
         .map(|item| grove_core::codex::item_text(item))
         .find(|text| text.to_lowercase().contains(query))
@@ -952,20 +940,43 @@ mod history_filter_tests {
     }
 }
 
-fn history_in_scope(
-    store: &grove_core::storage::Store,
+// Ownership canonicalizes paths on disk. Resolve each distinct checkout
+// once per render or search, never across workspace or filesystem changes.
+struct HistoryScope<'a> {
+    store: &'a grove_core::storage::Store,
     workspace: u64,
-    project: &str,
-    cwd: &str,
-    project_filter: Option<&str>,
-) -> bool {
-    if project.is_empty() {
-        return project_filter.is_none();
+    owners: std::cell::RefCell<HashMap<String, Option<&'a str>>>,
+}
+
+impl<'a> HistoryScope<'a> {
+    fn new(store: &'a grove_core::storage::Store, workspace: u64) -> Self {
+        Self {
+            store,
+            workspace,
+            owners: Default::default(),
+        }
     }
-    grove_core::session_meta::project_owner(&store.projects, cwd).is_ok_and(|owner| {
-        store.project_workspace_id(&owner.path) == workspace
-            && project_filter.is_none_or(|path| path == owner.path)
-    })
+
+    fn owner(&self, cwd: &str) -> Option<&'a str> {
+        if let Some(owner) = self.owners.borrow().get(cwd) {
+            return *owner;
+        }
+        let owner = grove_core::session_meta::project_owner(&self.store.projects, cwd)
+            .ok()
+            .map(|project| project.path.as_str());
+        self.owners.borrow_mut().insert(cwd.to_owned(), owner);
+        owner
+    }
+
+    fn includes(&self, project: &str, cwd: &str, filter: Option<&str>) -> bool {
+        if project.is_empty() {
+            return filter.is_none();
+        }
+        self.owner(cwd).is_some_and(|path| {
+            self.store.project_workspace_id(path) == self.workspace
+                && filter.is_none_or(|selected| selected == path)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -973,23 +984,11 @@ mod projectless_history_tests {
     #[test]
     fn projectless_history_is_global_but_excluded_by_project_filter() {
         let store = grove_core::storage::Store::default();
-        let workspace = store.workspaces.active;
-        assert!(super::history_in_scope(
-            &store,
-            workspace,
-            "",
-            "/home/user",
-            None
-        ));
-        assert!(!super::history_in_scope(
-            &store,
-            workspace,
-            "",
-            "/home/user",
-            Some("/project")
-        ));
-        assert!(!super::history_in_scope(
-            &store, workspace, "Missing", "/missing", None
-        ));
+        let scope = super::HistoryScope::new(&store, store.workspaces.active);
+        assert!(scope.includes("", "/home/user", None));
+        assert!(!scope.includes("", "/home/user", Some("/project")));
+        assert!(!scope.includes("Missing", "/missing", None));
+        assert_eq!(scope.owner("/missing"), None);
+        assert_eq!(scope.owners.borrow().len(), 1);
     }
 }

@@ -232,11 +232,19 @@ impl ProjectTree {
     }
 
     /// Failures drop the cached entry rather than leaving stale data on screen.
-    pub fn apply_git_poll(&mut self, fresh: HashMap<String, WorktreeGitState>, stale: &[String]) {
-        self.git_state.extend(fresh);
-        for path in stale {
-            self.git_state.remove(path);
+    pub fn apply_git_poll(
+        &mut self,
+        fresh: HashMap<String, WorktreeGitState>,
+        stale: &[String],
+    ) -> bool {
+        let mut changed = false;
+        for (path, state) in fresh {
+            changed |= self.git_state.insert(path, state) != Some(state);
         }
+        for path in stale {
+            changed |= self.git_state.remove(path).is_some();
+        }
+        changed
     }
 
     /// Stamps `last_git_poll` as a side effect when true — a caller must not call and discard, that still burns the window.
@@ -339,8 +347,9 @@ impl ProjectTree {
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
-                this.apply_git_poll(fresh, &stale);
-                cx.notify();
+                if this.apply_git_poll(fresh, &stale) {
+                    cx.notify();
+                }
             });
             inflight.store(false, Ordering::Release);
         }));
@@ -551,10 +560,16 @@ mod tests {
         };
         let mut fresh = HashMap::new();
         fresh.insert("/a".to_string(), state);
-        tree.apply_git_poll(fresh, &[]);
+        assert!(tree.apply_git_poll(fresh.clone(), &[]));
+        assert!(!tree.apply_git_poll(fresh, &[]));
+        assert!(tree.apply_git_poll(
+            HashMap::from([("/a".to_string(), WorktreeGitState { added: 2, ..state })]),
+            &[]
+        ));
         assert!(tree.git_suffixes().contains_key("/a"));
 
-        tree.apply_git_poll(HashMap::new(), &["/a".to_string()]);
+        assert!(tree.apply_git_poll(HashMap::new(), &["/a".to_string()]));
+        assert!(!tree.apply_git_poll(HashMap::new(), &["/a".to_string()]));
         assert!(tree.git_suffixes().is_empty());
     }
 

@@ -144,7 +144,7 @@ fn speed_persistence_migration_and_catalog_request_fields() {
     ])
     .into();
     actor.state.saved.draft = "untouched".into();
-    actor.state.saved.draft_images = vec!["attachment".into()];
+    actor.state.saved.draft_images = vec!["attachment".into()].into();
     actor.action(Action::SetSpeed(Speed::Fast)).unwrap();
     assert_eq!(actor.turn_params(vec![])["serviceTierForTurn"], "priority");
     assert!(actor.state.reported_speed.is_none());

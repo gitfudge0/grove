@@ -153,6 +153,8 @@ pub enum Op {
     Session(SessionCommand),
     Suggest(String),
     History {
+        #[serde(default)]
+        child_deltas: bool,
         base: u64,
         offset: usize,
     },

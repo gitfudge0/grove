@@ -326,7 +326,7 @@ impl Actor {
             Action::EditMessageInline { index, message_id } => {
                 let draft = (
                     self.state.saved.draft.clone(),
-                    self.state.saved.draft_images.clone(),
+                    self.state.saved.draft_images.to_vec(),
                 );
                 self.edit_message_with_draft(index, message_id, Some(draft))?;
             }
@@ -681,7 +681,7 @@ impl Actor {
                         draft_images.clone_from(&images);
                     }
                 }
-                self.state.saved.draft_images = images;
+                self.state.saved.draft_images = images.into();
             }
             Action::RegenerateTitle => {
                 self.title_generator.cancel();

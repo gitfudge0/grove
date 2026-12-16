@@ -188,7 +188,11 @@ fn remote_history_pending_errors_and_recovery_publish_once_per_poll() {
         }
         assert!(matches!(
             link.get::<Request>().unwrap().op,
-            Op::History { base: 0, offset: 0 }
+            Op::History {
+                base: 0,
+                offset: 0,
+                ..
+            }
         ));
         let response = if index < 4 {
             Response::Error("Session unavailable".into())
@@ -206,6 +210,7 @@ fn remote_history_pending_errors_and_recovery_publish_once_per_poll() {
                     access,
                     0,
                     0,
+                    true,
                     Some(&snapshot),
                 )
                 .unwrap()

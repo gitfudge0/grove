@@ -395,7 +395,7 @@ fn linked_fixture(
             FIXTURE_PATH.into(),
         );
         saved.draft = "Keep this follow-up draft while reading changes".into();
-        saved.draft_images = vec!["retained-image-draft".into()];
+        saved.draft_images = vec!["retained-image-draft".into()].into();
         let mut snapshot = grove_core::codex::Snapshot::new(saved);
         snapshot.status = grove_core::codex::Status::Idle;
         let session = cx.new(|cx| {

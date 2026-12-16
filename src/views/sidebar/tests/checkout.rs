@@ -141,7 +141,7 @@ fn session_navigation_closes_settings_and_focuses_same_or_different_session(
                 items: Vec::new().into(),
                 work_periods: Vec::new(),
                 draft: String::new(),
-                draft_images: Vec::new(),
+                draft_images: Default::default(),
                 draft_reference: None,
                 config_args: Vec::new(),
                 native_config_version: 1,

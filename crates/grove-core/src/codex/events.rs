@@ -329,7 +329,7 @@ impl Actor {
                 && !ReferenceDraft::is_canonical_prompt(text)
             {
                 self.state.saved.draft.clone_from(text);
-                self.state.saved.draft_images.clone_from(images);
+                self.state.saved.draft_images = images.clone().into();
             }
         }
         if let Pending::Turn {

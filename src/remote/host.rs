@@ -430,7 +430,11 @@ impl Host {
             return Ok(Some(Response::State(Box::new(s))));
         }
         match req.op {
-            Op::History { base, offset } => {
+            Op::History {
+                base,
+                offset,
+                child_deltas,
+            } => {
                 let session = native.context("Session unavailable")?.read(cx);
                 ensure!(
                     session.history_ready()
@@ -447,7 +451,7 @@ impl Host {
                             .history
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .serve(scope, access, base, offset, snapshot.as_ref())
+                            .serve(scope, access, base, offset, child_deltas, snapshot.as_ref())
                             .unwrap_or_else(|e| Response::Error(e.to_string()));
                         let _ = reply.send(response);
                     })

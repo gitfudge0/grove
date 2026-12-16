@@ -1307,7 +1307,7 @@ impl Actor {
         } else {
             let (text, images) = edit.composer_draft.unwrap_or((edit.text, edit.images));
             saved.draft = text;
-            saved.draft_images = images;
+            saved.draft_images = images.into();
         }
         saved.pending_edit = None;
         saved.context = None;

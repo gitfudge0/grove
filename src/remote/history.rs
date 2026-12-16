@@ -6,7 +6,9 @@ use grove_core::provider::{self, Snapshot, TranscriptItems, WorkPeriod};
 use serde_json::{json, Value};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const PAGE: usize = 512 * 1024;
+// Leave room for the JSON envelope after base64 expansion under the
+// encrypted transport's 2 MiB record limit.
+const PAGE: usize = 1440 * 1024;
 const LIMIT: usize = 128 * 1024 * 1024;
 
 // Approval provenance and publication can arrive after the transcript item.
@@ -80,6 +82,7 @@ pub(super) fn revision(s: &Snapshot, access: Access) -> u64 {
     for (key, child) in &s.subagent_activity {
         key.hash(&mut h);
         child.items.revision().hash(&mut h);
+        child.observed_at.is_some().hash(&mut h);
         child.refresh_error.hash(&mut h);
         child.truncated.hash(&mut h);
     }
@@ -151,6 +154,7 @@ pub(super) struct Transfer {
     revision: u64,
     source: TranscriptItems,
     projection: u64,
+    child_revisions: std::collections::HashMap<String, u64>,
     bytes: Vec<u8>,
     next: usize,
 }
@@ -161,6 +165,7 @@ impl Transfer {
         access: Access,
         base: u64,
         offset: usize,
+        child_deltas: bool,
         snapshot: Option<&Snapshot>,
     ) -> Result<Response> {
         if self.scope.as_ref() != Some(&scope) {
@@ -173,12 +178,9 @@ impl Transfer {
             let s = snapshot.context("Missing snapshot")?;
             let items = &s.saved.items;
             let projection = projection_key(s);
-            let prefix = if base != 0 && base == self.revision && self.projection == projection {
-                self.source
-                    .iter()
-                    .zip(items.iter())
-                    .take_while(|(a, b)| a == b)
-                    .count()
+            let matches_base = base != 0 && base == self.revision && self.projection == projection;
+            let prefix = if matches_base {
+                items.common_prefix_len(&self.source)
             } else {
                 0
             };
@@ -216,13 +218,25 @@ impl Transfer {
                 prefix,
                 rows,
                 periods,
-                activity: super::activity::Details::capture(s, access),
+                activity: super::activity::Details::capture(
+                    s,
+                    access,
+                    (child_deltas && matches_base).then_some(&self.child_revisions),
+                ),
             };
             let bytes = serde_json::to_vec(&delta)?;
             ensure!(
                 bytes.len() <= LIMIT,
                 "Conversation exceeds the history transfer limit"
             );
+            self.child_revisions.clear();
+            if child_deltas && access >= Access::Agents {
+                self.child_revisions.extend(
+                    s.subagent_activity
+                        .iter()
+                        .map(|(id, child)| (id.clone(), child.items.revision())),
+                );
+            }
             self.source = items.clone();
             self.revision = delta.revision;
             self.projection = projection;
@@ -273,7 +287,9 @@ impl Display {
 pub(super) struct Mirror {
     session: u64,
     generation: String,
-    rows: TranscriptItems,
+    source_len: usize,
+    // Source offsets of visible rows, including gaps left by access filtering.
+    indices: Vec<usize>,
     display: Display,
 }
 impl Mirror {
@@ -283,19 +299,25 @@ impl Mirror {
     pub(super) fn ready(&self, target: &Target) -> bool {
         self.matches(target) && self.display.revision != 0
     }
-    fn merge(&mut self, delta: Delta) -> Result<()> {
-        ensure!(delta.prefix <= self.rows.len(), "Invalid history prefix");
-        self.rows.truncate(delta.prefix);
-        self.rows.extend(delta.rows);
-        let mut indices = vec![];
-        let mut items = TranscriptItems::default();
-        for (index, item) in self.rows.iter().enumerate() {
+    fn merge(&mut self, mut delta: Delta) -> Result<()> {
+        ensure!(delta.prefix <= self.source_len, "Invalid history prefix");
+        delta.activity.restore_children(&self.display.activity)?;
+        self.source_len = delta.prefix + delta.rows.len();
+        let retained = self.indices.partition_point(|&i| i < delta.prefix);
+        self.indices.truncate(retained);
+        let mut items = std::mem::take(&mut self.display.items);
+        if retained == 0 && !items.is_empty() {
+            items.clear();
+        } else if retained < items.len() {
+            items.truncate(retained);
+        }
+        for (offset, item) in delta.rows.into_iter().enumerate() {
             if !item.is_null() {
-                indices.push(index);
-                items.push(item.clone());
+                self.indices.push(delta.prefix + offset);
+                items.push(item);
             }
         }
-        let pos = |n| indices.partition_point(|&i| i < n);
+        let pos = |n| self.indices.partition_point(|&i| i < n);
         let mut periods = delta.periods;
         for p in &mut periods {
             p.start_item = pos(p.start_item);
@@ -339,6 +361,7 @@ impl Mirror {
                     target: target.clone(),
                     id: String::new(),
                     op: Op::History {
+                        child_deltas: true,
                         base: self.display.revision,
                         offset: bytes.len(),
                     },
@@ -393,6 +416,7 @@ mod tests {
                     access,
                     mirror.display.revision,
                     bytes.len(),
+                    true,
                     bytes.is_empty().then_some(s),
                 )
                 .unwrap()
@@ -409,6 +433,62 @@ mod tests {
         mirror.merge(delta).unwrap();
         prefix
     }
+    #[test]
+    fn incremental_history_keeps_filtered_offsets_and_reuses_child_items() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut s = Snapshot::new(SavedSession::empty(
+                "private".into(),
+                provider,
+                "test".into(),
+                "/host".into(),
+            ));
+            let mut transfer = Transfer::default();
+            let mut mirror = Mirror::default();
+            let id = "child";
+            s.saved.items.extend([
+                json!({"type":"unknown"}),
+                json!({"type":"agentMessage","text":"A"}),
+            ]);
+            s.subagent_activity
+                .entry(id.into())
+                .or_default()
+                .items
+                .push(json!({"type":"agentMessage","text":"child A"}));
+            let mut snapshot = s.clone();
+            sync(&s, Access::Development, &mut transfer, &mut mirror);
+            mirror.display.apply(&mut snapshot);
+            let child_revision = snapshot.subagent_activity[id].items.revision();
+            let previous = mirror.display.clone();
+            s.subagent_activity.get_mut(id).unwrap().refresh_error = true;
+            s.saved.items.push(json!({"type":"unknown"}));
+            assert_eq!(sync(&s, Access::Development, &mut transfer, &mut mirror), 2);
+            assert_eq!(mirror.display.items.revision(), previous.items.revision());
+            mirror.display.apply(&mut snapshot);
+            assert_eq!(
+                snapshot.subagent_activity[id].items.revision(),
+                child_revision
+            );
+            assert!(snapshot.subagent_activity[id].refresh_error);
+            s.saved
+                .items
+                .push(json!({"type":"agentMessage","text":"B"}));
+            s.saved.session_review.reviewed_through = 4;
+            s.subagent_activity.get_mut(id).unwrap().items[0]["text"] = json!("child B");
+            assert_eq!(sync(&s, Access::Development, &mut transfer, &mut mirror), 3);
+            mirror.display.apply(&mut snapshot);
+            assert_eq!(snapshot.subagent_activity[id].items[0]["text"], "child B");
+            assert_eq!(snapshot.saved.session_review.reviewed_through, 2);
+            assert_eq!(mirror.indices, [1, 3]);
+            assert_eq!(previous.items.len(), 1);
+            s.subagent_activity.clear();
+            s.saved.items.truncate(2);
+            assert_eq!(sync(&s, Access::Development, &mut transfer, &mut mirror), 2);
+            mirror.display.apply(&mut snapshot);
+            assert!(snapshot.subagent_activity.is_empty());
+            assert_eq!(mirror.indices, [1]);
+        }
+    }
+
     #[test]
     fn history_pages_preserve_long_messages_and_reconcile_edits() {
         for provider in [Provider::Codex, Provider::Claude] {
@@ -431,7 +511,7 @@ mod tests {
             }
             s.saved
                 .items
-                .push(json!({"type":"agentMessage","text":"世".repeat(200000)}));
+                .push(json!({"type":"agentMessage","text":"世".repeat(PAGE / 3 + 1)}));
             s.saved.items.push(json!({"type":"userMessage","content":[{"type":"image","url":"data:image/png;base64,AAAA"}]}));
             s.saved.work_periods.push(WorkPeriod {
                 start_item: 2,
@@ -444,7 +524,7 @@ mod tests {
             assert_eq!(sync(&s, Access::Development, &mut transfer, &mut mirror), 0);
             assert_eq!(mirror.display.items.len(), 213);
             assert_eq!(mirror.display.items[0]["type"], "plan");
-            assert_eq!(mirror.display.items[211]["text"], "世".repeat(200000));
+            assert_eq!(mirror.display.items[211]["text"], "世".repeat(PAGE / 3 + 1));
             assert_eq!(
                 mirror.display.items[212]["content"][0]["url"],
                 "data:image/png;base64,AAAA"

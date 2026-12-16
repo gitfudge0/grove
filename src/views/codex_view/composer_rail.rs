@@ -159,7 +159,7 @@ impl CodexView {
         } else {
             None
         };
-        self.previews.retain(|url, _| self.images.contains(url));
+        let preparing_images = self.pending_image_pastes > 0 && self.dashboard_tray.is_none();
         let queued = self.queue_tray(
             lower_attached
                 || !state.saved.rewind_drafts.is_empty()
@@ -179,8 +179,16 @@ impl CodexView {
             .flex()
             .flex_wrap()
             .gap(rpx(SPACE_LG));
-        for (index, url) in self.images.iter().enumerate() {
-            if let Some(image) = self.previews.get(url).cloned() {
+        if preparing_images {
+            attachments = attachments.child(
+                div()
+                    .text_size(rpx(TEXT_SMALL))
+                    .text_color(c::FG_DIM())
+                    .child("Preparing images…"),
+            );
+        }
+        for (index, preview) in self.previews.iter().enumerate() {
+            if let Some(image) = preview.clone() {
                 attachments = attachments.child(
                     attachment_preview(image)
                         .id(("codex-image", index))
@@ -675,7 +683,9 @@ impl CodexView {
                     .when(
                         !collapsed
                             && !previewing_draft
-                            && (!self.images.is_empty() || !self.remote_files.is_empty()),
+                            && (preparing_images
+                                || !self.images.is_empty()
+                                || !self.remote_files.is_empty()),
                         |body| body.child(attachments.mb(rpx(SPACE_LG))),
                     )
                     .child(

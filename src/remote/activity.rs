@@ -63,6 +63,8 @@ pub(super) struct Details {
     editable: Vec<(String, bool)>,
     edited: u64,
     attempts: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reused_items: Vec<String>,
     children: HashMap<String, (TranscriptItems, bool, bool, bool)>,
     skills: Vec<Value>,
     context: Option<provider::ContextDetails>,
@@ -73,17 +75,42 @@ pub(super) struct Details {
     usage: Option<grove_core::account_usage::AccountUsage>,
 }
 impl Details {
-    pub(super) fn capture(s: &Snapshot, access: Access) -> Self {
+    pub(super) fn restore_children(&mut self, previous: &Self) -> Result<()> {
+        for id in self.reused_items.drain(..) {
+            let old = previous
+                .children
+                .get(&id)
+                .context("Missing previous child")?;
+            let child = self
+                .children
+                .get_mut(&id)
+                .context("Missing child metadata")?;
+            ensure!(child.0.is_empty(), "Conflicting child history");
+            child.0 = old.0.clone();
+        }
+        Ok(())
+    }
+    pub(super) fn capture(
+        s: &Snapshot,
+        access: Access,
+        previous: Option<&HashMap<String, u64>>,
+    ) -> Self {
+        let mut reused_items = vec![];
         let control = access >= Access::Agents;
         let mut children = HashMap::new();
         if control {
             for (id, child) in &s.subagent_activity {
-                let items = child
-                    .items
-                    .iter()
-                    .map(|i| super::history::project(i, access, false))
-                    .filter(|i| !i.is_null())
-                    .collect::<Vec<_>>();
+                let items = if previous.and_then(|p| p.get(id)) == Some(&child.items.revision()) {
+                    reused_items.push(id.clone());
+                    Vec::new()
+                } else {
+                    child
+                        .items
+                        .iter()
+                        .map(|i| super::history::project(i, access, false))
+                        .filter(|i| !i.is_null())
+                        .collect::<Vec<_>>()
+                };
                 children.insert(
                     id.clone(),
                     (
@@ -98,6 +125,7 @@ impl Details {
         Self {
             review: s.saved.session_review.clone(),
             children,
+            reused_items,
             edited: s.edited_messages,
             attempts: s.rewind_attempts,
             editable: if control
@@ -217,14 +245,14 @@ mod tests {
                 .items
                 .push(json!({"type":"agentMessage","text":"Tests passed"}));
             let mut mirror = host.clone();
-            Details::capture(&host, Access::Development).apply(&mut mirror);
+            Details::capture(&host, Access::Development, None).apply(&mut mirror);
             assert_eq!(mirror.saved.session_review.summary, "Ready for review");
             assert_eq!(
                 mirror.subagent_activity["child"].items[0]["text"],
                 "Tests passed"
             );
             assert!(mirror.skills[0].get("path").is_none());
-            Details::capture(&host, Access::View).apply(&mut mirror);
+            Details::capture(&host, Access::View, None).apply(&mut mirror);
             assert!(mirror.skills.is_empty() && mirror.subagent_activity.is_empty());
             let item = json!({"type":"commandExecution","command":"run","aggregatedOutput":"output","exitCode":1});
             assert_eq!(

@@ -86,7 +86,7 @@ pub(super) fn snapshot() -> Snapshot {
         thread_id: Some("thread-ui".into()),
         items: Vec::new().into(),
         draft: String::new(),
-        draft_images: Vec::new(),
+        draft_images: Default::default(),
         draft_reference: None,
         config_args: Vec::new(),
         native_config_version: 1,

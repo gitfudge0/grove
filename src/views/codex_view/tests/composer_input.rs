@@ -787,8 +787,7 @@ fn attachment_squares_clear_the_input_and_tool_text_aligns_with_messages(
                     "data:image/png;base64,{}",
                     STANDARD.encode(bytes.into_inner())
                 );
-                view.previews
-                    .insert(url.clone(), image_from_url(&url).unwrap());
+                view.previews.push(image_from_url(&url));
                 view.images.push(url);
             }
             view.session.update(cx, |session, cx| {

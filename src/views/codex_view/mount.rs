@@ -44,12 +44,9 @@ impl CodexView {
     ) -> Self {
         let stream_thread = session.read(cx).state.saved.thread_id.clone();
         let draft = session.read(cx).state.saved.draft.clone();
-        let images = session.read(cx).state.saved.draft_images.clone();
+        let images = session.read(cx).state.saved.draft_images.to_vec();
         let reference = session.read(cx).state.saved.draft_reference.clone();
-        let previews = images
-            .iter()
-            .filter_map(|url| image_from_url(url).map(|image| (url.clone(), image)))
-            .collect();
+        let previews = images.iter().map(|url| image_from_url(url)).collect();
         let placeholder = composer_placeholder(session.read(cx).state.saved.provider);
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -115,7 +112,7 @@ impl CodexView {
                         this.attach_paths(paths.clone(), window, cx);
                     }
                     InputEvent::PasteImages(images) => {
-                        this.paste_images(images.clone(), window, cx);
+                        this.paste_shared_images(images.clone(), window, cx);
                     }
                     InputEvent::Focus => {
                         crate::platform::inline_html::NativeDocument::focus_host(window);

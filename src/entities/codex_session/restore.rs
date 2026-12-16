@@ -235,7 +235,7 @@ impl CodexSession {
                     restore.draft_changed = true;
                 }
                 Action::DraftImages(images) => {
-                    self.state.saved.draft_images = images;
+                    self.state.saved.draft_images = images.into();
                     restore.draft_changed = true;
                 }
                 Action::DraftReference(reference) => {

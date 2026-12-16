@@ -977,6 +977,7 @@ fn exercise_artifacts(
                 let Response::History(encoded, more) = call(
                     target,
                     Op::History {
+                        child_deltas: false,
                         base: 0,
                         offset: history.len(),
                     },

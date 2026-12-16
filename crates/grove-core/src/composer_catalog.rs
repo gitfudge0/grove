@@ -1423,7 +1423,7 @@ mod tests {
         let mut request = saved();
         request.thread_id = Some("conversation".into());
         request.draft = "private draft".into();
-        request.draft_images = vec!["image".into()];
+        request.draft_images = vec!["image".into()].into();
         request.composer.model = Some("selected".into());
         request.composer.effort = Some("high".into());
         let request = metadata_request(request);

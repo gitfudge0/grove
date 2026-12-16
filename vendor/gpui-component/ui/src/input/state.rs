@@ -119,7 +119,7 @@ actions!(
 pub enum InputEvent {
     Change,
     /// Opt-in encoded clipboard image paste; ordinary inputs keep text behavior.
-    PasteImages(Vec<gpui::Image>),
+    PasteImages(Vec<std::sync::Arc<gpui::Image>>),
     /// Native paths for inputs whose owner handles attachments instead of text insertion.
     DropFiles(Vec<std::path::PathBuf>),
     PressEnter {
@@ -1971,13 +1971,13 @@ impl InputState {
 
     pub(super) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(clipboard) = cx.read_from_clipboard() {
+            let text = clipboard.text();
             if self.accept_image_paste {
                 let images: Vec<_> = clipboard
-                    .entries()
-                    .iter()
+                    .into_entries()
                     .filter_map(|entry| {
                         if let gpui::ClipboardEntry::Image(image) = entry {
-                            Some(image.clone())
+                            Some(std::sync::Arc::new(image))
                         } else {
                             None
                         }
@@ -1987,7 +1987,7 @@ impl InputState {
                     cx.emit(InputEvent::PasteImages(images));
                 }
             }
-            if let Some(new_text) = clipboard.text().filter(|text| !text.is_empty()) {
+            if let Some(new_text) = text.filter(|text| !text.is_empty()) {
                 self.replace_text_in_range_silent(None, &new_text, window, cx);
                 self.scroll_to(self.cursor(), None, cx);
             }

@@ -340,7 +340,7 @@ fn project_picker_restores_distinct_codex_and_claude_models_without_replacing_th
             let view = dashboard.view.clone();
             session.update(cx, |session, _| {
                 session.state.saved.draft = "Retain literal draft".into();
-                session.state.saved.draft_images = vec!["retain-image".into()];
+                session.state.saved.draft_images = vec!["retain-image".into()].into();
                 session.state.saved.composer.effort = Some("high".into());
                 session.state.saved.config_args = vec!["claude-only-config".into()];
             });

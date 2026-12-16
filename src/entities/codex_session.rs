@@ -875,7 +875,7 @@ impl CodexSession {
                         .or_default()
                         .draft = draft;
                 }
-                Action::DraftImages(images) => self.state.saved.draft_images = images,
+                Action::DraftImages(images) => self.state.saved.draft_images = images.into(),
                 Action::DraftReference(reference) => self.state.saved.draft_reference = reference,
                 Action::Configure {
                     model,
@@ -1112,7 +1112,7 @@ impl CodexSession {
         {
             self.state.saved.draft.clone_from(&text);
         }
-        self.state.saved.draft_images.clone_from(&images);
+        self.state.saved.draft_images = images.clone().into();
         let submission = if tracked {
             self.handle.submit(text, images)?
         } else {

@@ -239,7 +239,7 @@ fn independent_review_factory_keeps_selected_model_and_source_draft() {
         original.composer.model = Some("selected-model".into());
         original.composer.effort = Some("high".into());
         original.draft = "/review local".into();
-        original.draft_images = vec!["/source-image.png".into()];
+        original.draft_images = vec!["/source-image.png".into()].into();
         original.thread_id = Some("source-thread".into());
         let before = serde_json::to_value(&original).unwrap();
         let source = Source {

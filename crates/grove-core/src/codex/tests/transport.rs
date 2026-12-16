@@ -445,7 +445,7 @@ fn clear_conversation_persists_fresh_identity_and_fences_old_transport() {
         "old launch prompt".into(),
     ];
     actor.state.saved.draft = "old draft".into();
-    actor.state.saved.draft_images = vec!["old image".into()];
+    actor.state.saved.draft_images = vec!["old image".into()].into();
     actor.state.saved.context = Some(ContextUsage {
         used: 99,
         window: 100,

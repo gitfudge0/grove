@@ -213,14 +213,14 @@ fn pasted_images_validate_and_survive_rejected_turn_until_ack() {
     assert!(validate_images(&[format!("data:image/png;base64,{oversized}")]).is_err());
     let mut actor = actor();
     actor.state.saved.draft = "Keep draft".into();
-    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()];
+    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor.pending.insert(
         9,
         Request {
             kind: Pending::Turn {
                 submission: None,
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },
@@ -236,7 +236,7 @@ fn pasted_images_validate_and_survive_rejected_turn_until_ack() {
             kind: Pending::Turn {
                 submission: None,
                 text: actor.state.saved.draft.clone(),
-                images: actor.state.saved.draft_images.clone(),
+                images: actor.state.saved.draft_images.to_vec(),
             },
             deadline: Instant::now(),
         },

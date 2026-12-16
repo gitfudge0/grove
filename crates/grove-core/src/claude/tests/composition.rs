@@ -435,7 +435,7 @@ fn project_prompt_preserves_composer_and_uses_native_queue() {
     actor.state.status = Status::Working;
     actor.state.turn_id = Some("busy".into());
     actor.state.saved.draft = "same text".into();
-    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()];
+    actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor
         .action(Action::ProjectPrompt {
             id: 41,

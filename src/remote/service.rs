@@ -632,12 +632,16 @@ fn dispatch(
             let scope = artifacts::Scope::new(g, t.session, &snap.saved);
             let side = side_chat::Key::new(&c.peer, g.workspace, t, &snap.saved);
             match req.op {
-                Op::History { base, offset } => {
+                Op::History {
+                    base,
+                    offset,
+                    child_deltas,
+                } => {
                     return c
                         .history
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .serve(scope, g.access, base, offset, Some(snap))
+                        .serve(scope, g.access, base, offset, child_deltas, Some(snap))
                 }
                 Op::Artifacts(request) => {
                     return Ok(artifacts::serve(&c, scope, request, Some(&snap.saved)))

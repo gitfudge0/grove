@@ -132,7 +132,7 @@ fn speed_keyboard_selection_preserves_composer_and_rejects_unavailable(
             view.session.update(cx, |session, _| {
                 session.state.models = vec![json!({"model":"speed-model", "serviceTiers":[{"id":"fast"}], "supportedReasoningEfforts":[]})].into();
                 session.state.model = Some("speed-model".into());
-                session.state.saved.draft_images = vec!["untouched attachment".into()];
+                session.state.saved.draft_images = vec!["untouched attachment".into()].into();
             });
             view.input.update(cx, |input, cx| input.set_value("Keep my speed draft", window, cx));
             view.open_menu(ComposerMenu::Settings, window, cx);
@@ -274,7 +274,7 @@ fn provider_picker_dashboard_entry_commit_and_escape_preserve_draft(cx: &mut gpu
     state.saved.thread_id = None;
     state.saved.cwd = "/missing-grove-picker-fixture".into();
     state.saved.draft = "Keep the prompt".into();
-    state.saved.draft_images = vec!["attachment-fixture".into()];
+    state.saved.draft_images = vec!["attachment-fixture".into()].into();
     state.saved.draft_reference = Some(reference.clone());
     let mut retained = None;
     let (_, cx) = cx.add_window_view(|window, cx| {

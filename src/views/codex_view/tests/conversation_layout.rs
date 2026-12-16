@@ -434,6 +434,15 @@ fn transcript_metadata_refresh_reuses_preparation_without_stale_state() {
     edited.saved.items[0]["text"] = json!("two");
     let edited = TranscriptRenderCache::refreshed(Rc::new(edited), vec![], Some(&after));
     assert!(!Rc::ptr_eq(&after.prepared, &edited.prepared));
+    assert!(Rc::ptr_eq(&after.structure, &edited.structure));
+    assert!(Rc::ptr_eq(&after.work, &edited.work));
+    let mut phased = edited.state.as_ref().clone();
+    phased.saved.items[0]["phase"] = json!("commentary");
+    let phased = TranscriptRenderCache::refreshed(Rc::new(phased), vec![], Some(&edited));
+    assert!(!Rc::ptr_eq(&edited.structure, &phased.structure));
+    assert!(!Rc::ptr_eq(&edited.work, &phased.work));
+    assert!(phased.commentary[0]);
+    assert!(!edited.commentary[0]);
     assert_ne!(after.content, edited.content);
     assert_eq!(edited.response_groups[0].copy_text(), "two");
     assert_eq!(
@@ -1497,7 +1506,7 @@ fn image_only_submission_waits_for_explicit_ack_and_retains_rejected_images(
     let mut rejected = snapshot();
     rejected.error = Some("Provider rejected image".into());
     rejected.rejected_submission = view.read_with(cx, |view, _| view.submitted_ack);
-    rejected.saved.draft_images = vec![image.clone()];
+    rejected.saved.draft_images = vec![image.clone()].into();
     rejected.status = Status::Failed;
     updates.send(rejected.clone()).unwrap();
     cx.executor()
@@ -1509,9 +1518,9 @@ fn image_only_submission_waits_for_explicit_ack_and_retains_rejected_images(
     );
     assert!(view.read_with(cx, |view, _| view.submitted.is_none()));
     // The immutable clipboard image retains its GPUI image identity across renders.
-    let before = view.read_with(cx, |view, _| view.previews.values().next().unwrap().clone());
+    let before = view.read_with(cx, |view, _| view.previews[0].as_ref().unwrap().clone());
     draw(cx);
-    let after = view.read_with(cx, |view, _| view.previews.values().next().unwrap().clone());
+    let after = view.read_with(cx, |view, _| view.previews[0].as_ref().unwrap().clone());
     assert!(Arc::ptr_eq(&before, &after));
     cx.update(|window, cx| view.update(cx, |view, cx| view.submit(window, cx)));
     assert_eq!(

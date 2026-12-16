@@ -248,7 +248,7 @@ fn rewind_keep_files_handoff_and_recovery_preserve_claude_history_and_drafts() {
     actor.state.saved.cwd = directory.path().to_string_lossy().into_owned();
     actor.state.saved.thread_id = Some("original".into());
     actor.state.saved.draft = "independent".into();
-    actor.state.saved.draft_images = vec!["independent-image".into()];
+    actor.state.saved.draft_images = vec!["independent-image".into()].into();
     actor.state.saved.items = vec![
         json!({"id":"assistant","type":"agentMessage","claudeAssistantUuid":"anchor","text":"retained"}),
         json!({"id":"activity","type":"groveActivity","text":"turn metadata"}),
@@ -510,7 +510,7 @@ fn accepted_prompt_recovery_preserves_newer_text_and_attachments() {
         actor.initialized = true;
         actor.state.status = Status::Idle;
         actor.state.saved.draft = "sent".into();
-        actor.state.saved.draft_images = images.clone();
+        actor.state.saved.draft_images = images.clone().into();
         actor.submit(42, "sent".into(), images.clone()).unwrap();
         let sent = read(&mut reader);
         if newer {
@@ -537,7 +537,7 @@ fn queued_prompt_recovery_preserves_independent_draft() {
     for newer in [false, true] {
         let mut actor = actor();
         actor.state.saved.draft = if newer { "new unsent draft" } else { "sent" }.into();
-        actor.state.saved.draft_images = images.clone();
+        actor.state.saved.draft_images = images.clone().into();
         actor
             .action(Action::SubmitWithMode {
                 id: 42,

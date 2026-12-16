@@ -414,7 +414,7 @@ fn async_question_answers_use_user_input_preserve_draft_and_retry() {
         ownership: None,
     });
     actor.state.saved.draft = "Unsent draft".into();
-    actor.state.saved.draft_images = vec!["draft.png".into()];
+    actor.state.saved.draft_images = vec!["draft.png".into()].into();
     actor.message(async_question_message()).unwrap();
     let answers = HashMap::from([
         ("0".into(), vec!["All".into()]),
