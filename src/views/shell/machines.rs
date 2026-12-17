@@ -819,6 +819,9 @@ impl Machines {
                 }
             }
             Update::Offline(msg) => {
+                if matches!(self.pending, Some(Op::RegisterProject { .. })) {
+                    fleet::registration::reply(&self.key, &Response::Denied, w, cx);
+                }
                 self.archive = None;
                 self.artifacts = Default::default();
                 self.buffer.clear();
@@ -839,6 +842,9 @@ impl Machines {
                 self.diagnostic = Some(msg);
             }
             Update::Reply(Response::Denied) => {
+                if matches!(self.pending, Some(Op::RegisterProject { .. })) {
+                    fleet::registration::reply(&self.key, &Response::Denied, w, cx);
+                }
                 self.disconnect(w, cx);
                 self.phase = LinkPhase::Denied;
                 self.status =
@@ -1041,6 +1047,13 @@ impl Machines {
             }
             Update::Reply(response) => {
                 let sent = self.pending.take();
+                if matches!(sent, Some(Op::RegisterProject { .. })) {
+                    fleet::registration::reply(&self.key, &response, w, cx);
+                    self.status.clear();
+                    let _ = self.send(Op::Inspect);
+                    cx.notify();
+                    return;
+                }
                 if sent
                     .as_ref()
                     .is_some_and(|op| matches!(op, Op::Repository(_)) && op.passive())

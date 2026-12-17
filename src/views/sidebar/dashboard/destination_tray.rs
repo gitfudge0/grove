@@ -5,8 +5,8 @@ use super::{
     ScopePickerEvent, SettingsState, WorktreeDiscovery, NO_PROJECT,
 };
 use crate::views::tokens::{
-    COMPOSER_CONTEXT_WIDTH_FRACTION, ICON_20, ICON_SM, MODAL_W_MD, MODAL_W_SM, RADIUS_PANEL,
-    SPACE_2XL, SPACE_LG, SPACE_SM,
+    COMPOSER_CONTEXT_WIDTH_FRACTION, ICON_SM, MODAL_W_MD, MODAL_W_SM, RADIUS_PANEL, SPACE_2XL,
+    SPACE_LG, SPACE_SM,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, Render,
@@ -163,7 +163,8 @@ impl DestinationTray {
             menu = crate::views::components::dropdown_menu(menu, window);
             menu = menu.scrollable(false);
             if project {
-                menu = menu.check_side(gpui_component::Side::Right);
+                menu = crate::views::components::project_menu(menu, window)
+                    .check_side(gpui_component::Side::Right);
                 let home_owner = owner.clone();
                 menu = menu
                     .item(
@@ -206,10 +207,10 @@ impl DestinationTray {
                             .aria_label("Across worktrees")
                             .flex()
                             .items_center()
-                            .gap(rpx(SPACE_SM))
+                            .gap(rpx(SPACE_LG))
                             .child(
                                 div()
-                                    .size(rpx(ICON_20))
+                                    .size(rpx(ICON_SM))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -231,10 +232,10 @@ impl DestinationTray {
                             .aria_label("Add project")
                             .flex()
                             .items_center()
-                            .gap(rpx(SPACE_SM))
+                            .gap(rpx(SPACE_LG))
                             .child(
                                 div()
-                                    .size(rpx(ICON_20))
+                                    .size(rpx(ICON_SM))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -255,10 +256,10 @@ impl DestinationTray {
                             .aria_label("Manage projects")
                             .flex()
                             .items_center()
-                            .gap(rpx(SPACE_SM))
+                            .gap(rpx(SPACE_LG))
                             .child(
                                 div()
-                                    .size(rpx(ICON_20))
+                                    .size(rpx(ICON_SM))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -367,27 +368,6 @@ impl Render for DestinationTray {
         } else {
             project
         };
-        let worktree = if scoped {
-            self.scope
-                .iter()
-                .find(|target| target.path == self.path)
-                .map_or_else(
-                    || "Review worktrees".into(),
-                    |target| {
-                        format!(
-                            "Starts in {} / {}",
-                            target.project_name,
-                            if target.branch.is_empty() {
-                                crate::paths::path_basename(&target.path)
-                            } else {
-                                target.branch.clone()
-                            }
-                        )
-                    },
-                )
-        } else {
-            worktree
-        };
         let mut tray = div()
             .id("dashboard-destination")
             .debug_selector(|| "dashboard-destination".into())
@@ -423,7 +403,7 @@ impl Render for DestinationTray {
         .into_iter()
         .enumerate()
         {
-            if !is_project && (self.project == NO_PROJECT || self.scope.len() > 1) {
+            if !is_project && (self.project == NO_PROJECT || scoped) {
                 continue;
             }
             let bounds = self.bounds[idx].clone();
@@ -504,11 +484,7 @@ impl Render for DestinationTray {
                         .child(icon("chev-down", ICON_SM, foreground))
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
-                                if !is_project && !this.scope.is_empty() {
-                                    this.open_scope(window, cx);
-                                } else {
-                                    this.open(is_project, window, cx);
-                                }
+                                this.open(is_project, window, cx);
                             },
                         )),
                     ),

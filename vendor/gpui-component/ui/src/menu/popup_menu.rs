@@ -281,6 +281,7 @@ pub struct PopupMenu {
     size: Size,
     item_padding: (Pixels, Pixels),
     menu_style: Option<MenuStyle>,
+    full_width_separators: bool,
     check_side: Side,
 
     parent_menu: Option<WeakEntity<Self>>,
@@ -318,6 +319,7 @@ impl PopupMenu {
             size: Size::default(),
             item_padding: (px(8.), Pixels::ZERO),
             menu_style: None,
+            full_width_separators: false,
             submenu_anchor: (Anchor::TopLeft, Pixels::ZERO),
             priority: 1,
             _subscriptions: vec![],
@@ -393,6 +395,12 @@ impl PopupMenu {
     pub fn menu_style(mut self, style: MenuStyle) -> Self {
         self.item_padding = (style.inset, Pixels::ZERO);
         self.menu_style = Some(style);
+        self
+    }
+
+    /// Extend dividers through the menu inset without widening interactive rows.
+    pub fn full_width_separators(mut self) -> Self {
+        self.full_width_separators = true;
         self
     }
 
@@ -1176,7 +1184,13 @@ impl PopupMenu {
                 .mx_neg_1()
                 .border_b(px(2.))
                 .when_some(self.menu_style, |this, style| {
-                    this.my(style.gap / 2.).mx_0().border_b(gpui::px(1.))
+                    this.my(style.gap / 2.)
+                        .mx(if self.full_width_separators {
+                            -style.padding
+                        } else {
+                            Pixels::ZERO
+                        })
+                        .border_b(gpui::px(1.))
                 })
                 .border_color(cx.theme().border)
                 .disabled(true),

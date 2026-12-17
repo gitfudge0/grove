@@ -367,9 +367,7 @@ fn dashboard_scope_replacement_preserves_same_project_worktrees_and_chosen_cwd(
 }
 
 #[gpui::test]
-fn dashboard_scope_hides_starting_directory_only_for_multiple_worktrees(
-    cx: &mut gpui::TestAppContext,
-) {
+fn dashboard_scope_hides_checkout_picker_for_any_applied_scope(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_global(SettingsState::new(grove_core::storage::Store::default()));
@@ -405,7 +403,7 @@ fn dashboard_scope_hides_starting_directory_only_for_multiple_worktrees(
         assert!(cx.debug_bounds("dashboard-project-selector").is_some());
         assert_eq!(
             cx.debug_bounds("dashboard-worktree-selector").is_some(),
-            count <= 1
+            count == 0
         );
     }
 }

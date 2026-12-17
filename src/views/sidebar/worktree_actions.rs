@@ -129,7 +129,9 @@ impl Sidebar {
             if self.settings_navigation_blocked(cx) {
                 return;
             }
-            self.open_dashboard_for_checkout(index, root, path, window, cx);
+            if self.open_dashboard_for_checkout(index, root, path, window, cx) {
+                crate::views::shell::machines::fleet::use_local_checkout(root, path, cx);
+            }
         }
     }
 

@@ -174,6 +174,10 @@ fn remote_composer_native_qa() {
                         p.worker=Some(tx);
                         p.state.parity=true;
                         p.state.history_support=true;
+                        p.state.scoped_start=true;
+                        p.state.project_registration=true;
+                        p.state.workspace="Engineering".into();
+                        p.state.workspace_identity="workspace-qa".into();
                         p.state.projectless_home=Some("/home/office".into());
                         p.state.project_details.insert("/Grove".into(), ("Grove".into(), ProjectIdentity::for_path("/Grove")));
                         for (path, name) in [("/work/payments-srv", "Payments service"), ("/work/tools", "Developer tools")] {
@@ -250,6 +254,39 @@ fn remote_composer_native_qa() {
                         cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
                         assert!(std::process::Command::new("import").arg("-window").arg(title)
                             .arg(out.join("project-picker.png")).status().unwrap().success());
+                        if std::env::var_os("GROVE_SCOPE_QA").is_some() {
+                            cx.update_window(win.into(), |_,w,cx| fixture_click(w,cx,510.,620.)).unwrap();
+                            cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
+                            assert!(std::process::Command::new("import").arg("-window").arg(title)
+                                .arg(out.join("worktree-scope.png")).status().unwrap().success());
+                            cx.update(|cx|assert!(hub.read(cx).scope_picker.is_some()));
+                            for (x,y,file) in [(600.,322., "selected"), (900.,705., "applied"), (510.,458., "scoped-menu"), (510.,661., "registration")] {
+                                cx.update_window(win.into(), |_,w,cx| fixture_click(w,cx,x,y)).unwrap();
+                                cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+                                assert!(std::process::Command::new("import").arg("-window").arg(title)
+                                    .arg(out.join(format!("{file}.png"))).status().unwrap().success());
+                            }
+                            cx.update_window(win.into(), |_,w,cx|{
+                                let f=hub.read(cx);
+                                assert_eq!(f.choices["qa"].roots.len(),2);
+                                let path=f.registration.as_ref().unwrap().read(cx).path.clone();
+                                path.update(cx,|input,cx|input.set_value("/work/new",w,cx));
+                            }).unwrap();
+                            cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                            cx.update_window(win.into(), |_,w,cx|fixture_click(w,cx,905.,471.)).unwrap();
+                            let (_,client::Job::Command(request))=rx.try_recv().expect("registration request") else {panic!("unexpected checkout operation")};
+                            assert_eq!(request.target.session,0);
+                            assert!(matches!(request.op, Op::RegisterProject{path,workspace,..} if path=="/work/new" && workspace=="workspace-qa"));
+                            cx.update_window(win.into(),|_,w,cx|{
+                                panel.update(cx,|p,cx|p.receive(Update::Reply(Response::Done("/work/new".into())),w,cx));
+                                let f=hub.read(cx);
+                                assert!(f.registration.is_none());
+                                assert_eq!(f.choices["qa"].roots,Vec::new());
+                                assert_eq!(f.choices["qa"].target.checkout,"/work/new");
+                            }).unwrap();
+                            cx.update(|cx|cx.quit());
+                            return;
+                        }
                         if std::env::var_os("GROVE_PROJECTLESS_QA").is_some() {
                             let view = cx.update(|cx| sidebar.read(cx).remote_home_view());
                             cx.update_window(win.into(), |_, w, cx| {

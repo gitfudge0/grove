@@ -241,6 +241,55 @@ mod tests {
             }),
             Ok(Response::Error(_))
         ));
+        // Project registration is scoped to this paired device's workspace.
+        let repo = root.path().join("shared");
+        assert!(Command::new("git")
+            .args(["init", "-q"])
+            .arg(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let path = repo.canonicalize().unwrap().to_str().unwrap().to_owned();
+        let register = |workspace: String| Request {
+            target: super::remote::Target {
+                generation: again.generation.clone(),
+                ..Default::default()
+            },
+            op: Op::RegisterProject {
+                workspace,
+                path: path.clone(),
+                name: "Shared".into(),
+            },
+            id: super::remote::random(),
+        };
+        assert!(!again.project_registration);
+        assert!(matches!(
+            second.call(&register(again.workspace_identity.clone())),
+            Ok(Response::Error(_))
+        ));
+        drop(second);
+        admin(&["change", &peer.public, "full"]);
+        let mut second = connect("").unwrap();
+        let Response::State(full) = second.call(&inspect).unwrap() else {
+            panic!()
+        };
+        assert!(full.project_registration && full.scoped_start);
+        assert!(matches!(
+            second.call(&register("other".into())),
+            Ok(Response::Error(_))
+        ));
+        assert!(
+            matches!(second.call(&register(full.workspace_identity.clone())),Ok(Response::Done(root)) if root==path)
+        );
+        assert!(matches!(
+            second.call(&register(full.workspace_identity.clone())),
+            Ok(Response::Error(_))
+        ));
+        let Response::State(after) = second.call(&inspect).unwrap() else {
+            panic!()
+        };
+        assert_eq!(after.projects, vec![path.clone()]);
+        assert!(after.checkouts[&path].iter().any(|(p, _)| p == &path));
         admin(&["revoke", &peer.public]);
         assert!(!matches!(second.call(&inspect), Ok(Response::State(_))));
         assert!(connect("").is_err());

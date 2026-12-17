@@ -223,6 +223,7 @@ mod admin;
 mod changes;
 mod closed;
 mod inspect;
+mod registration;
 mod sessions;
 mod web;
 mod workspace;
@@ -311,6 +312,20 @@ impl Jobs {
         mut req: Request,
         reply: mpsc::Sender<Response>,
     ) -> Result<Option<Response>> {
+        if let Op::RegisterProject {
+            workspace,
+            path,
+            name,
+        } = &req.op
+        {
+            ensure!(!self.3.active(), "Worktree removal in progress");
+            ensure!(
+                req.target.session == 0
+                    && *workspace == registration::workspace_identity(host, &c, g)?,
+                "Workspace changed. Reopen Add project."
+            );
+            return registration::register(rt, g, &c, path, name).map(Some);
+        }
         if matches!(req.op, Op::Inspect | Op::InspectDelta) {
             return inspect::inspect(
                 host,

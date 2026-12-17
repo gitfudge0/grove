@@ -434,6 +434,7 @@ impl Host {
             return Ok(Some(Response::State(Box::new(s))));
         }
         match req.op {
+            Op::RegisterProject { .. } => bail!("Project registration requires a managed host"),
             Op::History {
                 base,
                 offset,

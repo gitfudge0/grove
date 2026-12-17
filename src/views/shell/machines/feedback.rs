@@ -74,6 +74,7 @@ impl Machines {
 
 fn operation_label(op: &Op, attachments: bool) -> Option<&'static str> {
     Some(match op {
+        Op::RegisterProject { .. } => "Adding project…",
         Op::Receipt(_) | Op::Inspect | Op::InspectDelta => return None,
         Op::Session(command) => match command {
             SessionCommand::MarkReviewed(_) => "Marking reviewed…",

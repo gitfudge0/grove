@@ -410,8 +410,8 @@ pub fn monitor(
                                 }
                             }
                         }
-                        // Closing a background card must not retarget subsequent polls.
-                        if !matches!(call.op, Op::FinishSession) {
+                        // Background actions must not redirect session monitoring.
+                        if !matches!(call.op, Op::FinishSession | Op::RegisterProject { .. }) {
                             target = call.target.clone();
                         }
                         if matches!(call.op, Op::Inspect) {

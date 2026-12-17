@@ -71,7 +71,9 @@ the draft. The server chooses the directory and keeps these conversations
 and their history within the granting workspace. Checkout tools, file
 suggestions and terminal launches require a registered project.
 
-With Full access, select **Across worktrees** in the browser project menu
+On a paired desktop with Full access, **Add project** registers an existing Git checkout on the selected host. Enter its absolute host path and an optional name. The host shares that repository and its worktrees with the granted workspace. A repository already registered in any workspace cannot be added again. Hosts without registration support omit the action. Local project setup still supports cloning.
+
+With Full access, select **Across worktrees** in the desktop or browser project menu
 to include several checkouts in a Codex or Claude session. **Continue**
 applies the selection to the draft. The first selected worktree is the
 starting directory. The host checks every worktree against the approved

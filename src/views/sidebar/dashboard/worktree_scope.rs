@@ -15,7 +15,7 @@ use gpui_component::{
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ScopeTarget {
+pub(crate) struct ScopeTarget {
     pub project: usize,
     pub project_path: String,
     pub project_name: String,
@@ -23,13 +23,14 @@ pub(super) struct ScopeTarget {
     pub branch: String,
 }
 
-pub(super) enum ScopePickerEvent {
+pub(crate) enum ScopePickerEvent {
     Applied(Vec<ScopeTarget>, String),
     Cancelled,
 }
 
-pub(super) struct ScopePicker {
+pub(crate) struct ScopePicker {
     projects: Vec<(usize, String, String)>,
+    host_symbols: Option<Vec<grove_core::storage::identity::ProjectIdentity>>,
     targets: Vec<ScopeTarget>,
     selected: Vec<String>,
     cwd: String,
@@ -59,6 +60,20 @@ impl ScopePicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(projects, selected_paths, cwd, None, window, cx)
+    }
+
+    pub(crate) fn build(
+        projects: Vec<(usize, String, String)>,
+        selected_paths: Vec<String>,
+        cwd: String,
+        host: Option<(
+            Vec<grove_core::storage::identity::ProjectIdentity>,
+            Vec<ScopeTarget>,
+        )>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Project, branch, or path"));
         let input_events = cx.subscribe(&input, |this, _, event, cx| {
@@ -74,6 +89,7 @@ impl ScopePicker {
             .collect();
         let mut this = Self {
             projects,
+            host_symbols: None,
             targets: Vec::new(),
             selected,
             cwd,
@@ -94,12 +110,18 @@ impl ScopePicker {
             presence: motion::Presence::fast(),
         };
         this.presence.set(true, cx);
-        this.load(cx);
+        if let Some((symbols, targets)) = host {
+            this.host_symbols = Some(symbols);
+            this.targets = targets;
+            this.prepare_rows(cx);
+        } else {
+            this.load(cx);
+        }
         this
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        if self.closing {
+        if self.closing || self.host_symbols.is_some() {
             return;
         }
         self.generation = self.generation.wrapping_add(1);
@@ -142,16 +164,7 @@ impl ScopePicker {
                 this.targets = targets;
                 this.loading = false;
                 this.error = (!errors.is_empty()).then(|| errors.join("\n"));
-                for path in this
-                    .selected
-                    .iter()
-                    .chain(this.targets.iter().map(|t| &t.path))
-                {
-                    this.row_focus
-                        .entry(path.clone())
-                        .or_insert_with(|| cx.focus_handle());
-                }
-                this.reconcile_cwd();
+                this.prepare_rows(cx);
                 cx.notify();
             });
         })
@@ -159,6 +172,18 @@ impl ScopePicker {
         cx.notify();
     }
 
+    fn prepare_rows(&mut self, cx: &mut Context<Self>) {
+        for path in self
+            .selected
+            .iter()
+            .chain(self.targets.iter().map(|t| &t.path))
+        {
+            self.row_focus
+                .entry(path.clone())
+                .or_insert_with(|| cx.focus_handle());
+        }
+        self.reconcile_cwd();
+    }
     fn reconcile_cwd(&mut self) {
         if !self.selected.contains(&self.cwd) {
             self.cwd = self.selected.first().cloned().unwrap_or_default();
@@ -195,7 +220,8 @@ impl ScopePicker {
         cx.notify();
     }
     fn available(&self, path: &str) -> bool {
-        self.targets.iter().any(|target| target.path == path) && std::path::Path::new(path).is_dir()
+        self.targets.iter().any(|target| target.path == path)
+            && (self.host_symbols.is_some() || std::path::Path::new(path).is_dir())
     }
     fn can_apply(&self) -> bool {
         !self.loading
@@ -240,7 +266,8 @@ impl ScopePicker {
                 handles.push(handle.clone());
             }
         }
-        if (self.error.is_some() || self.selected.iter().any(|path| !self.available(path)))
+        if self.host_symbols.is_none()
+            && (self.error.is_some() || self.selected.iter().any(|path| !self.available(path)))
             && !self.loading
         {
             handles.push(self.retry_focus.clone());
@@ -353,7 +380,8 @@ impl ScopePicker {
             .flex()
             .items_center()
             .gap(rpx(SPACE_LG))
-            .px(rpx(SPACE_LG))
+            .pl(rpx(SPACE_LG + SPACE_3XL))
+            .pr(rpx(SPACE_LG))
             .py(rpx(SPACE_LG))
             .rounded(rpx(RADIUS_CONTROL))
             .border_1()
@@ -457,11 +485,10 @@ impl Render for ScopePicker {
                     .items_center()
                     .gap(rpx(SPACE_SM))
                     .text_color(c::FG_DIM())
-                    .child(components::project_symbol_for_path(
-                        project_path,
-                        ICON_MD,
-                        cx,
-                    ))
+                    .child(match &self.host_symbols {
+                        Some(symbols) => components::project_symbol(symbols[*project], ICON_MD),
+                        None => components::project_symbol_for_path(project_path, ICON_MD, cx),
+                    })
                     .child(name.clone()),
             );
             for target in targets {
@@ -530,7 +557,8 @@ impl Render for ScopePicker {
                     ),
             );
         }
-        if self.error.is_none()
+        if self.host_symbols.is_none()
+            && self.error.is_none()
             && !self.loading
             && self.selected.iter().any(|path| !self.available(path))
         {
@@ -562,7 +590,11 @@ impl Render for ScopePicker {
                     div()
                         .text_size(rpx(TEXT_SMALL))
                         .text_color(c::STATUS_WARNING())
-                        .child("Deselect unavailable worktrees or retry discovery."),
+                        .child(if self.host_symbols.is_some() {
+                            "Deselect unavailable worktrees."
+                        } else {
+                            "Deselect unavailable worktrees or retry discovery."
+                        }),
                 )
             })
             .child(

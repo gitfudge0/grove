@@ -161,6 +161,11 @@ pub enum Op {
     Archive(archive::Request),
     Artifacts(artifacts::Request),
     Plan(String, artifacts::plan::Command),
+    RegisterProject {
+        workspace: String,
+        path: String,
+        name: String,
+    },
     Launch(String),
     LaunchRoots(grove_core::agent::Agent, Vec<String>),
     Configure {
@@ -342,6 +347,7 @@ pub struct State {
     pub conversation: Option<Box<ConversationState>>,
     /// Only advertised by hosts that validate scoped first prompts.
     pub scoped_start: bool,
+    pub project_registration: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub session_roots: BTreeMap<u64, Vec<String>>,
     pub session_cards: BTreeMap<u64, SessionCard>,
@@ -690,6 +696,7 @@ pub struct Receipt {
 impl Op {
     pub fn label(&self) -> &'static str {
         match self {
+            Self::RegisterProject { .. } => "Add project",
             Self::Session(_) => "Update session",
             Self::Suggest(_) => "Find files",
             Self::History { .. } => "Read conversation",

@@ -20,11 +20,8 @@ pub(super) fn inspect(
         generation: host.generation.clone(),
         computer: computer_name(),
         workspace: workspace.name.clone(),
-        workspace_identity: grove_core::visuals::digest(&serde_json::to_vec(&(
-            &host.identity.public,
-            &connection.peer,
-            grant.workspace,
-        ))?),
+        workspace_identity: registration::workspace_identity(host, connection, grant)?,
+        project_registration: grant.access == Access::Development,
         projectless_home: sessions::home(rt, grant.workspace),
         scoped_start: grant.access == Access::Development,
         parity: true,

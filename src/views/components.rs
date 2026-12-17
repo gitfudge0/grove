@@ -998,6 +998,17 @@ pub fn project_symbol(identity: grove_core::storage::identity::ProjectIdentity, 
         ))
 }
 
+pub(crate) fn project_menu(
+    menu: gpui_component::menu::PopupMenu,
+    window: &gpui::Window,
+) -> gpui_component::menu::PopupMenu {
+    menu.item_padding(
+        rpx(SPACE_XS).to_pixels(window.rem_size()),
+        gpui::Pixels::ZERO,
+    )
+    .full_width_separators()
+}
+
 pub(crate) fn no_project_picker_row() -> Stateful<Div> {
     div()
         .id("destination-no-project")
@@ -1006,10 +1017,10 @@ pub(crate) fn no_project_picker_row() -> Stateful<Div> {
         .aria_label("No project")
         .flex()
         .items_center()
-        .gap(rpx(SPACE_SM))
+        .gap(rpx(SPACE_LG))
         .child(
             div()
-                .size(rpx(ICON_20))
+                .size(rpx(ICON_SM))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1031,10 +1042,10 @@ pub(crate) fn project_picker_row(
         .aria_label(name.to_owned())
         .flex()
         .items_center()
-        .gap(rpx(SPACE_SM))
+        .gap(rpx(SPACE_LG))
         .child(
             div()
-                .size(rpx(ICON_20))
+                .size(rpx(ICON_SM))
                 .flex_shrink_0()
                 .flex()
                 .items_center()

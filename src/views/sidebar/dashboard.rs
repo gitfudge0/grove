@@ -13,7 +13,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
 #[cfg(test)]
 mod scope_tests;
-mod worktree_scope;
+pub(crate) mod worktree_scope;
 use worktree_scope::{ScopePicker, ScopePickerEvent, ScopeTarget};
 
 const NO_PROJECT: usize = usize::MAX;
