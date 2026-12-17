@@ -243,7 +243,7 @@ fn empty_grid_zen_shows_one_overview_and_returns_to_grid(cx: &mut gpui::TestAppC
     assert!(cx.debug_bounds("global-navigation").is_some());
 }
 
-fn init(cx: &mut App) {
+pub(super) fn init(cx: &mut App) {
     gpui_component::init(cx);
     // Shell navigation checks measure stable endpoints; motion has owner-level coverage.
     cx.set_reduce_motion(true);

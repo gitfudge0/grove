@@ -885,7 +885,8 @@ fn open_target(
     let opened = panel.update(cx, |p, cx| {
         if !p.online
             || p.state.generation != target.generation
-            || !p.state.sessions.iter().any(|t| t.0 == target.session)
+            || (!p.state.sessions.iter().any(|t| t.0 == target.session)
+                && !p.draft.as_ref().is_some_and(|d| d.matches_launch(target)))
         {
             return false;
         }
@@ -939,15 +940,6 @@ impl RemoteTarget {
         let Some(panel) = hub.read(cx).clients.get(&self.key).cloned() else {
             return;
         };
-        let client = panel.read(cx);
-        if client.draft.as_ref().is_some_and(|d| {
-            d.launch.is_some()
-                && d.generation == self.target.generation
-                && d.session.unwrap_or_default() == self.target.session
-        }) {
-            hub.update(cx, |_, cx| cx.emit(Navigate::Open(panel)));
-            return;
-        }
         open_target(&panel, &hub, &self.target, window, cx);
     }
 }
@@ -973,7 +965,13 @@ pub(crate) struct RemoteRow {
 
 // Old hosts sent a combined title. Keep their rows navigable without letting
 // display strings participate in session identity or dispatch.
-fn legacy_card(s: &State, sid: u64, title: &str, wt: &str, project: &str) -> SessionCard {
+pub(super) fn legacy_card(
+    s: &State,
+    sid: u64,
+    title: &str,
+    wt: &str,
+    project: &str,
+) -> SessionCard {
     use grove_core::agent::Agent;
     let mut parts = title.splitn(3, " · ");
     let name = parts.next().unwrap_or_default();
@@ -1029,7 +1027,7 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
             .filter(|d| d.launch.is_some() && d.generation == s.generation);
         if let Some(d) = launch {
             if let Some((card, _)) = &d.launch {
-                let mut target = client.target.clone();
+                let mut target = d.source.clone();
                 target.session = d.session.unwrap_or_default();
                 let mut card = card.clone();
                 if !client.online {
@@ -1041,7 +1039,7 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
                         key: key.clone(),
                         target,
                     },
-                    selected: selected == Some(panel),
+                    selected: selected == Some(panel) && client.active_launch().is_some(),
                     online: client.online,
                     computer: computer.clone(),
                     card,

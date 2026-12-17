@@ -707,3 +707,30 @@ fn machines_switcher_roundtrip(cx: &mut gpui::TestAppContext) {
     draw(cx);
     cx.update(|_, cx| assert!(!shell.read(cx).machines_open));
 }
+
+#[gpui::test]
+fn settings_from_connected_panel_preserves_selection(cx: &mut gpui::TestAppContext) {
+    cx.update(init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    draw(cx);
+    let panel = cx.update(|w, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_machines(w, cx);
+            shell.machines_open = false;
+            let panel = shell.machines.clone().unwrap();
+            shell
+                .sidebar
+                .update(cx, |sidebar, cx| sidebar.present_remote(panel.clone(), cx));
+            panel
+        })
+    });
+    draw(cx);
+    let settings = cx.debug_bounds("sidebar-settings").unwrap();
+    cx.simulate_click(settings.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("settings-heading").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("settings-heading").is_none());
+    cx.update(|_, cx| assert!(shell.read(cx).sidebar.read(cx).connected.as_ref() == Some(&panel)));
+}

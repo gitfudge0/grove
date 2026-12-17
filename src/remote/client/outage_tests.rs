@@ -315,3 +315,62 @@ fn connection_check_waits_for_a_new_authenticated_snapshot() {
     drop(tx);
     worker.join().unwrap();
 }
+
+#[test]
+fn background_prompt_receipt_preserves_foreground_poll() {
+    let host = Identity::generate().unwrap();
+    let key = host.public.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let route = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = mpsc::sync_channel(2);
+    let (events, updates) = channel::channel(8);
+    let source = Target {
+        generation: "host".into(),
+        session: 1,
+        ..Default::default()
+    };
+    tx.send((
+        1,
+        Job::Command(Request {
+            target: Target {
+                session: 2,
+                ..source.clone()
+            },
+            op: Op::Inspect,
+            id: random(),
+        }),
+    ))
+    .unwrap();
+    tx.send((1, Job::PromptReceipt(source.clone(), "sent".into())))
+        .unwrap();
+    let worker = thread::spawn(move || {
+        monitor(
+            vec![route],
+            Identity::generate().unwrap(),
+            key,
+            String::new(),
+            rx,
+            events,
+            Arc::default(),
+        )
+    });
+    let mut link = accept(&listener, &host);
+    link.put(&Response::State(Box::default())).unwrap();
+    assert_eq!(link.get::<Request>().unwrap().target.session, 2);
+    link.put(&Response::State(Box::default())).unwrap();
+    let read = link.get::<Request>().unwrap();
+    assert!(read.target == source && matches!(read.op, Op::InspectDelta));
+    link.put(&Response::State(Box::new(State {
+        generation: "host".into(),
+        selected: 1,
+        prompt_receipts: [("sent".into(), true)].into(),
+        ..Default::default()
+    })))
+    .unwrap();
+    assert_eq!(link.get::<Request>().unwrap().target.session, 2);
+    link.put(&Response::Denied).unwrap();
+    worker.join().unwrap();
+    assert!(block_on(updates.any(|event| futures::future::ready(
+        matches!(event,Update::PromptReceipt(id,true) if id=="sent")
+    ))));
+}

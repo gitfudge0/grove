@@ -163,7 +163,7 @@ impl Machines {
         if !self.managed {
             return;
         }
-        if self.draft.as_ref().is_some_and(|d| d.launch.is_some()) {
+        if self.active_launch().is_some() {
             return;
         }
         let s = &self.state;
@@ -393,7 +393,7 @@ impl Machines {
             .child(panel)
     }
     pub(super) fn conversation_header(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let launch = self.draft.as_ref().and_then(|d| d.launch.as_ref());
+        let launch = self.active_launch();
         let card = launch
             .map(|(card, _)| card)
             .unwrap_or_else(|| &self.state.session_cards[&self.state.selected]);

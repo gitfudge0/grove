@@ -81,7 +81,15 @@ impl Render for Sidebar {
         let global_rail = self.global_rail(window, cx);
         self.shares_window_header = false;
         self.rendered_terminal_ids.clear();
-        let content = if let Some(panel) = self.connected.clone() {
+        // Keep the connected session attached while Settings replaces its canvas.
+        let content = if self.connected.is_some()
+            && self
+                .settings_panel
+                .as_ref()
+                .is_some_and(|panel| panel.read(cx).is_open())
+        {
+            self.render_content_body(window, cx)
+        } else if let Some(panel) = self.connected.clone() {
             use crate::views::tokens::{CHROME_CONTROL_H, MODAL_W_MD, SIDEBAR_CONTENT_INSET};
             let toggle = CHROME_CONTROL_H + 2. * SIDEBAR_CONTENT_INSET;
             let caption = crate::platform::window_chrome::trailing_inset(window);

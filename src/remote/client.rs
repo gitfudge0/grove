@@ -13,6 +13,7 @@ pub use control::Handle;
 
 pub enum Job {
     Command(Request),
+    PromptReceipt(Target, String),
     Check(futures::channel::oneshot::Sender<()>),
     // Home reads must never retarget session polling or consume command replies.
     HomeBrowse(
@@ -31,6 +32,7 @@ pub enum Job {
 pub enum Update {
     Connected(String, Access, u64),
     Reply(Response),
+    PromptReceipt(String, bool),
     Artifact(String, Response),
     Suggestions(Target, String, Vec<String>),
     Offline(String),
@@ -274,6 +276,38 @@ pub fn monitor(
                             check = Some(reply);
                         }
                         continue;
+                    }
+                    // A background receipt read must not redirect the foreground history mirror.
+                    Ok((generation, Job::PromptReceipt(source, operation))) => {
+                        if generation != connection {
+                            continue;
+                        }
+                        let request = Request {
+                            target: source,
+                            op: Op::InspectDelta,
+                            id: String::new(),
+                        };
+                        match client.call(&request) {
+                            Ok(Response::State(state))
+                                if state.generation == request.target.generation
+                                    && state.selected == request.target.session =>
+                            {
+                                if let Some(&accepted) = state.prompt_receipts.get(&operation) {
+                                    if block_on(
+                                        events.send(Update::PromptReceipt(operation, accepted)),
+                                    )
+                                    .is_err()
+                                    {
+                                        return;
+                                    }
+                                }
+                            }
+                            Ok(_) => (),
+                            Err(error) => {
+                                last = error.to_string();
+                                break;
+                            }
+                        }
                     }
                     Ok((generation, Job::HomeBrowse(target, query, reply))) => {
                         if generation != connection || reply.is_canceled() {

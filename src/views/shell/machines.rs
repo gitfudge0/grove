@@ -198,6 +198,8 @@ pub(crate) struct RemoteDraft {
     pub selection: std::sync::Arc<attachments::Selection>,
 }
 struct HomeDraft {
+    source: Target,
+    last_probe: Option<Instant>,
     cleared_on_home: bool,
     captured: RemoteDraft,
     operation: String,
@@ -210,6 +212,14 @@ struct HomeDraft {
     accepted: bool,
     since: Instant,
 }
+impl HomeDraft {
+    fn matches_launch(&self, target: &Target) -> bool {
+        self.launch.is_some()
+            && self.generation == target.generation
+            && self.session.unwrap_or_default() == target.session
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LinkPhase {
     Connecting,
@@ -648,7 +658,7 @@ impl Machines {
 
     fn fail_draft(&mut self, error: &str, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(d) = self.draft.take() {
-            if d.launch.is_some() {
+            if d.matches_launch(&self.target) {
                 fleet::launch_failed(cx.entity(), cx);
             }
             let _ = d.captured.view.update(cx, |view, cx| {
@@ -659,8 +669,76 @@ impl Machines {
             });
         }
     }
+    fn active_launch(&self) -> Option<&(SessionCard, conversation::Conversation)> {
+        self.draft
+            .as_ref()
+            .filter(|d| d.matches_launch(&self.target))?
+            .launch
+            .as_ref()
+    }
+
+    fn check_background_prompt(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.draft.as_mut() else { return };
+        let Some(session) = d.session else { return };
+        if session == self.target.session || self.pending.is_some() {
+            return;
+        }
+        if d.since.elapsed() > std::time::Duration::from_secs(90) {
+            self.fail_draft(
+                "Prompt not confirmed. Check the conversation before retrying.",
+                w,
+                cx,
+            );
+            return;
+        }
+        if d.last_probe
+            .is_some_and(|last| last.elapsed() < std::time::Duration::from_secs(1))
+        {
+            return;
+        }
+        if let Some(worker) = &self.worker {
+            let mut source = d.source.clone();
+            source.session = session;
+            if worker
+                .try_send((
+                    self.connection,
+                    client::Job::PromptReceipt(source, d.operation.clone()),
+                ))
+                .is_ok()
+            {
+                d.last_probe = Some(Instant::now());
+            }
+        }
+    }
+
     fn receive(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Update::PromptReceipt(operation, accepted) => {
+                if self
+                    .draft
+                    .as_ref()
+                    .is_some_and(|d| d.operation == operation)
+                {
+                    if accepted {
+                        if let Some(d) = self
+                            .draft
+                            .as_mut()
+                            .filter(|d| d.session == Some(self.target.session))
+                        {
+                            // Back on the source, retain the pending bubble until history arrives.
+                            d.accepted = true;
+                        } else {
+                            self.acknowledge_before_switch(w, cx);
+                        }
+                    } else {
+                        self.fail_draft(
+                            "Prompt not confirmed. Check the conversation before retrying.",
+                            w,
+                            cx,
+                        );
+                    }
+                }
+            }
             Update::Suggestions(target, query, choices) => {
                 if self.matches_session(&target) && self.supports_development() {
                     if let Some(view) = self.conversation_view() {
@@ -953,6 +1031,7 @@ impl Machines {
                 } else {
                     self.screen = Default::default();
                 }
+                self.check_background_prompt(w, cx);
                 self.state = *s;
                 self.sync_conversation(w, cx);
                 self.sync_artifacts();
@@ -1011,6 +1090,15 @@ impl Machines {
                     }
                     Response::Started(generation, session, _) => {
                         if generation == self.target.generation {
+                            // A launch may finish after the user has already switched sessions.
+                            if let Some(d) = self.draft.as_mut().filter(|d| {
+                                d.launch.is_some()
+                                    && d.session.is_none()
+                                    && self.target.session != 0
+                            }) {
+                                d.session = Some(session);
+                                return;
+                            }
                             if let Some(Op::Session(crate::remote::SessionCommand::Fork {
                                 id,
                                 restore: true,
@@ -1065,7 +1153,7 @@ impl Machines {
                             Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
                         ) {
                             if let Some(d) = self.draft.take() {
-                                if d.launch.is_some() {
+                                if d.matches_launch(&self.target) {
                                     fleet::launch_failed(cx.entity(), cx);
                                 }
                                 let _ = d.captured.view.update(cx, |v, cx| {
@@ -1183,7 +1271,12 @@ impl Machines {
                                 self.status = error.to_string()
                             }
                         }
-                        if submitted.as_deref() == Some(self.input.read(cx).value().as_ref()) {
+                        if self
+                            .draft
+                            .as_ref()
+                            .is_none_or(|d| d.session == Some(self.target.session))
+                            && submitted.as_deref() == Some(self.input.read(cx).value().as_ref())
+                        {
                             self.input.update(cx, |i, cx| i.set_value("", w, cx));
                         }
                     }
@@ -1368,6 +1461,8 @@ impl Machines {
             .map(str::to_owned);
         self.pending = Some(op);
         self.draft = Some(HomeDraft {
+            source: self.target.clone(),
+            last_probe: None,
             cleared_on_home: false,
             outgoing,
             previous_user,
@@ -1411,6 +1506,10 @@ impl Machines {
             self.online && self.pending.is_none(),
             "Wait for the current action"
         );
+        self.queue_request(target, op, id)
+    }
+    fn queue_request(&self, target: &Target, op: Op, id: String) -> Result<()> {
+        ensure!(self.online, "Offline");
         self.worker
             .as_ref()
             .context("Offline")?
@@ -1882,15 +1981,33 @@ impl Machines {
                 }
             }
             Ui::Select(target) => {
-                ensure!(self.pending.is_none(), "Wait for the current action");
-                if !should_select_session(
-                    &self.target,
-                    &target,
-                    self.draft.as_ref().map(|d| d.accepted),
-                )? {
+                let navigating_during_send = self.managed
+                    && self.draft.is_some()
+                    && (target.session != 0
+                        || self
+                            .draft
+                            .as_ref()
+                            .is_some_and(|d| d.matches_launch(&target)))
+                    && target.generation == self.target.generation
+                    && matches!(
+                        self.pending,
+                        None | Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
+                    );
+                if !navigating_during_send {
+                    ensure!(self.pending.is_none(), "Wait for the current action");
+                    ensure_send_confirmed(self.draft.as_ref().map(|d| d.accepted))?;
+                }
+                if self.draft.is_some()
+                    && target.session == self.target.session
+                    && target.generation == self.target.generation
+                {
                     return Ok(());
                 }
-                self.acknowledge_before_switch(w, cx);
+                if self.draft.as_ref().is_some_and(|d| d.accepted) {
+                    self.acknowledge_before_switch(w, cx);
+                }
+                // Queue the read before changing selection. It never consumes a command reply.
+                self.queue_request(&target, Op::Inspect, random())?;
                 self.buffer.clear();
                 self.focus.focus(w, cx);
                 self.remember(cx);
@@ -1911,7 +2028,6 @@ impl Machines {
                 self.state.question = None;
                 self.state.terminal = false;
                 self.screen = Default::default();
-                self.send(Op::Inspect)?;
             }
             Ui::Call(op) => {
                 if can_send_directly(&op) {
@@ -2000,36 +2116,6 @@ fn ensure_send_confirmed(accepted: Option<bool>) -> Result<()> {
     Ok(())
 }
 
-fn should_select_session(current: &Target, next: &Target, accepted: Option<bool>) -> Result<bool> {
-    if accepted.is_some() {
-        if current.session == next.session && current.generation == next.generation {
-            return Ok(false);
-        }
-        ensure_send_confirmed(accepted)?;
-    }
-    Ok(true)
-}
-
-#[test]
-fn remote_selection_waits_for_receipt_but_not_history() {
-    let source = Target {
-        session: 1,
-        ..Default::default()
-    };
-    let fork = Target {
-        session: 2,
-        ..Default::default()
-    };
-    assert!(ensure_send_confirmed(Some(false)).is_err());
-    assert!(ensure_send_confirmed(Some(true)).is_ok());
-    assert!(should_select_session(&source, &fork, Some(false)).is_err());
-    assert!(should_select_session(&source, &fork, Some(true)).unwrap());
-    assert!(should_select_session(&source, &fork, None).unwrap());
-    for accepted in [false, true] {
-        assert!(!should_select_session(&source, &source, Some(accepted)).unwrap());
-    }
-}
-
 fn checkout_on_selection(current: &Target, next: &Target, open: bool) -> bool {
     if current.session == next.session && current.generation == next.generation {
         open
@@ -2113,3 +2199,100 @@ use pairing::Page;
 
 #[cfg(all(test, target_os = "linux"))]
 mod network_qa;
+
+#[cfg(all(test, target_os = "linux"))]
+#[gpui::test]
+fn remote_selection_during_send_keeps_receipt_on_source(cx: &mut gpui::TestAppContext) {
+    cx.update(super::tests::init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        let sidebar = shell.read(cx).sidebar.clone();
+        let view = sidebar.read(cx).remote_home_view();
+        shell.update(cx, |shell, cx| shell.open_machines(w, cx));
+        let panel = shell.read(cx).machines.clone().unwrap();
+        panel.update(cx, |p, cx| {
+            let (tx, rx) = mpsc::sync_channel(4);
+            p.worker = Some(tx);
+            p.online = true;
+            p.managed = true;
+            p.state.attachment_support = true;
+            p.target = Target {
+                session: 1,
+                generation: "host".into(),
+                ..Default::default()
+            };
+            let next = Target {
+                session: 2,
+                ..p.target.clone()
+            };
+            let draft = RemoteDraft {
+                destination: None,
+                view: view.downgrade(),
+                text: "hello".into(),
+                prompt: "hello".into(),
+                selection: Default::default(),
+            };
+            p.send_draft(draft.clone(), Op::Prompt("hello".into()))
+                .unwrap();
+            let (_, client::Job::Command(send)) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            p.action(Ui::Select(next.clone()), w, cx).unwrap();
+            assert_eq!(p.target.session, 2);
+            assert!(p.pending_prompt().is_none());
+            assert!(matches!(p.pending, Some(Op::Prompt(_))));
+            assert!(ensure_send_confirmed(p.draft.as_ref().map(|d| d.accepted)).is_err());
+            let (_, client::Job::Command(read)) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert!(matches!(read.op, Op::Inspect) && read.target == next);
+            p.receive(Update::Reply(Response::Done("Sent".into())), w, cx);
+            p.check_background_prompt(w, cx);
+            let (_, client::Job::PromptReceipt(source, id)) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert!(source == send.target && id == send.id);
+            p.receive(Update::PromptReceipt("stale".into(), true), w, cx);
+            assert!(p.draft.is_some());
+            p.receive(Update::PromptReceipt(id, true), w, cx);
+            assert!(p.draft.is_none());
+            assert_eq!(p.target.session, 2);
+
+            // A late launch reply belongs to the provisional row, even after navigating away.
+            p.target.session = 0;
+            let card = fleet::legacy_card(&p.state, 0, "New session · Claude", "", "");
+            let snapshot =
+                grove_core::provider::Snapshot::new(grove_core::provider::SavedSession::empty(
+                    "test".into(),
+                    grove_core::provider::Provider::Claude,
+                    "project".into(),
+                    "/project".into(),
+                ));
+            let conversation =
+                conversation::Conversation::launch(snapshot, &draft, &p.target, &card, w, cx);
+            p.send_draft(
+                draft,
+                Op::Start {
+                    roots: vec![],
+                    settings: Default::default(),
+                    agent: "Claude".into(),
+                    model: None,
+                    prompt: "hello".into(),
+                },
+            )
+            .unwrap();
+            p.draft.as_mut().unwrap().launch = Some((card, conversation));
+            assert!(p.active_launch().is_some());
+            p.action(Ui::Select(next), w, cx).unwrap();
+            assert!(p.active_launch().is_none());
+            p.receive(
+                Update::Reply(Response::Started("host".into(), 3, String::new())),
+                w,
+                cx,
+            );
+            assert_eq!(p.target.session, 2);
+            assert_eq!(p.draft.as_ref().unwrap().session, Some(3));
+        });
+    });
+}

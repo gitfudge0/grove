@@ -152,7 +152,7 @@ impl Render for Machines {
             && self.access >= Access::Agents
             && !self.files_open
             && self.confirm.is_none()
-            && self.draft.as_ref().is_none_or(|d| d.launch.is_none())
+            && self.active_launch().is_none()
         {
             self.child_activity(w, cx)
         } else {
@@ -161,7 +161,7 @@ impl Render for Machines {
         if agents.is_none() {
             self.agent_panel = Default::default();
         }
-        let launch = self.draft.as_ref().and_then(|d| d.launch.as_ref());
+        let launch = self.active_launch();
         let session = self.managed && (self.target.session != 0 || launch.is_some());
         let conversation = launch
             .map(|(_, c)| c.view.clone())
