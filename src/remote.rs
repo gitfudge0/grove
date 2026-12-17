@@ -617,7 +617,7 @@ fn serve_authenticated(
             reply,
         ))
         .map_err(|_| anyhow::anyhow!("Busy"))?;
-        let result = rx.recv_timeout(Duration::from_secs(18))?;
+        let result = rx.recv_timeout(HOST_REPLY_TIMEOUT)?;
         if let Some(id) = repo_id {
             let _ = tx.try_send(Event::Finished(
                 link.peer.clone(),
@@ -646,7 +646,14 @@ impl std::fmt::Display for AccessDenied {
 }
 impl std::error::Error for AccessDenied {}
 
+const HOST_REPLY_TIMEOUT: Duration = Duration::from_secs(18);
+const REMOTE_INSPECTION_TIMEOUT: Duration = Duration::from_secs(4);
+// Allow the local runtime its full reply window plus IPC and scheduling overhead.
+const LOCAL_INSPECTION_TIMEOUT: Duration =
+    HOST_REPLY_TIMEOUT.saturating_add(Duration::from_secs(2));
+
 pub struct Client {
+    local: bool,
     pub link: Link,
     pub grant: Grant,
 }
@@ -669,20 +676,40 @@ impl Client {
         let grant = link
             .exchange::<Option<Grant>>(&code, Duration::from_secs(10))?
             .ok_or(AccessDenied)?;
-        Ok(Self { link, grant })
+        Ok(Self {
+            link,
+            grant,
+            local: false,
+        })
     }
     pub fn call(&mut self, req: &Request) -> Result<Response> {
         if let Op::Outgoing(op, selection) = &req.op {
             ensure!(self.grant.access >= Access::Agents);
             return attachments::transmit(&mut self.link, req, op, selection);
         }
-        // The host allows 18s for a command. Keep a separate, shorter
-        // failure budget for idle polls and a full budget per history page.
-        let budget = match req.op {
-            Op::Inspect | Op::InspectDelta => Duration::from_secs(4),
-            _ => Duration::from_secs(30),
+        if !matches!(req.op, Op::Inspect | Op::InspectDelta) {
+            return self.link.exchange(req, Duration::from_secs(30));
+        }
+        let start = Instant::now();
+        let budget = if self.local {
+            LOCAL_INSPECTION_TIMEOUT
+        } else {
+            REMOTE_INSPECTION_TIMEOUT
         };
-        self.link.exchange(req, budget)
+        let result = self.link.exchange(req, budget);
+        let elapsed = start.elapsed();
+        if result.is_err() || elapsed >= REMOTE_INSPECTION_TIMEOUT {
+            tracing::warn!(
+                local = self.local,
+                delta = matches!(req.op, Op::InspectDelta),
+                elapsed_ms = elapsed.as_millis() as u64,
+                budget_ms = budget.as_millis() as u64,
+                failed = result.is_err(),
+                io_kind = ?result.as_ref().err().and_then(|e| e.downcast_ref::<std::io::Error>()).map(std::io::Error::kind),
+                "Slow or failed runtime inspection"
+            );
+        }
+        result
     }
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -1093,4 +1120,43 @@ fn saved_computer_alias_is_local_to_the_key() {
     assert!(restored.aliases.is_empty());
     assert_eq!(restored.names["a"], "Host");
     assert_eq!(restored.hosts["a"], ["addr"]);
+}
+
+#[cfg(test)]
+#[test]
+fn remote_inspection_still_times_out_before_five_second_reply() {
+    let host = Identity::generate().unwrap();
+    let pin = host.public.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let route = listener.local_addr().unwrap().to_string();
+    let worker = std::thread::spawn(move || {
+        let mut link = Link::handshake(listener.accept().unwrap().0, &host, None).unwrap();
+        let _ = link.get::<String>().unwrap();
+        link.put(&Some(Grant {
+            workspace: 1,
+            access: Access::Agents,
+        }))
+        .unwrap();
+        assert!(matches!(
+            link.get::<Request>().unwrap().op,
+            Op::InspectDelta
+        ));
+        std::thread::sleep(Duration::from_secs(5));
+        let _ = link.put(&Response::Done("late".into()));
+    });
+    let mut client = Client::connect(&route, &Identity::generate().unwrap(), &pin, "").unwrap();
+    let req = Request {
+        op: Op::InspectDelta,
+        target: Target::default(),
+        id: String::new(),
+    };
+    let error = client
+        .call(&req)
+        .err()
+        .expect("remote poll should time out");
+    assert!(matches!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    ));
+    worker.join().unwrap();
 }

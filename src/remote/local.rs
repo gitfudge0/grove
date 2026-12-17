@@ -53,7 +53,15 @@ pub fn connect(identity: &Identity) -> Result<Client> {
     let grant = link
         .exchange::<Option<Grant>>(&version, Duration::from_secs(5))?
         .context("Server denied access")?;
-    Ok(Client { link, grant })
+    Ok(local_client(link, grant))
+}
+
+fn local_client(link: Link, grant: Grant) -> Client {
+    Client {
+        link,
+        grant,
+        local: true,
+    }
 }
 
 pub fn admin(identity: &Identity, command: Vec<String>) -> Result<String> {
@@ -533,4 +541,38 @@ fn admin_preserves_reply_when_server_closes_immediately() {
     let result = admin_request(client, vec!["web-status".into()]);
     worker.join().unwrap();
     assert_eq!(result.unwrap_err().to_string(), "Web access disabled");
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn slow_local_inspection_keeps_the_same_connection() {
+    let identity = Identity::generate().unwrap();
+    let pin = identity.public.clone();
+    let (client, server) = ipc::UnixStream::pair().unwrap();
+    let worker = std::thread::spawn(move || {
+        let mut link = Link::local_handshake(server, &identity, None).unwrap();
+        assert!(matches!(link.get::<Request>().unwrap().op, Op::Inspect));
+        std::thread::sleep(Duration::from_secs(5));
+        link.put(&Response::Done("snapshot".into())).unwrap();
+        assert!(matches!(
+            link.get::<Request>().unwrap().op,
+            Op::InspectDelta
+        ));
+        link.put(&Response::Done("delta".into())).unwrap();
+    });
+    let link = Link::local_handshake(client, &Identity::generate().unwrap(), Some(&pin)).unwrap();
+    let grant = Grant {
+        workspace: 1,
+        access: Access::Agents,
+    };
+    let mut client = local_client(link, grant);
+    for (op, expected) in [(Op::Inspect, "snapshot"), (Op::InspectDelta, "delta")] {
+        let req = Request {
+            op,
+            target: Target::default(),
+            id: String::new(),
+        };
+        assert!(matches!(client.call(&req).unwrap(), Response::Done(s) if s == expected));
+    }
+    worker.join().unwrap();
 }
