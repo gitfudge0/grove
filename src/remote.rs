@@ -178,6 +178,8 @@ pub enum Op {
         checkout: String,
     },
     Start {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        roots: Vec<String>,
         #[serde(default)]
         settings: ModelSettings,
         agent: String,
@@ -251,7 +253,11 @@ impl Op {
                 | Self::Repository(
                     Repo::Browse(..) | Repo::Diff | Repo::Status | Repo::Files(_) | Repo::Read(_)
                 )
-                | Self::Archive(archive::Request::List(_))
+                | Self::Archive(
+                    archive::Request::List(_)
+                        | archive::Request::Search(..)
+                        | archive::Request::Preview(..)
+                )
                 | Self::Artifacts(_)
                 | Self::Catalog { detailed: true, .. }
         )
@@ -266,6 +272,7 @@ impl Op {
             | Self::Receipt(_)
             | Self::Artifacts(_) => Access::View,
             Self::Launch(name) if name == "Codex" || name == "Claude" => Access::Agents,
+            Self::Start { roots, .. } if !roots.is_empty() => Access::Development,
             Self::Configure { settings, .. } | Self::Start { settings, .. }
                 if settings.needs_development() =>
             {
@@ -333,6 +340,10 @@ pub struct State {
     pub workspace_identity: String,
     pub side_chat: Option<SideChatState>,
     pub conversation: Option<Box<ConversationState>>,
+    /// Only advertised by hosts that validate scoped first prompts.
+    pub scoped_start: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub session_roots: BTreeMap<u64, Vec<String>>,
     pub session_cards: BTreeMap<u64, SessionCard>,
     pub finishable_sessions: Vec<u64>,
     pub attachment_support: bool,
@@ -352,7 +363,11 @@ pub struct State {
     pub generation: String,
     pub workspace: String,
     pub sessions: Vec<(u64, String, String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projectless_home: Option<String>,
     pub projects: Vec<String>,
+    /// Host-assigned display names and symbols, keyed by the unchanged request path.
+    pub project_details: BTreeMap<String, (String, grove_core::storage::identity::ProjectIdentity)>,
     pub scripts: Vec<(String, String)>,
     pub project_scripts: BTreeMap<String, Vec<(String, String)>>,
     pub text: String,
@@ -368,11 +383,15 @@ impl State {
         if previous.generation != target.generation
             || self.workspace_identity.is_empty()
             || previous.workspace_identity != self.workspace_identity
-            || !self
-                .checkouts
-                .get(&target.project)?
-                .iter()
-                .any(|(path, _)| path == &target.checkout)
+            || if target.project.is_empty() {
+                self.projectless_home.as_ref() != Some(&target.checkout)
+            } else {
+                !self
+                    .checkouts
+                    .get(&target.project)?
+                    .iter()
+                    .any(|(path, _)| path == &target.checkout)
+            }
         {
             return None;
         }
@@ -409,6 +428,7 @@ pub enum Response {
     SideHistory(String, usize, Vec<(String, String)>),
     TerminalPage(TerminalFrame),
     Archive(archive::Page),
+    Closed(Vec<archive::Entry>, bool),
     Artifacts(artifacts::Reply),
     History(String, bool),
     Suggestions(String, Vec<String>),
@@ -674,7 +694,11 @@ impl Op {
             Self::Suggest(_) => "Find files",
             Self::History { .. } => "Read conversation",
             Self::Inspect | Self::InspectDelta => "Refresh",
-            Self::Archive(archive::Request::List(_)) => "Read session history",
+            Self::Archive(
+                archive::Request::List(_)
+                | archive::Request::Search(..)
+                | archive::Request::Preview(..),
+            ) => "Read session history",
             Self::Archive(archive::Request::Reopen(_)) => "Reopen session",
             Self::Artifacts(_) => "Read artifacts",
             Self::Plan(
@@ -915,6 +939,16 @@ mod tests {
         h.book.grants.get_mut("reader").unwrap().access = Access::Agents;
         h.controller = Some(("other".into(), "another".into(), Instant::now()));
         assert!(h.authorize("reader", "link", &request).is_ok());
+        for read in [
+            archive::Request::Search("selection".into(), 0),
+            archive::Request::Preview("record".into(), 0),
+        ] {
+            request.op = Op::Archive(read);
+            assert!(h.authorize("reader", "link", &request).is_ok());
+            h.book.grants.get_mut("reader").unwrap().access = Access::View;
+            assert!(h.authorize("reader", "link", &request).is_err());
+            h.book.grants.get_mut("reader").unwrap().access = Access::Agents;
+        }
         request.op = Op::Archive(archive::Request::Reopen("record".into()));
         assert!(h.authorize("reader", "link", &request).is_err());
         assert!(h.receipts.is_empty());
@@ -973,6 +1007,7 @@ mod tests {
         h.book.grants.get_mut("client").unwrap().access = Access::Agents;
         assert!(h.authorize("client", "link", &req).is_err());
         req.op = Op::Start {
+            roots: Vec::new(),
             settings: Default::default(),
             agent: "Claude".into(),
             model: None,

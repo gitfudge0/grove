@@ -11,6 +11,7 @@ use std::{
 
 fn draft(provider: Provider, cwd: &str) -> SavedSession {
     SavedSession {
+        projectless_workspace: None,
         html_policy: grove_core::visuals::HtmlPolicy::Explicit,
         visuals: Vec::new(),
         claude_subagents: HashMap::default(),

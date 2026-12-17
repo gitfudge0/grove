@@ -147,6 +147,10 @@ impl Host {
             let rt = runtime.read(cx);
             let active = rt.state.read(cx).proj_idx();
             for (idx, p) in store.workspace_projects(grant.workspace) {
+                s.project_details.insert(
+                    p.path.clone(),
+                    (p.name.clone(), store.project_appearance(&p.path).current()),
+                );
                 let mut trees = vec![(p.path.clone(), "Main checkout".to_owned())];
                 for wt in rt.tree.read(cx).worktrees_for_project(idx, active) {
                     if wt.path == p.path {
@@ -715,12 +719,7 @@ impl Host {
                     t.turn == snap.turn_id && snap.saved.cwd == t.checkout,
                     "Conversation changed"
                 );
-                let boundary = session::position(snap, &id)? + usize::from(!restore);
-                ensure!(
-                    snap.can_fork_at(boundary, restore)
-                        && (!restore || snap.saved.items[boundary]["type"] == "userMessage"),
-                    "Fork unavailable"
-                );
+                let boundary = session::fork_boundary(snap, &id, restore)?;
                 // The initiating controller restores the selected message privately.
                 let fork = runtime
                     .update(cx, |rt, cx| rt.fork_session(source, boundary, false, cx))
@@ -933,12 +932,14 @@ impl Host {
                     return Ok(None);
                 }
                 if let Op::Start {
+                    roots,
                     settings,
                     agent,
                     model,
                     prompt,
                 } = req.op
                 {
+                    ensure!(roots.is_empty(), "Across worktrees requires a managed host");
                     ensure!(
                         crate::runtime::native_codex_enabled(store, None),
                         "Enable native agents on the host"

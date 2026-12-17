@@ -32,6 +32,7 @@ impl Render for NativeSideChat {
 
 fn saved(path: &str, provider: grove_core::codex::Provider) -> grove_core::codex::SavedSession {
     grove_core::codex::SavedSession {
+        projectless_workspace: None,
         html_policy: grove_core::visuals::HtmlPolicy::Legacy,
         visuals: Vec::new(),
         pending_dispatch: None,

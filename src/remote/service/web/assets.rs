@@ -6,12 +6,12 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
 static ICONS: LazyLock<String> = LazyLock::new(|| {
-    let names = "plus minus close check chev-down chev-up chev-left chev-right send stop arrow-up arrow-left
+    let names = "star star-filled plus minus close check chev-down chev-up chev-left chev-right send stop arrow-up arrow-left
         arrow-right sidebar-collapse sidebar-expand panel-right monitor laptop paperclip terminal
-        gallery folder folder-open file git git-branch git-push diff refresh history download trash
-        play rename collapse-all expand-all eye edit message-circle search more codex claude opencode
-        status-success status-working status-idle status-attention status-failed status-approval
-        status-answer status-warning status-stopped queue steer list wifi link connect shield";
+        gallery home brain tool cog message-warning message-error external-link status-limited across-worktrees folder folder-open file git git-branch git-push git-pull-request unified diff refresh history download trash
+        play rename collapse-all expand-all eye edit message-circle reply search more codex claude opencode
+        task-pending status-success status-working status-idle status-attention status-failed status-approval
+        status-answer status-disconnected status-canceled status-unknown status-warning status-stopped queue steer list wifi link connect shield copy grid reset lightning lock lock-open command";
     let symbols: Vec<_> = grove_core::storage::identity::SYMBOLS
         .iter()
         .map(|s| s.0)
@@ -39,10 +39,30 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
             "text/html; charset=utf-8",
             include_bytes!("../../../../web/index.html"),
         ),
+        "/attachments.js" => (JS, include_bytes!("../../../../web/attachments.js")),
+        "/agents.js" => (JS, include_bytes!("../../../../web/agents.js")),
+        "/scope.js" => (JS, include_bytes!("../../../../web/scope.js")),
+        "/changes.js" => (JS, include_bytes!("../../../../web/changes.js")),
+        "/history.js" => (JS, include_bytes!("../../../../web/history.js")),
         "/app.js" => (JS, include_bytes!("../../../../web/app.js")),
         "/icons.js" => (JS, ICONS.as_bytes()),
+        "/response-markdown.js" => (JS, include_bytes!("../../../../web/response-markdown.js")),
         "/conversation.js" => (JS, include_bytes!("../../../../web/conversation.js")),
+        "/model-picker.js" => (JS, include_bytes!("../../../../web/model-picker.js")),
+        "/session-review.js" => (JS, include_bytes!("../../../../web/session-review.js")),
+        "/session-placement.js" => (JS, include_bytes!("../../../../web/session-placement.js")),
         "/pickers.js" => (JS, include_bytes!("../../../../web/pickers.js")),
+        "/workspaces.js" => (JS, include_bytes!("../../../../web/workspaces.js")),
+        "/provider-notices.js" => (JS, include_bytes!("../../../../web/provider-notices.js")),
+        "/selection.js" => (JS, include_bytes!("../../../../web/selection.js")),
+        "/transcript.js" => (JS, include_bytes!("../../../../web/transcript.js")),
+        "/question-trail.js" => (JS, include_bytes!("../../../../web/question-trail.js")),
+        "/queue.js" => (JS, include_bytes!("../../../../web/queue.js")),
+        "/draft-markdown.js" => (JS, include_bytes!("../../../../web/draft-markdown.js")),
+        "/newline.js" => (JS, include_bytes!("../../../../web/newline.js")),
+        "/composer.js" => (JS, include_bytes!("../../../../web/composer.js")),
+        "/mobile.css" => (CSS, include_bytes!("../../../../web/mobile.css")),
+        "/composer.css" => (CSS, include_bytes!("../../../../web/composer.css")),
         "/app.css" => (CSS, include_bytes!("../../../../web/app.css")),
         "/panels.css" => (CSS, include_bytes!("../../../../web/panels.css")),
         "/conversation.css" => (CSS, include_bytes!("../../../../web/conversation.css")),

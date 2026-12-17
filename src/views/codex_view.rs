@@ -144,52 +144,6 @@ struct StopConfirmation {
     started: std::time::Instant,
 }
 
-/// Yolo belongs to the saved native launch recipe, never to a later access choice.
-fn session_launched_with_yolo(state: &codex::Snapshot) -> bool {
-    if state.saved.native_config_version == 0 {
-        // Legacy CLI-only bypass preferences are removed by reconnect migration.
-        return false;
-    }
-    let args = &state.saved.config_args;
-    match state.saved.provider {
-        codex::Provider::Claude => args
-            .iter()
-            .any(|arg| arg == "--dangerously-skip-permissions"),
-        codex::Provider::Codex => {
-            let configured = |value: &str| {
-                args.windows(2)
-                    .any(|pair| matches!(pair[0].as_str(), "-c" | "--config") && pair[1] == value)
-            };
-            configured("approval_policy=\"never\"")
-                && configured("sandbox_mode=\"danger-full-access\"")
-        }
-    }
-}
-
-fn session_has_yolo_access(state: &codex::Snapshot) -> bool {
-    if !session_launched_with_yolo(state) {
-        return false;
-    }
-    let access = state.access.as_deref().or(state.resolved_access.as_deref());
-    match state.saved.provider {
-        codex::Provider::Claude => access == Some("bypassPermissions"),
-        codex::Provider::Codex => {
-            state.access.as_deref() == Some("full-access")
-                || (state.access.is_none()
-                    && state
-                        .sandbox
-                        .as_ref()
-                        .and_then(|value| value["type"].as_str())
-                        == Some("dangerFullAccess")
-                    && state
-                        .approval_policy
-                        .as_ref()
-                        .and_then(serde_json::Value::as_str)
-                        == Some("never"))
-        }
-    }
-}
-
 /// Bottom of the session composer, including its canvas inset and hint row.
 /// The wide side conversation shares this baseline rather than the pane edge.
 pub(super) fn composer_bottom_inset(window: &Window) -> gpui::Pixels {

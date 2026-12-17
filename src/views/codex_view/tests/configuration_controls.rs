@@ -39,24 +39,24 @@ fn yolo_identity_comes_from_saved_native_launch_options() {
         state.resolved_access = state.access.clone();
         state.sandbox = Some(json!({"type":"dangerFullAccess"}));
         state.approval_policy = Some(json!("never"));
-        assert!(!session_launched_with_yolo(&state));
+        assert!(!state.launched_with_yolo());
         state.saved.config_args = provider
             .launch_options(&provider.agent().launch_args_for_backend(true, true, false))
             .unwrap()
             .0;
         let saved = serde_json::from_value(serde_json::to_value(&state.saved).unwrap()).unwrap();
         state = Snapshot::new(saved);
-        assert!(session_launched_with_yolo(&state));
+        assert!(state.launched_with_yolo());
         state.access = Some("plan".into());
         state.resolved_access = Some("plan".into());
         assert!(
-            session_launched_with_yolo(&state),
+            state.launched_with_yolo(),
             "effective provider fallback does not rewrite launch identity"
         );
-        assert!(!session_has_yolo_access(&state));
+        assert!(!state.has_yolo_access());
         state.saved.native_config_version = 0;
         assert!(
-            !session_launched_with_yolo(&state),
+            !state.launched_with_yolo(),
             "legacy CLI bypass is not a native Yolo launch"
         );
     }
@@ -75,18 +75,18 @@ fn yolo_readonly_requires_launch_provenance_and_effective_bypass() {
             state.resolved_access = Some("full-access".into());
             state.sandbox = Some(json!({"type":"dangerFullAccess"}));
             state.approval_policy = Some(json!("on-request"));
-            assert!(!session_has_yolo_access(&state));
+            assert!(!state.has_yolo_access());
             state.approval_policy = Some(json!("never"));
-            assert!(session_has_yolo_access(&state));
+            assert!(state.has_yolo_access());
             state.sandbox = Some(json!({"type":"readOnly"}));
-            assert!(!session_has_yolo_access(&state));
+            assert!(!state.has_yolo_access());
         } else {
             state.resolved_access = Some("default".into());
-            assert!(!session_has_yolo_access(&state));
+            assert!(!state.has_yolo_access());
             state.resolved_access = Some("bypassPermissions".into());
-            assert!(session_has_yolo_access(&state));
+            assert!(state.has_yolo_access());
             state.access = Some("default".into());
-            assert!(!session_has_yolo_access(&state));
+            assert!(!state.has_yolo_access());
         }
     }
 }

@@ -458,6 +458,7 @@ impl Submissions {
             return state;
         }
         state.revision = snap.queue_revision();
+        state.can_steer = snap.can_redirect_active_turn();
         state.resume = rows.len() == snap.queued_prompts.len() && snap.queue_edit.is_none();
         let ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut remaining = 48 * 1024;
@@ -746,6 +747,16 @@ mod tests {
             assert_eq!(rows, vec![(1, "old".into())]);
             assert!(!queue.resume);
             assert_eq!(queue.attached, vec![1]);
+            assert!(!queue.can_steer);
+            snap.status = grove_core::provider::Status::Working;
+            snap.turn_id = Some("turn".into());
+            snap.can_redirect = true;
+            assert!(ids.queue_state("alice", 7, &snap, &mut rows).can_steer);
+            snap.compacting = true;
+            assert!(!ids.queue_state("alice", 7, &snap, &mut rows).can_steer);
+            snap.compacting = false;
+            snap.turn_id = None;
+            snap.status = grove_core::provider::Status::Idle;
             let apply = |snap: &Snapshot, cmd| ids.queue_action("alice", 7, snap, revision, cmd);
             assert!(apply(&snap, QueueAction::Remove(2)).is_err());
             assert!(apply(&snap, QueueAction::Remove(1)).is_ok());

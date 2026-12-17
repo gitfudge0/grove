@@ -4,9 +4,9 @@ use super::{
     action_key, c, codex, composer_model_name, composer_placeholder, composer_scope,
     effective_model, effort_fraction, effort_key_index, effort_label, effort_stop,
     full_model_label, header_control_frame, model_picker, preference_choices, rpx,
-    session_has_yolo_access, settings_control, speed_disabled_explanation,
-    truncation_safe_label_width, Action, ClosingComposerPopup, CodexView, ComposerMenu, EffortDrag,
-    EffortVisual, PopupMenu, PopupMenuItem, COMPOSER_MENU_W, MODEL_EFFORT_CARD_W,
+    settings_control, speed_disabled_explanation, truncation_safe_label_width, Action,
+    ClosingComposerPopup, CodexView, ComposerMenu, EffortDrag, EffortVisual, PopupMenu,
+    PopupMenuItem, COMPOSER_MENU_W, MODEL_EFFORT_CARD_W,
 };
 use crate::views::sidebar::dashboard::dashboard_launch_args;
 use crate::views::tokens::{
@@ -162,7 +162,7 @@ impl CodexView {
         {
             return;
         }
-        if menu == ComposerMenu::Access && session_has_yolo_access(&state) {
+        if menu == ComposerMenu::Access && state.has_yolo_access() {
             self.close_menu(cx);
             return;
         }
@@ -1289,7 +1289,7 @@ impl CodexView {
         .into_iter()
         .rev()
         {
-            if menu == ComposerMenu::Access && session_has_yolo_access(state) {
+            if menu == ComposerMenu::Access && state.has_yolo_access() {
                 controls.push(
                     div()
                         .id("codex-yolo-access")

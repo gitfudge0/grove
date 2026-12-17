@@ -16,10 +16,10 @@ fn token_count(value: u64) -> String {
 }
 
 pub(super) struct Conversation {
-    session: Entity<CodexSession>,
+    pub(super) session: Entity<CodexSession>,
     pub(super) view: Entity<CodexView>,
-    readonly: bool,
-    child: Option<(String, Entity<CodexView>)>,
+    pub(super) readonly: bool,
+    pub(super) disclosure: crate::views::sidebar::AgentDisclosure,
     pub(super) side_chat: side_chat::SideChat,
     _drafts: Vec<gpui::Subscription>,
 }
@@ -100,7 +100,7 @@ impl Conversation {
             session,
             view,
             readonly,
-            child: None,
+            disclosure: Default::default(),
             side_chat,
             _drafts: Vec::new(),
         }
@@ -256,77 +256,8 @@ impl Machines {
             });
         }
     }
-    fn toggle_child(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let key = (self.target.generation.clone(), self.target.session);
-        let Some(active) = self.conversations.get_mut(&key) else {
-            return;
-        };
-        if active
-            .child
-            .as_ref()
-            .is_some_and(|(selected, _)| selected == id)
-        {
-            active.child = None;
-        } else if !active.readonly {
-            let panel = cx.weak_entity();
-            let view = cx.new(|cx| {
-                let mut v = CodexView::child_preview(active.session.clone(), id.into(), w, cx);
-                v.remote = Some(panel);
-                v.remote_target = Some(self.target.clone());
-                v
-            });
-            active.child = Some((id.into(), view));
-        }
-        cx.notify();
-    }
-    pub(super) fn child_activity(&self, cx: &Context<Self>) -> Option<gpui::Div> {
-        use crate::views::sidebar::{checkout_agent_row, checkout_agents};
-        const PREVIEW_HEIGHT: f32 = 360.;
-        let active = self.active_conversation()?;
-        let saved = &active.session.read(cx).state.saved;
-        let agents = checkout_agents(&saved.work_periods);
-        if agents.is_empty() {
-            return None;
-        }
-        let mut panel = render::checkout_group("remote-agents-divider", "Agents");
-        for agent in agents.iter().rev() {
-            let expanded = active.child.as_ref().filter(|(id, _)| id == &agent.id);
-            let target = self.target.clone();
-            let id = agent.id.clone();
-            let toggle = move |this: &mut Machines, w: &mut Window, cx: &mut Context<Machines>| {
-                if this.matches_session(&target) {
-                    this.toggle_child(&id, w, cx)
-                }
-            };
-            let click = toggle.clone();
-            panel = panel.child(
-                checkout_agent_row(agent, saved.provider.agent().icon_name(), cx)
-                    .tab_index(0)
-                    .aria_expanded(expanded.is_some())
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, w, cx| click(this, w, cx)))
-                    .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
-                        if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                            toggle(this, w, cx);
-                            w.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    })),
-            );
-            if let Some((_, view)) = expanded {
-                panel = panel.child(
-                    div()
-                        .h(rpx(PREVIEW_HEIGHT))
-                        .w_full()
-                        .overflow_hidden()
-                        .child(view.clone()),
-                );
-            }
-        }
-        Some(panel)
-    }
     #[cfg(test)]
-    pub(super) fn fixture_child(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn fixture_child(&mut self, cx: &mut Context<Self>) {
         use grove_core::provider::{Subagent, SubagentStatus};
         let active = self.active_conversation().unwrap();
         active.session.update(cx,|s,cx|{
@@ -334,7 +265,7 @@ impl Machines {
             s.state.subagent_activity.entry("qa-child".into()).or_default().items.push(serde_json::json!({"id":"result","type":"agentMessage","text":"The draft and attachments survived switching sessions."}));
             cx.notify();
         });
-        self.toggle_child("qa-child", w, cx);
+        cx.notify();
     }
     pub(super) fn session_details(&self, w: &Window, cx: &Context<Self>) -> gpui::Div {
         let Some(active) = self.active_conversation() else {
@@ -503,14 +434,15 @@ impl Machines {
                     .truncate()
                     .child(card.project.clone()),
             )
-            .child("/")
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(gpui::relative(0.17))
-                    .truncate()
-                    .child(card.branch.clone()),
-            )
+            .when(!self.target.project.is_empty(), |row| {
+                row.child("/").child(
+                    div()
+                        .min_w_0()
+                        .max_w(gpui::relative(0.17))
+                        .truncate()
+                        .child(card.branch.clone()),
+                )
+            })
             .when(self.remote_files.is_some(), |d| {
                 d.child(icon("laptop", ICON_SM, c::MAGENTA())).child(
                     div()
@@ -578,7 +510,7 @@ impl Machines {
                     let available = if matches!(action, Ui::SideChat) {
                         self.access >= Access::Agents && self.state.side_chat.is_some()
                     } else {
-                        self.access == Access::Development
+                        (self.access == Access::Development && !self.target.project.is_empty())
                             || (matches!(action, Ui::Checkout) && self.state.artifact_support)
                     };
                     if launch.is_some() || !available {

@@ -88,11 +88,7 @@ impl Fleet {
             || client.draft.is_some()
             || !client.state.detailed_catalogs
             || !client.state.agents.contains(&agent)
-            || !client
-                .state
-                .checkouts
-                .get(&t.project)
-                .is_some_and(|v| v.iter().any(|(p, _)| p == &t.checkout))
+            || !choice.available(&client.state)
             || (!refresh
                 && choice.catalogs.contains_key(&agent)
                 && choice

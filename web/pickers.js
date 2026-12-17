@@ -1,3 +1,4 @@
+import {across} from './scope.js'
 // Keep host state, form values and change handlers on the existing selects.
 // Only enhance the composer and destination controls, never request forms.
 export function setupPickers(icon) {
@@ -9,7 +10,7 @@ export function setupPickers(icon) {
 
 function setupPicker(select, icon) {
   const name = select.getAttribute('aria-label')
-  const model = select.id === 'model'
+  const destination = select.id === 'project' || select.id === 'checkout'
   const trigger = document.createElement('button')
   trigger.id = select.id + '-picker'
   trigger.type = 'button'
@@ -25,49 +26,39 @@ function setupPicker(select, icon) {
   list.setAttribute('role', 'listbox')
   list.setAttribute('aria-label', name)
   trigger.setAttribute('aria-controls', list.id)
-  const focus = model ? document.createElement('input') : list
-  if (model) {
-    const search = document.createElement('label')
-    focus.placeholder = 'Search models'
-    focus.setAttribute('aria-label', focus.placeholder)
-    focus.setAttribute('role', 'combobox')
-    focus.setAttribute('aria-controls', list.id)
-    focus.setAttribute('aria-expanded', 'true')
-    focus.autocomplete = 'off'
-    focus.oninput = render
-    search.append(icon('search'), focus)
-    popup.append(search)
-  } else list.tabIndex = -1
+  const focus = list
+  list.tabIndex = -1
   popup.append(list)
   select.classList.add('picker-source')
   select.after(trigger, popup)
 
   function label(option, menu) {
     const nodes = []
-    if (select.id === 'project' && menu) {
-      const badge = document.createElement('span')
-      badge.className = 'picker-badge'
-      badge.setAttribute('aria-hidden', 'true')
-      badge.textContent = option.label.trim().split(/\s+/).slice(0,2)
-        .map(word => Array.from(word)[0]).join('').toUpperCase()
-      nodes.push(badge)
-    } else if (select.id === 'project') nodes.push(icon('folder'))
-    else if (select.id === 'checkout') nodes.push(icon('git-branch'))
-    else if (select.id === 'provider' || model && menu) {
-      const provider = (model ? document.getElementById('provider').value : option?.value || '').toLowerCase()
+    if (select.id === 'project') {
+      const mark = icon(option?.value===across?across:option?.value === '' ? 'home' : option?.dataset.symbol || 'folder')
+      if (option?.dataset.color) mark.dataset.color = option.dataset.color
+      nodes.push(mark)
+    } else if (select.id === 'checkout') nodes.push(icon(menu && !option.value ? 'panel-right' : 'git-branch'))
+    else if (select.id === 'provider') {
+      const provider = (option?.value || '').toLowerCase()
       if (['codex','claude','opencode'].includes(provider)) nodes.push(icon(provider))
     }
     const text = document.createElement('span')
     text.textContent = option?.label || name
+    if(!menu&&select.id==='project'&&option?.value===across)text.textContent=scopeLabel()
     nodes.push(text)
     return nodes
+  }
+
+  function scopeLabel(){
+    return select.dataset.count==='1'?'1 worktree':select.dataset.count+' worktrees'
   }
 
   function sync() {
     trigger.hidden = select.hidden
     trigger.disabled = select.disabled || !select.length
     const current = select.selectedOptions[0]
-    trigger.setAttribute('aria-label', current ? name + ', ' + current.label : name)
+    trigger.setAttribute('aria-label', current ? name + ', ' + (select.id==='project'&&current.value===across?scopeLabel():current.label) : name)
     trigger.replaceChildren(...label(current, false), icon('chev-down'))
     if ((trigger.hidden || trigger.disabled) && popup.matches(':popover-open')) popup.hidePopover()
   }
@@ -75,7 +66,7 @@ function setupPicker(select, icon) {
   select.addEventListener('picker-sync', sync)
   new MutationObserver(changes => {
     sync()
-    if (popup.matches(':popover-open') && changes.some(change => change.type === 'childList')) render()
+    if (popup.matches(':popover-open') && changes.some(change => change.type === 'childList')) render(active?.optionValue)
   }).observe(select, {attributes:true, attributeFilter:['hidden','disabled'], childList:true})
   sync()
 
@@ -88,13 +79,18 @@ function setupPicker(select, icon) {
     focus.setAttribute('aria-activedescendant', row.id)
     row.scrollIntoView({block:'nearest'})
   }
-  function render() {
-    const query = model ? focus.value.toLowerCase().trim() : ''
+  function render(preferred) {
+    let retained
     list.replaceChildren()
     for (const option of select.options) {
-      if (option.disabled || option.hidden || !option.label.toLowerCase().includes(query)) continue
+      if (option.disabled || option.hidden) continue
       const row = document.createElement('div')
+      if (select.id === 'project' && option.value === '') row.className = 'no-project'
+      if(select.id==='project'&&option.value===across)row.className='across'
       row.id = list.id + '-' + option.index
+      row.optionValue=option.value
+      if(destination)row.title=option.label
+      if(option.value===preferred)retained=row
       row.setAttribute('role', 'option')
       row.setAttribute('aria-selected', option.selected)
       row.append(...label(option, true))
@@ -105,7 +101,7 @@ function setupPicker(select, icon) {
       row.onclick = () => {
         popup.hidePopover()
         trigger.focus()
-        if (option.selected || option.parentNode !== select) return
+        if (option.parentNode !== select || option.selected && !(select.id==='project'&&option.value===across)) return
         select.selectedIndex = option.index
         select.dispatchEvent(new Event('change', {bubbles:true}))
       }
@@ -113,7 +109,7 @@ function setupPicker(select, icon) {
     }
     if (!list.childElementCount) list.textContent = 'No matches'
     place()
-    highlight(model ? null : list.querySelector('[aria-selected=true]') || list.firstElementChild)
+    highlight(retained || list.querySelector('[aria-selected=true]') || list.firstElementChild)
   }
 
   // Keep the menu against its trigger, including above the on-screen keyboard.
@@ -125,19 +121,26 @@ function setupPicker(select, icon) {
     const bottom = top + (viewport?.height || innerHeight)
     const above = rect.top - top
     const below = bottom - rect.bottom
-    const up = above >= below || above > popup.scrollHeight + 14
-    popup.style.maxHeight = Math.max(0, (up ? above : below) - 12) + 'px'
+    // Home opens below the tray when it fits, matching the native anchors.
+    const gap = 4
+    // The popup itself shrinks to fit. Measure the full list so reopening or
+    // resizing a tall menu cannot flip it to the more constrained side.
+    const needed=list.scrollHeight+gap+10
+    const up = destination ? below < needed && above > below
+                           : above >= below || above > needed
+    popup.style.maxHeight = Math.max(0, (up ? above : below) - gap - 8) + 'px'
     const x = select.id === 'checkout' ? rect.right - popup.offsetWidth : rect.left
     popup.style.left = Math.max(8, Math.min(x, innerWidth - popup.offsetWidth - 8)) + 'px'
-    popup.style.top = (up ? rect.top - popup.offsetHeight - 4 : rect.bottom + 4) + 'px'
+    popup.style.top = (up ? rect.top - popup.offsetHeight - gap : rect.bottom + gap) + 'px'
   }
   trigger.popoverTargetElement = popup
   trigger.onclick = event => {
     event.preventDefault()
+    if(select.dataset.scoped==='true')return select.dispatchEvent(new Event('scope-open'))
     if (popup.matches(':popover-open')) return popup.hidePopover()
+    prefix=''
     popup.showPopover({source:trigger})
     trigger.setAttribute('aria-expanded', 'true')
-    if (model) focus.value = ''
     render()
     focus.focus({preventScroll:true})
     window.addEventListener('resize', place)
@@ -152,6 +155,12 @@ function setupPicker(select, icon) {
   new ResizeObserver(() => {
     if (popup.matches(':popover-open')) place()
   }).observe(trigger)
+  // Switching between anchored and touch layouts changes row heights as
+  // well as the visible list area. Preserve the keyboard destination.
+  new ResizeObserver(() => {
+    if (popup.matches(':popover-open') && active?.isConnected)
+      active.scrollIntoView({block:'nearest'})
+  }).observe(list)
   trigger.onkeydown = e => {
     if (['ArrowUp','ArrowDown'].includes(e.key)) {
       e.preventDefault()
@@ -164,15 +173,32 @@ function setupPicker(select, icon) {
   popup.onmousedown = e => {
     if (e.target !== focus) e.preventDefault()
   }
+  let prefix='',typedAt=0
   popup.onkeydown = e => {
     if (e.isComposing) return
     let next
+    if(destination&&e.key.length===1&&e.key!==' '&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+      const key=e.key.toLowerCase()
+      prefix=(e.timeStamp-typedAt<650?prefix:'')+key
+      typedAt=e.timeStamp
+      const rows=Array.from(list.children)
+      const start=rows.indexOf(active)
+      const find=value=>rows.slice(start+1).concat(rows.slice(0,start+1))
+        .find(row=>row.title.toLowerCase().startsWith(value))
+      next=find(prefix)
+      if(!next){prefix=key;next=find(key)}
+      if(next)highlight(next)
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    prefix=''
     switch (e.key) {
       case 'ArrowUp': next = active?.previousElementSibling || list.lastElementChild; break
       case 'ArrowDown': next = active?.nextElementSibling || list.firstElementChild; break
-      case 'Home': if (model) return; next = list.firstElementChild; break
-      case 'End': if (model) return; next = list.lastElementChild; break
-      case ' ': if (model) return; active?.click(); break
+      case 'Home': next = list.firstElementChild; break
+      case 'End': next = list.lastElementChild; break
+      case ' ': active?.click(); break
       case 'Enter': (active || list.firstElementChild)?.click(); break
       case 'Escape': popup.hidePopover(); trigger.focus(); break
       case 'Tab': popup.hidePopover(); trigger.focus(); return

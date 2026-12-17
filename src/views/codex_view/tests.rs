@@ -59,6 +59,7 @@ fn test_image(format: image::ImageFormat) -> Vec<u8> {
 }
 pub(super) fn snapshot() -> Snapshot {
     let mut state = Snapshot::new(SavedSession {
+        projectless_workspace: None,
         html_policy: grove_core::visuals::HtmlPolicy::Legacy,
         visuals: Vec::new(),
         pending_dispatch: None,

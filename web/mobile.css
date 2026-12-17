@@ -1,0 +1,145 @@
+#scrim,#moreTools {display:none}
+@media(max-width:819px), (pointer:coarse) {
+  :root {--available:var(--visible-height,100dvh);--safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px)}
+  #workspace {
+    position:fixed;top:var(--visible-top,0px);width:100%;height:var(--available);
+    padding:var(--safe-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  #workspace {grid-template-rows:minmax(0,1fr)}
+  #pair {padding:16px;min-height:var(--available)}
+  #pairForm {min-width:0}
+  #digits {gap:4px}
+  #pairForm button,#panel button,.edit-message button,#interact button,#termBar button,#switcher button {min-height:40px}
+  #rail {padding-bottom:var(--safe-bottom)}
+  #rail .sectionTitle button {width:36px;height:36px}
+  #rail .brand button,#menu,#moreTools,#panel>header button {min-height:40px;min-width:40px}
+  #rail #workspaceButton {max-width:calc(100% - 48px)}
+  #rail>button,#shortcuts button {min-height:42px}
+  #rail [data-shortcut]::after,#switcher .actions small {display:none}
+  #rail .sectionTitle {padding-block:12px 4px}
+  #rail .brand {height:48px}
+  #switcher .actions {justify-content:end}
+  #switcher,#panel,.edit-message {
+    max-height:calc(var(--available) - 24px - var(--safe-top) - var(--safe-bottom));
+    top:calc(var(--visible-top,0px) + var(--safe-top) + 12px);
+    margin:0 auto;bottom:auto;max-width:calc(100% - 16px);
+  }
+  #switcher .actions,#panel>header {flex:none}
+  #switchResults,#pane {min-height:0}
+  #panelTitle {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+  #workspace :is(input:not([type=range]),textarea,select) {font-size:16px}
+  #workspace .edit-message[open] {inset:calc(var(--visible-top,0px) + var(--safe-top) + 12px) 0 auto!important;overflow:auto}
+  #center footer {display:flex;flex-direction:column;max-height:calc(var(--available)*.76);padding-bottom:max(8px,var(--safe-bottom))}
+  #requests {min-height:0;max-height:calc(var(--available)*.34);overflow:auto;overscroll-behavior:contain}
+  #requests #interact,#requests .task-dock,#requests .provider-alert,#requests .reference {max-height:none;overflow:visible}
+  #composer,#targets,#sendHint {flex:none}
+  #fileList {max-height:clamp(56px,12dvh,64px);flex-wrap:nowrap}
+  .attachment {flex:none}
+  #fileList .attachment.image {width:auto;background:var(--hover)}
+  #fileList .attachment.image img {width:56px;background:var(--bg)}
+  #fileList .attachment.image button {position:static;background:transparent}
+  #fileList .attachment button {height:40px;width:40px;opacity:1}
+  #workspace #fileList button {max-width:100%}
+  #requests label {overflow-wrap:anywhere}
+  #requests label>span {min-width:0}
+  #pane .actions {flex-wrap:wrap}
+  #pane .actions>button {white-space:normal;overflow-wrap:anywhere}
+  #switchQuery {font-size:16px}
+  #speedNotes {flex-shrink:0}
+  #composer {gap:4px;padding:8px}
+  #center #composer:not(.browsing) #draft {min-height:42px;max-height:calc(var(--available)*.2)}
+  #choices {gap:0 4px}
+  #choices>.picker {min-height:40px;flex-shrink:1;max-width:100%}
+  #choices>.picker span {min-width:0;line-height:16px;white-space:normal;overflow-wrap:anywhere}
+  #choices #currentModel span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  #choices #yoloAccess {flex:1 1 130px}
+  #composerActions {gap:4px}
+  #composerActions>button {width:40px;height:40px}
+  #composerActions>button .icon {width:16px;height:16px}
+  #targets {padding:2px 4px;gap:0}
+  #targets .picker,#targets #host {padding-inline:6px}
+  #targets .picker,.picker-popup button,#provider-picker {min-height:40px}
+  .picker-popup [role=option] {height:auto;min-height:42px}
+  #workspace .picker-popup:not(#references):popover-open {
+    position:fixed;inset:auto 8px max(8px,var(--safe-bottom))!important;
+    bottom:calc(100dvh - var(--available) - var(--visible-top,0px) + max(8px,var(--safe-bottom)))!important;
+    margin:0 auto;width:min(400px,100vw - 16px);max-width:calc(100vw - 16px);
+    max-height:calc(var(--available) - var(--safe-top) - var(--safe-bottom) - 24px)!important;
+    border-radius:12px;overflow:auto;
+  }
+  /* Touch users cannot hover for the suffix of two similarly named destinations. */
+  #targets .picker-popup [role=option] {padding-block:8px}
+  #targets .picker-popup [role=option] span {
+    white-space:normal;overflow-wrap:anywhere;line-height:18px;
+  }
+  .picker-popup:not(#references)::backdrop {background:#0004}
+  #speed button {min-height:40px}
+  #effort {height:32px}
+  #effortTrack {height:32px}
+  #effortDots {inset:14px 6px}
+  #effort::-webkit-slider-thumb {width:20px;height:20px}
+  .message-actions button,.code-block button {min-width:36px;min-height:36px}
+  .message-map button {min-height:24px}
+  #feed {gap:14px;padding-block:12px}
+  #feed .message {font-size:14px;line-height:22px}
+  #feed summary,.tasks summary {min-height:36px}
+  #workspace .message-actions {opacity:1}
+  .selection-tools {max-width:calc(100vw - 16px);white-space:normal}
+}
+@media(max-width:819px){
+  #workspace #rail.open {z-index:4;box-shadow:none;top:var(--visible-top,0px);height:var(--available);overflow:auto;padding-top:var(--safe-top);padding-left:max(8px,env(safe-area-inset-left))}
+  #rail.open~#scrim {display:block;position:fixed;inset:0;background:#0006;z-index:3;border-radius:0}
+  #rail.open>* {flex-shrink:0}
+  #rail.open nav {min-height:min-content;overflow:visible}
+  #rail.open #historyRail {flex:1 0 auto}
+  main {border-radius:0}
+  main>header {padding:4px;gap:4px;flex-wrap:nowrap}
+  main>header #place {min-width:0}
+  #placeInfo:has(strong)>span:first-child {display:none}
+  #moreTools:has(+#tools:not(:empty)) {display:flex;margin-left:auto}
+  #tools:not(:popover-open) {display:none}
+  #tools:popover-open {
+    flex-direction:column;align-items:stretch;gap:2px;position:fixed;
+    inset:calc(var(--safe-top) + var(--visible-top,0px) + 48px) max(8px,env(safe-area-inset-right)) auto auto;
+    margin:0;padding:6px;width:min(256px,95vw);max-height:calc(var(--available) - var(--safe-top) - var(--safe-bottom) - 56px);
+    color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 24px #0003;
+  }
+  #tools button {width:100%;font-size:14px;justify-content:flex-start;min-height:40px;gap:8px;padding:0 8px;color:var(--ink)}
+  #tools #toggleCheckout {display:none}
+  #network[data-offline] {max-width:40%;white-space:normal}
+}
+@media(max-width:520px){
+  #choices #currentModel {flex:1 0 100%;justify-content:flex-start}
+  #choices #access {flex:1 1 0;justify-content:flex-start}
+  #targets #host {flex-basis:100%;min-height:24px}
+  #targets .picker {max-width:50%}
+  #center:has(.message-map:not(:empty)) {padding-left:16px}
+  .message-map:not(:empty) {left:0}
+  #sendHint button {min-height:36px;flex:1}
+  #sendHint button>span {text-transform:capitalize;font-size:13px}
+  #sendHint button>span>span {display:none}
+  #sendHint {padding:0;gap:0}
+}
+@media(max-height:480px) and (max-width:950px){
+  #workspace #intro {display:none}
+  #pair img {display:none}
+  #center:has(#intro:not([hidden])) footer {max-height:100%}
+  #center footer {max-height:calc(var(--available)*.68)}
+  #requests {max-height:calc(var(--available)*.23)}
+  #center #composer:not(.browsing) #draft {min-height:32px;height:36px}
+  #choices #currentModel,#choices #access {flex:1 1 0}
+  #choices>.picker .chev-down {display:none}
+  #choices #currentModel span,#choices #access span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #choices #yoloAccess {flex:1 1 110px;font-size:11px;line-height:14px}
+  #targets #host {flex-basis:auto}
+  #targets #host,#targets .picker {flex:1 1 0;min-width:0;padding-inline:2px}
+  #sendHint button {min-height:28px}
+}
+
+/* Keep the writing surface reachable when only the visual viewport shrinks. */
+@media(max-width:819px), (pointer:coarse){
+  :root.keyboard #intro {display:none}
+  :root.keyboard #center:has(#intro:not([hidden])) {padding-bottom:0}
+  :root.keyboard #center:has(#intro:not([hidden])) footer {max-height:100%}
+  :root.keyboard #requests {max-height:calc(var(--available)*.24)}
+}

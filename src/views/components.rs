@@ -998,6 +998,52 @@ pub fn project_symbol(identity: grove_core::storage::identity::ProjectIdentity, 
         ))
 }
 
+pub(crate) fn no_project_picker_row() -> Stateful<Div> {
+    div()
+        .id("destination-no-project")
+        .flex_1()
+        .min_w_0()
+        .aria_label("No project")
+        .flex()
+        .items_center()
+        .gap(rpx(SPACE_SM))
+        .child(
+            div()
+                .size(rpx(ICON_20))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(crate::icons::icon("home", ICON_SM, c::FG_DIM())),
+        )
+        .child("No project")
+}
+
+/// The local and host-backed Home menus share the same icon slot and label.
+pub(crate) fn project_picker_row(
+    idx: usize,
+    name: &str,
+    symbol: grove_core::storage::identity::ProjectIdentity,
+) -> Stateful<Div> {
+    div()
+        .id(format!("destination-project-{idx}"))
+        .flex_1()
+        .min_w_0()
+        .aria_label(name.to_owned())
+        .flex()
+        .items_center()
+        .gap(rpx(SPACE_SM))
+        .child(
+            div()
+                .size(rpx(ICON_20))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(project_symbol(symbol, ICON_SM)),
+        )
+        .child(div().min_w_0().truncate().child(name.to_owned()))
+}
+
 pub fn project_symbol_for_path(path: &str, size: f32, cx: &App) -> Div {
     project_symbol(
         cx.global::<crate::settings::SettingsState>()

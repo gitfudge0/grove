@@ -79,14 +79,29 @@ pub(super) fn revision(s: &Snapshot, access: Access) -> u64 {
             (a.status as u8).hash(&mut h);
         }
     }
+    for id in &s.subagent_activity_evicted {
+        id.hash(&mut h);
+    }
     for (key, child) in &s.subagent_activity {
         key.hash(&mut h);
         child.items.revision().hash(&mut h);
-        child.observed_at.is_some().hash(&mut h);
+        child.refreshing.hash(&mut h);
+        child.observed_at.hash(&mut h);
         child.refresh_error.hash(&mut h);
         child.truncated.hash(&mut h);
     }
     h.finish().max(1)
+}
+
+// Only project verified byte boundaries for text already visible to this peer.
+// Rebuild the layout instead of forwarding any unrecognized saved metadata.
+pub(super) fn project_answer(item: &Value, text: &str, out: &mut Value) {
+    if let Some(layout) = item.get("groveAnswerLayout") {
+        if let Some(pairs) = provider::echoed_question_pairs(text, layout) {
+            let lengths: Vec<_> = pairs.iter().map(|(q, a)| [q.len(), a.len()]).collect();
+            out["groveAnswerLayout"] = json!({"digest":layout["digest"],"pairs":lengths});
+        }
+    }
 }
 
 pub(super) fn project(item: &Value, access: Access, publication: bool) -> Value {
@@ -96,6 +111,7 @@ pub(super) fn project(item: &Value, access: Access, publication: bool) -> Value 
         "userMessage" => {
             let mut content = vec![];
             let text = provider::item_text(item);
+            project_answer(item, &text, &mut out);
             if !text.is_empty() {
                 content.push(json!({"type":"text","text":text}));
             }
@@ -459,7 +475,27 @@ mod tests {
             mirror.display.apply(&mut snapshot);
             let child_revision = snapshot.subagent_activity[id].items.revision();
             let previous = mirror.display.clone();
-            s.subagent_activity.get_mut(id).unwrap().refresh_error = true;
+            let child = s.subagent_activity.get_mut(id).unwrap();
+            child.observed_at = Some(Instant::now() - Duration::from_secs(42));
+            child.refreshing = true;
+            s.subagent_activity_evicted.insert("old-child".into());
+            let view =
+                serde_json::to_value(activity::Details::capture(&s, Access::View, None)).unwrap();
+            for key in ["observed_ms", "refreshing", "evicted"] {
+                assert!(view.get(key).is_none());
+            }
+            sync(&s, Access::Development, &mut transfer, &mut mirror);
+            mirror.display.apply(&mut snapshot);
+            assert!(snapshot.subagent_activity_evicted.contains("old-child"));
+            let child = &snapshot.subagent_activity[id];
+            assert!(child.refreshing);
+            let observed = child.observed_at.unwrap();
+            assert!(observed.elapsed() >= Duration::from_secs(42));
+            mirror.display.apply(&mut snapshot);
+            assert_eq!(snapshot.subagent_activity[id].observed_at, Some(observed));
+            let child = s.subagent_activity.get_mut(id).unwrap();
+            child.refreshing = false;
+            child.refresh_error = true;
             s.saved.items.push(json!({"type":"unknown"}));
             assert_eq!(sync(&s, Access::Development, &mut transfer, &mut mirror), 2);
             assert_eq!(mirror.display.items.revision(), previous.items.revision());

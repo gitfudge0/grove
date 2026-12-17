@@ -59,6 +59,7 @@ fn main() -> Result<(), String> {
     grove_core::env_path::ensure_login_path();
     let key = grove_core::identity::random_id()?;
     let saved = SavedSession {
+        projectless_workspace: None,
         html_policy: grove_core::visuals::HtmlPolicy::Explicit,
         visuals: Vec::new(),
         claude_subagents: std::collections::HashMap::default(),

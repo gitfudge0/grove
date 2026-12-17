@@ -1,7 +1,7 @@
 //! Workspace-scoped navigation. UI state is kept per workspace while processes keep running.
 mod action_dispatch;
 mod action_feedback;
-mod agent_preview;
+pub(in crate::views) mod agent_preview;
 mod branch_history;
 mod branch_preview;
 mod canvas_navigation;
@@ -11,7 +11,7 @@ mod change_review;
 mod change_tools;
 mod checkout_panel;
 pub(in crate::views) use checkout_panel::{
-    checkout_agent_row, checkout_agents, checkout_divider, checkout_row, checkout_section_heading,
+    checkout_agent_row, checkout_divider, checkout_row, checkout_section_heading, AgentDisclosure,
 };
 mod confirmation;
 mod content;
@@ -979,6 +979,9 @@ mod tests;
 
 #[cfg(all(test, target_os = "linux"))]
 impl Sidebar {
+    pub(crate) fn remote_home_view(&self) -> Entity<super::codex_view::CodexView> {
+        self.dashboard.as_ref().unwrap().view.clone()
+    }
     pub(crate) fn remote_comparison_picker(&self, w: &mut Window, cx: &mut Context<Self>) {
         self.dashboard
             .as_ref()

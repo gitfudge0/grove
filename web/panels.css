@@ -69,3 +69,37 @@
   #terminal {padding:8px}
   #termBar button,#pane>button:not(.primary) {min-height:36px}
 }
+
+#rail #workspaceButton {width:auto;padding:0 4px;font-size:14px}
+#switcher {
+  width:min(560px,100vw - 16px);max-height:min(600px,100dvh - min(80px,10dvh) - 8px);
+  margin:min(80px,10dvh) auto auto;color:var(--ink);background:var(--surface);
+  border:1px solid var(--line);border-radius:12px;padding:0;box-shadow:0 8px 32px #0002;
+}
+#switcher[open] {display:flex;flex-direction:column}
+#switcher::backdrop {background:#0005}
+.switchSearch {display:flex;align-items:center;gap:8px;padding:4px 8px 4px 16px;flex:none;border-bottom:1px solid var(--line)}
+.switchSearch>span {display:flex;color:var(--muted)}
+#switchQuery {min-width:0;flex:1;border:0;padding:8px 0;outline:none;background:transparent;font-size:14px}
+#switchResults {overflow:auto;padding:8px;overscroll-behavior:contain;overflow-wrap:anywhere}
+#switchResults>small {display:block;padding:16px 12px 8px}
+#switchResults>small:first-child {padding-top:8px}
+.switchWorkspace,.switchEmpty {display:flex;align-items:center}
+#switchResults [role=option] {width:100%;min-width:0;padding:8px 12px;gap:12px;justify-content:start;min-height:36px;border-radius:6px;text-align:left;color:var(--muted)}
+#switchResults [aria-selected=true] {background:var(--active);color:var(--ink)}
+#switchResults [role=option]:hover {background:var(--hover);color:var(--ink)}
+.switchLabel {flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.switchLabel>* {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#switchResults .status,.switchCurrent {display:flex;align-items:center;gap:4px;flex:none;font-size:12px}
+.switchCurrent .icon {width:12px;height:12px}
+.switchEmpty {padding:8px 12px;justify-content:space-between;gap:8px}
+.switchEmpty button {border:1px solid var(--line);flex:none;font-size:12px}
+#switcher .actions small {font-size:11px}
+@media(max-width:560px){
+  .switchCurrent span {display:none}
+  #switchResults [role=option] {gap:6px;padding-inline:8px}
+  .switchWorkspace .grantAccess {font-size:11px}
+  .switchEmpty {flex-wrap:wrap}
+  .showSessions,#closeSwitcher {min-width:40px}
+}
+#switcher .actions {border-top:1px solid var(--line);justify-content:space-between;padding:8px 16px}

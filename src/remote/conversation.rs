@@ -91,6 +91,7 @@ impl ConversationState {
                         Value::Null
                     } else if item["type"] == "userMessage" {
                         let mut row = json!({"type":"userMessage","id":item["id"],"content":[{"type":"text","text":text}]});
+                        super::history::project_answer(item, &text, &mut row);
                         if let Some(receipt) = approval {
                             row["groveApproval"] = receipt;
                         }
@@ -103,9 +104,7 @@ impl ConversationState {
                 Some("plan") => {
                     json!({"id":item["id"],"type":"plan","plan":item["plan"],"explanation":item["explanation"]})
                 }
-                Some("providerNotice") => {
-                    json!({"id":item["id"],"type":"providerNotice","text":grove_core::provider::item_text(item)})
-                }
+                Some("providerNotice") => super::history::project(item, access, false),
                 Some(
                     "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch"
                     | "dynamicToolCall",
@@ -215,6 +214,7 @@ impl ConversationState {
         s.questions = self.question.clone().into_iter().collect();
         self.requests.apply(s);
         self.queue.apply(s);
+        s.remote_yolo_access = false;
         if let Some(catalog) = &self.catalog {
             catalog.apply(s);
         }
@@ -232,6 +232,33 @@ mod tests {
             "Grove".into(),
             "/private/path".into(),
         ))
+    }
+    #[test]
+    fn warning_titles_and_validated_answer_pairs_match_history() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut host = session(provider);
+            let answer = "Tree?\n楓";
+            let digest = grove_core::visuals::digest(answer.as_bytes());
+            host.saved.items.push(json!({"id":"warning","type":"providerNotice","title":"Tools unavailable","text":"Check access","severity":"warning","private":"local"}));
+            host.saved.items.push(
+                json!({"id":"echo","type":"userMessage","content":[{"type":"text","text":answer}],
+                "groveAnswerLayout":{"digest":digest,"pairs":[[5,3]],"private":"local"}}),
+            );
+            host.saved.items.push(json!({"id":"other","type":"userMessage","content":[{"type":"text","text":"Edited"}],
+                "groveAnswerLayout":{"digest":digest,"pairs":[[5,3]]}}));
+            let recent = ConversationState::capture(&host, Access::View);
+            for (row, item) in recent.items.iter().zip(host.saved.items.iter()) {
+                let paged = crate::remote::history::project(item, Access::View, false);
+                assert_eq!(row, &paged);
+                assert!(!row.to_string().contains("private"));
+            }
+            assert_eq!(recent.items[0]["title"], "Tools unavailable");
+            assert_eq!(
+                recent.items[1]["groveAnswerLayout"]["pairs"],
+                json!([[5, 3]])
+            );
+            assert!(recent.items[2].get("groveAnswerLayout").is_none());
+        }
     }
     #[test]
     fn remote_followups_distinguish_repeated_text_from_prior_turns() {

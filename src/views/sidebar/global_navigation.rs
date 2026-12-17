@@ -54,6 +54,9 @@ pub(super) fn combined_groups(
             SessionGrouping::Activity => {
                 session_placement::LABELS[session_placement::section(&row.card.status)].to_owned()
             }
+            SessionGrouping::Worktrees if row.destination.target.project.is_empty() => {
+                "No project".into()
+            }
             SessionGrouping::Worktrees => format!("{} / {}", row.card.project, row.card.branch),
         };
         let group = groups.iter_mut().find(|group| match grouping {
@@ -1071,6 +1074,7 @@ mod tests {
                     ("claude-record", grove_core::codex::Provider::Claude),
                 ] {
                     let saved = grove_core::codex::SavedSession {
+                        projectless_workspace: None,
                         html_policy: grove_core::visuals::HtmlPolicy::Legacy,
                         visuals: Vec::new(),
                         pending_dispatch: None,

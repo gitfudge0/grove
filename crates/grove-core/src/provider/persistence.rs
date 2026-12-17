@@ -291,6 +291,7 @@ fn strip_head(saved: &SavedSession) -> SavedSession {
         provider: saved.provider,
         key: saved.key.clone(),
         project: saved.project.clone(),
+        projectless_workspace: saved.projectless_workspace,
         cwd: saved.cwd.clone(),
         label: saved.label.clone(),
         title: saved.title.clone(),

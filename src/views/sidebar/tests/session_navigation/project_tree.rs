@@ -481,6 +481,7 @@ fn project_hierarchy_spaces_worktree_groups_more_than_sibling_sessions(
         let (handle, _actions) = grove_core::codex::Handle::channel();
         let (_updates, receive) = std::sync::mpsc::channel();
         let saved = grove_core::codex::SavedSession {
+            projectless_workspace: None,
             html_policy: grove_core::visuals::HtmlPolicy::Legacy,
             visuals: Vec::new(),
             pending_dispatch: None,

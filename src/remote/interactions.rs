@@ -233,6 +233,8 @@ pub enum QueueAction {
 pub(crate) struct Queue {
     pub revision: u64,
     pub resume: bool,
+    #[serde(default)]
+    pub can_steer: bool,
     pub editable: Vec<u64>,
     pub attached: Vec<u64>,
     pub sending: Vec<u64>,

@@ -11,10 +11,10 @@ use git_confirmation::checkout_failure_copy;
 use git_confirmation::prepare_resolution_draft;
 mod agents;
 mod artifacts;
-#[cfg(test)]
-use agents::checkout_agent_groups;
 pub(super) use agents::checkout_agent_presentation;
-pub(in crate::views) use agents::{checkout_agent_row, checkout_agents};
+pub(in crate::views) use agents::checkout_agent_row;
+#[cfg(test)]
+use agents::{checkout_agent_groups, checkout_agents};
 mod panel_layout;
 
 mod pull_request;
@@ -187,8 +187,8 @@ pub(super) struct AgentPeek {
     pub(super) _tick: gpui::Task<()>,
 }
 
-#[derive(Default)]
-struct AgentDisclosure {
+#[derive(Default, Clone, Copy)]
+pub(in crate::views) struct AgentDisclosure {
     show_all: bool,
     previous: bool,
 }
@@ -776,6 +776,7 @@ impl Sidebar {
                 .settings_panel
                 .as_ref()
                 .is_some_and(|panel| panel.read(cx).is_open())
+            || (remote_home && fleet::projectless_home(cx))
             || (targets.is_empty() && !has_agents && !has_plan && !no_project)
             || (self.is_zen() && !has_agents && !has_plan)
         {
@@ -1505,15 +1506,14 @@ impl Sidebar {
         let agents = (!self.dashboard_open)
             .then(|| self.render_checkout_agents(window, cx))
             .flatten();
-        if plan.is_some() || agents.is_some() {
+        if plan.is_some() {
             card = card
                 .child(checkout_divider("checkout-session-divider"))
                 .child(checkout_section_heading(
                     "checkout-session-heading",
                     "Session",
                 ))
-                .children(plan)
-                .children(agents);
+                .children(plan);
         }
         if !self.dashboard_open && !self.is_zen() {
             card = card.children(self.render_conversation_artifacts(window, cx));
@@ -1547,6 +1547,11 @@ impl Sidebar {
             card = card
                 .child(checkout_divider("checkout-scripts-divider"))
                 .child(scripts);
+        }
+        if let Some(agents) = agents {
+            card = card
+                .child(checkout_divider("checkout-agents-divider"))
+                .child(agents);
         }
         let mut panel = div()
             .id("checkout-panel")

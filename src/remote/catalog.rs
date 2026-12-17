@@ -13,6 +13,8 @@ pub struct ModelCatalog {
     resolved_effort: Option<String>,
     access: Option<String>,
     resolved_access: Option<String>,
+    #[serde(default)]
+    yolo_access: bool,
     speed: Option<Speed>,
     reported_speed: Option<String>,
     speed_disabled_reason: Option<String>,
@@ -56,6 +58,7 @@ impl ModelCatalog {
             resolved_effort: s.resolved_effort.clone(),
             access: s.access.clone(),
             resolved_access: s.resolved_access.clone(),
+            yolo_access: s.has_yolo_access(),
             speed: s.saved.composer.speed,
             reported_speed: s.reported_speed.clone(),
             speed_disabled_reason: s.speed_disabled_reason.clone(),
@@ -86,6 +89,7 @@ impl ModelCatalog {
         s.resolved_effort = self.resolved_effort.clone();
         s.access = self.access.clone();
         s.resolved_access = self.resolved_access.clone();
+        s.remote_yolo_access = self.yolo_access;
         s.saved.composer.speed = self.speed;
         s.reported_speed = self.reported_speed.clone();
         s.speed_disabled_reason = self.speed_disabled_reason.clone();
@@ -175,6 +179,51 @@ impl ModelSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codex_and_claude_mirror_actual_yolo_access_without_launch_arguments() {
+        for (provider, mode) in [
+            (Provider::Codex, "full-access"),
+            (Provider::Claude, "bypassPermissions"),
+        ] {
+            let saved = grove_core::provider::SavedSession::empty(
+                "key".into(),
+                provider,
+                "repo".into(),
+                "/repo".into(),
+            );
+            let mut mirror = Snapshot::new(saved.clone());
+            let mut host = Snapshot::new(saved);
+            host.access = Some(mode.into());
+            assert!(!ModelCatalog::from_snapshot(&host).yolo_access);
+            host.saved.config_args = provider
+                .launch_options(&provider.agent().launch_args_for_backend(true, true, false))
+                .unwrap()
+                .0;
+            let mut wire = serde_json::to_value(ModelCatalog::from_snapshot(&host)).unwrap();
+            assert_eq!(wire["yolo_access"], true);
+            assert!(wire.get("config_args").is_none());
+            serde_json::from_value::<ModelCatalog>(wire.clone())
+                .unwrap()
+                .apply(&mut mirror);
+            assert!(mirror.has_yolo_access());
+            assert!(mirror.saved.config_args.is_empty());
+            wire.as_object_mut().unwrap().remove("yolo_access");
+            serde_json::from_value::<ModelCatalog>(wire)
+                .unwrap()
+                .apply(&mut mirror);
+            assert!(!mirror.has_yolo_access());
+            host.access = Some(
+                if provider == Provider::Codex {
+                    "read-only"
+                } else {
+                    "default"
+                }
+                .into(),
+            );
+            assert!(!ModelCatalog::from_snapshot(&host).yolo_access);
+        }
+    }
+
     #[test]
     fn advertised_settings_round_trip_without_host_launch_args() {
         for provider in [Provider::Codex, Provider::Claude] {

@@ -931,6 +931,7 @@ fn native_title_updates_existing_metadata_only_when_title_changes(cx: &mut gpui:
             )
         });
         let saved = grove_core::codex::SavedSession {
+            projectless_workspace: None,
             html_policy: grove_core::visuals::HtmlPolicy::Explicit,
             visuals: Vec::new(),
             pending_dispatch: None,

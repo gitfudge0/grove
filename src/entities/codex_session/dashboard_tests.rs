@@ -511,6 +511,7 @@ fn saved(provider: codex::Provider) -> SavedSession {
         provider,
         key: "dashboard-deferred-test".into(),
         project: "before".into(),
+        projectless_workspace: None,
         cwd: "/unused".into(),
         label: provider.label().into(),
         title: None,

@@ -6,6 +6,7 @@ use super::*;
 use crate::views::components;
 pub(crate) use files::{home_files, FilesSource, RemoteFiles};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use grove_core::storage::identity::ProjectIdentity;
 
 #[derive(Default, Clone)]
 struct Choice {
@@ -17,6 +18,21 @@ struct Choice {
     catalogs: HashMap<String, Result<std::rc::Rc<ModelCatalog>, String>>,
 }
 impl Choice {
+    fn projectless(&self) -> bool {
+        self.target.project.is_empty() && !self.target.checkout.is_empty()
+    }
+
+    fn available(&self, s: &State) -> bool {
+        if self.target.project.is_empty() {
+            self.projectless() && s.projectless_home.as_ref() == Some(&self.target.checkout)
+        } else {
+            s.projects.contains(&self.target.project)
+                && s.checkouts
+                    .get(&self.target.project)
+                    .is_some_and(|rows| rows.iter().any(|(p, _)| p == &self.target.checkout))
+        }
+    }
+
     fn reconcile(&mut self, s: &State) {
         if s.generation.is_empty() {
             return;
@@ -25,18 +41,18 @@ impl Choice {
             self.agent.clear();
             self.clear_catalogs()
         }
-        if !s
-            .checkouts
-            .get(&self.target.project)
-            .is_some_and(|rows| rows.iter().any(|(p, _)| p == &self.target.checkout))
-        {
+        if !self.available(s) {
             self.catalogs.clear();
         }
         self.catalogs.retain(|k, _| s.agents.contains(k));
         self.target.generation = s.generation.clone();
-        if self.target.project.is_empty() {
+        // A nonempty checkout with an empty project is an explicit host Home
+        // choice. Never substitute a project if support or the home path changes.
+        if self.target.project.is_empty() && self.target.checkout.is_empty() {
             if let Some(p) = s.projects.first() {
                 self.project(p.clone())
+            } else if let Some(home) = &s.projectless_home {
+                self.target.checkout.clone_from(home);
             }
         }
         if self.agent.is_empty() {
@@ -63,16 +79,15 @@ impl Choice {
             self.target.generation == s.generation && !s.generation.is_empty(),
             "Waiting for this computer"
         );
-        ensure!(
-            s.projects.contains(&self.target.project),
-            "Choose a shared project"
-        );
-        ensure!(
-            s.checkouts
-                .get(&self.target.project)
-                .is_some_and(|v| v.iter().any(|(p, _)| p == &self.target.checkout)),
-            "Choose an available worktree"
-        );
+        if !self.available(s) {
+            anyhow::bail!(if self.projectless() {
+                "No project is unavailable on this computer. Choose a destination."
+            } else if !s.projects.contains(&self.target.project) {
+                "Choose a shared project"
+            } else {
+                "Choose an available worktree"
+            });
+        }
         ensure!(
             s.agents.contains(&self.agent),
             "Choose an available agent on this computer"
@@ -195,6 +210,16 @@ pub(crate) fn has_unsent_input(cx: &App) -> bool {
                         || !conversation.side_chat.input.read(cx).value().is_empty()
                 })
         })
+    })
+}
+
+pub(crate) fn projectless_home(cx: &App) -> bool {
+    fleet(cx).is_some_and(|hub| {
+        let f = hub.read(cx);
+        f.selected
+            .as_ref()
+            .and_then(|key| f.choices.get(key))
+            .is_some_and(Choice::projectless)
     })
 }
 
@@ -514,6 +539,7 @@ impl Fleet {
                 p.send_draft(
                     draft,
                     Op::Start {
+                        roots: Vec::new(),
                         agent: choice.agent,
                         model: choice.model,
                         settings: choice.settings,
@@ -569,15 +595,28 @@ impl Fleet {
 #[derive(Clone)]
 enum Pick {
     Computer(Option<String>),
-    Project(String),
+    Project(String, ProjectIdentity),
+    Home(String),
     Tree(String),
     Manage,
     Retry,
     Checkout,
 }
+fn project_details(state: &State, path: &str) -> (String, ProjectIdentity) {
+    state.project_details.get(path).cloned().unwrap_or_else(|| {
+        // Older hosts may use a different path separator than this computer.
+        let name = path
+            .trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(path);
+        (name.to_owned(), ProjectIdentity::for_path(path))
+    })
+}
+
 fn picker_trigger(
     id: &'static str,
-    glyph: &'static str,
+    mark: impl IntoElement,
     label: String,
     w: &Window,
     cx: &App,
@@ -585,7 +624,7 @@ fn picker_trigger(
     components::dense_disclosure_action(id, label.clone(), w, cx)
         .icon_only()
         .max_w(rpx(MODAL_W_SM))
-        .child(icon(glyph, ICON_SM, c::FG_DIM()))
+        .child(mark)
         .child(
             div()
                 .min_w_0()
@@ -602,81 +641,118 @@ fn picker(
     label: String,
     items: Vec<(String, Pick, bool)>,
     w: &mut Window,
-    cx: &mut App,
+    cx: &App,
 ) -> gpui::AnyElement {
     let hub = fleet(cx).unwrap();
     let key = hub.read(cx).selected.clone();
-    picker_trigger(id, glyph, label, w, cx)
-        .dropdown_menu(move |menu, w, _| {
+    let mark = items
+        .iter()
+        .find_map(|(_, action, checked)| match action {
+            Pick::Project(_, identity) if *checked => {
+                Some(components::project_symbol(*identity, ICON_SM).into_any_element())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| icon(glyph, ICON_SM, c::FG_DIM()).into_any_element());
+    let anchor = if id == "remote-tree" {
+        gpui::Anchor::TopRight
+    } else {
+        gpui::Anchor::TopLeft
+    };
+    picker_trigger(id, mark, label, w, cx)
+        .dropdown_menu_with_anchor(anchor, move |menu, w, _| {
             let mut menu =
                 components::dropdown_menu(menu, w).check_side(gpui_component::Side::Right);
-            for (label, action, checked) in &items {
+            for (idx, (label, action, checked)) in items.iter().enumerate() {
                 let (hub, action, key) = (hub.clone(), action.clone(), key.clone());
                 let mark = match &action {
+                    Pick::Home(_) => "home",
                     Pick::Manage => "cog",
                     Pick::Checkout => "panel-right",
                     Pick::Retry => "refresh",
                     _ => glyph,
                 };
-                menu = menu.item(
+                let item = if matches!(action, Pick::Home(_)) {
+                    PopupMenuItem::element(|_, _| components::no_project_picker_row())
+                } else if let Pick::Project(_, identity) = &action {
+                    let (label, identity) = (label.clone(), *identity);
+                    PopupMenuItem::element(move |_, _| {
+                        components::project_picker_row(idx, &label, identity)
+                    })
+                } else {
                     PopupMenuItem::new(label.clone())
                         .icon(gpui_component::Icon::default().path(format!("icons/{mark}.svg")))
-                        .checked(*checked)
-                        .on_click(move |_, w, cx| {
-                            hub.update(cx, |this, cx| {
-                                if this.selected != key {
-                                    return;
-                                }
-                                this.note.clear();
-                                match action.clone() {
-                                    Pick::Computer(k) => {
-                                        this.selected = k;
-                                    }
-                                    Pick::Manage => cx.emit(Navigate::Manage),
-                                    action => {
-                                        let Some(k) = key.as_ref() else { return };
-                                        let choice = this.choices.entry(k.clone()).or_default();
-                                        match action {
-                                            Pick::Project(p) => {
-                                                choice.project(p);
-                                                if let Some(panel) = this.clients.get(k) {
-                                                    choice.reconcile(&panel.read(cx).state);
-                                                }
-                                            }
-                                            Pick::Tree(p) => {
-                                                choice.target.checkout = p;
-                                                choice.clear_catalogs()
-                                            }
-                                            Pick::Retry => {
-                                                if let Some(panel) = this.clients.get(k) {
-                                                    panel.update(cx, |p, cx| {
-                                                        if !p.online {
-                                                            let _ = p.action(Ui::Retry, w, cx);
-                                                            cx.notify()
-                                                        }
-                                                    });
-                                                }
-                                            }
-                                            Pick::Checkout => {
-                                                if let Some(p) = this.clients.get(k) {
-                                                    open_checkout(
-                                                        p,
-                                                        &choice.target,
-                                                        Destination::Overview,
-                                                        w,
-                                                        cx,
-                                                    );
-                                                }
-                                            }
-                                            _ => (),
+                };
+                let separate = matches!(action, Pick::Home(_)) && items.len() > 1;
+                menu = menu.item(item.checked(*checked).on_click(move |_, w, cx| {
+                    hub.update(cx, |this, cx| {
+                        if this.selected != key {
+                            return;
+                        }
+                        this.note.clear();
+                        match action.clone() {
+                            Pick::Computer(k) => {
+                                this.selected = k;
+                            }
+                            Pick::Manage => cx.emit(Navigate::Manage),
+                            action => {
+                                let Some(k) = key.as_ref() else { return };
+                                let choice = this.choices.entry(k.clone()).or_default();
+                                match action {
+                                    Pick::Project(p, _) => {
+                                        choice.project(p);
+                                        if let Some(panel) = this.clients.get(k) {
+                                            choice.reconcile(&panel.read(cx).state);
                                         }
                                     }
+                                    Pick::Home(home) => {
+                                        let Some(panel) = this.clients.get(k) else {
+                                            return;
+                                        };
+                                        let state = &panel.read(cx).state;
+                                        if state.projectless_home.as_ref() != Some(&home) {
+                                            return;
+                                        }
+                                        choice.project(String::new());
+                                        choice.target.checkout = home;
+                                        choice.reconcile(state);
+                                    }
+                                    Pick::Tree(p) => {
+                                        choice.target.checkout = p;
+                                        choice.clear_catalogs()
+                                    }
+                                    Pick::Retry => {
+                                        if let Some(panel) = this.clients.get(k) {
+                                            panel.update(cx, |p, cx| {
+                                                if !p.online {
+                                                    let _ = p.action(Ui::Retry, w, cx);
+                                                    cx.notify()
+                                                }
+                                            });
+                                        }
+                                    }
+                                    Pick::Checkout => {
+                                        if let Some(p) = this.clients.get(k) {
+                                            open_checkout(
+                                                p,
+                                                &choice.target,
+                                                Destination::Overview,
+                                                w,
+                                                cx,
+                                            );
+                                        }
+                                    }
+                                    _ => (),
                                 }
-                                this.prepare_models(cx);
-                                cx.notify()
-                            });
-                        }),
-                );
+                            }
+                        }
+                        this.prepare_models(cx);
+                        cx.notify()
+                    });
+                }));
+                if separate {
+                    menu = menu.separator();
+                }
             }
             menu.scrollable(false)
         })
@@ -734,39 +810,54 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     if let (Some(panel), Some(choice)) = (f.clients.get(&k), f.choices.get(&k)) {
         let s = &panel.read(cx).state;
         let t = &choice.target;
-        let projects = s
-            .projects
-            .iter()
-            .map(|p| (p.clone(), Pick::Project(p.clone()), p == &t.project))
-            .collect();
-        let mut trees = vec![];
-        let mut tree = "Select worktree".to_owned();
-        for (path, branch) in s.checkouts.get(&t.project).into_iter().flatten() {
-            let title = if branch.is_empty() {
-                crate::paths::path_basename(path)
-            } else {
-                branch.clone()
-            };
-            if path == &t.checkout {
-                tree = title.clone()
+        let mut projects = Vec::new();
+        if let Some(home) = s.projectless_home.as_ref().filter(|path| !path.is_empty()) {
+            projects.push((
+                "No project".to_owned(),
+                Pick::Home(home.clone()),
+                choice.projectless() && &t.checkout == home,
+            ));
+        }
+        projects.extend(s.projects.iter().map(|p| {
+            let (name, identity) = project_details(s, p);
+            (name, Pick::Project(p.clone(), identity), p == &t.project)
+        }));
+        let (project, glyph) = if choice.projectless() {
+            ("No project".to_owned(), "home")
+        } else if t.project.is_empty() {
+            ("Select project".to_owned(), "folder")
+        } else {
+            (project_details(s, &t.project).0, "folder")
+        };
+        controls.push(picker("remote-project", glyph, project, projects, w, cx));
+        if !t.project.is_empty() {
+            let mut trees = vec![];
+            let mut tree = "Select worktree".to_owned();
+            for (path, branch) in s.checkouts.get(&t.project).into_iter().flatten() {
+                let title = if branch.is_empty() {
+                    crate::paths::path_basename(path)
+                } else {
+                    branch.clone()
+                };
+                if path == &t.checkout {
+                    tree = title.clone()
+                }
+                trees.push((title, Pick::Tree(path.clone()), path == &t.checkout));
             }
-            trees.push((title, Pick::Tree(path.clone()), path == &t.checkout));
+            if panel.read(cx).access == Access::Development {
+                trees.push((
+                    "Manage checkout and worktrees…".into(),
+                    Pick::Checkout,
+                    false,
+                ))
+            }
+            controls.push(
+                div()
+                    .ml_auto()
+                    .child(picker("remote-tree", "git-branch", tree, trees, w, cx))
+                    .into_any_element(),
+            );
         }
-        if panel.read(cx).access == Access::Development {
-            trees.push((
-                "Manage checkout and worktrees…".into(),
-                Pick::Checkout,
-                false,
-            ))
-        }
-        let project = crate::paths::path_basename(&t.project);
-        controls.push(picker("remote-project", "folder", project, projects, w, cx));
-        controls.push(
-            div()
-                .ml_auto()
-                .child(picker("remote-tree", "git-branch", tree, trees, w, cx))
-                .into_any_element(),
-        );
     }
     if let Some(note) = note {
         controls.push(
@@ -883,7 +974,7 @@ pub(crate) struct RemoteRow {
 // Old hosts sent a combined title. Keep their rows navigable without letting
 // display strings participate in session identity or dispatch.
 fn legacy_card(s: &State, sid: u64, title: &str, wt: &str, project: &str) -> SessionCard {
-    use grove_core::{agent::Agent, storage::identity::ProjectIdentity};
+    use grove_core::agent::Agent;
     let mut parts = title.splitn(3, " · ");
     let name = parts.next().unwrap_or_default();
     let agent = match parts.next() {
@@ -893,14 +984,20 @@ fn legacy_card(s: &State, sid: u64, title: &str, wt: &str, project: &str) -> Ses
     };
     let parsed = parts.next();
     SessionCard {
-        project: if parsed.is_some() {
+        project: if project.is_empty() {
+            "No project".into()
+        } else if parsed.is_some() {
             name.to_owned()
         } else {
             crate::paths::path_basename(project)
         },
         identity: ProjectIdentity::for_path(project),
         title: parsed.unwrap_or(title).to_owned(),
-        branch: crate::paths::path_basename(wt),
+        branch: if project.is_empty() {
+            String::new()
+        } else {
+            crate::paths::path_basename(wt)
+        },
         status: s
             .activity
             .get(&sid)
@@ -997,6 +1094,52 @@ mod tests {
         assert_eq!(launch_title("  Fix search\nmore context"), "Fix search");
         assert_eq!(launch_title(" "), "New session");
         assert_eq!(launch_title(&"界".repeat(101)).chars().count(), 100);
+    }
+
+    #[test]
+    fn project_menu_respects_the_host_registration_and_legacy_path_separator() {
+        let mut s = State::default();
+        let path = r"C:\src\private\api";
+        assert_eq!(project_details(&s, path).0, "api");
+        let saved = (
+            "Payments service".to_owned(),
+            ProjectIdentity {
+                symbol: 3,
+                color: 1,
+            },
+        );
+        s.project_details.insert(path.into(), saved.clone());
+        assert_eq!(project_details(&s, path), saved);
+    }
+
+    #[test]
+    fn projectless_home_requires_the_advertised_path_and_never_falls_back() {
+        let mut s = State {
+            generation: random(),
+            detailed_catalogs: true,
+            projectless_home: Some("/home/host".into()),
+            agents: vec!["Codex".into()],
+            ..Default::default()
+        };
+        let mut choice = Choice::default();
+        choice.reconcile(&s);
+        assert!(choice.projectless());
+        choice
+            .catalogs
+            .insert("Codex".into(), Ok(Default::default()));
+        s.projects.push("/repo".into());
+        choice.reconcile(&s);
+        choice.validate(&s).unwrap();
+        for path in [None, Some("/elsewhere".into())] {
+            s.projectless_home = path;
+            choice.reconcile(&s);
+            assert!(choice.target.project.is_empty());
+            assert_eq!(choice.target.checkout, "/home/host");
+            assert!(!choice.available(&s));
+            assert!(choice.validate(&s).is_err());
+        }
+        choice.project("/repo".into());
+        assert!(!choice.projectless());
     }
 
     #[test]

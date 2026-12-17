@@ -288,6 +288,19 @@ impl Gateway {
             .filter(|(key, _)| *key == name)
             .collect::<Vec<_>>();
         let token = if cookies.len() == 1 { cookies[0].1 } else { "" };
+        // A browser may retain multiple independently approved workspace grants.
+        // The opaque peer is only a selector. Each socket still requires its
+        // own live token and is bound to that grant for its entire lifetime.
+        let tokens = || {
+            token
+                .split('.')
+                .filter(|t| {
+                    t.len() == 43
+                        && t.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                })
+                .take(16)
+        };
         let cookie = |value: &str, age: u32| {
             format!("Set-Cookie: {name}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}{}\r\n",if secure{"; Secure"}else{""})
         };
@@ -304,13 +317,19 @@ impl Gateway {
             match path {
                 "/api/v1/open" if self.local => {
                     let input: serde_json::Value = serde_json::from_slice(&body)?;
-                    let result = self
+                    let mut auth = self
                         .auth
                         .lock()
-                        .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
-                        .redeem(input["secret"].as_str().unwrap_or_default(), agent, token);
-                    if let Ok(session) = result {
-                        return json(&mut stream, json!({}), &cookie(&session, 28800));
+                        .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
+                    if let Ok(session) = auth.redeem(
+                        input["secret"].as_str().unwrap_or_default(),
+                        agent,
+                        tokens().next().unwrap_or_default(),
+                    ) {
+                        let mut bundle = vec![session.as_str()];
+                        bundle.extend(tokens().skip(1).filter(|t| auth.get(t).is_some()));
+                        drop(auth);
+                        return json(&mut stream, json!({}), &cookie(&bundle.join("."), 28800));
                     }
                 }
                 "/api/v1/pair" => {
@@ -321,12 +340,19 @@ impl Gateway {
                             .lock()
                             .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
                         let pair = auth.begin(input["code"].as_str().unwrap_or_default(), agent);
-                        // A browser stores one cookie per origin. Retire its previous
-                        // grant when a valid pairing replaces that cookie.
-                        if pair.is_ok() {
-                            auth.logout(token);
-                        }
-                        pair
+                        pair.map(|(mut session, number)| {
+                            for previous in tokens() {
+                                if input["add"] == true {
+                                    if auth.get(previous).is_some() {
+                                        session.push('.');
+                                        session.push_str(previous);
+                                    }
+                                } else {
+                                    auth.logout(previous);
+                                }
+                            }
+                            (session, number)
+                        })
                     };
                     if let Ok((session, number)) = result {
                         return json(
@@ -341,18 +367,28 @@ impl Gateway {
                         .auth
                         .lock()
                         .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
-                    let session = auth.get(token);
-                    let waiting = auth.waiting(token);
+                    let input: serde_json::Value = serde_json::from_slice(&body)?;
+                    let peer = input["peer"].as_str();
+                    let grants = tokens().filter_map(|t| auth.get(t)).collect::<Vec<_>>();
+                    let first = tokens().next().and_then(|t| auth.get(t));
+                    let waiting =
+                        peer.is_none() && tokens().next().is_some_and(|t| auth.waiting(t));
                     drop(auth);
-                    if let Some(session) = session {
-                        return json(
-                            &mut stream,
-                            json!({"access":session.grant.access,"peer":session.peer,"workspace":session.grant.workspace}),
-                            "",
-                        );
-                    }
                     if waiting {
                         return json(&mut stream, json!({"waiting":true}), "");
+                    }
+                    let describe = |s: &Browser| json!({"access":s.grant.access,"peer":s.peer,"workspace":s.grant.workspace});
+                    let selected = match peer {
+                        Some(id) => grants.iter().find(|s| s.peer == id),
+                        None if input["pairing"] == true => grants
+                            .first()
+                            .filter(|s| first.is_some_and(|b| b.peer == s.peer)),
+                        None => grants.first(),
+                    };
+                    if let Some(session) = selected {
+                        let mut data = describe(session);
+                        data["grants"] = grants.iter().map(describe).collect();
+                        return json(&mut stream, data, "");
                     }
                 }
                 "/api/v1/logout" => {
@@ -361,14 +397,17 @@ impl Gateway {
                         .lock()
                         .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
                     ensure!(self.live.load(Ordering::Acquire), "Reconnecting");
-                    auth.logout(token);
+                    for previous in tokens() {
+                        auth.logout(previous);
+                    }
                     drop(auth);
                     return json(&mut stream, json!({}), &cookie("", 0));
                 }
                 _ => {}
             }
         }
-        if path == "/api/v1/ws"
+        let peer = path.strip_prefix("/api/v1/ws/");
+        if (path == "/api/v1/ws" || peer.is_some())
             && request.method == Some("GET")
             && field("upgrade")?.eq_ignore_ascii_case("websocket")
             && field("connection")?
@@ -377,11 +416,14 @@ impl Gateway {
             && field("sec-websocket-version")? == "13"
             && head == len
         {
-            let browser = self
+            let mut auth = self
                 .auth
                 .lock()
-                .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?
-                .get(token);
+                .map_err(|_| anyhow::anyhow!("Browser authorization unavailable"))?;
+            let browser = tokens()
+                .filter_map(|t| auth.get(t))
+                .find(|browser| peer.is_none_or(|id| browser.peer == id));
+            drop(auth);
             if let Some(browser) = browser {
                 let key = field("sec-websocket-key")?;
                 ensure!(base64::engine::general_purpose::STANDARD.decode(key)?.len() == 16);

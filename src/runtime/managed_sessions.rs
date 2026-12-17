@@ -588,6 +588,7 @@ impl Runtime {
             }
         };
         let saved = grove_core::codex::SavedSession {
+            projectless_workspace: None,
             html_policy: grove_core::visuals::HtmlPolicy::Explicit,
             visuals: Vec::new(),
             pending_dispatch: None,

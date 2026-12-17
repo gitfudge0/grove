@@ -26,7 +26,8 @@ fn remote_composer_native_qa() {
     let steering = std::env::var_os("GROVE_STEER_QA").is_some();
     let claude = std::env::var("GROVE_STEER_QA").as_deref() == Ok("claude");
     let home_qa = std::env::var_os("GROVE_REMOTE_HOME_QA").is_some();
-    let compact = home_qa && std::env::var_os("GROVE_COMPACT_CHECKOUT_QA").is_some();
+    let agent_qa = std::env::var_os("GROVE_REMOTE_AGENT_QA").is_some();
+    let compact = (home_qa || agent_qa) && std::env::var_os("GROVE_COMPACT_CHECKOUT_QA").is_some();
     let mut store = grove_core::storage::Store::default();
     if home_qa {
         let path = out.join("Grove");
@@ -55,7 +56,7 @@ fn remote_composer_native_qa() {
         let mut retained=None;
         let win=cx.open_window(gpui::WindowOptions{
             app_id:Some("dev.grove.remote-qa".into()),kind:gpui::WindowKind::PopUp,
-            window_bounds:Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(if compact {1080.} else if home_qa {1440.} else {1080.}),gpui::px(738.))))),..Default::default()
+            window_bounds:Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(if compact {1080.} else if home_qa || agent_qa {1440.} else {1080.}),gpui::px(738.))))),..Default::default()
         },|w,cx|{
             w.set_window_title(title);
             let shell=cx.new(|cx|Shell::new(w,cx));
@@ -77,6 +78,7 @@ fn remote_composer_native_qa() {
             snap.saved.items.push(json!({"type":"agentMessage","id":"a","text":"I traced the reset to the session switch. The composer was clearing its input before saving the previous draft."}));
             snap.saved.items.push(json!({"type":"agentMessage","id":"b","text":"I fixed the draft loss. Each session now keeps its own text, cursor position and attachments when you switch away.\n\n**All 12 tests passed.** The new test switches from one session to another and back, then checks that the original draft is intact."}));
             snap.saved.work_periods.push(grove_core::provider::WorkPeriod{start_item:0,end_item:Some(3),duration_ms:Some(84000),subagents:vec![]});
+            if agent_qa && compact {snap.saved.provider=Provider::Claude;}
             if steering {
                 snap.saved.items.truncate(1);
                 snap.saved.work_periods[0].end_item=None;
@@ -93,7 +95,7 @@ fn remote_composer_native_qa() {
                 p.key=key.clone();p.managed=true;p.online=true;p.access=Access::Development;p.target=target.clone();
                 p.state=State{detailed_catalogs:true,attachment_support:true,side_chat:Some(Default::default()),selected:1,computer:"Office Mac".into(),generation:"g".into(),projects:vec![target.project.clone()],agents:vec!["Codex".into(),"Claude".into()],checkouts:[(target.project.clone(),vec![(target.checkout.clone(),"drafts".into())])].into(),conversation:Some(Box::new(ConversationState::capture(&snap,p.access))),..Default::default()};
                 for (id,title,agent,branch) in [(1,"Restore unsent messages",Agent::Codex,"drafts"),(2,"Filter archived sessions",Agent::Claude,"search")]{
-                    let agent=if id==1 && claude {Agent::Claude} else {agent};
+                    let agent=if id==1 && (claude || agent_qa && compact) {Agent::Claude} else {agent};
                     let status=if id==1 && steering {"Working"} else {"Done"};
                     p.state.finishable_sessions.push(id);
                     p.state.sessions.push((id,title.into(),format!("/Grove/{branch}"),target.project.clone()));
@@ -172,6 +174,13 @@ fn remote_composer_native_qa() {
                         p.worker=Some(tx);
                         p.state.parity=true;
                         p.state.history_support=true;
+                        p.state.projectless_home=Some("/home/office".into());
+                        p.state.project_details.insert("/Grove".into(), ("Grove".into(), ProjectIdentity::for_path("/Grove")));
+                        for (path, name) in [("/work/payments-srv", "Payments service"), ("/work/tools", "Developer tools")] {
+                            p.state.projects.push(path.into());
+                            p.state.project_details.insert(path.into(), (name.into(), ProjectIdentity::for_path(path)));
+                            p.state.checkouts.insert(path.into(), vec![(path.into(), "main".into())]);
+                        }
                         p.state.checkouts.get_mut("/Grove").unwrap().push(("/Grove/search".into(),"search".into()));
                     });
                     hub.update(cx,|f,cx|{f.selected=None;cx.emit(Navigate::Home);cx.notify()});
@@ -236,6 +245,71 @@ fn remote_composer_native_qa() {
                     }
                     assert!(rx.try_recv().is_err());
                     assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{name}.png"))).status().unwrap().success());
+                    if name == "search" && !compact {
+                        cx.update_window(win.into(), |_, w, cx| fixture_click(w, cx, 510., 458.)).unwrap();
+                        cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+                        assert!(std::process::Command::new("import").arg("-window").arg(title)
+                            .arg(out.join("project-picker.png")).status().unwrap().success());
+                        if std::env::var_os("GROVE_PROJECTLESS_QA").is_some() {
+                            let view = cx.update(|cx| sidebar.read(cx).remote_home_view());
+                            cx.update_window(win.into(), |_, w, cx| {
+                                let draft = RemoteDraft {
+                                    destination:None, view:view.downgrade(), text:"Keep this draft".into(),
+                                    prompt:"Keep this draft".into(),selection:Default::default(),
+                                };
+                                view.update(cx, |v, cx| v.recover_home_draft(&draft, w, cx));
+                                fixture_click(w, cx, 510., 494.);
+                            }).unwrap();
+                            cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
+                            let (_,client::Job::Command(req))=rx.try_recv().expect("No project catalog") else {panic!("expected catalog")};
+                            assert!(matches!(req.op,Op::Catalog {project, checkout, ..} if project.is_empty() && checkout=="/home/office"));
+                            cx.update_window(win.into(), |_,w,cx| {
+                                panel.update(cx,|p,cx|p.receive(Update::Reply(Response::Catalog(Box::new(ModelCatalog::from_snapshot(&snap)))),w,cx));
+                                assert!(projectless_home(cx));
+                                assert!(home_checkout(cx).is_err());
+                                assert_eq!(sidebar.read(cx).remote_home_view(),view);
+                                assert!(view.read(cx).has_unsent_input(cx));
+                            }).unwrap();
+                            cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
+                            assert!(std::process::Command::new("import").arg("-window").arg(title)
+                                .arg(out.join("projectless.png")).status().unwrap().success());
+                            assert!(rx.try_recv().is_err());
+                            // Reopen a projectless session from the sidebar. Host updates
+                            // still include projects and must not select the first one.
+                            cx.update_window(win.into(),|_,w,cx| {
+                                panel.update(cx, |p,_| {
+                                    let mut card=p.state.session_cards[&1].clone();
+                                    card.project="No project".into();
+                                    card.branch.clear();
+                                    card.title="Review draft retention".into();
+                                    p.state.sessions.push((3,card.title.clone(),"/home/office".into(),String::new()));
+                                    p.state.session_cards.insert(3,card);
+                                });
+                                let row=session_rows(None,cx).into_iter().find(|row|row.destination.target.session==3).unwrap();
+                                row.destination.open(w,cx);
+                                let (_,client::Job::Command(req))=rx.try_recv().expect("session selection") else {panic!("expected inspect")};
+                                assert!(matches!(req.op,Op::Inspect));
+                                assert_eq!(req.target.checkout,"/home/office");
+                                assert!(req.target.project.is_empty());
+                                panel.update(cx, |p,cx| {
+                                    let mut state=p.state.clone();
+                                    state.selected=3;
+                                    p.receive(Update::Reply(Response::State(Box::new(state))),w,cx);
+                                    assert!(p.target == req.target);
+                                    assert!(p.conversation_view().is_some());
+                                    cx.notify();
+                                });
+                                assert!(connected_checkout(&panel,cx).is_none());
+                            }).unwrap();
+                            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                            assert!(std::process::Command::new("import").arg("-window").arg(title)
+                                .arg(out.join("projectless-session.png")).status().unwrap().success());
+                            cx.update(|cx|cx.quit());
+                            return;
+                        }
+                        cx.update_window(win.into(), |_, w, cx| fixture_click(w, cx, 510., 315.)).unwrap();
+                        cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                    }
                     if matches!(name, "search" | "session") && std::env::var_os("GROVE_REMOTE_DIFF_QA").is_some() {
                         cx.update_window(win.into(), |_, w, cx| {
                             let point = sidebar.read(cx).changes_bounds().center();
@@ -564,7 +638,7 @@ fn remote_composer_native_qa() {
                     }else if name=="home-picker"{
                         sidebar.update(cx,|s,cx|s.remote_comparison_picker(w,cx));
                     }else if name=="home"{hub.update(cx,|_,cx|cx.emit(Navigate::Home));}
-                    else if name=="agents" {panel.update(cx,|p,cx|{p.state.parity=true;p.state.artifact_support=true;p.checkout_open=true;p.fixture_child(w,cx);});}
+                    else if name=="agents" {panel.update(cx,|p,cx|{p.state.parity=true;p.state.artifact_support=true;p.checkout_open=true;p.fixture_child(cx);});}
                     else if name=="files" {panel.update(cx,|p,cx|{p.checkout_open=false;p.state.artifact_support=false;p.files_open=true;p.result=Some("src\nCargo.toml\nREADME.md".into());cx.notify();});}
                     else if name=="side-chat" {
                         panel.update(cx,|p,cx|{p.action(Ui::SideChat,w,cx).unwrap();p.result=None;cx.notify();});
@@ -595,8 +669,19 @@ fn remote_composer_native_qa() {
                     }
                     w.refresh();
                 }).unwrap();
+                if name=="agents" {
+                    cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+                    cx.update_window(win.into(),|_,w,cx|{
+                        let position=panel.read(cx).fixture_child_center();
+                        w.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent{
+                            position,pressed_button:None,modifiers:Default::default(),
+                        }),cx);
+                    }).unwrap();
+                }
                 cx.background_executor().timer(std::time::Duration::from_millis(750)).await;
+                if name=="agents"{assert!(cx.update(|cx| panel.read(cx).fixture_child_hovered()));}
                 assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{name}.png"))).status().unwrap().success());
+                if agent_qa && name=="agents"{break;}
             }
             cx.update(|cx|cx.quit());
         }).detach();

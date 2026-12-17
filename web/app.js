@@ -1,5 +1,18 @@
+import {sessionPlacement,sections,animateMoves} from './session-placement.js'
+import {setupAttachments} from './attachments.js'
+import {formatDraft} from './draft-markdown.js'
+import {continueMarkdown} from './newline.js'
+import {across,setupScope} from './scope.js'
+import {checkoutChanges} from './changes.js'
+import {setupHistory} from './history.js'
+import {setupQueue} from './queue.js'
+import {setupComposer,setupInterrupt} from './composer.js'
+import {workspaceSwitcher} from './workspaces.js'
 import {icons,symbols} from './icons.js'
-import {renderRow,questionForm} from './conversation.js'
+import {setupAgents} from "./agents.js"
+import {readOnlyTranscript,setupTranscript,preserveInteger,splitReference} from './transcript.js'
+import {renderRow} from './conversation.js'
+import {modelCatalogs} from './model-picker.js'
 import {setupPickers} from './pickers.js'
 
 // Grove Web v1. Each socket has an independent selection and ordered requests.
@@ -35,6 +48,7 @@ function icon(name){
 }
 for(const control of document.querySelectorAll('[data-icon]')){
   control.prepend(icon(control.dataset.icon))
+  if(control.closest('#composer,#sendHint'))continue
   control.title=control.getAttribute('aria-label')||control.title||control.textContent
 }
 
@@ -45,98 +59,213 @@ function tool(label,glyph,action){
   control.setAttribute('aria-label',label)
   return control
 }
+const statusIcons=new Map([
+  ['success',['Done','Review','Review · unread','Plan ready']],
+  ['working',['Working','Starting','Closing','Reconnecting','Running']],
+  ['stopped',['Stopped','Interrupted','Exited']],['canceled',['Canceled','Cancelled']],
+  ['attention',['Needs you']],['approval',['Approval needed','Approval']],
+  ['answer',['Answer needed','Question']],['limited',['Usage limit']],
+  ['disconnected',['Disconnected']],['failed',['Failed']],['idle',['Idle','Ready']],
+  ['pending',['Pending','Waiting']]
+].flatMap(([glyph,labels])=>labels.map(label=>[label,glyph])))
 function statusLine(card){
   const status=card.status||'Idle'
-  const glyph=({done:'success',working:'working',failed:'failed',stopped:'stopped',
-    approval:'approval',question:'answer'})[status.toLowerCase()]||'idle'
+  const glyph=statusIcons.get(status)||'unknown'
   const line=el('span',null,'status')
-  line.append(icon('status-'+glyph),status)
-  if(card.tasks)line.append(el('small',card.tasks.join('/')+' tasks'))
+  line.append(icon(glyph==='pending'?'task-pending':'status-'+glyph),el('span',status))
+  if(card.tasks){
+    const [done,total]=card.tasks
+    const progress=el('small',done+'/'+total,'sessionTasks')
+    progress.setAttribute('aria-label',done+' of '+total+' tasks completed')
+    const meter=el('span')
+    const fill=el('span')
+    fill.style.width=(total?Math.min(1,done/total)*100:0)+'%'
+    if(total&&done>=total)fill.style.background='var(--success)'
+    meter.append(fill)
+    progress.append(meter)
+    line.append(progress)
+  }
   return line
 }
-// Keep the activity groups in native session_placement order.
-const sections=[
-  ['Needs you',['Approval needed','Answer needed','Needs you','Failed','Disconnected','Reconnecting','Usage limit','Unknown']],
-  ['Review',['Done','Review','Review · unread','Plan ready']],
-  ['Working',['Starting','Closing','Working','Waiting']],
-  ['Ready',[]]
-]
+const closingSessions=new Set()
+async function finishCard(destination){
+  const id=destination.session
+  if(!ready||state.generation!==destination.generation||!state.finishable_sessions.includes(id)||closingSessions.has(id))return
+  closingSessions.add(id)
+  navigation(state)
+  try{
+    await call('FinishSession',true,destination)
+  }catch(error){
+    closingSessions.delete(id)
+    if(ready)navigation(state)
+    throw error
+  }
+}
+const placement=sessionPlacement(()=>{
+  if(ready)navigation(state)
+})
 function sessionCard(s,[id,label,cwd,project]){
   const card=s.session_cards[id]||{}
-  const row=button('',()=>select({...blank(),generation:s.generation,session:id,checkout:cwd,project}),'session')
+  const destination={...blank(),generation:s.generation,session:id,checkout:cwd,project}
+  const container=el('div',null,'sessionCard')
+  const row=button('',()=>select({...destination}),'session')
   row.dataset.session=id
   row.setAttribute('aria-current',String(id===target.session))
   const meta=el('span',null,'meta')
-  const symbol=icon(symbols[card.identity?.symbol]||'folder')
-  symbol.dataset.color=card.identity?.color
+  const symbol=icon(project?symbols[card.identity?.symbol]||'folder':'home')
+  if(project)symbol.dataset.color=card.identity?.color
   meta.append(icon('laptop'),el('span',s.computer),symbol,el('span',card.project||filename(project)),icon('git-branch'),
     el('span',card.branch||filename(cwd)),icon(card.agent?.toLowerCase()||'terminal'))
-  row.append(meta,el('span',card.title||label,'title'),statusLine(card))
+  const closing=closingSessions.has(id)
+  row.append(meta,el('span',card.title||label,'title'),statusLine(closing?{...card,status:'Closing'}:card))
   row.title=[label,cwd,s.computer].join(' · ')
-  return row
+  container.append(row)
+  if(s.finishable_sessions.includes(id)){
+    const done=button('',()=>finishCard({...destination,turn:target.session===id?target.turn:null}),'sessionDone')
+    done.dataset.finish=id
+    done.setAttribute('aria-label','Done · '+(card.title||label))
+    done.disabled=closing
+    done.append(icon('check'))
+    container.append(done)
+  }
+  return container
 }
-function navigation(s,branch){
+function restoreCardFocus(container,focused){
+  if(!focused)return
+  const {session,finish}=focused.dataset
+  if(session||finish)container.querySelector(session?'[data-session="'+session+'"]':'[data-finish="'+finish+'"]')?.focus({preventScroll:true})
+}
+function navigation(s,branch=$('checkout').selectedOptions[0]?.text){
   $('workspaceName').textContent=s.workspace||'Grove'
+  $('workspaceButton').setAttribute('aria-label','Switch workspace or session, '+$('workspaceName').textContent)
   $('account').replaceChildren(icon('laptop'),el('span',s.computer+' · '+(full()?'Full access':agents()?'Agents':'View only')))
   $('host').replaceChildren(icon('laptop'),el('span',s.computer))
   const card=s.session_cards[target.session]
-  const place=$('place')
-  place.replaceChildren(el('span',[card?.project||filename(target.project),card?.branch||branch].filter(Boolean).join('  /  ')))
+  const place=$('placeInfo')
+  $('sessionIntro').lastElementChild.textContent=card?[card.project,card.branch].filter(Boolean).join(' · '):''
+  place.replaceChildren(el('span',[card?.project||s.project_details?.[target.project]?.[0]||filename(target.project),card?.branch||branch].filter(Boolean).join('  /  ')))
   if(card)place.append(icon(card.agent?.toLowerCase()||'terminal'),el('strong',card.title),statusLine(card))
   place.title=target.checkout
-  $('destination').textContent=target.project?s.computer+' is selected for your next session.':'Register a project on the host to get started.'
-  $('destination').hidden=!!target.project&&agents()
+  $('place').hidden=!target.session
+  $('destination').textContent=target.checkout?s.computer+' is selected for your next session.':'Register a project on the host to get started.'
+  $('destination').hidden=!!target.checkout&&agents()
   $('home').setAttribute('aria-current',String(!target.session))
-  const catalog=s.conversation?.catalog
-  const model=catalog?.model||catalog?.resolved_model
-  const selected=catalog?.models.find(m=>m.model===model)
-  const info=$('currentModel')
-  info.hidden=!model
-  info.replaceChildren()
-  if(model){
-    const effort=catalog.effort||catalog.resolved_effort
-    const label=[selected?.displayName||model,effort&&effort[0].toUpperCase()+effort.slice(1),catalog.reported_speed].filter(Boolean).join(' · ')
-    info.append(icon(s.conversation.provider.toLowerCase()),el('span',label))
-    info.title=label
-  }
-  const usage=s.conversation?.context
-  $('context').textContent=usage?.window?Math.round(100*usage.used/usage.window)+'%':''
-  $('context').title='Context used'
   const list=$('sessions')
-  const stamp=JSON.stringify([target.session,s.computer,s.sessions,s.session_cards])
+  const grouped=storage.getItem('grove:group')==='worktrees'
+  $('byActivity').setAttribute('aria-pressed',String(!grouped))
+  $('byWorktree').setAttribute('aria-pressed',String(grouped))
+  for(const id of closingSessions)if(!s.sessions.some(row=>row[0]===id))closingSessions.delete(id)
+  const workspace=JSON.stringify([session.peer,s.workspace_identity,s.generation])
+  const activity=placement.observe(workspace,s.sessions,id=>closingSessions.has(id)?'Closing':s.session_cards[id]?.status)
+  const stamp=JSON.stringify([workspace,grouped,grouped?null:activity.groups,target.session,s.finishable_sessions,[...closingSessions],s.computer,s.sessions,s.session_cards,s.session_roots,grouped?s.checkouts:null])
   if(list.dataset.stamp!==stamp){
-    const focused=document.activeElement.dataset.session
+    const old=new Map()
+    if(!grouped&&activity.moves.size){
+      for(const row of list.querySelectorAll('[data-session]')){
+        const node=row.parentElement
+        old.set(row.dataset.session,{node,top:node.offsetTop-list.offsetTop})
+      }
+    }
+    const focused=list.contains(document.activeElement)?document.activeElement:null
     list.dataset.stamp=stamp
-    const groups=sections.map(()=>[])
-    for(const row of s.sessions){
-      const group=sections.findIndex(([,statuses])=>statuses.includes(s.session_cards[row[0]]?.status))
-      groups.at(group).push(sessionCard(s,row))
+    const groups=new Map(grouped?[]:sections.map(([label])=>[label,{label,cards:[]}]))
+    for(const [index,row] of (grouped?s.sessions:activity.rows).entries()){
+      const [id,,checkout,project]=row,card=s.session_cards[id]
+      const group=grouped?JSON.stringify([project,checkout]):activity.groups[index]
+      if(!groups.has(group)){
+        const label=[card?.project||filename(project),card?.branch||filename(checkout)].join(' / ')
+        groups.set(group,{label,project,cards:[]})
+      }
+      groups.get(group).cards.push(sessionCard(s,row))
+    }
+    if(grouped){
+      // Secondary rows point to the primary session and never consume a
+      // keyboard number. Group by both project and checkout, not branch name.
+      const directories=new Map()
+      for(const project of s.projects)for(const [path,branch] of s.checkouts[project]||[]){
+        directories.set(path,{project,label:(s.project_details?.[project]?.[0]||filename(project))+' / '+(branch||filename(path))})
+      }
+      for(const [id,label,checkout,project] of s.sessions){
+        const card=s.session_cards[id]
+        for(const path of new Set(s.session_roots?.[id]||[])){
+          const dest=directories.get(path)
+          if(!dest||path===checkout)continue
+          const group=JSON.stringify([dest.project,path])
+          if(!groups.has(group))groups.set(group,{...dest,cards:[]})
+          const title=card?.title||label
+          const ref=button('',()=>select({...blank(),generation:s.generation,session:id,project,checkout}),'sessionLink')
+          ref.tabIndex=-1
+          ref.title=title+' · '+(directories.get(checkout)?.label||filename(checkout))
+          ref.setAttribute('aria-label',ref.title)
+          ref.setAttribute('aria-current',String(target.session===id))
+          ref.append(icon('link'),el('span',title,'title'),statusLine(card||{}).firstElementChild)
+          groups.get(group).cards.push(ref)
+        }
+      }
     }
     list.replaceChildren()
-    groups.forEach((cards,i)=>{
-      if(cards.length)list.append(el('small',sections[i][0]),...cards)
-    })
+    const ordered=[...groups.values()]
+    if(grouped){
+      const projects=new Set(ordered.map(group=>group.project))
+      ordered.splice(0,ordered.length,...Array.from(projects).flatMap(project=>ordered.filter(group=>group.project===project)))
+    }
+    for(const {label,cards} of ordered){
+      if(cards.length)list.append(el('small',label),...cards)
+    }
     if(!s.sessions.length)list.append(el('p','No sessions yet'))
-    if(focused)Array.from(list.children).find(row=>row.dataset.session===focused)?.focus({preventScroll:true})
+    restoreCardFocus(list,focused)
+    if(old.size)animateMoves(list,old,activity.moves)
+    const grid=$('pane').querySelector('.sessionGrid')
+    if(grid)renderGrid(grid,s)
   }
 }
+for(const [id,mode] of [['byActivity','activity'],['byWorktree','worktrees']]){
+  $(id).onclick=()=>{
+    storage.setItem('grove:group',mode)
+    if(ready)navigation(state,$('checkout').selectedOptions[0]?.text)
+  }
+}
+$('grid').onclick=()=>{
+  if(!ready)return
+  show('Sessions',null,'grid')
+  const grid=el('div',null,'sessionGrid')
+  $('pane').append(grid)
+  renderGrid(grid,state)
+}
+function renderGrid(grid,s){
+  const focused=grid.contains(document.activeElement)?document.activeElement:null
+  grid.replaceChildren(...s.sessions.map(row=>sessionCard(s,row)))
+  if(!grid.children.length)grid.append(el('p','No sessions yet'))
+  restoreCardFocus(grid,focused)
+}
+
 function actions(s){
   const tools=$('tools'),shortcuts=$('shortcuts'),panel=$('checkoutPanel')
-  const development=full()&&!!target.checkout
+  const development=full()&&!!target.project&&!!target.checkout
   const finish=s.finishable_sessions.includes(target.session)
-  const stamp=JSON.stringify([key(),development,agents(),!!s.conversation,finish,s.history_support])
+  const branch=s.session_cards[target.session]?.branch||$('checkout').selectedOptions[0]?.text
+  const stamp=JSON.stringify([key(),development,agents(),!!s.conversation,finish,s.history_support,branch])
+  const details=s.conversation&&agents()
+  if(details)agentPanel.sync(s.conversation)
   if(tools.dataset.stamp===stamp)return
   tools.dataset.stamp=stamp
   tools.replaceChildren()
   shortcuts.replaceChildren()
   panel.replaceChildren()
-  panel.hidden=!development
-  if(s.conversation&&s.history_support)shortcuts.append(tool('History','history',loadHistory))
+  panel.hidden=!development&&!details
+  if(agents()){
+    const history=tool('History','history',()=>archive.toggle())
+    history.id='historyButton'
+    history.setAttribute('aria-pressed',String(!$('historyRail').hidden))
+    shortcuts.append(history)
+  }
   if(s.conversation)shortcuts.append(tool('Artifacts','gallery',()=>artifacts()))
   if(s.conversation&&agents())tools.append(tool('Side chat','message-circle',sideChat),tool('Session','more',sessionActions))
   if(development){
     const launch=()=>mutate({Launch:'Terminal'})
-    shortcuts.append(tool('Terminal','terminal',launch))
+    const terminals=tool('Terminals','terminal',launch)
+    terminals.append(icon('plus'))
+    shortcuts.append(terminals)
     const toggle=tool('Toggle checkout panel','panel-right',()=>{
       $('workspace').classList.toggle('hideCheckout')
       toggle.setAttribute('aria-pressed',String(!$('workspace').classList.contains('hideCheckout')))
@@ -145,10 +274,18 @@ function actions(s){
     toggle.setAttribute('aria-pressed',String(!$('workspace').classList.contains('hideCheckout')))
     tools.append(toggle,tool('Files','folder',()=>files('')),tool('Checkout','diff',checkout),tool('Terminal','terminal',launch))
     const block=el('div',null,'checkoutGroup')
-    block.append(el('small','Local changes'),tool('View changes','diff',checkout),el('hr'),
-      el('small','Git'),tool('Commits','history',()=>commits()),el('hr'),
-      el('small','Checkout'),tool('Files','folder',()=>files('')),tool('Open terminal','terminal',launch))
+    const {summary,categories,refresh}=checkoutChanges({el,button,tool,icon,browse,panelAction,show,diffView,current:v=>v===paneVersion,checkout})
+    block.append(el('small','Local changes'),summary,categories,el('hr'),
+      el('small','Pull request'),tool('View pull request','git-pull-request',pullRequest),el('hr'),
+      el('small','Git'),tool(branch||'Commits','git-branch',()=>commits()),tool('Refresh status','refresh',refresh),tool('Git actions','chev-right',checkout),el('hr'),
+      el('small','Checkout'),tool('Files','folder',()=>files('')),tool('Open terminal','terminal',launch),tool('Worktrees','folder',worktrees))
     panel.append(block)
+    refresh()
+  }
+  if(details)agentPanel.mount(panel,tools)
+  for(const [index,node] of [$('home'),...shortcuts.children].entries()){
+    if(node.textContent==='Terminals')continue
+    node.dataset.shortcut=index+1
   }
   if(finish)tools.append(tool('Finish','check',()=>{if(confirm('End this session on '+s.computer+'?'))return mutate('FinishSession')}))
 }
@@ -159,18 +296,22 @@ const operationId = () => btoa(String.fromCharCode(...crypto.getRandomValues(new
 const filename = path => path.split(/[\\/]/).pop()
 const blank = () => ({ generation:'', session:0, project:'', checkout:'', revision:'', turn:null })
 let target = blank(), session, ws, state, subscription = 0, sequence = 0, retry = 500
-let ready = false, timer, capture = false, currentFrame, currentHistory, sending = false
+let ready = false, timer, capture = false, currentFrame, sending = false
 let pending = new Map(), awaiting = new Map(), uncertain = new Set()
 let authorized = false, watchdog, connecting = false
 const full = () => session?.access === 'Development'
 const agents = () => full() || session?.access === 'Agents'
 const key = (t = target) => JSON.stringify([session.peer,t.generation,t.project,t.checkout,t.session])
-const draftKey = t => 'grove:draft:' + key(t)
+// Home has one draft per connection. Changing its destination keeps text and attachments.
+const draftKey = (t=target) => 'grove:draft:' + key(t.session?t:{...t,project:'',checkout:''})
 const storage = sessionStorage
+const paintDraft=formatDraft($('draft'))
 function saveDraft() {
   if (target.generation) storage.setItem(draftKey(), $('draft').value)
 }
-function restoreDraft() { $('draft').value = storage.getItem(draftKey()) || '' }
+function restoreDraft() {
+  $('draft').value=storage.getItem(draftKey())??storage.getItem('grove:draft:'+key())??''
+}
 $('draft').oninput = saveDraft
 const handle = async (path, data = {}) => {
   const r = await fetch('/api/v1/'+path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:path==='session'?AbortSignal.timeout(12000):undefined})
@@ -178,12 +319,59 @@ const handle = async (path, data = {}) => {
   return r.json()
 }
 function pairingBusy(busy) {
-  for (const field of $('pairForm').querySelectorAll('p:not(#pairState), input, button')) {
+  for (const field of $('pairForm').querySelectorAll('p:not(#pairState), input, button:not(#backWorkspace)')) {
     field.hidden = busy
   }
   $('pairForm').querySelector('button').disabled = busy
+  $('backWorkspace').disabled=busy
 }
-function reset() {
+const socket=peer=>new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/v1/ws/'+peer)
+let pairing=false
+function switchWorkspace(peer,next){
+  if(!ready||sending||[...pending.values()].some(job=>job.write)){
+    $('switcher').close()
+    return notice('Wait for the pending action before switching workspaces.')
+  }
+  if(peer===session.peer){
+    $('switcher').close()
+    if(next)select(next)
+    return
+  }
+  saveDraft()
+  if(next)storage.setItem('grove:target:'+peer,JSON.stringify(next))
+  storage.setItem('grove:peer',peer)
+  reset(true)
+  connect()
+}
+const showSwitcher=workspaceSwitcher({button,el,icon,statusLine,filename,handle,socket,blank,current:()=>({...session,state}),
+  create:({peer,state:s})=>{
+    const remembered=peer===session.peer?target:JSON.parse(storage.getItem('grove:target:'+peer)||'null')
+    const destination=remembered?.generation===s.generation?remembered:
+      {generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||s.projectless_home||''}
+    switchWorkspace(peer,{...destination,session:0,turn:null,revision:''})
+  },
+  open:switchWorkspace,add:()=>{
+    if(!ready||sending||[...pending.values()].some(job=>job.write))return notice('Wait for the pending action before connecting.')
+    saveDraft()
+    reset(true)
+    $('backWorkspace').hidden=false
+    $('code').focus()
+  }})
+$('backWorkspace').onclick=()=>{pairing=false;connect()}
+function reset(switching=false) {
+  closingSessions.clear()
+  placement.reset()
+  worktreeScope.close()
+  archive.close()
+  composer.close()
+  attachmentTray.reset(switching)
+  catalogs.clear()
+  for(const job of pending.values())job.reject(new Error('Connection closed.'))
+  pending.clear()
+  capture=false
+  catalogStamp=''
+  $('switcher').close()
+  pairing=false
   clearTimeout(watchdog)
   delete $('interact').dataset.stamp
   clearTimeout(timer)
@@ -193,10 +381,15 @@ function reset() {
   ws = null
   $('panel').close()
   $('workspace').hidden = true
+  $('terminal').hidden=true
+  $('composer').hidden=true
+  $('sendHint').hidden=true
+  $('targets').hidden=true
   resetRail()
   $('pair').hidden = false
-  for (const id of ['feed','interact','pane','sessions','notice','tools','account','place','fileList']) $(id).replaceChildren()
-  $('attachments').value = $('draft').value = $('code').value = ''
+  for (const id of ['feed','interact','pane','sessions','notice','tools','account','placeInfo']) $(id).replaceChildren()
+  $('draft').value = $('code').value = ''
+  paintDraft()
   syncDigits()
   delete $('sessions').dataset.stamp
   delete $('tools').dataset.stamp
@@ -204,10 +397,15 @@ function reset() {
   $('shortcuts').replaceChildren()
   pairingBusy(false)
   $('pairState').textContent = ''
-  session = state = currentHistory = currentFrame = null
+  session = state = currentFrame = null
+  interruption.sync(null)
+  queueTray.reset()
+  resetTranscript()
   target = blank()
-  awaiting.clear()
-  uncertain.clear()
+  if(!switching){
+    awaiting.clear()
+    uncertain.clear()
+  }
 }
 $('pairForm').onsubmit = e => {
   e.preventDefault()
@@ -216,22 +414,25 @@ $('pairForm').onsubmit = e => {
 async function pair(code) {
   pairingBusy(true)
   try {
-    const result = await handle('pair',{code})
+    const result = await handle('pair',{code,add:!$('backWorkspace').hidden})
+    pairing=true
     $('pairState').textContent = 'Confirm '+result.number+' on the host.\nWaiting for approval…'
     await connect()
   } catch (error) { reset(); $('pairState').textContent = error.message }
 }
 $('logout').onclick = safely(async () => {
   await handle('logout')
-  for (const name of Object.keys(storage)) if(name.startsWith('grove:')) storage.removeItem(name)
+  for (const name of Object.keys(storage)) if(name.startsWith('grove:')||name.startsWith('quote:grove:')) storage.removeItem(name)
   reset()
 })
 function offline(message) {
   ready = false
   capture = false
+  $('workspaceButton').disabled=true
   $('network').textContent = message
   $('network').setAttribute('data-offline','')
   $('send').disabled = true
+  interruption.disarm()
   $('stop').disabled = true
 }
 function reconnect() {
@@ -267,7 +468,7 @@ async function connect() {
   connecting=true
   clearTimeout(timer)
   try {
-    const account = await handle('session')
+    const account = await handle('session',pairing?{pairing:true}:{peer:storage.getItem('grove:peer')})
     if (account.waiting) {
       pairingBusy(true)
       if (!$('pairState').textContent) $('pairState').textContent = 'Waiting for host approval…'
@@ -275,12 +476,15 @@ async function connect() {
       return
     }
     if(session && account.peer!==session.peer) reset()
+    pairing=false
+    $('backWorkspace').hidden=true
+    storage.setItem('grove:peer',account.peer)
     session = account
     authorized = true
     $('pair').hidden = true
     $('workspace').hidden = false
     offline('Synchronizing…')
-    const link = new WebSocket((location.protocol === 'https:'?'wss://':'ws://')+location.host+'/api/v1/ws')
+    const link = socket(account.peer)
     ws = link
     watch(link)
     link.onopen = () => { if(ws===link) subscribe() }
@@ -288,11 +492,7 @@ async function connect() {
       if(ws!==link) return
       watch(link)
       // Preserve integer request identities that exceed JavaScript's 53-bit range.
-      const message = JSON.parse(e.data, (_,value,context) => {
-        if(typeof value==='number' && Number.isInteger(value) && !Number.isSafeInteger(value)
-           && context?.source && JSON.rawJSON) return JSON.rawJSON(context.source)
-        return value
-      })
+      const message = JSON.parse(e.data, preserveInteger)
       if (message.version!==1) return link.close()
       const {sequence:id,response:r} = message
       if (id === subscription) {
@@ -310,6 +510,7 @@ async function connect() {
   } catch(error) {
     if(error.denied) {
       const revoked = authorized
+      if(!pairing)storage.removeItem('grove:peer')
       const waiting = !revoked && $('pairForm').querySelector('button').disabled
       reset()
       if (revoked) $('pairState').textContent = 'Access revoked or expired. Reconnect from Grove.'
@@ -340,82 +541,188 @@ async function mutate(op,t={...target}) {
   return result
 }
 function select(next) {
+  worktreeScope.close()
+  archive.close()
+  composer.close()
+  catalogStamp=''
   saveDraft()
   capture=false
   $('panel').close()
   $('rail').classList.remove('open')
   document.querySelector('main').inert=false
   $('menu').setAttribute('aria-expanded','false')
-  $('attachments').value=''
-  $('fileList').textContent=''
   $('feed').replaceChildren()
   $('interact').replaceChildren();delete $('interact').dataset.stamp
   $('terminal').hidden=true
-  currentHistory=currentFrame=null
+  currentFrame=null
+  interruption.sync(null)
+  queueTray.reset()
+  resetTranscript()
+  if(!next.session&&worktreeScope.current())next={...next,...worktreeScope.current()}
   target=next
   storage.setItem('grove:target:'+session.peer,JSON.stringify(next))
   restoreDraft()
+  attachmentTray.restore()
+  paintDraft()
+  showReference()
   notice()
   offline('Synchronizing…')
   if(ws?.readyState===WebSocket.OPEN) subscribe()
 }
-const narrow=matchMedia('(max-width:800px)')
+const narrow=matchMedia('(max-width:819px)')
+const resize=$('railResize')
+function sidebarWidth(width){
+  const max=Math.floor(Math.min(innerWidth/2,innerWidth-400))
+  const value=Math.max(220,Math.min(max,Math.round(width)))
+  resize.setAttribute('aria-valuemax',String(Math.max(220,max)))
+  resize.setAttribute('aria-valuenow',String(value))
+  $('workspace').style.setProperty('--sidebar',value+'px')
+}
+function resizeSidebar(width){
+  sidebarWidth(width)
+  storage.setItem('grove:sidebar',resize.getAttribute('aria-valuenow'))
+}
+function restoreSidebar(){sidebarWidth(Number(storage.getItem('grove:sidebar'))||260)}
+restoreSidebar()
+window.addEventListener('resize',restoreSidebar)
+resize.onpointerdown=e=>{if(e.button===0)resize.setPointerCapture(e.pointerId)}
+resize.onpointermove=e=>{if(resize.hasPointerCapture(e.pointerId))resizeSidebar(e.clientX)}
+resize.ondblclick=()=>resizeSidebar(260)
+resize.onkeydown=e=>{
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+    e.preventDefault()
+    resizeSidebar(Number(resize.getAttribute('aria-valuenow'))+(e.key==='ArrowRight'?8:-8))
+  }else if(e.key==='Home')resizeSidebar(260)
+}
+// Some mobile browsers shrink only the visual viewport for the keyboard.
+function fitKeyboard(){
+  const viewport=window.visualViewport
+  if(!viewport)return
+  const style=document.documentElement.style
+  document.documentElement.classList.toggle('keyboard',viewport.scale===1&&viewport.height<innerHeight-1)
+  if(viewport.scale===1&&viewport.height<innerHeight-1){
+    style.setProperty('--visible-height',viewport.height+'px')
+    style.setProperty('--visible-top',viewport.offsetTop+'px')
+  }else{
+    style.removeProperty('--visible-height')
+    style.removeProperty('--visible-top')
+  }
+}
+window.visualViewport?.addEventListener('resize',fitKeyboard)
+window.visualViewport?.addEventListener('scroll',fitKeyboard)
+fitKeyboard()
 function resetRail(){
+  $('tools').popover=narrow.matches?'auto':null
+  $('menu').setAttribute('aria-expanded','false')
   $('rail').classList.remove('open')
   document.querySelector('main').inert=false
   $('workspace').classList.remove('collapsed')
 }
 narrow.addEventListener('change',resetRail)
+resetRail()
+$('tools').addEventListener('click',e=>{
+  if(e.target.closest('button')&&$('tools').matches(':popover-open'))$('tools').hidePopover()
+})
+$('scrim').onclick=()=>rail(false)
 function rail(open){
   document.querySelector('main').inert=open&&narrow.matches
   $('workspace').classList.toggle('collapsed',!open)
-  $('rail').classList.toggle('open',open)
+  $('rail').classList.toggle('open',open&&narrow.matches)
   $('menu').setAttribute('aria-expanded',String(open))
   $(open?'dismiss':'menu').focus()
 }
+document.addEventListener('keydown',e=>{
+  if(!ready||e.isComposing||e.defaultPrevented||document.querySelector('dialog[open],:popover-open'))return
+  const digit=/^Digit([1-9])$/.exec(e.code)?.[1]
+  if(!(mac?e.metaKey&&!e.ctrlKey:e.ctrlKey&&!e.metaKey))return
+  if(e.code==='KeyS'&&!e.altKey&&e.shiftKey!==mac){
+    e.preventDefault()
+    showSwitcher(document.activeElement)
+    return
+  }
+  if(!digit)return
+  if(e.altKey&&!e.shiftKey){
+    const row=$('sessions').querySelectorAll('[data-session]')[Number(digit)-1]
+    if(row){e.preventDefault();row.click()}
+    return
+  }
+  if(e.altKey||e.shiftKey===mac)return
+  const action=digit&&document.querySelector('[data-shortcut="'+digit+'"]')
+  if(action){e.preventDefault();action.click()}
+})
 $('menu').onclick=()=>rail(true)
 $('dismiss').onclick=()=>rail(false)
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&!e.defaultPrevented&&!$('panel').open&&$('rail').classList.contains('open')&&matchMedia('(max-width:800px)').matches)rail(false)
+  if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]')&&$('rail').classList.contains('open')&&narrow.matches)rail(false)
 })
 $('home').onclick=()=>select({...target,session:0,turn:null,revision:''})
-$('project').onchange=()=>select({...target,session:0,project:$('project').value,checkout:$('project').value,turn:null,revision:''})
-$('checkout').onchange=()=>select({...target,session:0,checkout:$('checkout').value,turn:null,revision:''})
+$('project').onchange=()=>{
+  const project=$('project').value
+  if(project===across){
+    $('project').value=worktreeScope.count()?across:target.project
+    worktreeScope.open()
+    return
+  }
+  worktreeScope.clear()
+  select({...target,session:0,project,checkout:project||state.projectless_home,turn:null,revision:''})
+}
+$('checkout').addEventListener('scope-open',()=>worktreeScope.open())
+$('checkout').onchange=safely(async()=>{
+  const choice=$('checkout')
+  if(choice.value)return select({...target,session:0,checkout:choice.value,turn:null,revision:''})
+  // The management shortcut leaves the selected checkout and draft intact.
+  choice.value=target.checkout
+  choice.dispatchEvent(new Event('picker-sync'))
+  if(ready&&full()&&target.project&&target.checkout)await checkout()
+})
 function options(id,rows,value){
   const select=$(id)
   const stamp=JSON.stringify(rows)
   if(stamp!==select.dataset.stamp){
     select.dataset.stamp=stamp
-    select.replaceChildren(...rows.map(([id,text])=>new Option(text,id)))
+    select.replaceChildren(...rows.map(([id,text,identity])=>{
+      const option=new Option(text,id)
+      if(identity){
+        option.dataset.symbol=symbols[identity.symbol]||'folder'
+        option.dataset.color=identity.color
+      }
+      return option
+    }))
   }
   if(value!=null)select.value=value
   select.dispatchEvent(new Event("picker-sync"))
 }
+const catalogs=modelCatalogs({key,request:(agent,refresh)=>{
+  const {project,checkout}=target
+  return call({Catalog:{agent,project,checkout,detailed:true,refresh}})
+}})
 let catalogStamp=''
-async function catalog() {
+async function catalog(){
   const agent=$('provider').value
   const stamp=key()+agent
-  if(!agent||!target.checkout||!agents()||catalogStamp===stamp||target.session)return
+  if(!agent||!available(state,target.project,target.checkout)||!agents()||catalogStamp===stamp||target.session)return
   catalogStamp=stamp
-  options('model',[['','Default model']])
-  const {project,checkout}=target
-  try {
-    const {Catalog:c}=await call({Catalog:{agent,project,checkout,detailed:true,refresh:false}})
-    if(c&&stamp===key()+$('provider').value){
-      const models=c.models.filter(m=>m.model).map(m=>[m.model,m.displayName||m.model])
-      options('model',[['','Default model'],...models])
-    }
-  } catch(error){if(stamp===key()+$('provider').value)notice(error.message)}
+  composer.setCatalog(catalogs.entry(agent).data||null)
+  const item=await catalogs.load(agent)
+  if(session&&stamp===catalogStamp&&catalogs.entry(agent)===item)composer.setCatalog(item.data||{})
 }
-$('provider').onchange=catalog
+$('provider').onchange=()=>{
+  composer.render(null,0)
+  catalog()
+}
+function available(s,project,checkout){
+  return project?s.checkouts[project]?.some(([path])=>path===checkout):
+    !!checkout&&checkout===s.projectless_home
+}
 function render(s,controls) {
   const first=!ready
   const previous=state
   state=s
+  worktreeScope.restore()
   const savedKey='grove:target:'+session.peer
   if (!target.generation || target.generation!==s.generation) {
     const remembered=JSON.parse(storage.getItem(savedKey)||'null')
-    const fallback={...blank(),generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||''}
+    const fallback={...blank(),generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||s.projectless_home||''}
     if(!remembered || remembered.generation===s.generation){
       select(remembered||fallback)
       return
@@ -425,7 +732,7 @@ function render(s,controls) {
     const scope=JSON.parse(storage.getItem('grove:scope:'+key(remembered))||'null')
     const {project,checkout}=remembered
     if(scope?.workspace && scope.workspace===s.workspace_identity &&
-       s.checkouts[project]?.some(([path])=>path===checkout)){
+       available(s,project,checkout)){
       const matches=s.sessions.filter(([id,,cwd,p])=>cwd===checkout && p===project &&
         scope.identity && s.session_identities?.[id]===scope.identity)
       if(!remembered.session || matches.length===1){
@@ -438,17 +745,25 @@ function render(s,controls) {
         return
       }
     }
+    // A changed host home requires an explicit choice before sending again.
+    if(!project&&checkout&&!available(s,project,checkout)){
+      select({...fallback,project,checkout})
+      return
+    }
     select(fallback)
     notice('Reconnected. The previous session is unavailable.')
     return
   }
   if(target.session&&s.selected!==target.session){
+    const closed=closingSessions.delete(target.session)
     select({...target,session:0,turn:null})
-    notice('The selected session is no longer available.')
+    if(!closed)notice('The selected session is no longer available.')
     return
   }
-  if((s.projects.length||target.project)&&!s.checkouts[target.project]?.some(([p])=>p===target.checkout)){
-    select({...blank(),generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||''})
+  const missingHome=!target.project&&!!target.checkout&&!available(s,'',target.checkout)
+  const scoped=!target.session&&worktreeScope.count()>0
+  if(!scoped&&!missingHome&&(target.checkout||s.projects.length||s.projectless_home)&&!available(s,target.project,target.checkout)){
+    select({...blank(),generation:s.generation,project:s.projects[0]||'',checkout:s.projects[0]||s.projectless_home||''})
     return
   }
   if(first)storage.setItem('grove:scope:'+key(),JSON.stringify({
@@ -457,6 +772,8 @@ function render(s,controls) {
   target.turn=s.turn
   retry=500
   ready=true
+  worktreeScope.sync()
+  $('workspaceButton').disabled=false
   $('network').textContent='Connected'
   $('network').removeAttribute('data-offline')
   const branch=s.checkouts[target.project]?.find(([path])=>path===target.checkout)?.[1]
@@ -464,21 +781,49 @@ function render(s,controls) {
   $('intro').hidden=!!target.session
   $('targets').hidden=!!target.session
   $('terminal').hidden=!s.terminal
-  $('composer').hidden=!agents()||s.terminal||!target.checkout
-  $('provider').hidden=$('model').hidden=!!target.session
-  $('mode').hidden=!target.session
+  if(missingHome){
+    $('destination').hidden=false
+    $('destination').textContent='No project is unavailable on this computer. Choose a destination.'
+  }
+  $('composer').hidden=missingHome||!agents()||s.terminal||!target.checkout
+  $('provider').hidden=!!target.session
+  $('send').hidden=!!s.turn
+  $('sendHint').hidden=!s.turn||$('composer').hidden
+  $('steerPrompt').hidden=!(s.conversation?.provider==='codex'||s.conversation?.requests?.can_redirect)
   $('stop').hidden=!target.session||!s.turn
-  $('stop').disabled=!s.turn
-  options('project',s.projects.map(p=>[p,filename(p)]),target.project)
-  options('checkout',(s.checkouts[target.project]||[]).map(([p,b])=>[p,b||filename(p)]),target.checkout)
-  options('provider',s.agents.map(a=>[a,a]))
-  $('send').disabled=sending||(!target.session&&!$('provider').value)
+  const active=target.session&&s.turn&&s.conversation&&!$('composer').hidden
+  interruption.sync(active?JSON.stringify([key(),s.turn,s.conversation.provider]):null,s.conversation)
+  const projects=s.projects.map(path=>{
+    const [name,identity]=s.project_details?.[path]||[]
+    return [path,name||filename(path),identity]
+  })
+  if(s.projectless_home)projects.unshift(['','No project'])
+  if(s.scoped_start||scoped)projects.push([across,'Across worktrees…'])
+  $('project').dataset.count=scoped?String(worktreeScope.count()):''
+  options('project',projects,scoped?across:missingHome?null:target.project)
+  if(scoped&&worktreeScope.invalid()){
+    $('destination').hidden=false
+    $('destination').textContent='A selected worktree is unavailable. Review the selection before sending.'
+  }
+  if(missingHome){$('project').selectedIndex=-1;$('project').dispatchEvent(new Event('picker-sync'))}
+  $('checkout').hidden=!target.project||scoped&&worktreeScope.count()>1
+  $('checkout').dataset.scoped=String(scoped)
+  const trees=(s.checkouts[target.project]||[]).map(([p,b])=>[p,b||filename(p)])
+  if(full()&&target.project&&target.checkout)trees.push(['','Manage checkout and worktrees…'])
+  options('checkout',trees,target.checkout)
+  const preferred=!target.session&&s.dashboard_models?.[target.project]
+  const agent=preferred&&s.agents.find(a=>a.toLowerCase()===preferred.provider.toLowerCase())
+  options('provider',s.agents.map(a=>[a,a]),first&&!target.session?(agent||s.agents[0]):null)
+  if(!$('composer').hidden)composer.render(s.conversation,target.session,agent?preferred.model:null)
+  updateSend()
   actions(s)
   if(s.terminal) terminal(s.terminal_frame)
   if(s.conversation){
-    if(first||previous?.conversation?.revision!==s.conversation.revision||
+    if(first||previous?.conversation?.status!==s.conversation.status||JSON.stringify(previous?.conversation?.revision)!==JSON.stringify(s.conversation.revision)||
+       JSON.stringify(previous?.artifact_revision)!==JSON.stringify(s.artifact_revision)||previous?.conversation?.error!==s.conversation.error||
        previous?.conversation?.items?.length!==s.conversation.items.length||
        JSON.stringify(previous?.conversation?.periods)!==JSON.stringify(s.conversation.periods))conversation(s.conversation)
+    syncCards(s.conversation)
     interactions(s.conversation,controls)
     for(const [id,accepted] of Object.entries(s.prompt_receipts)){
       const item=awaiting.get(id)
@@ -490,6 +835,7 @@ function render(s,controls) {
     }
   } else if(!target.session) catalog()
   if(first)for(const id of uncertain){
+    if(awaiting.has(id)&&awaiting.get(id).destination!==key())continue
     call({Receipt:id}).then(r=>{
       uncertain.delete(id)
       notice(r.Done||'Launch recorded. Check the conversation before retrying.')
@@ -497,99 +843,30 @@ function render(s,controls) {
   }
 }
 function clearDraft(item){
+  clearReference(item)
+  attachmentTray.confirm(item)
   if(storage.getItem(item.key)!==item.text)return
   storage.removeItem(item.key)
-  if(item.key===draftKey()&&$('draft').value===item.text){$('draft').value='';$('attachments').value='';$('fileList').textContent=''}
+  if(item.key===draftKey()&&$('draft').value===item.text){$('draft').value='';updateSend()}
   notice()
 }
-function itemText(row){
-  const text=row.text||row.content?.map?.(c=>c.text).filter(Boolean).join('\n')||row.explanation||row.output||''
-  if(row.type!=='agentMessage')return text
-  // Match grove_core::review_brief::display_text, including streaming deltas.
-  const start='<grove-review-summary>'
-  let visible=text.replace(/<grove-review-summary>[\s\S]*?(?:<\/grove-review-summary>|$)/g,'')
-  for(let i=start.length-1;i>0;i--){
-    if(visible.endsWith(start.slice(0,i))){visible=visible.slice(0,-i);break}
-  }
-  return visible.trimEnd()
-}
-function displayRow(row,provider){
-  if(['agentMessage','userMessage'].includes(row.type))row={...row,text:itemText(row)}
-  return renderRow(row,provider)
-}
-function conversation(c,items=c.items) {
-  const parent=$('content')
-  const bottom=parent.scrollHeight-parent.scrollTop-parent.clientHeight<60
-  const feed=$('feed')
-  const rows=[]
-  const periods=new Map()
-  for(const [start,end,duration] of c.periods||[]){
-    if(end==null||duration==null||end>items.length||items[start]?.type!=='userMessage'||items[end-1]?.type!=='agentMessage')continue
-    const seconds=Math.round(duration/1000)
-    const label='Worked for '+(seconds>=60?Math.floor(seconds/60)+'m ':'')+seconds%60+'s'
-    const group=end-start>2?el('details',null,'work'):el('div',label,'work')
-    if(group.localName==='details'){
-      group.append(el('summary',label))
-      group.open=feed.querySelectorAll('.work')[periods.size]?.open||false
-    }
-    periods.set(start,{group,end})
-  }
-  let active
-  for(const [index,row] of items.entries()){
-    if(!row)continue
-    if(active&&(index>=active.end-1||row.type==='userMessage'))active=null
-    const node=displayRow(row,c.provider)
-    if(node){
-      if(active)active.group.append(node)
-      else rows.push(node)
-    }
-    active=periods.get(index)||active
-    if(periods.has(index))rows.push(active.group)
-  }
-  for(const {group} of periods.values()){
-    if(group.localName==='details'&&group.childElementCount===1)rows.splice(rows.indexOf(group),1,el('div',group.textContent,'work'))
-  }
-  if(c.error)rows.push(el('p',c.error))
-  for(const item of awaiting.values()){
-    if(item.destination===key()&&item.bubble)rows.push(item.bubble)
-  }
-  feed.replaceChildren(...rows)
-  if(bottom)parent.scrollTop=parent.scrollHeight
-}
-async function loadHistory(){
-  const entered=key(), parts=[]
-  let offset=0,more
-  do{
-    const r=await call({History:{base:0,offset}})
-    if(key()!==entered)return
-    const part=bytes(r.History[0]);parts.push(part);offset+=part.length;more=r.History[1]
-    if(offset>128*1024*1024)throw new Error('Conversation exceeds the history limit.')
-  }while(more)
-  const all=JSON.parse(await new Blob(parts).text()).rows
-  if(key()!==entered)return
-  currentHistory=all
-  function page(end){
-    show('History',()=>page(end))
-    if(end>150)$('pane').append(button('Earlier',()=>page(end-150)))
-    for(const row of all.slice(Math.max(0,end-150),end)){
-      const node=displayRow(row,state.conversation?.provider)
-      if(node)$('pane').append(node)
-    }
-    if(end<all.length)$('pane').append(button('Later',()=>page(Math.min(all.length,end+150))))
-  }
-  page(all.length)
-}
+const attachmentTray=setupAttachments({$,el,button,icon,draftKey,notice,updateSend,attachmentData,storage,bytes,editing:()=>queueTray.editing()})
+const agentPanel=setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key})
+const {syncCards,skills,conversation,loadHistory,currentReference,clearReference,showReference,withReference,resetTranscript}=setupTranscript({
+  $,el,button,tool,icon,call,mutate,agents,notice,key,draftKey,storage,operationId,updateSend,bytes,openArtifact,show,
+  state:()=>state,target:()=>target,awaiting:()=>awaiting,agentPanel,attachmentTray
+})
+const queueTray=setupQueue({$,el,icon,tool,mutate,splitReference,withReference,safely,
+  available:()=>ready&&agents()&&!sending,target:()=>({...target}),closeMenus:()=>composer.close()})
 function interactions(c,controls){
+  queueTray.render(agents()?c:null)
   const box=$('interact')
   // The host keeps the first request in the original protocol fields.
   // The arrays contain only additional requests.
   const approval=c.approval??c.requests.approvals[0]
-  const group=c.question??c.requests.questions[0]
-  const stamp=JSON.stringify([key(),c.provider,c.epoch,approval,group,controls,c.requests,c.queued,c.queue,target.turn])
+  const stamp=JSON.stringify([key(),c.provider,c.epoch,approval,controls,c.requests,target.turn])
   if(box.dataset.stamp===stamp&&box.childElementCount)return
   box.dataset.stamp=stamp
-  const questionKey=JSON.stringify([key(),c.provider,c.epoch,group,target.turn])
-  const previous=box.querySelector('.questions')
   box.replaceChildren()
   if(!agents())return
   const t={...target}
@@ -611,41 +888,19 @@ function interactions(c,controls){
     }}},t)
     box.append(elicitation(request,reply))
   }
-  if(group?.questions?.length){
-    const form=previous?.dataset.key===questionKey?previous:questionForm(group,c.provider,answers=>
-      mutate({ReplyQuestion:[c.epoch,group.instance,group.id,answers]},t))
-    form.dataset.key=questionKey
-    box.append(form)
-  }
-  const queue=command=>mutate({Queue:[c.queue.revision,command]},t)
-  for(const [id,text] of c.queued){
-    const row=el('div',null,'actions')
-    row.append(el('span','Queued · '+text))
-    const has=items=>items.some(value=>JSON.stringify(id)===JSON.stringify(value))
-    if(has(c.queue.editable)){
-      row.append(button('Edit',()=>{
-        const next=prompt('Edit queued message',text)
-        if(next?.trim())return queue({Edit:[id,next]})
-      }),button('Remove',()=>queue({Remove:id})),button('Steer',()=>queue({Steer:id})))
-    }
-    if(has(c.queue.uncertain))row.append(button('Dismiss',()=>queue({Dismiss:id})))
-    box.append(row)
-  }
-  if(c.queue.resume)box.append(button('Resume queue',()=>queue('Resume')))
+
 }
-$('stop').onclick=safely(()=>mutate('Stop'))
-$('attachments').onchange=()=>{
-  $('fileList').replaceChildren(...Array.from($('attachments').files,(file,index)=>{
-    const chip=tool(file.name,'close',()=>{
-      const next=new DataTransfer()
-      Array.from($('attachments').files).forEach((f,i)=>{if(i!==index)next.items.add(f)})
-      $('attachments').files=next.files
-      $('attachments').onchange()
-    })
-    chip.setAttribute('aria-label','Remove '+file.name)
-    return chip
-  }))
+const interruption=setupInterrupt({
+  available:()=>ready&&agents()&&!$('composer').hidden,
+  send:()=>mutate('Stop'),safely
+})
+function updateSend(){
+  paintDraft()
+  const disabled=!ready||sending||(!target.session&&worktreeScope.invalid())||(!target.session&&!$('provider').value)||
+    (!$('draft').value.trim()&&!attachmentTray.current().length&&!currentReference())
+  $('send').disabled=$('queuePrompt').disabled=$('steerPrompt').disabled=disabled
 }
+$('draft').addEventListener('input',updateSend)
 function attachmentData(file){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader()
@@ -654,21 +909,35 @@ function attachmentData(file){
     reader.readAsDataURL(file)
   })
 }
+const mac=/Mac|iPad|iPhone/.test(navigator.platform)
+if(mac)$('steerPrompt').querySelector('span span').textContent='Cmd+Enter to '
+for(const field of [$('draft'),$('queueEditor')])field.addEventListener('keydown',continueMarkdown)
 $('draft').onkeydown=e=>{
-  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('composer').requestSubmit()}
+  if(e.key!=='Enter'||e.isComposing)return
+  const steer=target.turn&&(mac?e.metaKey:e.shiftKey&&e.ctrlKey)
+  if(e.shiftKey&&!steer)return
+  e.preventDefault()
+  if(steer&&$('steerPrompt').hidden)return
+  $('composer').requestSubmit(steer?$('steerPrompt'):undefined)
 }
 $('composer').onsubmit=safely(async e=>{
   e.preventDefault()
-  if(!ready||sending||!agents())return
-  const text=$('draft').value, files=Array.from($('attachments').files)
-  if(!text.trim()&&!files.length)return
+  if(queueTray.editing())return
+  if(!ready||sending||!agents()||$('composer').hidden||(!target.session&&worktreeScope.invalid()))return
+  const text=$('draft').value, fileList=attachmentTray.current()
+  const reference=currentReference(),files=fileList.map(entry=>entry.file)
+  const promptText=withReference(text,reference)
+  if(!promptText.trim()&&!files.length)return
   if(files.length>256||files.reduce((n,f)=>n+f.size,0)>20*1024*1024)throw new Error('Attach at most 256 files and 20 MiB.')
-  const t={...target}, id=operationId(), mode=$('mode').value
-  const op=t.session?(mode==='send'?{Prompt:text}:{Continue:[text,mode==='steer']}):
-    {Start:{agent:$('provider').value,model:$('model').value||null,settings:{effort:null,access:null,speed:null,reset:false,reset_access:false},prompt:text}}
+  const t={...target}, id=operationId()
+  if(!reference&&!files.length&&/^[/$]/.test(text.trim())&&await composer.command(text,t,state.conversation))return
+  if(key(t)!==key())return
+  const mode=!t.turn?'send':e.submitter===$('steerPrompt')?'steer':'queue'
+  const op=t.session?(mode==='send'?{Prompt:promptText}:{Continue:[promptText,mode==='steer']}):
+    {Start:{agent:$('provider').value,...composer.start(),prompt:text,roots:worktreeScope.roots()}}
   saveDraft()
   sending=true
-  $('send').disabled=true
+  updateSend()
   try {
     const batch={files:[],images:[]}
     for(const f of files){
@@ -676,11 +945,14 @@ $('composer').onsubmit=safely(async e=>{
       if(f.type.startsWith('image/'))batch.images.push(data)
       else batch.files.push({name:[f.name],data:data.split(',')[1]})
     }
-    if(key(t)!==key())throw new Error('Destination changed. Reattach files before sending.')
-    const item={key:draftKey(t),text,destination:key(t)}
+    if(key(t)!==key()||(!t.session&&JSON.stringify(op.Start.roots)!==JSON.stringify(worktreeScope.roots())))throw new Error('Destination changed. Reattach files before sending.')
+    const item={key:draftKey(t),text,destination:key(t),reference,files:fileList}
     awaiting.set(id,item)
-    if(t.session&&mode==='send'&&text.trim()){
-      item.bubble=renderRow({type:'userMessage',text,localPending:true})
+    const outgoing={type:'userMessage',text,reference,localPending:true,
+      content:batch.images.map(url=>({type:'image',url}))}
+    const visible=text.trim()||reference||batch.images.length
+    if(t.session&&mode==='send'&&visible){
+      item.bubble=renderRow(outgoing)
       $('feed').append(item.bubble)
       $('content').scrollTop=$('content').scrollHeight
     }
@@ -689,8 +961,8 @@ $('composer').onsubmit=safely(async e=>{
       const next={...t,session:result.Started[1],turn:null}
       item.destination=key(next)
       select(next)
-      if(awaiting.has(id)&&text.trim()){
-        item.bubble=renderRow({type:'userMessage',text,localPending:true})
+      if(awaiting.has(id)&&visible){
+        item.bubble=renderRow(outgoing)
         $('intro').hidden=true
         $('feed').append(item.bubble)
       }
@@ -699,7 +971,7 @@ $('composer').onsubmit=safely(async e=>{
     awaiting.get(id)?.bubble?.remove()
     if(!uncertain.has(id))awaiting.delete(id)
     throw error
-  }finally{sending=false;$('send').disabled=!ready}
+  }finally{sending=false;updateSend()}
 })
 
 let paneVersion=0, artifactUrl, sideTimer
@@ -780,7 +1052,7 @@ function show(title,back,kind='viewer',destination=''){
   return paneVersion
 }
 $('close').onclick=()=>$('panel').close()
-$('panel').onclose=()=>{cleanup();$('pane').replaceChildren()}
+$('panel').onclose=()=>{if($('panel').open)return;cleanup();$('pane').replaceChildren()}
 async function browse(query,offset=0) {
   const r=await call({Repository:{Browse:[query,offset]}})
   return JSON.parse(r.Repository[0])
@@ -799,6 +1071,29 @@ async function files(path,file=false,offset=0){
   }
   if(page.text)$('pane').append(el('pre',page.text,'source'))
   if(page.next!=null)$('pane').append(panelAction('arrow-right','Next page',()=>files(path,file,page.next)))
+}
+function worktrees(){
+  show('Worktrees',null,'session')
+  for(const [checkout,branch] of state.checkouts[target.project]||[]){
+    const row=panelAction('git-branch',branch||filename(checkout),()=>{
+      worktreeScope.clear()
+      select({...target,session:0,checkout,turn:null,revision:''})
+    })
+    if(target.checkout===checkout)row.append(icon('check'))
+    $('pane').append(row)
+  }
+  $('pane').append(panelAction('folder','Manage checkout and worktrees…',checkout))
+}
+async function pullRequest(){
+  const version=show('Pull request',null,'viewer')
+  const pane=$('pane')
+  pane.append(el('p','Checking this branch…'))
+  try{
+    const page=await browse('PullRequest')
+    if(version===paneVersion)pane.replaceChildren(el('pre',page.text,'source'))
+  }catch(error){
+    if(version===paneVersion)pane.replaceChildren(el('p',error.message))
+  }
 }
 async function checkout(){
   const version=show('Checkout · '+target.checkout)
@@ -828,6 +1123,7 @@ async function checkout(){
   }
   for(const [id,name] of state.project_scripts[t.project]||[])actions.append(panelAction('play','Run '+name,()=>{if(confirm('Run '+name+' in '+t.checkout+'?'))return mutate({Script:id},t)}))
   $('pane').append(actions,el('pre',summary))
+  $('pane').append(panelAction('git-pull-request','View pull request',pullRequest))
   const changes=await browse('Changes')
   if(version!==paneVersion)return
   for(const [path,kind] of changes.rows){
@@ -869,7 +1165,8 @@ function sessionActions(){
     if(title?.trim())return run({Rename:title})
   }),panelAction('collapse-all','Compact',()=>run('Compact')),panelAction('refresh','Refresh context',()=>run('RefreshContext')),
   panelAction('refresh','Refresh models',()=>mutate('RefreshModels',t)))
-  if(full())for(const [title,command] of [['Review changes','/review'],['Describe changes','/describe-changes']]){
+  if(state.history_support)$('pane').append(panelAction('history','Current transcript',loadHistory))
+  if(full()&&target.project)for(const [title,command] of [['Review changes','/review'],['Describe changes','/describe-changes']]){
     for(const scope of ['local','pr'])$('pane').append(panelAction(command==='/review'?'eye':'edit',title+' · '+(scope==='pr'?'Pull request':'Local'),()=>{
       if(confirm('Send the captured changes to the provider on '+state.computer+'?'))return run({Changes:command+' '+scope})
     }))
@@ -902,7 +1199,7 @@ async function openArtifact(row){
   if(n!==paneVersion)return
   if(!digest.every((b,i)=>b===chunk.sha256[i]))throw new Error('Artifact verification failed')
   const plan=chunk.plan
-  if(full()&&plan?.change&&plan.token){
+  if(full()&&target.project&&plan?.change&&plan.token){
     const t={...target}
     const change=action=>mutate({Plan:[plan.token,{Change:action}]},t)
     const actions=el('div',null,'actions')
@@ -1050,6 +1347,7 @@ async function startBrowser() {
   $('pairState').textContent = 'Opening Grove…'
   try {
     await handle('open', {secret:fragment.get('open')})
+    storage.removeItem('grove:peer')
     await connect()
   } catch (error) {
     reset()
@@ -1058,7 +1356,11 @@ async function startBrowser() {
       : error.message
   }
 }
+$('workspaceButton').append(icon('chev-down'))
 setupPickers(icon)
+const worktreeScope=setupScope({$,el,icon,storage,select,target:()=>target,state:()=>state,available,ready:()=>ready&&!sending})
+const archive=setupHistory({$,el,button,call,select,bytes,rail,narrow,ready:()=>ready})
+const composer=setupComposer({icon,el,button,catalogs,call,key,full,notice,skills,interrupt:interruption.interrupt,hasProject:()=>!!target.project})
 startBrowser()
 
 // The host validates the original schema again at dispatch. Never open a

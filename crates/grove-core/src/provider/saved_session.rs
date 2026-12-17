@@ -88,6 +88,9 @@ pub struct SavedSession {
     pub provider: Provider,
     pub key: String,
     pub project: String,
+    /// Remote Home sessions belong to the granting workspace, never to a checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projectless_workspace: Option<u64>,
     pub cwd: String,
     pub label: String,
     #[serde(default)]
@@ -454,6 +457,7 @@ impl SavedSession {
             context_details: None,
             key,
             project,
+            projectless_workspace: None,
             cwd,
             label: provider.label().into(),
             title: None,

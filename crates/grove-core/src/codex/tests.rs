@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 
 fn saved() -> SavedSession {
     SavedSession {
+        projectless_workspace: None,
         html_policy: crate::visuals::HtmlPolicy::Legacy,
         visuals: Vec::new(),
         pending_dispatch: None,

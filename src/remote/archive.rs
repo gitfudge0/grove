@@ -20,7 +20,19 @@ pub const PAGE: usize = 12;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Request {
     List(usize),
+    Search(String, usize),
+    Preview(String, usize),
     Reopen(String),
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Entry {
+    pub token: String,
+    pub title: String,
+    pub provider: String,
+    pub excerpt: Option<String>,
+    pub target: Target,
+    pub reopen: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -69,6 +81,9 @@ pub(super) fn load(request: Request, workspace: u64, target: &Target) -> Result<
         .into_iter()
         .filter(|s| s.cwd == target.checkout);
     match request {
+        Request::Search(..) | Request::Preview(..) => {
+            anyhow::bail!("Workspace history requires a managed host")
+        }
         Request::List(offset) => Ok(Loaded::Inventory(matching.collect(), offset)),
         Request::Reopen(id) => {
             let row = matching

@@ -42,7 +42,7 @@ impl CodexView {
                 let mut choices = slash_choices(state, "");
                 choices.retain(|(cmd, _)| {
                     !matches!(cmd.as_str(), "/rename" | "/context" | "/reconnect")
-                        && (self.remote_development(cx)
+                        && (self.remote_checkout_available(cx)
                             || !matches!(cmd.as_str(), "/review" | "/describe-changes"))
                 });
                 choices.extend(
@@ -382,9 +382,17 @@ impl CodexView {
             cx.notify();
         }
     }
+    fn remote_checkout_available(&self, cx: &App) -> bool {
+        self.remote_development(cx)
+            && self
+                .remote_target
+                .as_ref()
+                .is_some_and(|target| !target.project.is_empty())
+    }
+
     pub(super) fn refresh_files(&mut self, cx: &mut Context<Self>) {
         // Host paths are never resolved against the controller filesystem.
-        if (self.remote.is_some() && !self.remote_development(cx))
+        if (self.remote.is_some() && !self.remote_checkout_available(cx))
             || (self.dashboard_tray.is_some() && crate::views::shell::machines::fleet::remote(cx))
         {
             self.file_suggestions.clear();

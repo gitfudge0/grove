@@ -65,6 +65,19 @@ control to reload login shell exports for future launches. Existing processes
 keep their original environment. Only the local authenticated administrator
 can request a refresh.
 
+**No project** starts Codex or Claude in the host account’s home directory.
+It works without registered projects. Changing the Home destination preserves
+the draft. The server chooses the directory and keeps these conversations
+and their history within the granting workspace. Checkout tools, file
+suggestions and terminal launches require a registered project.
+
+With Full access, select **Across worktrees** in the browser project menu
+to include several checkouts in a Codex or Claude session. **Continue**
+applies the selection to the draft. The first selected worktree is the
+starting directory. The host checks every worktree against the approved
+workspace when the prompt is sent. Selecting a single project or **No project**
+clears the selection.
+
 The server owns checkout terminals, scripts and multi-root sessions. Close
 sessions using a worktree, including sessions using it as a secondary root,
 before removing it. Desktop removals run the configured teardown on the host
@@ -93,7 +106,8 @@ For a phone, configure trusted network HTTPS as described below. Select
 **Show QR code** and scan it within five minutes. Check the number on both
 screens, select a permission level and approve the request within 90 seconds.
 Creating a new QR code or manual pairing code replaces the previous invitation.
-Pairing again in a signed-in browser ends its previous grant. On a network
+Pairing from the sign-in page replaces existing grants. Use **Connect workspace**
+to retain other approved connections. On a network
 listener **Open in browser** opens the address without an automatic grant.
 
 For command-line setup on a running host, use
@@ -121,7 +135,10 @@ IPC and a child pipe, retaining the original expiry and workspace. Manual
 server restarts, crashes and disabling web access require signing in again.
 `grove server web-stop` ends browser access independently of native sharing.
 Revocation does not undo started work. Browser drafts live in tab-scoped
-session storage. Disconnect the browser explicitly on a shared device.
+session storage. The tab retains up to 2 MiB of encoded draft images across
+reloads when storage is available. Other local files stay in memory and must
+be selected again after reload. The composer flags missing attachments.
+Disconnect the browser explicitly on a shared device.
 
 For scripted use, `grove server web-open` prints a single-use full-access
 link only for a direct loopback HTTP listener. `grove server web-invite`
@@ -140,6 +157,33 @@ No router, DNS or firewall settings are changed. Restrict access to trusted
 networks. Native relay routes carry the existing Noise protocol and cannot be
 used as browser URLs. A local SSH tunnel can forward the loopback address.
 Use a dedicated origin, without unrelated services on the same hostname.
+
+### Switching browser workspaces
+
+Select the workspace name in the sidebar, then **Connect workspace**. On the
+host, select the other workspace before generating its pairing code. Confirm
+the number and access level separately for each connection. The switcher
+searches sessions across approved connections. Tab previews a workspace and
+Enter opens the selected row. Each tab remembers its selection and keeps text
+drafts separate by connection. Disconnect browser signs out all connections
+on this origin. The host can revoke each connection individually.
+
+### Inspecting agent progress
+
+With Agents or Full access, hover over an agent above **Context** to see
+its observed activity and available child transcript. Click the row or
+press Enter or Space to keep the preview open. Escape closes it. On a phone,
+open the session toolbar menu, choose **Agents** and tap a row. The preview
+is read-only and available only when the host reports subagents.
+
+### Browsing closed conversations
+
+With Agents or Full access, select **History** to search closed Codex and
+Claude conversations in the approved workspace. Selecting a result displays
+the saved messages without contacting a provider or replacing the live
+draft. **Reopen** returns a supported record to the active sessions list.
+Archived project records are read-only. To inspect the current conversation
+instead, choose **Session → Current transcript** with Full access.
 
 ## Native remote access
 

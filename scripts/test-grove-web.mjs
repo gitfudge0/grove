@@ -1,13 +1,14 @@
+import {checkMobile} from './grove-web-mobile.mjs'
 // Run with Node 22+, Chromium, Git and the unified executable. No shared user data.
 import {spawn,execFileSync} from 'node:child_process'
-import {mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {resolve,join} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
 import {testWebAccess} from './grove-web-access.mjs'
-import {instrumentSocket,testInteractions,testLayout} from './grove-web-interactions.mjs'
+import {instrumentSocket,testInteractions,testLayout,testHomeModels} from './grove-web-interactions.mjs'
 
 const root=mkdtempSync(join(tmpdir(),'grove-web-'))
 const bin=resolve(process.argv[2]||'target/debug/grove')
@@ -81,6 +82,57 @@ async function wait(test){
 }
 const until=expr=>wait(()=>evaluate(expr))
 const click=label=>evaluate('[...document.querySelectorAll("button")].find(b=>b.textContent==='+JSON.stringify(label)+'&&b.getClientRects().length).click()')
+async function checkAttachments(){
+  const {root:doc}=await send('DOM.getDocument')
+  const {nodeId}=await send('DOM.querySelector',{nodeId:doc.nodeId,selector:'#attachments'})
+  const png=await evaluate(`(()=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=240;canvas.height=140
+    const c=canvas.getContext('2d')
+    c.fillStyle='#3269ae';c.fillRect(0,0,240,140)
+    c.font='36px sans-serif';c.fillStyle='white';c.fillText('Grove',60,85)
+    return canvas.toDataURL()
+  })()`)
+  writeFileSync(join(root,'preview.png'),Buffer.from(png.split(',')[1],'base64'))
+  await evaluate('draft.value="Image 1 is prose";draft.dispatchEvent(new Event("input"))')
+  for(const file of [join(project,'sample.txt'),join(root,'preview.png')])
+    await send('DOM.setFileInputFiles',{nodeId,files:[file]})
+  await until('document.querySelector("#fileList img")?.naturalWidth===240')
+  assert.equal(await evaluate('draft.value'),'Image 1 is prose Image 1 ')
+  await evaluate(`(()=>{
+    const transfer=new DataTransfer()
+    const bytes=Uint8Array.from(atob('${png.split(',')[1]}'),c=>c.charCodeAt(0))
+    transfer.items.add(new File([bytes],'paste.png',{type:'image/png'}))
+    draft.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
+    const drop=new DataTransfer()
+    drop.items.add(new File(['notes'],'long-report-'.repeat(12)+'.md',{type:'text/plain'}))
+    draft.dispatchEvent(new DragEvent('drop',{dataTransfer:drop,bubbles:true,cancelable:true}))
+  })()`)
+  await until('document.querySelectorAll("#fileList .attachment").length===4')
+  assert.equal(await evaluate('draft.value'),'Image 1 is prose Image 1 Image 2 ')
+  assert.equal(await evaluate('document.querySelectorAll("#writing .image-token").length'),2)
+  for(const [width,height] of [[1360,860],[320,568],[667,320]]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<820})
+    await sleep(120)
+    assert(await evaluate(`(()=>{
+      const tray=document.querySelector('#fileList')
+      tray.scrollLeft=0;tray.scrollTop=0
+      const img=tray.querySelector('img'),rect=img.getBoundingClientRect()
+      return rect.width===56&&rect.height===56&&rect.bottom<=tray.getBoundingClientRect().bottom+1&&
+        document.documentElement.scrollWidth<=innerWidth&&document.querySelector('#send').getBoundingClientRect().bottom<=innerHeight
+    })()`),'attachment preview geometry at '+width)
+    await capture('composer-files-'+width)
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
+  await evaluate('document.querySelector("#fileList .image button").focus()')
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'})
+  assert.equal(await evaluate('draft.value'),'Image 1 is prose  Image 1 ')
+  assert.equal(await evaluate('document.querySelector("#fileList img").alt'),'Image 1')
+  await evaluate('document.querySelector("#fileList .image button").click();document.querySelector("#fileList .attachment:last-child button").click()')
+  assert.equal(await evaluate('draft.value.trim()'),'Image 1 is prose')
+  await evaluate('draft.value="retained text";draft.dispatchEvent(new Event("input"))')
+  console.log('PASS file picker append, image paste, drop, label ownership, keyboard removal and mobile previews')
+}
 async function capture(name){
   if(!process.env.GROVE_CAPTURE_DIR)return
   const result=await send('Page.captureScreenshot')
@@ -90,6 +142,10 @@ try{
   await wait(()=>existsSync(join(env.GROVE_CONFIG_DIR,'runtime.sock')))
   if(!handoff){
     execFileSync('git',['init','-q',project])
+    if(!provider&&!network){
+      execFileSync('git',['-C',project,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','Base','--allow-empty'])
+      execFileSync('git',['-C',project,'worktree','add','-qb','secondary',join(root,'secondary')])
+    }
     writeFileSync(join(project,'sample.txt'),'Grove web QA')
     cli('add',project)
   }
@@ -104,6 +160,7 @@ try{
   await send('Page.navigate',{url})
   await until('document.querySelector("#code")!==null && document.readyState==="complete"')
   await capture('web-pair')
+  if(!provider&&!handoff&&!network)await checkMobile({send,evaluate,capture},'pair')
   await evaluate('document.querySelector("#code").value='+JSON.stringify(cli('web-code'))+';document.querySelector("#pairForm").requestSubmit()')
   await wait(()=>JSON.parse(cli('web-status')).pending)
   const pending=JSON.parse(cli('web-status')).pending
@@ -112,6 +169,13 @@ try{
   await until('document.getElementById("network").textContent==="Connected"')
   await evaluate('document.fonts.ready.then(()=>true)')
   await capture('web-home')
+  if(!provider&&!handoff&&!network){
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:738,deviceScaleFactor:1,mobile:false})
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]})
+    await capture('web-home-dark')
+    await send('Emulation.setEmulatedMedia',{features:[]})
+    await checkMobile({send,evaluate,capture},'home')
+  }
   if(handoff){
     const before=JSON.parse(cli('list')).State
     assert.equal(before.sessions.length,1)
@@ -152,13 +216,15 @@ try{
         }
       }
       if(question){
-        const option='[...document.querySelectorAll("#interact label")].find(l=>l.textContent.includes("MAPLE"))'
+        const option='[...document.querySelectorAll(".questions label")].find(l=>l.textContent.includes("MAPLE"))'
         await until('!!'+option)
         await evaluate(option+'.querySelector("input").click()')
         await capture('live-question-'+provider)
         await click('Review response')
         await click('Send answers')
-        await until('!document.querySelector("#interact form")')
+        await until('!document.querySelector(".questions")')
+        await until('[...document.querySelectorAll(".questionReceipt,.echoedAnswers")].some(row=>row.textContent.includes("MAPLE"))')
+        await capture("live-receipt-"+provider)
       }
       for(let i=0;i<120;i++){
         const ok=await evaluate('[...document.querySelectorAll("#feed .prose")].some(row=>row.textContent.trim()==='+JSON.stringify(answer)+') && !document.getElementById("draft").value')
@@ -177,30 +243,231 @@ try{
     await until('document.querySelector("#feed")?.innerText.includes("MAPLE")')
     await sleep(5200)
     await ask("CEDAR")
+    if(process.env.GROVE_TEST_SESSION_REVIEW==='1'){
+      await until('!!document.querySelector(".sessionReview .markReviewed")')
+      await capture('live-review-'+provider)
+      await click('Mark reviewed')
+      await until('!document.querySelector(".sessionReview .markReviewed")&&document.querySelector("#sessions .session[aria-current=true] .status")?.textContent.includes("Ready")')
+      console.log('PASS live '+provider+' session review acknowledgement')
+    }
     await capture('live-'+provider)
     assert.equal(JSON.parse(cli('list')).State.sessions[0][0],sessions[0][0])
     assert.deepEqual(errors,[])
     console.log('PASS live '+provider+' first prompt, confirmation, reload, follow-up, same session')
   }else{
-  await evaluate('const draft=document.getElementById("draft"); draft.value="retained text";draft.dispatchEvent(new Event("input"))')
+  await evaluate('const draft=document.getElementById("draft"); draft.focus();draft.value="@sam";draft.dispatchEvent(new Event("input"))')
+  await until('document.querySelector("#references button")?.textContent==="@sample.txt"')
+  await evaluate('document.querySelector("#references button").click()')
+  assert.equal(await evaluate('draft.value'),'@sample.txt ')
+  await evaluate('draft.value="retained text";draft.dispatchEvent(new Event("input"))')
+  console.log('PASS Home file suggestions scoped to the selected checkout')
+  if(!network){
+    await checkAttachments()
+    const initial=JSON.parse(readFileSync(join(env.GROVE_CONFIG_DIR,'projects.json'))).workspaces
+    const other={...initial,rows:[...initial.rows,{id:2,name:'Research'}],active:2,mru:[2,1],next_id:3}
+    const change=(workspaces)=>JSON.stringify({workspaces})
+    cli('settings',change(initial),change(other))
+    await evaluate('document.getElementById("workspaceButton").click()')
+    await click('Connect workspace')
+    await evaluate('document.getElementById("code").value='+JSON.stringify(cli('web-code'))+';document.getElementById("pairForm").requestSubmit()')
+    await wait(()=>JSON.parse(cli('web-status')).pending)
+    const second=cli('web-approve',JSON.parse(cli('web-status')).pending,'view')
+    await until('document.getElementById("workspaceName").textContent==="Research" && document.getElementById("network").textContent==="Connected"')
+    assert(await evaluate('document.getElementById("composer").hidden && document.getElementById("checkoutPanel").hidden'))
+    assert(await evaluate('document.querySelector("#project-picker").textContent==="No project" && document.getElementById("draft").value===""'))
+    await evaluate('document.getElementById("workspaceButton").click()')
+    await until('document.getElementById("switchResults").innerText.includes("Grove")')
+    assert.equal(await evaluate('document.querySelectorAll("#fileList .attachment").length'),0)
+    await capture('web-workspaces')
+    assert(await evaluate('!document.querySelector("#switchResults .newSession")'),'view-only workspace cannot create a session')
+    await evaluate('document.querySelector("#switchQuery").value="ve gro";document.querySelector("#switchQuery").dispatchEvent(new Event("input"))')
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9})
+    await until('document.activeElement.classList.contains("newSession")')
+    assert(await evaluate('!document.querySelector("#switchQuery").value && document.querySelector("#switchResults").innerText.includes("No sessions in Grove") && document.getElementById("workspaceName").textContent==="Research"'))
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true})
+    await send('Emulation.setTouchEmulationEnabled',{enabled:true})
+    for(const id of [second,peer]){
+      const point=await evaluate('(()=>{const r=document.querySelector("#switchResults [data-peer='+id+'] + .showSessions").getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()')
+      await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
+      await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      const name=id===second?'Research':'Grove'
+      await until('document.getElementById("switchResults").innerText.includes("Sessions in '+name+'")')
+      assert(await evaluate('document.querySelector("#workspaceName").textContent==="Research" && document.querySelector("#switchResults").scrollWidth<=document.querySelector("#switchResults").clientWidth'))
+    }
+    await capture('mobile-workspace-preview')
+    await send('Emulation.setTouchEmulationEnabled',{enabled:false})
+    await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
+    await evaluate('document.querySelector("#switchResults .newSession").click()')
+    await until('document.getElementById("workspaceName")?.textContent==="Grove" && document.getElementById("draft")?.value==="retained text"')
+    cli('web-revoke',second)
+    cli('settings',change(other),change(initial))
+    assert.equal(await evaluate('fetch("/api/v1/session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({peer:"'+second+'"})}).then(r=>r.status)'),403)
+    console.log('PASS switching approved workspaces, grant isolation, revocation and draft restoration')
+  }
   await evaluate('document.querySelector("#project-picker").click()')
   await until('document.querySelector("#project-picker").ariaExpanded==="true"')
   await capture('web-project-picker')
+  await evaluate(`(()=>{
+    const select=document.querySelector('#project')
+    for(let i=0;i<35;i++)select.add(new Option((i===34?'Zebra':'Extra')+' long-project-name-'.repeat(10)+i,'fixture-'+i))
+  })()`)
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'z',code:'KeyZ',windowsVirtualKeyCode:90})
+  await until('document.querySelector("#project-picker-options .highlight")?.textContent.startsWith("Zebra")')
+  await evaluate('document.querySelector("#project").add(new Option("Late entry","fixture-last"))')
+  for(const [width,height] of [[1360,860],[320,568],[667,320]]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<820})
+    await sleep(150)
+    assert(await evaluate(`(()=>{
+      const list=document.querySelector('#project-picker-options')
+      const row=list.querySelector('.highlight')
+      const r=row.getBoundingClientRect(),b=list.getBoundingClientRect()
+      const label=row.querySelector('span')
+      return (innerWidth>=820||label.scrollWidth<=label.clientWidth)&&
+        row.textContent.startsWith('Zebra')&&list.scrollWidth<=list.clientWidth&&
+        r.top>=b.top-1&&r.bottom<=b.bottom+1&&b.bottom<=innerHeight&&b.top>=0
+    })()`),'destination highlight follows long list resize at '+width)
+    await capture('project-long-'+width)
+  }
+  await evaluate('document.querySelectorAll("#project option[value^=fixture-]").forEach(o=>o.remove())')
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
   await until('document.activeElement.id==="project-picker"&&!document.querySelector(":popover-open")')
+  await send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true})
+  await evaluate('document.querySelector("#project-picker").click();document.querySelector("#project-picker-options [role=option]").click()')
+  const homeReady='document.getElementById("network")?.textContent==="Connected" && document.querySelector("#project-picker").textContent==="No project" && document.querySelector("#checkout-picker").hidden && document.getElementById("draft").value==="retained text"'
+  await until(homeReady)
+  if(!network){
+    assert.equal(await evaluate('document.querySelector("#fileList .attachment span")?.textContent'),'sample.txt')
+    await evaluate('document.querySelector("#fileList button").click()')
+    assert.equal(await evaluate('document.querySelector("#fileList").childElementCount'),0)
+    console.log('PASS attachment isolation and restoration through workspace and project changes')
+    const choose=async files=>{
+      const {root:doc}=await send('DOM.getDocument')
+      const {nodeId}=await send('DOM.querySelector',{nodeId:doc.nodeId,selector:'#attachments'})
+      await send('DOM.setFileInputFiles',{nodeId,files})
+    }
+    await choose([join(root,'preview.png'),join(project,'sample.txt')])
+    await until('Object.keys(sessionStorage).some(k=>k.startsWith("grove:images:"))')
+    await send('Page.reload')
+    await until('document.querySelector("#fileList img")?.naturalWidth===240')
+    assert.equal(await evaluate('document.querySelector("#attachmentWarning").textContent'),'Reattach 1 file after reload.')
+    assert.equal(await evaluate('document.querySelector("#draft").value.trim()'),'retained text Image 1')
+    await capture('mobile-recovered-image')
+    await evaluate('document.querySelector("#fileList button").click()')
+    assert(await evaluate('!Object.keys(sessionStorage).some(k=>k.startsWith("grove:images:"))'))
+    await choose([join(root,'preview.png')])
+    await until('Object.keys(sessionStorage).some(k=>k.startsWith("grove:images:"))')
+    await evaluate('Object.keys(sessionStorage).filter(k=>k.startsWith("grove:images:")).forEach(k=>sessionStorage.removeItem(k))')
+    await send('Page.reload')
+    await until('document.querySelector("#attachmentWarning")?.textContent.includes("Reattach")')
+    assert.equal(await evaluate('document.querySelector("#draft").value.trim()'),'retained text')
+    await evaluate('const restored=document.querySelector("#draft");restored.value=restored.value.trim();restored.dispatchEvent(new Event("input"))')
+    console.log('PASS tab image reload, local file notice, thumbnail cleanup and missing image recovery')
+  }
+  await capture('web-mobile-projectless')
+  if(!network)await testHomeModels({evaluate,capture})
+  assert(await evaluate('!document.querySelector("#composer").hidden && document.querySelector("#checkoutPanel").hidden && document.getElementById("referenceFile").hidden && document.documentElement.scrollWidth<=320'))
+  await send('Page.reload')
+  await until(homeReady)
+  await evaluate('document.getElementById("menu").click()')
+  await click('History')
+  await until('document.getElementById("historyList").innerText.includes("No closed sessions")')
+  await evaluate('document.getElementById("historyClose").click()')
+  if(!network){
+    const archive=join(env.GROVE_CONFIG_DIR,'session-history')
+    mkdirSync(archive,{recursive:true})
+    for(const provider of ['codex','claude','other']){
+      const key='closed-'+provider
+      const row={key,provider:provider==='other'?'codex':provider,project:provider==='codex'?'qa':'',
+        cwd:provider==='codex'?project:root,projectless_workspace:provider==='other'?2:provider==='claude'?1:null,
+        label:'History',title:'Recover '+provider+' draft',roots:[],thread_id:null,
+        items:[{type:'userMessage',id:'q',content:[{type:'text',text:'How do I keep the original selection?'}]},
+          {type:'agentMessage',id:'progress',phase:'commentary',text:'Checking the saved draft.'},
+          {type:'commandExecution',id:'command',command:'echo restored',status:'inProgress',aggregatedOutput:'restored'},
+          {type:'commandExecution',id:'test',command:'echo ready',status:'completed',aggregatedOutput:'ready'},
+          {type:'agentMessage',id:'a',text:'Restore the **maple** selection in '+provider+'.'}]}
+      writeFileSync(join(archive,key+'.json'),JSON.stringify(row))
+    }
+    await click('History')
+    await until('document.querySelectorAll(".historyRow").length===2')
+    await evaluate('document.querySelector("#historyQuery").value="maple";document.querySelector("#historyQuery").dispatchEvent(new Event("input"))')
+    await until('document.querySelectorAll(".historyRow mark").length===2')
+    await capture('mobile-history-results')
+    for(const provider of ['codex','claude']){
+      await evaluate('[...document.querySelectorAll(".historyRow")].find(b=>b.textContent.includes("'+provider+'")).click()')
+      await until('document.querySelector("#historyFeed strong")?.textContent==="maple"')
+      assert(await evaluate('document.querySelector("#historyFeed .prompt")?.textContent==="How do I keep the original selection?" && document.querySelector("#historyFeed").innerText.includes("'+provider+'") && !document.querySelector("#reopen").disabled && document.documentElement.scrollWidth<=320'))
+      assert.equal(JSON.parse(cli('list')).State.sessions.length,0)
+      assert(await evaluate(`(()=>{
+        const feed=document.querySelector('#historyFeed'),work=feed.querySelector('.work')
+        if(work?.open!==false||work.querySelector('summary').textContent!=='Worked'||
+          feed.innerText.includes('Checking the saved draft.')||feed.querySelector('.running,.history-controls,.edit-message'))return false
+        work.querySelector('summary').click()
+        work.querySelector('.activity summary').click()
+        return work.innerText.includes('Checking the saved draft.')&&work.innerText.includes('Tool outcome unknown')&&
+          !!work.querySelector('.terminal')&&feed.scrollWidth<=feed.clientWidth
+      })()`),'saved work is expandable without replaying a stale tool as live')
+      await capture('mobile-history-work-'+provider)
+      await evaluate('document.querySelector("#historyFeed .work summary").click()')
+      await capture('mobile-history-'+provider)
+      await evaluate('document.getElementById("historyBack").click()')
+    }
+    await evaluate('document.getElementById("historyClose").click()')
+    console.log('PASS Codex and Claude archive search, grant filtering and read-only mobile previews')
+  }
+  await evaluate('document.getElementById("dismiss").click()')
+  await until(homeReady)
+  await evaluate('document.querySelector("#project-picker").click();document.querySelector("#project-picker-options [role=option]:not(.no-project):not(.across)").click()')
+  await until('document.getElementById("network").textContent==="Connected" && !document.querySelector("#checkout-picker").hidden && document.getElementById("draft").value==="retained text"')
+  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
+  console.log('PASS No project on mobile, retained Home draft, reload and return to checkout')
+  if(!network){
+    const scope='document.querySelector("#project-picker").click();document.querySelector("#project-picker-options .across").click()'
+    await evaluate(scope)
+    await until('document.querySelectorAll("#scopeList input").length===2')
+    assert.equal(await evaluate('document.querySelectorAll("#scopeList :checked").length'),1)
+    await capture('desktop-worktree-scope')
+    await evaluate('document.querySelector("#scopeList input:not(:checked)").click();document.querySelector("#cancelScope").click()')
+    assert.equal(await evaluate('document.querySelector("#project-picker").textContent'),'qa')
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true})
+    await evaluate(scope)
+    await evaluate('document.querySelector("#scopeSearch").value="secondary";document.querySelector("#scopeSearch").dispatchEvent(new Event("input"))')
+    assert.equal(await evaluate('document.querySelectorAll("#scopeList input").length'),1)
+    await evaluate('document.querySelector("#scopeList input").click()')
+    assert(await evaluate('document.querySelector("#scopeCount").textContent==="2 selected" && document.querySelector("#worktreeScope").getBoundingClientRect().right<=320'))
+    await capture('mobile-worktree-scope')
+    await evaluate('document.querySelector("#applyScope").click()')
+    const selected='document.querySelector("#project-picker")?.textContent==="2 worktrees" && document.querySelector("#checkout-picker").hidden && document.querySelector("#draft").value==="retained text"'
+    await until(selected)
+    await evaluate('testLink.fixture=true;document.getElementById("composer").requestSubmit()')
+    assert.deepEqual(await evaluate('testLink.reply.Start.roots'),[project,join(root,'secondary')])
+    assert.equal(await evaluate('testLink.reply.Start.prompt'),'retained text')
+    await send('Page.reload')
+    await until(selected)
+    await evaluate('document.querySelector("#project-picker").click();document.querySelector("#project-picker-options [role=option]:not(.no-project):not(.across)").click()')
+    await until('document.getElementById("network").textContent==="Connected" && !document.querySelector("#checkout-picker").hidden')
+    await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
+    console.log('PASS desktop and phone worktree scope, cancel, filter, apply and reload')
+  }
   await evaluate('document.querySelector("#toggleCheckout").click()')
   assert.equal(await evaluate('document.querySelector("#checkoutPanel").offsetWidth'),0)
   await evaluate('document.querySelector("#toggleCheckout").click()')
+  await until('document.querySelector(".category .additions")?.textContent==="+1"')
+  await evaluate('document.querySelector(".category button:last-child").click()')
+  await evaluate('document.querySelector("#pane button.file").click()')
+  await until('document.getElementById("pane")?.innerText.includes("+Grove web QA")')
+  await capture('web-category-diff')
+  await evaluate('document.getElementById("panel").close()')
+  console.log('PASS categorized file totals and working diff')
   await click('Files')
   await until('document.querySelector("#pane")?.innerText.includes("sample.txt")')
   await capture('web-files')
   await click('sample.txt')
   await until('document.querySelector("#pane")?.innerText.includes("Grove web QA")')
   await evaluate('document.querySelector("#panel").close()')
-  await click('Checkout')
+  await click('Git actions')
   await until('document.querySelector("#pane")?.innerText.includes("sample.txt")')
   await evaluate('document.querySelector("#panel").close()')
-  await click('Terminal')
+  await click('Open terminal')
   await until('document.querySelector("#termBar input")!=null')
   await evaluate('document.querySelector("#termBar input").value="echo browser > marker"')
   await click('Send line')
@@ -212,18 +479,73 @@ try{
   await until('testLink!==previousSocket && testLink.snapshot?.response.State.selected && document.getElementById("network").textContent==="Connected"')
   assert.equal(await evaluate('testLink.snapshot.response.State.selected'),before.sessions[0][0])
   console.log('PASS automatic socket reconnect to the original running terminal')
+  await evaluate('document.getElementById("byWorktree").click()')
+  assert.match(await evaluate('document.querySelector("#sessions small").innerText'),/qa \/ /)
+  await evaluate('document.getElementById("byActivity").click();document.getElementById("grid").click()')
+  assert.equal(await evaluate('document.querySelectorAll(".sessionGrid .session").length'),1)
+  await evaluate('document.getElementById("panel").close();document.getElementById("railResize").focus()')
+  const press=key=>send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:{ArrowRight:39,Home:36,Escape:27,Tab:9}[key]})
+  await press('ArrowRight')
+  assert.equal(await evaluate('document.getElementById("rail").offsetWidth'),268)
+  await press('Home')
+  await evaluate('document.getElementById("workspaceButton").click()')
+  assert.match(await evaluate('document.getElementById("switchQuery").getAttribute("aria-activedescendant")'),/^session-/)
+  await press('ArrowUp')
+  await press('Tab')
+  assert.match(await evaluate('document.getElementById("switchQuery").getAttribute("aria-activedescendant")'),/^session-/)
+  assert(await evaluate('!!document.querySelector("#switchResults [id^=session-] .status")'))
+  await capture('switcher-session')
+  await evaluate(`(()=>{
+    const query=document.querySelector('#switchQuery')
+    const title=document.querySelector('#switchResults [id^=session-] .switchLabel span').textContent
+    query.value='QA '+title+' Grove'
+    query.dispatchEvent(new Event('input'))
+  })()`)
+  assert.equal(await evaluate('document.querySelectorAll("#switchResults [id^=session-]").length'),1,'multi-word context and title search')
+  await evaluate('document.getElementById("switchQuery").value="qa";document.getElementById("switchQuery").dispatchEvent(new Event("input"))')
+  assert.equal(await evaluate('document.querySelectorAll("#switchResults [id^=session-]").length'),1)
+  assert.equal(await evaluate('document.querySelectorAll("#switchResults [data-peer]").length'),0)
+  await press('Escape')
+  await until('document.activeElement.id==="workspaceButton"')
+  await evaluate('document.getElementById("railResize").focus()')
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'S',code:'KeyS',windowsVirtualKeyCode:83,modifiers:10})
+  await until('document.activeElement.id==="switchQuery"')
+  await press('Escape')
+  await until('document.activeElement.id==="railResize"')
+  console.log('PASS worktree grouping, session grid, sidebar resizing, shortcut focus and workspace preview')
   await testInteractions({evaluate,click,capture})
   await testLayout({send,evaluate,capture})
+  await checkMobile({send,evaluate,capture},'chat')
   await send('Page.reload')
   await wait(async()=>await evaluate('document.querySelector("#termBar input")!=null && document.getElementById("network").textContent==="Connected"'))
   assert.deepEqual(JSON.parse(cli('list')).State.sessions,before.sessions)
   await capture('web-terminal')
+  if(!provider&&!handoff&&!network)await checkMobile({send,evaluate,capture},'terminal')
   await evaluate('document.getElementById("home").click()')
   await until('document.getElementById("draft").value==="retained text"')
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
   await sleep(200)
   assert(await evaluate('document.documentElement.scrollWidth<=390'))
   await capture('web-mobile')
+  if(!network){
+    await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
+    await click('History')
+    await until('document.querySelectorAll(".historyRow").length===2')
+    await evaluate('[...document.querySelectorAll(".historyRow")].find(b=>b.textContent.includes("claude")).click()')
+    await until('document.querySelector("#historyFeed strong")?.textContent==="maple"')
+    await capture('web-history')
+    await click('Reopen')
+    await until('document.querySelector("#historyCanvas").hidden && document.querySelector("#feed").innerText.includes("maple")')
+    const opened=JSON.parse(cli('list')).State.sessions.filter(row=>!row[3])
+    assert.equal(opened.length,1)
+    assert.equal(opened[0][2],root)
+    console.log('PASS explicit reopen of a projectless Claude record from a project')
+    await evaluate('document.querySelector("#sessions .session[aria-current=true]+.sessionDone").click()')
+    await until('document.getElementById("home").getAttribute("aria-current")==="true" && !document.querySelector("#sessions .session[aria-current=true]")')
+    assert.deepEqual(JSON.parse(cli('list')).State.sessions,before.sessions)
+    assert(!await evaluate('document.querySelector("#notice").textContent.includes("no longer available")'))
+    console.log('PASS host-confirmed Done on the reopened QA session returned to Home')
+  }
   }
   cli('web-revoke',peer)
   await until('!document.getElementById("pair").hidden')

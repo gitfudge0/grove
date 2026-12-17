@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Grove</title>
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/conversation.css">
 <link rel="stylesheet" href="/panels.css">
 <link rel="stylesheet" href="/pickers.css">
+<link rel="stylesheet" href="/composer.css">
 <script type="module" src="/app.js"></script>
+<link rel="stylesheet" href="/mobile.css">
 </head>
 <body>
 <section id="pair">
@@ -18,49 +20,129 @@
     <p>Enter the six digits from your host computer. Run <code>grove server web-code</code> on the host to get a code.</p>
     <div id="digits"><input id="code" aria-label="Pairing code" aria-describedby="pairState" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{3} ?[0-9]{3}" required autofocus></div>
     <button class="primary" data-icon="connect">Connect</button>
+    <button type="button" id="backWorkspace" hidden>Back to workspace</button>
     <p id="pairState" role="status"></p>
   </form>
 </section>
 <div id="workspace" hidden>
  <aside id="rail">
-  <div class="brand"><button id="dismiss" data-icon="sidebar-collapse" aria-label="Close navigation"></button><span id="workspaceName">Grove</span></div>
+  <div class="brand"><button id="dismiss" data-icon="sidebar-collapse" aria-label="Close navigation"></button><button id="workspaceButton" aria-haspopup="dialog"><span id="workspaceName">Grove</span></button></div>
   <button id="home" data-icon="plus">New session</button>
   <div id="shortcuts"></div>
-  <div class="sectionTitle">Sessions</div>
+  <section id="historyRail" hidden>
+   <div class="historySearch"><span data-icon="search"></span><input type="search" id="historyQuery" placeholder="Search history" aria-label="Search history" maxlength="240"><button id="historyClose" data-icon="arrow-left" aria-label="Back to sessions"></button></div>
+   <small id="historyCount" role="status"></small>
+   <nav id="historyList" aria-label="Closed sessions"></nav>
+  </section>
+  <div class="sectionTitle">Sessions
+    <button id="byActivity" data-icon="list" aria-label="Group sessions by Activity"></button>
+    <button id="byWorktree" data-icon="git-branch" aria-label="Group sessions by Worktree"></button>
+    <button id="grid" data-icon="grid" aria-label="Grid view" aria-haspopup="dialog"></button>
+  </div>
   <nav id="sessions" aria-label="Sessions"></nav>
   <div id="account"></div>
   <button id="logout" data-icon="link">Disconnect browser</button>
+  <div id="railResize" tabindex="0" role="separator" aria-orientation="vertical" aria-label="Sidebar width" aria-valuemin="220"></div>
  </aside>
+ <button id="scrim" tabindex="-1" aria-label="Dismiss navigation"></button>
  <main>
   <header>
    <button id="menu" data-icon="sidebar-expand" aria-label="Sessions"></button>
-   <div id="place"></div><span id="network" role="status"></span>
+   <div id="place">
+    <div id="placeInfo"></div>
+    <button id="headerTasks" hidden popovertarget="headerTaskPanel" aria-controls="headerTaskPanel" aria-expanded="false"></button>
+   </div>
+   <section id="headerTaskPanel" popover role="group" tabindex="0">
+    <strong></strong><div id="headerTaskCurrent" role="status"></div>
+    <p></p><div id="headerTaskList" role="group" aria-label="Tasks"></div>
+   </section><span id="network" role="status"></span>
+   <button id="moreTools" popovertarget="tools" aria-label="More actions" data-icon="more"></button>
    <div id="tools"></div>
   </header>
+  <section id="historyCanvas" hidden aria-label="Saved conversation">
+   <header><button id="historyBack" data-icon="arrow-left" aria-label="Back to history"></button><strong id="historyTitle"></strong><button id="reopen" data-icon="history">Reopen</button></header>
+   <p id="historyStatus" role="status"></p>
+   <div id="historyFeed"></div>
+  </section>
   <div id="body">
    <div id="center">
     <section id="content">
       <div id="intro"><h1>Ship fast. Break faster.</h1><p id="destination"></p></div>
+      <div id="sessionIntro" hidden><h1>Ship fast. Break faster.</h1><span></span></div>
       <section id="feed" aria-label="Conversation"></section>
       <section id="terminal" hidden><div id="termBar"></div><canvas tabindex="0" aria-label="Terminal screen"></canvas></section>
     </section>
     <footer>
-      <div id="interact"></div>
-      <div id="notice" role="status"></div>
+      <div id="stopHint" hidden role="status"></div>
+      <div id="requests">
+       <div id="interact"></div>
+       <div id="queueTray" hidden></div>
+       <div id="notice" role="status"></div>
+      </div>
       <form id="composer">
-       <textarea id="draft" rows="2" placeholder="Ask anything…" aria-label="Message"></textarea>
+       <div id="queueWriting">
+        <textarea id="queueEditor" aria-label="Edit queued message" aria-description="Enter to save, Shift+Enter for a new line, Escape to cancel" rows="2" hidden></textarea>
+       </div>
+       <div id="queueWarning" role="status" hidden></div>
+       <div id="writing">
+        <textarea id="draft" rows="2" placeholder="Ask anything…" aria-label="Message" aria-description="Enter to send or queue, Shift+Enter for a new line"></textarea>
+        <span id="draftPreview" aria-hidden="true"></span>
+       </div>
+       <small id="attachmentWarning" role="status"></small>
        <div id="fileList"></div>
        <div id="choices">
-        <select id="provider" aria-label="Agent"></select>
-        <select id="model" aria-label="Model"><option value="">Default model</option></select>
-        <span id="currentModel" hidden></span>
-        <select id="mode" aria-label="Send mode"><option value="send">Send</option><option value="queue">Queue</option><option value="steer">Steer</option></select>
-        <span id="context"></span>
-        <label title="Attach files" class="attach" data-icon="paperclip"><input id="attachments" type="file" multiple aria-label="Attach files"></label>
-        <button type="button" id="stop" data-icon="stop" aria-label="Stop"></button>
-        <button id="send" class="primary" data-icon="arrow-up" aria-label="Send"></button>
+        <button type="button" class="picker" id="currentModel" popovertarget="modelCard"></button>
+        <div id="modelCard" class="picker-popup" popover aria-label="Model, effort and speed">
+          <select id="provider" aria-label="Agent"></select>
+          <div class="modelRow">
+            <span data-icon="lightning"></span>
+            <div id="modelChoice">
+              <span id="effortLabel"></span>
+              <button type="button" id="model-picker" class="picker" aria-haspopup="dialog" aria-expanded="false" popovertarget="modelBrowser">Configured model</button>
+            </div>
+            <button type="button" id="resetModel" data-icon="reset" aria-label="Reset model and effort"></button>
+          </div>
+          <div id="modelBrowser" class="picker-popup" popover role="dialog" aria-label="Choose model">
+            <div id="modelProviders" role="group" aria-label="Filter models"></div>
+            <div class="modelPane">
+              <div class="modelSearch">
+                <span data-icon="search"></span>
+                <input id="modelSearch" aria-label="Search models" placeholder="Search models…" autocomplete="off" role="combobox" aria-controls="model-picker-options" aria-expanded="true">
+                <button id="refreshModels" type="button" aria-label="Refresh models" data-icon="refresh"></button>
+              </div>
+              <div id="model-picker-options" role="listbox" aria-label="Models"></div>
+            </div>
+          </div>
+          <div id="effortTrack"><div id="effortDots"></div><input type="range" min="0" step="1" id="effort" aria-label="Reasoning effort"></div>
+          <div class="speedTitle">Speed <small>Next turn</small></div>
+          <div id="speed"></div>
+          <small id="speedNotes"></small>
+        </div>
+        <span id="yoloAccess" hidden data-icon="lock-open">Yolo mode · change in Settings</span>
+        <button type="button" class="picker" id="access" popovertarget="accessMenu"></button>
+        <div id="accessMenu" class="picker-popup choiceMenu" popover aria-label="Access"></div>
+        <div id="composerActions">
+          <span id="context" role="meter" aria-label="Context used"></span>
+          <button type="button" id="addContext" class="attach" aria-label="Add context" data-icon="paperclip" popovertarget="contextMenu"></button>
+          <div id="contextMenu" class="picker-popup choiceMenu" popover aria-label="Add context">
+            <button type="button" id="addFiles" data-icon="paperclip">Files and images</button>
+            <button type="button" id="referenceFile" data-icon="folder">Reference a file or folder</button>
+            <button type="button" id="addSkill" data-icon="command">Skills</button>
+            <button type="button" id="addCommand" data-icon="terminal">Commands</button>
+          </div>
+          <input id="attachments" type="file" multiple hidden>
+          <button type="button" id="cancelQueue" hidden data-icon="close" aria-label="Cancel queued message edit"></button>
+          <button type="button" id="saveQueue" hidden data-icon="check" aria-label="Save queued message edit" class="primary"></button>
+          <button type="button" id="stop" data-icon="stop" aria-label="Stop"></button>
+          <button id="send" class="primary" data-icon="arrow-up" aria-label="Send"></button>
+        </div>
        </div>
+       <div id="references" class="picker-popup choiceMenu" popover="manual" role="listbox" aria-label="Files and folders"></div>
       </form>
+      <div id="sendHint" hidden>
+        <button form="composer" id="queuePrompt" data-icon="queue"><span><span>Enter to </span>queue</span></button>
+        <button form="composer" id="steerPrompt" data-icon="steer"><span><span>Ctrl+Shift+Enter to </span>steer</span></button>
+      </div>
       <div id="targets">
         <span id="host"></span>
         <select id="project" aria-label="Project"></select>
@@ -71,6 +153,26 @@
    <section id="checkoutPanel" aria-label="Checkout tools" hidden></section>
   </div>
  </main>
+ <dialog id="worktreeScope" aria-labelledby="scopeHeading">
+   <div class="scopeIntro">
+    <strong id="scopeHeading">Select worktrees</strong>
+    <small>Choose one or more worktrees for this session.</small>
+    <label for="scopeSearch">Find worktrees</label>
+    <input type="search" id="scopeSearch" autocomplete="off" placeholder="Project, branch, or path">
+   </div>
+   <section id="scopeList" aria-label="Worktrees"></section>
+   <p id="scopeWarning" role="status" hidden></p>
+   <div class="scopeButtons">
+    <small id="scopeCount" aria-live="polite"></small>
+    <button id="cancelScope">Cancel</button>
+    <button id="applyScope" class="primary">Continue</button>
+   </div>
+ </dialog>
+ <dialog id="switcher" aria-label="Switch workspace or session">
+   <div class="switchSearch"><span data-icon="search"></span><input id="switchQuery" role="combobox" aria-label="Search workspaces and sessions" aria-controls="switchResults" aria-expanded="true" placeholder="Workspace or session" autocomplete="off"><button id="closeSwitcher" data-icon="close" aria-label="Close switcher"></button></div>
+   <div id="switchResults" role="listbox"></div>
+   <div class="actions"><small>↑ ↓ navigate　Tab show sessions　Enter open　Esc close</small><button id="addWorkspace" data-icon="plus">Connect workspace</button></div>
+ </dialog>
  <dialog id="panel" aria-labelledby="panelTitle">
     <header><button id="back" data-icon="arrow-left">Back</button><strong id="panelTitle"></strong><button id="close" data-icon="close" aria-label="Close"></button></header>
     <div id="pane"></div>

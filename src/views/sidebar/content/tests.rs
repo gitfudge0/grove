@@ -329,6 +329,7 @@ fn header_fixture_snapshot(
     cwd: &str,
 ) -> grove_core::codex::Snapshot {
     let saved = grove_core::codex::SavedSession {
+        projectless_workspace: None,
         html_policy: grove_core::visuals::HtmlPolicy::Legacy,
         visuals: Vec::new(),
         pending_dispatch: None,
@@ -771,6 +772,7 @@ fn grid_header_compacts_tasks_and_discloses_them_without_grid_drag(cx: &mut gpui
             )
         });
         let saved = grove_core::codex::SavedSession {
+            projectless_workspace: None,
             html_policy: grove_core::visuals::HtmlPolicy::Legacy,
             visuals: Vec::new(),
             pending_dispatch: None,

@@ -3167,12 +3167,52 @@ disposable checkout and a simulated conversation. Connection controls, host
 permissions and checkout contents can differ. Check both themes and the drawer
 at narrow widths separately. Geometry checks alone cannot establish pixel parity.
 
+The isolated Chromium suite paired two workspaces with different grants,
+returned to the original draft and checked revocation. Touch input exercised
+pairing, Home, nested pickers, Files, the switcher, transcript and terminal at
+320 × 568, 667 × 320, 390 × 340 and 768 × 1024. The short viewport simulates
+reduced space. Physical keyboards, virtual keyboard animation and safe area
+insets on real devices need separate checks.
+
+Chromium also checked the 819 and 820 px sidebar transition, the 1080 px
+checkout layout and both color schemes. With an isolated host, saved Codex
+and Claude fixtures verified workspace filtering, searchable excerpts,
+read-only previews and explicit Reopen of a projectless Claude conversation.
+The checkout test opened a categorized working diff and immediately switched
+to Files. The pull request view still needs a linked live branch.
+
+The native Linux Home capture and 320 px Chromium check both selected
+**No project** and retained the draft without checkout controls. The offline
+Codex fixture in `scripts/test-headless-snapshots.py` launched with an empty
+workspace, registered a project, restarted the host and reopened the closed
+projectless conversation. Both providers have workspace isolation unit tests.
+
+For managed agent previews, run the isolated X11
+`remote_composer_native_qa` fixture with `GROVE_REMOTE_AGENT_QA=1`.
+Run again with `GROVE_COMPACT_CHECKOUT_QA=1` for Claude at 110% zoom.
+Both Linux fixtures opened the child transcript by moving the pointer over
+the measured row. Browser checks use injected Codex and Claude histories
+with actual mouse, keyboard and emulated touch input. Live child activity
+and live multi-worktree provider execution remain unverified. The offline
+Codex protocol fixture exercised a scoped start and host restart.
+
 The Linux browser check exercised live Codex prompts, reload, follow-up and
-recovery after restarting the isolated host. Claude reported that it was signed
-out. Both providers' structured questions, approvals and form responses were
-exercised with browser fixtures. Authenticated Claude replies and live decision
-flows remain unverified. Other browser engines and physical mobile keyboards
-also need separate checks.
+recovery after restarting the isolated host. A disposable Codex conversation
+also exercised forking from a user message and rewinding with Keep files.
+With `GROVE_LIVE_PROVIDER=Codex` and `GROVE_TEST_SESSION_REVIEW=1`, the
+browser test marked its disposable follow-up reviewed and observed Ready.
+Both providers' structured questions, approvals, form responses and live
+checklist changes were exercised with browser fixtures. Claude was signed
+out. Authenticated Claude replies and live decision flows remain unverified.
+
+WebKitGTK 2.54 on Linux paired with an isolated host and displayed Home,
+project and composer menus, a terminal and a simulated transcript. Test
+rotation with the latest reply visible, then open Tasks. The scroll distance
+from the bottom stayed at zero across seven sizes from 320 to 1440 px wide.
+Repeat after scrolling up to a paragraph that has content above and below.
+Its top stayed aligned with the reading area through portrait, landscape and
+desktop resizing. Chromium checks both cases with Codex and Claude fixtures.
+Physical iOS Safari, mobile keyboards and device safe areas still need checks.
 
 ### Two-process computer connection checks
 

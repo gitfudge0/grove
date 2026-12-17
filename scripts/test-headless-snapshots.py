@@ -67,6 +67,8 @@ def exercise(root, binary):
     sp.run(['git', 'add', 'sample.txt'], env=env, cwd=repo, check=True)
     sp.run(['git', '-c', 'user.name=Test', '-c', 'user.email=qa@example.invalid',
             'commit', '-qm', 'Initial'], env=env, cwd=repo, check=True)
+    linked = root / 'secondary'
+    sp.run(['git', 'worktree', 'add', '-qb', 'secondary', linked], env=env, cwd=repo, check=True)
     (repo / 'sample.txt').write_text('maple\n')
 
     def cli(*args, data=None):
@@ -106,15 +108,39 @@ def exercise(root, binary):
                     break
                 time.sleep(.05)
             if not restart:
+                empty = json.loads(cli('list'))['State']
+                assert not empty['projects'] and empty['projectless_home'] == str(root)
+                home = dict(generation=empty['generation'], session=0, project='',
+                            checkout=str(root), turn=None, revision='')
+                home['session'] = request(home, {'Launch': 'Codex'})['Started'][1]
+                assert request(home, 'Inspect')['State']['selected'] == home['session']
                 cli('add', str(repo))
             state = json.loads(cli('list'))['State']
             target = dict(generation=state['generation'], session=0, project=str(repo),
                           checkout=str(repo), turn=None, revision='')
             if restart:
-                found = [read(dict(target, session=row[0])) for row in state['sessions']]
+                assert list(state['session_roots'].values()) == [[str(linked)]], state['session_roots']
+                print('PASS scoped Codex start and worktree links after restart')
+                projectless = [row for row in state['sessions'] if not row[3]]
+                assert len(projectless) == 1 and projectless[0][2] == str(root), state['sessions']
+                session = projectless[0][0]
+                selected = request(dict(home, generation=state['generation'], session=session), 'Inspect')['State']
+                assert selected['selected'] == session and selected['session_cards'][str(session)]['project'] == 'No project'
+                current = dict(home, generation=state['generation'], session=session)
+                request(current, 'FinishSession')
+                destination = dict(current, session=0)
+                history = request(destination, {'Archive': {'List': 0}})['Archive']['rows']
+                assert len(history) == 1
+                assert not request(target, {'Archive': {'List': 0}})['Archive']['rows']
+                time.sleep(5.1)  # Release the closing client's control lease.
+                reopened = request(destination, {'Archive': {'Reopen': history[0]['token']}})['Started'][1]
+                assert request(dict(destination, session=reopened), 'Inspect')['State']['selected'] == reopened
+                print('PASS No project with an empty workspace, registration, restart and history reopen')
+                found = [read(dict(target, session=row[0])) for row in state['sessions'] if row[3]]
                 assert sorted(filter(None, found)) == sorted(expected.values()), found
                 print('PASS recovered both identical artifact digests after restart')
                 return
+            time.sleep(5.1)  # Release the projectless launch lease.
             target['session'] = request(target, {'Launch': 'Codex'})['Started'][1]
             for workflow in ('/review local', '/describe-changes local'):
                 # A separate control connection waits out the previous five-second lease.
@@ -137,6 +163,13 @@ def exercise(root, binary):
             assert len(set(row[1] for row in expected.values())) == 1
             assert len(set(row[2] for row in expected.values())) == 2
             # A later edit must never rewrite the published snapshot.
+            time.sleep(5.1)
+            scoped = dict(target, session=0)
+            scoped['session'] = request(scoped, {'Start': dict(agent='Codex', model=None,
+                prompt='Scope probe', roots=[str(repo), str(linked)])})['Started'][1]
+            selected = request(scoped, 'Inspect')['State']
+            assert selected['session_roots'][str(scoped['session'])] == [str(linked)]
+            time.sleep(1)
             (repo / 'sample.txt').write_text('pine\n')
         finally:
             if server.poll() is None:

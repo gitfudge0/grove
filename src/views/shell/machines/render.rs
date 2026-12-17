@@ -56,18 +56,6 @@ pub(super) fn panel() -> Div {
         .rounded(rpx(RADIUS_PANEL))
         .bg(c::BG_RAIL())
 }
-pub(super) fn checkout_group(id: &'static str, label: &'static str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .gap(rpx(SPACE_XS))
-        .child(crate::views::sidebar::checkout_divider(id))
-        .child(crate::views::sidebar::checkout_section_heading(
-            label, label,
-        ))
-}
-
 pub(super) fn checkout_body() -> Div {
     div()
         .flex()
@@ -158,6 +146,29 @@ impl Render for Machines {
         } else {
             None
         };
+        let agents = if self.checkout_open
+            && self.state.artifact_support
+            && self.state.parity
+            && self.access >= Access::Agents
+            && !self.files_open
+            && self.confirm.is_none()
+            && self.draft.as_ref().is_none_or(|d| d.launch.is_none())
+        {
+            self.child_activity(w, cx)
+        } else {
+            None
+        };
+        if agents.is_none() {
+            self.agent_panel = Default::default();
+        }
+        let launch = self.draft.as_ref().and_then(|d| d.launch.as_ref());
+        let session = self.managed && (self.target.session != 0 || launch.is_some());
+        let conversation = launch
+            .map(|(_, c)| c.view.clone())
+            .or_else(|| self.conversation_view());
+        let native = conversation.is_some();
+        let show_artifacts = native && self.checkout_open && self.state.artifact_support;
+        let session_details = show_artifacts && self.state.parity && self.access >= Access::Agents;
         let host = &self.service.read(cx).host;
 
         let button = |glyph: &'static str, label: String, action: Ui, primary: bool| {
@@ -218,12 +229,6 @@ impl Render for Machines {
             };
         }
         let local = self.key.is_empty();
-        let launch = self.draft.as_ref().and_then(|d| d.launch.as_ref());
-        let session = self.managed && (self.target.session != 0 || launch.is_some());
-        let conversation = launch
-            .map(|(_, c)| c.view.clone())
-            .or_else(|| self.conversation_view());
-        let native = conversation.is_some();
         let show_checkout = explorer.is_none()
             && !local
             && self.access == Access::Development
@@ -248,13 +253,10 @@ impl Render for Machines {
             .px_0()
             .py(rpx(SPACE_SM));
         let tools = show_checkout && !self.target.project.is_empty();
-        let show_artifacts = native && self.checkout_open && self.state.artifact_support;
         let stack_checkout = (tools || show_artifacts)
             && w.viewport_size().width < rpx(MODAL_W_XL).to_pixels(w.rem_size());
-        let session_details = show_artifacts && self.state.parity && self.access >= Access::Agents;
         let (plans, artifacts) = self.artifact_sections();
-        let agents = session_details.then(|| self.child_activity(cx)).flatten();
-        let has_agents = agents.is_some();
+
         if show_artifacts && plans {
             checkout = checkout
                 .child(crate::views::sidebar::checkout_section_heading(
@@ -263,9 +265,8 @@ impl Render for Machines {
                 ))
                 .child(self.render_artifacts(true, w, cx));
         }
-        checkout = checkout.children(agents);
         if show_artifacts && artifacts {
-            if plans || has_agents {
+            if plans {
                 checkout = checkout.child(crate::views::sidebar::checkout_divider(
                     "remote-artifacts-divider",
                 ));
@@ -278,7 +279,7 @@ impl Render for Machines {
                 .child(self.render_artifacts(false, w, cx));
         }
         if tools {
-            if show_artifacts && (plans || artifacts || has_agents) {
+            if show_artifacts && (plans || artifacts) {
                 checkout = checkout.child(crate::views::sidebar::checkout_divider(
                     "remote-changes-divider",
                 ));
@@ -286,7 +287,7 @@ impl Render for Machines {
             checkout = checkout.child(self.checkout_sections(shared_rows, w, cx));
         }
         if session_details {
-            checkout = checkout.child(self.session_details(w, cx));
+            checkout = checkout.children(agents).child(self.session_details(w, cx));
         }
         let mut page = div()
             .w_full()
@@ -990,7 +991,10 @@ impl Render for Machines {
                 } else {
                     page = page.child(field)
                 }
-                if ready && !self.target.project.is_empty() {
+                if ready
+                    && (!self.target.project.is_empty()
+                        || self.state.projectless_home.as_ref() == Some(&self.target.checkout))
+                {
                     let mut actions = row();
                     if self.target.session != 0 {
                         if s.terminal {
@@ -1128,15 +1132,24 @@ impl Render for Machines {
                 .unwrap_or_else(|| crate::paths::path_basename(&self.target.checkout));
             header = header
                 .child(b!("arrow-left", "Home", Ui::Back))
-                .child(heading(crate::paths::path_basename(&self.target.project)))
-                .child(note(branch))
+                .when(self.target.project.is_empty(), |row| {
+                    row.child(heading("No project"))
+                })
+                .when(!self.target.project.is_empty(), |row| {
+                    row.child(heading(crate::paths::path_basename(&self.target.project)))
+                        .child(note(branch))
+                })
                 .child(div().flex_1())
                 .child(note(if self.online {
                     self.state.computer.clone()
                 } else {
                     format!("{} · {}", self.state.computer, self.connection_label())
                 }));
-            if self.access == Access::Development && self.online && self.draft.is_none() {
+            if !self.target.project.is_empty()
+                && self.access == Access::Development
+                && self.online
+                && self.draft.is_none()
+            {
                 header = header
                     .child(b!(
                         "terminal",
@@ -1196,6 +1209,10 @@ impl Render for Machines {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape" && this.escape_preview(w, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.keystroke.key == "escape" && this.remote_files.is_some() {
                     this.files_open = false;
                     this.remote_files = None;

@@ -114,6 +114,7 @@ fn session_navigation_closes_settings_and_focuses_same_or_different_session(
                 registry.insert_meta("demo".into(), path.into(), agent)
             });
             let saved = grove_core::codex::SavedSession {
+                projectless_workspace: None,
                 html_policy: grove_core::visuals::HtmlPolicy::Legacy,
                 visuals: Vec::new(),
                 pending_dispatch: None,

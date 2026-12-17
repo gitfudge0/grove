@@ -354,6 +354,11 @@ impl CodexView {
                 window,
                 cx,
             )
+            .icon(
+                gpui_component::Icon::default()
+                    .path("icons/restore.svg")
+                    .size(rpx(ICON_SM)),
+            )
             .disabled(self.has_unsent_input(cx))
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.has_unsent_input(cx) {

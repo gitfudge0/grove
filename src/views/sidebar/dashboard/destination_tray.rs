@@ -168,23 +168,7 @@ impl DestinationTray {
                 menu = menu
                     .item(
                         PopupMenuItem::element(|_, _| {
-                            div()
-                                .id("destination-no-project")
-                                .flex_1()
-                                .min_w_0()
-                                .aria_label("No project")
-                                .flex()
-                                .items_center()
-                                .gap(rpx(SPACE_SM))
-                                .child(
-                                    div()
-                                        .size(rpx(ICON_20))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(icon("home", ICON_SM, c::FG_DIM())),
-                                )
-                                .child("No project")
+                            crate::views::components::no_project_picker_row()
                         })
                         .checked(!scoped && selected_project == NO_PROJECT)
                         .on_click(move |_, _, cx| {
@@ -201,25 +185,7 @@ impl DestinationTray {
                     let owner = owner.clone();
                     menu = menu.item(
                         PopupMenuItem::element(move |_, _| {
-                            div()
-                                .id(format!("destination-project-{idx}"))
-                                .flex_1()
-                                .min_w_0()
-                                .aria_label(name.clone())
-                                .flex()
-                                .items_center()
-                                .gap(rpx(SPACE_SM))
-                                .child(
-                                    div()
-                                        .size(rpx(ICON_20))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(crate::views::components::project_symbol(
-                                            symbol, ICON_SM,
-                                        )),
-                                )
-                                .child(name.clone())
+                            crate::views::components::project_picker_row(idx, &name, symbol)
                         })
                         .checked(!scoped && idx == selected_project)
                         .on_click(move |_, _, cx| {

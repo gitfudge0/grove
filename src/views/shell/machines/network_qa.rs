@@ -629,6 +629,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             let Response::Started(_, session, _) = call(
                 &target,
                 Op::Start {
+                    roots: Vec::new(),
                     settings: Default::default(),
                     agent: name.into(),
                     prompt: prompt.into(),

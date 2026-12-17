@@ -32,7 +32,47 @@ impl Sidebar {
         let saved = &session.read(cx).state.saved;
         let provider = saved.provider.agent().icon_name();
         let periods = saved.work_periods.clone();
-        let agents = checkout_agents(&periods);
+        let disclosure = *self.checkout_panel.agent_disclosures.entry(id).or_default();
+        let mut peek_visible = false;
+        let section = disclosure.render(
+            &periods,
+            window,
+            cx,
+            |agent, cx| {
+                peek_visible |= self
+                    .checkout_panel
+                    .peek
+                    .as_ref()
+                    .is_some_and(|peek| peek.child == agent.id);
+                self.agent_peek_row(id, agent, provider, cx)
+            },
+            move |this, value| {
+                this.checkout_panel.agent_disclosures.insert(id, value);
+            },
+        );
+        if self.checkout_panel.peek.is_some() && !peek_visible {
+            self.checkout_panel.peek = None;
+            self.checkout_panel.peek_task = None;
+            self.checkout_panel.peek_hover_target = None;
+        }
+        section.map(IntoElement::into_any_element)
+    }
+}
+
+impl super::AgentDisclosure {
+    pub(in crate::views) fn render<T: 'static>(
+        self,
+        periods: &[grove_core::codex::WorkPeriod],
+        window: &Window,
+        cx: &mut Context<T>,
+        mut row: impl FnMut(&grove_core::codex::Subagent, &mut Context<T>) -> gpui::Stateful<gpui::Div>,
+        change: impl Fn(&mut T, Self) + Clone + 'static,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let Self {
+            show_all,
+            previous: show_previous,
+        } = self;
+        let agents = checkout_agents(periods);
         if agents.is_empty() {
             return None;
         }
@@ -40,10 +80,7 @@ impl Sidebar {
             .iter()
             .filter(|agent| agent.status == grove_core::codex::SubagentStatus::Working)
             .count();
-        let (active, previous) = checkout_agent_groups(&agents, &periods);
-        let disclosure = self.checkout_panel.agent_disclosures.entry(id).or_default();
-        let show_all = disclosure.show_all;
-        let show_previous = disclosure.previous;
+        let (active, previous) = checkout_agent_groups(&agents, periods);
         let mut section = div()
             .id("checkout-agents")
             .debug_selector(|| "checkout-agents".into())
@@ -65,9 +102,10 @@ impl Sidebar {
                 active
                     .iter()
                     .take(if show_all { usize::MAX } else { AGENTS_VISIBLE })
-                    .map(|agent| self.agent_peek_row(id, agent, provider, cx)),
+                    .map(|agent| row(agent, cx)),
             );
         if active.len() > AGENTS_VISIBLE {
+            let more = change.clone();
             section = section.child(
                 checkout_row(
                     "checkout-agents-more",
@@ -81,8 +119,13 @@ impl Sidebar {
                     cx,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let disclosure = this.checkout_panel.agent_disclosures.entry(id).or_default();
-                    disclosure.show_all = !disclosure.show_all;
+                    more(
+                        this,
+                        Self {
+                            show_all: !show_all,
+                            ..self
+                        },
+                    );
                     cx.notify();
                 })),
             );
@@ -132,36 +175,21 @@ impl Sidebar {
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let disclosure = this.checkout_panel.agent_disclosures.entry(id).or_default();
-                    disclosure.previous = !disclosure.previous;
+                    change(
+                        this,
+                        Self {
+                            previous: !show_previous,
+                            ..self
+                        },
+                    );
                     cx.notify();
                 })),
             );
             if show_previous {
-                section = section.children(
-                    previous
-                        .iter()
-                        .map(|agent| self.agent_peek_row(id, agent, provider, cx)),
-                );
+                section = section.children(previous.iter().map(|agent| row(agent, cx)));
             }
         }
-        let visible: std::collections::HashSet<_> = active
-            .iter()
-            .take(if show_all { usize::MAX } else { AGENTS_VISIBLE })
-            .chain(previous.iter().filter(|_| show_previous))
-            .map(|agent| agent.id.as_str())
-            .collect();
-        if self
-            .checkout_panel
-            .peek
-            .as_ref()
-            .is_some_and(|peek| !visible.contains(peek.child.as_str()))
-        {
-            self.checkout_panel.peek = None;
-            self.checkout_panel.peek_task = None;
-            self.checkout_panel.peek_hover_target = None;
-        }
-        Some(section.into_any_element())
+        Some(section)
     }
 }
 

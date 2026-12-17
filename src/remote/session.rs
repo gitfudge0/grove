@@ -69,6 +69,16 @@ pub(super) fn position(s: &Snapshot, id: &str) -> Result<usize> {
     Ok(index)
 }
 
+pub(super) fn fork_boundary(s: &Snapshot, id: &str, restore: bool) -> Result<usize> {
+    let boundary = position(s, id)? + usize::from(!restore);
+    ensure!(
+        s.can_fork_at(boundary, restore)
+            && (!restore || s.saved.items[boundary]["type"] == "userMessage"),
+        "Fork unavailable"
+    );
+    Ok(boundary)
+}
+
 use grove_core::change_description::Scope;
 pub(super) fn workflow(text: &str) -> Result<(bool, Option<Scope>)> {
     use grove_core::{describe_skill as d, review_skill as r};
@@ -106,6 +116,35 @@ pub(super) fn attached(path: &str) -> std::result::Result<Scope, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn forks_exclude_the_restored_prompt_and_include_the_selected_response() {
+        use grove_core::provider::{Provider, SavedSession, Status};
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut s = Snapshot::new(SavedSession::empty(
+                "key".into(),
+                provider,
+                "project".into(),
+                "/checkout".into(),
+            ));
+            s.status = Status::Done;
+            s.saved
+                .items
+                .push(serde_json::json!({"id":"u","type":"userMessage","text":"draft"}));
+            s.saved
+                .items
+                .push(serde_json::json!({"id":"a","type":"agentMessage","text":"done"}));
+            let before = fork_boundary(&s, "u", true).unwrap();
+            assert_eq!(before, 0);
+            assert!(s.saved.fork_at(before, false).unwrap().draft.is_empty());
+            assert_eq!(fork_boundary(&s, "a", false).unwrap(), 2);
+            assert!(fork_boundary(&s, "a", true).is_err());
+            assert!(fork_boundary(&s, "missing", false).is_err());
+            s.status = Status::Working;
+            assert!(fork_boundary(&s, "u", true).is_err());
+            assert!(fork_boundary(&s, "a", false).is_err());
+        }
+    }
+
     #[test]
     fn commands_use_native_parsers_and_reject_ambiguous_anchors() {
         assert!(matches!(

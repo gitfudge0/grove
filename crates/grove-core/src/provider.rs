@@ -351,6 +351,8 @@ pub struct Snapshot {
     pub resolved_model: Option<String>,
     pub resolved_effort: Option<String>,
     pub resolved_access: Option<String>,
+    /// Display-only projection for a remote mirror. Never used to authorize operations.
+    pub remote_yolo_access: bool,
     /// Provider-reported state only; selecting a preference is not an acknowledgement.
     pub reported_speed: Option<String>,
     pub speed_disabled_reason: Option<String>,
@@ -838,6 +840,56 @@ impl Snapshot {
         }
     }
 
+    /// Yolo belongs to the saved native launch recipe, never to a later access choice.
+    pub fn launched_with_yolo(&self) -> bool {
+        if self.saved.native_config_version == 0 {
+            // Legacy CLI-only bypass preferences are removed by reconnect migration.
+            return false;
+        }
+        let args = &self.saved.config_args;
+        match self.saved.provider {
+            Provider::Claude => args
+                .iter()
+                .any(|arg| arg == "--dangerously-skip-permissions"),
+            Provider::Codex => {
+                let configured = |value: &str| {
+                    args.windows(2).any(|pair| {
+                        matches!(pair[0].as_str(), "-c" | "--config") && pair[1] == value
+                    })
+                };
+                configured("approval_policy=\"never\"")
+                    && configured("sandbox_mode=\"danger-full-access\"")
+            }
+        }
+    }
+
+    pub fn has_yolo_access(&self) -> bool {
+        if self.remote_yolo_access {
+            return true;
+        }
+        if !self.launched_with_yolo() {
+            return false;
+        }
+        let access = self.access.as_deref().or(self.resolved_access.as_deref());
+        match self.saved.provider {
+            Provider::Claude => access == Some("bypassPermissions"),
+            Provider::Codex => {
+                self.access.as_deref() == Some("full-access")
+                    || (self.access.is_none()
+                        && self
+                            .sandbox
+                            .as_ref()
+                            .and_then(|value| value["type"].as_str())
+                            == Some("dangerFullAccess")
+                        && self
+                            .approval_policy
+                            .as_ref()
+                            .and_then(serde_json::Value::as_str)
+                            == Some("never"))
+            }
+        }
+    }
+
     /// Keep effective sandbox and approvals separate: an unrestricted filesystem
     /// does not imply that the provider will stop asking for approval.
     pub fn configured_access_summary(&self) -> String {
@@ -1293,6 +1345,7 @@ impl Snapshot {
             resolved_model: None,
             resolved_effort: None,
             resolved_access: None,
+            remote_yolo_access: false,
             reported_speed: None,
             speed_disabled_reason: None,
             accepted_prompts: 0,

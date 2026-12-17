@@ -229,6 +229,16 @@ impl Browse {
                         .ok()
                         .filter(|path| path.is_file())
                         .map(|path| diff::ChangeClassifier::load_file(&path));
+                    // Keep labels parallel to the file array so web and native use
+                    // the same category rules, including checkout overrides.
+                    let classifier = page.classifier.clone().unwrap_or_default();
+                    page.rows = files
+                        .iter()
+                        .map(|file| {
+                            let (group, child) = classifier.classify(&file.path);
+                            (group.label().to_owned(), child.unwrap_or_default())
+                        })
+                        .collect();
                     serde_json::to_string(&files)?
                 };
                 return Ok(page);
@@ -571,6 +581,11 @@ mod tests {
         let page = Browse::WorkingFiles.read(&root, 0)?;
         let decoded: CheckoutPage = serde_json::from_str(&serde_json::to_string(&page)?)?;
         let files: Vec<diff::FileChange> = serde_json::from_str(&decoded.text)?;
+        let index = files
+            .iter()
+            .position(|file| file.path == "src/main.rs")
+            .unwrap();
+        assert_eq!(decoded.rows[index], ("Docs".into(), "Examples".into()));
         let classifier = decoded.classifier.unwrap();
         assert!(classifier.matches("src/main.rs", diff::ChangeGroup::Docs, Some("Examples")));
         assert_eq!(

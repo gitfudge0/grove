@@ -1020,6 +1020,7 @@ mod tests {
                 tree.set_active_worktrees(0, worktrees);
             });
             let saved = grove_core::codex::SavedSession {
+                projectless_workspace: None,
                 html_policy: grove_core::visuals::HtmlPolicy::Legacy,
                 visuals: Vec::new(),
                 pending_dispatch: None,

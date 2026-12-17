@@ -89,7 +89,9 @@ fn operation_label(op: &Op, attachments: bool) -> Option<&'static str> {
         },
         Op::Suggest(_) => "Loading suggestions…",
         Op::History { .. } => "Loading earlier messages…",
-        Op::Archive(Archive::List(_)) => "Loading closed sessions…",
+        Op::Archive(Archive::List(_) | Archive::Search(..) | Archive::Preview(..)) => {
+            "Loading closed sessions…"
+        }
         Op::Archive(Archive::Reopen(_)) => "Reopening session…",
         Op::Artifacts(Artifact::List { .. }) => "Loading artifacts…",
         Op::Artifacts(Artifact::Read { .. }) => "Opening artifact…",
@@ -194,6 +196,7 @@ mod tests {
     fn dashboard_launch_is_quiet_with_or_without_attachments() {
         for agent in ["codex", "claude"] {
             let start = Op::Start {
+                roots: Vec::new(),
                 agent: agent.into(),
                 model: Default::default(),
                 settings: Default::default(),

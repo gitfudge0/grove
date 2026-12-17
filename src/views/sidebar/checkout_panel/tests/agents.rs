@@ -73,6 +73,7 @@ fn checkout_agents_native_snapshots() {
                 let (handle, _actions) = grove_core::codex::Handle::channel();
                 let (_updates, receive) = std::sync::mpsc::channel();
             let saved = grove_core::codex::SavedSession {
+                projectless_workspace: None,
                 html_policy: grove_core::visuals::HtmlPolicy::Legacy,
                 visuals: Vec::new(),
                 pending_dispatch: None,
@@ -260,6 +261,7 @@ fn codex_and_claude_first_child_appears_without_registered_checkout(cx: &mut gpu
         grove_core::codex::Provider::Claude,
     ] {
         let saved = grove_core::codex::SavedSession {
+            projectless_workspace: None,
             html_policy: grove_core::visuals::HtmlPolicy::Legacy,
             visuals: Vec::new(),
             pending_dispatch: None,
@@ -588,6 +590,7 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
         let (handle, _actions) = grove_core::codex::Handle::channel();
         let (_updates, receive) = std::sync::mpsc::channel();
         let saved = grove_core::codex::SavedSession {
+            projectless_workspace: None,
             html_policy: grove_core::visuals::HtmlPolicy::Legacy,
             visuals: Vec::new(),
             pending_dispatch: None,
@@ -923,7 +926,7 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         let card = cx.debug_bounds("checkout-card").unwrap();
-        let divider = cx.debug_bounds("checkout-session-divider").unwrap();
+        let divider = cx.debug_bounds("checkout-agents-divider").unwrap();
         assert!(divider.left() <= card.left() + gpui::px(SPACE_XS));
         assert!(divider.right() >= card.right() - gpui::px(SPACE_XS));
         assert!(

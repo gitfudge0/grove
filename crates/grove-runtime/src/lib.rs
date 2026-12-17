@@ -27,6 +27,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn projectless(&self) -> bool {
+        matches!(&self.process, Process::Agent(a) if a.state.saved.project.is_empty())
+    }
+
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         let (term, agent) = match &self.process {
             Process::Terminal(t) => (t.additional_roots.as_slice(), &[][..]),
@@ -110,6 +114,12 @@ impl Runtime {
     }
 
     pub fn visible(&self, workspace: u64, session: &Session) -> bool {
+        if let Process::Agent(a) = &session.process {
+            let saved = &a.state.saved;
+            if saved.project.is_empty() {
+                return saved.roots.is_empty() && saved.projectless_workspace == Some(workspace);
+            }
+        }
         session.paths().all(|path| {
             self.owner(workspace, path)
                 .is_some_and(|project| !project.archived)
@@ -120,6 +130,9 @@ impl Runtime {
     /// session. Moving every root together to another workspace is allowed.
     pub fn check_registration_change(&self, next: &Store) -> Result<()> {
         for session in self.sessions.values() {
+            if session.projectless() {
+                continue;
+            }
             let Some(workspace) = self
                 .store
                 .workspaces

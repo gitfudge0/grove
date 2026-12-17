@@ -18,7 +18,11 @@ impl FilesSource {
         owner: gpui::EntityId,
         mut target: Target,
     ) -> Result<Self, &'static str> {
-        if !panel.online || panel.access != Access::Development || !panel.state.parity {
+        if target.project.is_empty()
+            || !panel.online
+            || panel.access != Access::Development
+            || !panel.state.parity
+        {
             return Err("Remote files unavailable");
         }
         target.turn = None;

@@ -105,6 +105,7 @@ fn codex_and_claude_resolution_handoff_only_drafts_in_fresh_checkout(
         let (handle, actions) = grove_core::codex::Handle::channel();
         let (_updates, receive) = std::sync::mpsc::channel();
         let saved = grove_core::codex::SavedSession {
+            projectless_workspace: None,
             html_policy: grove_core::visuals::HtmlPolicy::Legacy,
             visuals: Vec::new(),
             pending_dispatch: None,
@@ -201,6 +202,7 @@ fn codex_and_claude_named_prompt_dispatch_preserves_drafts(cx: &mut gpui::TestAp
         let (handle, actions) = grove_core::codex::Handle::channel();
         let (_updates, receive) = std::sync::mpsc::channel();
         let saved = grove_core::codex::SavedSession {
+            projectless_workspace: None,
             html_policy: grove_core::visuals::HtmlPolicy::Legacy,
             visuals: Vec::new(),
             pending_dispatch: None,

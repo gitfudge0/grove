@@ -57,6 +57,26 @@ pub(super) fn project(item: &Value, access: Access) -> Value {
     out
 }
 
+// Send elapsed time, not a wall clock from a different machine. Reconstruct
+// once at receipt so reapplying the same history cannot reset the timer.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(into = "u64", try_from = "u64")]
+struct Observation(Instant);
+impl From<Observation> for u64 {
+    fn from(value: Observation) -> Self {
+        value.0.elapsed().as_millis() as u64
+    }
+}
+impl TryFrom<u64> for Observation {
+    type Error = &'static str;
+    fn try_from(ms: u64) -> Result<Self, Self::Error> {
+        Instant::now()
+            .checked_sub(Duration::from_millis(ms))
+            .map(Self)
+            .ok_or("Invalid observation age")
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Details {
     pub review: SessionReview,
@@ -66,6 +86,12 @@ pub(super) struct Details {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reused_items: Vec<String>,
     children: HashMap<String, (TranscriptItems, bool, bool, bool)>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    observed_ms: HashMap<String, Observation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    refreshing: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    evicted: Vec<String>,
     skills: Vec<Value>,
     context: Option<provider::ContextDetails>,
     compacting: bool,
@@ -98,8 +124,16 @@ impl Details {
         let mut reused_items = vec![];
         let control = access >= Access::Agents;
         let mut children = HashMap::new();
+        let mut observed_ms = HashMap::new();
+        let mut refreshing = Vec::new();
         if control {
             for (id, child) in &s.subagent_activity {
+                if let Some(at) = child.observed_at {
+                    observed_ms.insert(id.clone(), Observation(at));
+                }
+                if child.refreshing {
+                    refreshing.push(id.clone());
+                }
                 let items = if previous.and_then(|p| p.get(id)) == Some(&child.items.revision()) {
                     reused_items.push(id.clone());
                     Vec::new()
@@ -125,6 +159,13 @@ impl Details {
         Self {
             review: s.saved.session_review.clone(),
             children,
+            observed_ms,
+            refreshing,
+            evicted: if control {
+                s.subagent_activity_evicted.iter().cloned().collect()
+            } else {
+                Vec::new()
+            },
             reused_items,
             edited: s.edited_messages,
             attempts: s.rewind_attempts,
@@ -193,10 +234,16 @@ impl Details {
         s.edited_messages = self.edited;
         s.saved.session_review.clone_from(&self.review);
         s.subagent_activity.clear();
+        s.subagent_activity_evicted = self.evicted.iter().cloned().collect();
         for (id, (items, live, error, truncated)) in &self.children {
             let a = s.subagent_activity.entry(id.clone()).or_default();
             a.items = items.clone();
-            a.observed_at = live.then(Instant::now);
+            a.observed_at = self
+                .observed_ms
+                .get(id)
+                .map(|at| at.0)
+                .or_else(|| live.then(Instant::now));
+            a.refreshing = self.refreshing.contains(id);
             a.refresh_error = *error;
             a.truncated = *truncated;
         }

@@ -234,6 +234,28 @@ mod tests {
             checkout: path.clone(),
             ..Target::default()
         };
+        let roots = [path.clone(), linked.clone()];
+        for (access, workspace) in [
+            (Access::Agents, grant.workspace),
+            (Access::Development, grant.workspace + 1),
+        ] {
+            assert!(
+                sessions::checked_roots(&rt, &Grant { access, workspace }, &target, &roots)
+                    .is_err()
+            );
+        }
+        assert!(sessions::checked_roots(&rt, &grant, &target, &roots[1..]).is_err());
+        for provider in ["Codex", "Claude"] {
+            let mut saved = sessions::fresh(provider, "Test", &path)?;
+            saved.roots = sessions::checked_roots(&rt, &grant, &target, &roots)?;
+            let restored = serde_json::from_slice(&serde_json::to_vec(&saved)?)?;
+            let args = sessions::args(&rt.store, &restored)?;
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair[0] == "--add-dir" && pair[1] == linked),
+                "{provider}: {args:?}"
+            );
+        }
         let launch = |rt: &mut Runtime, extra: &str| {
             sessions::launch_roots(
                 rt,

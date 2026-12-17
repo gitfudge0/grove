@@ -221,6 +221,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
 
 mod admin;
 mod changes;
+mod closed;
 mod inspect;
 mod sessions;
 mod web;
@@ -321,6 +322,24 @@ impl Jobs {
             )
             .map(Some);
         }
+        if let Op::Archive(op @ (archive::Request::Search(..) | archive::Request::Preview(..))) =
+            req.op
+        {
+            ensure!(
+                self.0.len() < 8 && g.access >= Access::Agents,
+                "History unavailable"
+            );
+            let scope = closed::Scope::new(rt, g.workspace, host.generation.clone());
+            let access = g.access;
+            let worker = thread::Builder::new().spawn(move || scope.read(&c, access, op))?;
+            self.0.push(Job {
+                project: None,
+                receipt: None,
+                worker,
+                reply,
+            });
+            return Ok(None);
+        }
         if let Op::Catalog {
             project, checkout, ..
         } = &req.op
@@ -329,11 +348,27 @@ impl Jobs {
             req.target.checkout.clone_from(checkout);
         }
         let t = &req.target;
-        let p = rt
-            .owner(g.workspace, &t.checkout)
-            .filter(|p| p.path == t.project && !p.archived)
-            .context("Checkout unavailable")?
-            .clone();
+        let p = if t.project.is_empty() {
+            ensure!(
+                sessions::allows_home(&req.op)
+                    && sessions::home(rt, g.workspace).as_ref() == Some(&t.checkout),
+                "Checkout unavailable"
+            );
+            None
+        } else {
+            Some(
+                rt.owner(g.workspace, &t.checkout)
+                    .filter(|p| p.path == t.project && !p.archived)
+                    .context("Checkout unavailable")?
+                    .clone(),
+            )
+        };
+        if let Some(session) = rt.sessions.get(&t.session) {
+            ensure!(
+                session.projectless() == t.project.is_empty() && rt.visible(g.workspace, session),
+                "Session unavailable"
+            );
+        }
 
         if matches!(
             req.op,
@@ -345,9 +380,9 @@ impl Jobs {
                 | Op::Snippet { .. }
                 | Op::Archive(archive::Request::Reopen(_))
         ) {
-            ensure!(!self.3.busy(&p.path), "Worktree removal in progress");
+            ensure!(!self.3.busy(&t.project), "Worktree removal in progress");
         }
-        if let Op::LaunchRoots(_, roots) = &req.op {
+        if let Op::LaunchRoots(_, roots) | Op::Start { roots, .. } = &req.op {
             ensure!(
                 !roots.iter().any(|root| rt
                     .owner(g.workspace, root)
@@ -362,22 +397,26 @@ impl Jobs {
         let busy = self
             .0
             .iter()
-            .any(|job| job.project.as_ref() == Some(&p.path));
-        let project = matches!(req.op, Op::Repository(_)).then(|| p.path.clone());
+            .any(|job| job.project.as_ref() == Some(&t.project));
+        let project = matches!(req.op, Op::Repository(_)).then(|| t.project.clone());
         let worker = match req.op {
             Op::Suggest(query) => {
                 ensure!(
                     self.0.len() < 8 && query.len() <= 1024,
                     "Suggestion unavailable"
                 );
-                ensure!(
-                    rt.sessions
-                        .get(&t.session)
-                        .is_some_and(|s| s.cwd == t.checkout
-                            && rt.visible(g.workspace, s)
-                            && matches!(s.process, Process::Agent(_))),
-                    "Session unavailable"
-                );
+                // Home has no session. The development grant and checkout
+                // ownership check above scope both kinds of completion.
+                if t.session != 0 {
+                    ensure!(
+                        rt.sessions
+                            .get(&t.session)
+                            .is_some_and(|s| s.cwd == t.checkout
+                                && rt.visible(g.workspace, s)
+                                && matches!(s.process, Process::Agent(_))),
+                        "Session unavailable"
+                    );
+                }
                 thread::Builder::new().spawn(move || {
                     ensure!(c.active(), "Disconnected");
                     let paths = suggestions::file_choices(&req.target.checkout, &query);
@@ -391,7 +430,11 @@ impl Jobs {
                 ..
             } => {
                 ensure!(self.0.len() < 8, "Host is busy");
-                let saved = sessions::fresh(&agent, &p.name, &t.checkout)?;
+                let saved = sessions::fresh(
+                    &agent,
+                    p.as_ref().map_or("", |p| p.name.as_str()),
+                    &t.checkout,
+                )?;
                 let args = sessions::args(&rt.store, &saved)?;
                 thread::Builder::new().spawn(move || {
                     ensure!(c.active(), "Disconnected");
@@ -418,7 +461,7 @@ impl Jobs {
                 ensure!(self.0.len() < 8 && !busy, "Checkout is busy");
                 thread::Builder::new().spawn(move || {
                     ensure!(c.active(), "Disconnected");
-                    checkout::run(&p, &req.target, op)
+                    checkout::run(p.as_ref().context("Project required")?, &req.target, op)
                 })?
             }
             _ => {
@@ -444,7 +487,7 @@ fn dispatch(
     g: &Grant,
     c: Connection,
     req: Request,
-    p: grove_core::storage::Project,
+    p: Option<grove_core::storage::Project>,
     uploads: &mut Uploads,
 ) -> Result<Response> {
     let t = &req.target;
@@ -461,7 +504,7 @@ fn dispatch(
                 );
             }
             let refresh = matches!(op, Repo::Create(_) | Repo::Remove | Repo::Worktrees);
-            let response = checkout::run(&p, t, op)?;
+            let response = checkout::run(p.as_ref().context("Project required")?, t, op)?;
             if refresh {
                 rt.refresh();
             }
@@ -477,6 +520,7 @@ fn dispatch(
         }
         Op::Script(id) => {
             let e = p
+                .context("Project required")?
                 .scripts
                 .effective_entries()
                 .into_iter()
@@ -488,17 +532,32 @@ fn dispatch(
             return Ok(started(sessions::shell(rt, &t.checkout, Some(&command))?));
         }
         Op::Launch(_) | Op::Start { .. } => {
-            let (agent, model, settings, prompt) = match req.op {
+            let (agent, model, settings, prompt, roots) = match req.op {
                 Op::Start {
                     agent,
                     model,
                     settings,
                     prompt,
-                } => (agent, model, settings, Some(prompt)),
-                Op::Launch(agent) => (agent, None, ModelSettings::default(), None),
+                    roots,
+                } => (agent, model, settings, Some(prompt), roots),
+                Op::Launch(agent) => (agent, None, ModelSettings::default(), None, Vec::new()),
                 _ => unreachable!(),
             };
-            let mut saved = sessions::fresh(&agent, &p.name, &t.checkout)?;
+            let mut saved = sessions::fresh(
+                &agent,
+                p.as_ref().map_or("", |p| p.name.as_str()),
+                &t.checkout,
+            )?;
+            if !roots.is_empty() {
+                saved.roots = sessions::checked_roots(rt, g, t, &roots)?;
+                ensure!(
+                    !grove_core::connections::credentials_busy(saved.provider.agent()),
+                    "Provider credentials are being updated"
+                );
+            }
+            if t.project.is_empty() {
+                saved.projectless_workspace = Some(g.workspace);
+            }
             let args = sessions::args(&rt.store, &saved)?;
             if model.is_some()
                 || settings.effort.is_some()
@@ -579,7 +638,7 @@ fn dispatch(
         );
         ensure!(
             rt.owner(g.workspace, checkout)
-                .is_some_and(|owner| owner.path == p.path),
+                .is_some_and(|owner| owner.path == t.project),
             "Checkout unavailable"
         );
         return Ok(started(sessions::shell(rt, checkout, Some(command))?));
@@ -769,10 +828,11 @@ fn dispatch(
                 Op::Configure { settings, model } => settings.actions(model, snap)?,
                 Op::Plan(token, command) => vec![command.action(&snap.saved, &token)?],
                 Op::Session(SessionCommand::Fork { id, restore }) => {
-                    let index = session::position(snap, &id)?;
+                    let boundary = session::fork_boundary(snap, &id, restore)?;
+                    // The initiating controller owns the restored draft.
                     let saved = snap
                         .saved
-                        .fork_at(index, restore)
+                        .fork_at(boundary, false)
                         .map_err(anyhow::Error::msg)?;
                     saved.persist_recovery().map_err(anyhow::Error::msg)?;
                     return Ok(started(rt.restore(saved)));

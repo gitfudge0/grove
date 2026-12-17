@@ -1,5 +1,6 @@
 //! Machine picker, sharing, and isolated remote views. Never put the remote
 //! runtime in Shell's local shortcut path.
+mod agent_panel;
 mod artifact_panel;
 mod conversation;
 mod discovery;
@@ -225,6 +226,7 @@ pub(crate) struct Machines {
     artifact_navigation: Option<gpui::Subscription>,
     artifacts: artifact_panel::Panel,
     archive: Option<archive::Page>,
+    agent_panel: agent_panel::AgentPanel,
     checkout_open: bool,
     files_open: bool,
     remote_files: Option<fleet::RemoteFiles>,
@@ -394,6 +396,7 @@ impl Machines {
             artifact_navigation: None,
             artifacts: Default::default(),
             archive: None,
+            agent_panel: Default::default(),
             checkout_open: false,
             files_open: false,
             remote_files: None,
@@ -839,11 +842,11 @@ impl Machines {
                     self.trees.clear();
                     self.confirm = None;
                 }
-                if let Some(path) = s
-                    .projects
-                    .first()
-                    .filter(|_| self.target.project.is_empty())
-                {
+                if let Some(path) = s.projects.first().filter(|_| {
+                    self.target.project.is_empty()
+                        && self.target.checkout.is_empty()
+                        && self.target.session == 0
+                }) {
                     self.target.project = path.clone();
                     self.target.checkout = path.clone();
                     self.restore(w, cx)

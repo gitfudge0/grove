@@ -152,7 +152,7 @@ impl ListCard {
                                         row.child(div().flex_shrink_0().child(count))
                                     }),
                             )
-                            .when(!compact, |row| {
+                            .when(!compact && !header_worktree.is_empty(), |row| {
                                 row.child(div().flex_shrink_0().child(icon(
                                     "git-branch",
                                     ICON_SM,
@@ -275,6 +275,7 @@ impl Sidebar {
             online,
         } = entry;
         let id = destination.target.session;
+        let projectless = destination.target.project.is_empty();
         let key = format!(
             "remote-{}-{}-{id}",
             destination.key, destination.target.generation
@@ -317,7 +318,13 @@ impl Sidebar {
             selected,
             compact: rail_width < SESSION_FULL_HEADER_W,
             computer: single_line_session_title(&computer),
-            symbol: crate::views::components::project_symbol(card.identity, ICON_MD),
+            symbol: if projectless {
+                div()
+                    .flex_shrink_0()
+                    .child(icon("home", ICON_MD, c::FG_DIM()))
+            } else {
+                crate::views::components::project_symbol(card.identity, ICON_MD)
+            },
             header_project: single_line_session_title(&card.project),
             header_worktree: single_line_session_title(&card.branch),
             provider: card.agent.icon_name(),

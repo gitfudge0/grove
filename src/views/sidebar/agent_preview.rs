@@ -3,8 +3,9 @@ use super::checkout_panel::{checkout_agent_presentation, checkout_agent_row, Age
 use super::*;
 const PEEK_WIDTH: f32 = 360.;
 const PEEK_HEIGHT: f32 = 360.;
-const HOVER_INTENT: Duration = Duration::from_millis(220);
-const HOVER_GRACE: Duration = Duration::from_millis(260);
+const COMMAND_PREVIEW_MAX_HEIGHT: f32 = 54.;
+pub(in crate::views) const HOVER_INTENT: Duration = Duration::from_millis(220);
+pub(in crate::views) const HOVER_GRACE: Duration = Duration::from_millis(260);
 
 impl Sidebar {
     pub(super) fn selected_session_has_agents(&mut self, cx: &mut Context<Self>) -> bool {
@@ -289,17 +290,9 @@ impl Sidebar {
             self.checkout_panel.peek_hover_target = None;
             return None;
         };
-        let activity = state.subagent_activity.get(&child).cloned();
-        let provider = if state.saved.provider == grove_core::codex::Provider::Claude {
-            "Claude"
-        } else {
-            "Codex"
-        };
-        let presentation = checkout_agent_presentation(&agent);
         let focus = peek.focus.clone();
         let transcript = peek.transcript.clone();
         let source = self.checkout_panel.agent_bounds.get(&child)?.get();
-        let margin = rpx(SPACE_LG).to_pixels(window.rem_size());
         // The transcript excludes the dock/composer; use its measured rectangle,
         // never a viewport fraction, to keep previews inside the conversation.
         let pane = self
@@ -308,6 +301,77 @@ impl Sidebar {
             .read(cx)
             .transcript_bounds
             .get();
+        ChildPanel {
+            agent,
+            transcript,
+            focus,
+            source,
+            pane,
+            closing,
+        }
+        .render(state, Some(&self.checkout_panel.peek_presence), window, cx)
+    }
+}
+
+pub(in crate::views) trait PreviewOwner: Sized + 'static {
+    fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    fn preview_hover(&mut self, hovered: &bool, window: &mut Window, cx: &mut Context<Self>);
+}
+
+impl PreviewOwner for Sidebar {
+    fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_agent_peek(window, cx)
+    }
+    fn preview_hover(&mut self, hovered: &bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .checkout_panel
+            .peek
+            .as_ref()
+            .is_some_and(|peek| peek.closing)
+        {
+            return;
+        }
+        if *hovered {
+            self.checkout_panel.peek_task = None;
+        } else if let Some(peek) = &self.checkout_panel.peek {
+            self.agent_peek_hover(peek.session, peek.child.clone(), false, window, cx);
+        }
+    }
+}
+
+pub(in crate::views) struct ChildPanel {
+    pub agent: grove_core::codex::Subagent,
+    pub transcript: Entity<super::super::codex_view::CodexView>,
+    pub focus: FocusHandle,
+    pub source: gpui::Bounds<gpui::Pixels>,
+    pub pane: gpui::Bounds<gpui::Pixels>,
+    pub closing: bool,
+}
+impl ChildPanel {
+    pub(in crate::views) fn render<T: PreviewOwner>(
+        self,
+        state: &grove_core::codex::Snapshot,
+        presence: Option<&motion::Presence>,
+        window: &Window,
+        cx: &Context<T>,
+    ) -> Option<AnyElement> {
+        let Self {
+            agent,
+            transcript,
+            focus,
+            source,
+            pane,
+            closing,
+        } = self;
+        let child = agent.id.clone();
+        let margin = rpx(SPACE_LG).to_pixels(window.rem_size());
+        let activity = state.subagent_activity.get(&child).cloned();
+        let provider = if state.saved.provider == grove_core::codex::Provider::Claude {
+            "Claude"
+        } else {
+            "Codex"
+        };
+        let presentation = checkout_agent_presentation(&agent);
         if pane.size.width <= margin * 2. || pane.size.height <= margin * 2. {
             return None;
         }
@@ -353,26 +417,12 @@ impl Sidebar {
             .text_size(rpx(TEXT_SMALL))
             .text_color(c::FG())
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
-                if this
-                    .checkout_panel
-                    .peek
-                    .as_ref()
-                    .is_some_and(|peek| peek.closing)
-                {
-                    return;
-                }
-                if *hovered {
-                    this.checkout_panel.peek_task = None;
-                } else if let Some(peek) = &this.checkout_panel.peek {
-                    this.agent_peek_hover(peek.session, peek.child.clone(), false, window, cx);
-                }
+                this.preview_hover(hovered, window, cx)
             }))
-            .on_mouse_down_out(
-                cx.listener(|this, _, window, cx| this.dismiss_agent_peek(window, cx)),
-            )
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_preview(window, cx)))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.dismiss_agent_peek(window, cx);
+                    this.close_preview(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -440,13 +490,13 @@ impl Sidebar {
                         .child(icon("close", ICON_SM, c::FG_DIM()))
                         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                this.dismiss_agent_peek(window, cx);
+                                this.close_preview(window, cx);
                                 window.prevent_default();
                                 cx.stop_propagation();
                             }
                         }))
                         .on_click(
-                            cx.listener(|this, _, window, cx| this.dismiss_agent_peek(window, cx)),
+                            cx.listener(|this, _, window, cx| this.close_preview(window, cx)),
                         ),
                     ),
             );
@@ -487,7 +537,7 @@ impl Sidebar {
             content = content.child(
                 div()
                     .id("agent-peek-command")
-                    .max_h(rpx(54.))
+                    .max_h(rpx(COMMAND_PREVIEW_MAX_HEIGHT))
                     .flex_shrink_0()
                     .overflow_y_scroll()
                     .font_family(crate::fonts::MONO_FAMILY)
@@ -555,11 +605,11 @@ impl Sidebar {
                     .anchor(gpui::Anchor::TopRight)
                     .position(gpui::point(right, y))
                     .snap_to_window_with_margin(margin)
-                    .child(self.checkout_panel.peek_presence.render(
-                        panel,
-                        "agent-peek-presence",
-                        cx,
-                    )),
+                    .child(if let Some(presence) = presence {
+                        presence.render(panel, "agent-peek-presence", cx)
+                    } else {
+                        panel.into_any_element()
+                    }),
             )
             .into_any_element(),
         )

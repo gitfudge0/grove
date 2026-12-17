@@ -77,31 +77,81 @@ button.picker:is(:hover,:active,[aria-expanded=true]) { color:var(--ink); backgr
 .picker-popup [role=option] svg:last-child { margin-left:auto }
 .picker-popup [aria-selected=true] { background:var(--hover) }
 .picker-popup [role=option].highlight { background:var(--active) }
-.picker-badge {
-  flex:none;
-  display:grid;
-  place-items:center;
-  width:18px;
-  height:18px;
-  font-size:10px;
+#targets {
+  width:95%;
+  margin-inline:auto;
+  flex-wrap:wrap;
+  gap:4px;
+  padding:4px 12px;
+  border:1px solid var(--line);
+  border-top:0;
+  border-radius:0 0 12px 12px;
+  font-size:12px;
   color:var(--muted);
-  background:var(--rail);
-  border-radius:4px;
 }
+#targets select {max-width:100%}
+#targets .picker,#targets #host {padding:0 8px;gap:4px;max-width:100%}
+#targets .picker span,#targets #host span {max-width:240px}
+#targets .picker svg,#targets .picker-popup svg {width:12px;height:12px}
+#targets .picker-popup {min-width:min(130px,100vw - 16px);max-width:min(502px,100vw - 16px)}
+#targets [role=option] {color:var(--muted);padding-inline:8px}
+#targets [role=option]:is([aria-selected=true],.highlight) {background:var(--hover);color:var(--ink)}
+#project-picker-options [role=option] {gap:4px}
+#project-picker-options [role=option] svg:first-child {margin-inline:4px}
 @media (prefers-reduced-motion:no-preference) {
-  .picker-popup {
+  #choices .picker-popup {
     opacity:0;
     transform:translateY(6px);
     transition:opacity 80ms,transform 80ms,overlay 80ms allow-discrete,display 80ms allow-discrete;
     pointer-events:none;
   }
-  .picker-popup:popover-open {
+  #choices .picker-popup:popover-open {
     opacity:1;
     transform:none;
     transition-duration:140ms;
     pointer-events:auto;
   }
   @starting-style {
-    .picker-popup:popover-open { opacity:0; transform:translateY(6px) }
+    #choices .picker-popup:popover-open { opacity:0; transform:translateY(6px) }
   }
+}
+.no-project:not(:last-child) { position:relative; margin-bottom:9px }
+.no-project:not(:last-child)::after {
+  content:""; position:absolute; inset:auto 0 -5px; height:1px; background:var(--line);
+}
+
+#worktreeScope {
+  padding:0;color:var(--ink);background:var(--surface);border:1px solid var(--line);
+  border-radius:12px;width:min(480px,100vw - 16px);max-width:calc(100vw - 16px);
+  height:min(740px,var(--available,100dvh) - 16px);max-height:calc(var(--available,100dvh) - 16px);
+  top:var(--visible-top,0px);bottom:auto;margin:max(8px,(var(--available,100dvh) - 740px)/2) auto 0;
+  overflow:hidden;box-shadow:0 8px 32px #0003;
+}
+#worktreeScope[open] {display:flex;flex-direction:column}
+#worktreeScope::backdrop {background:#0006}
+.scopeIntro,.scopeButtons {padding:16px;display:flex;gap:8px;flex:none}
+.scopeIntro {flex-direction:column}
+#scopeHeading {font-size:14px;font-weight:500}
+#scopeSearch {height:32px;padding:0 8px;background:var(--bg);border-radius:6px}
+#scopeList {flex:1;min-height:0;overflow:auto;padding:0 12px;overscroll-behavior:contain}
+#scopeList strong,#scopeList span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#scopeList strong {display:block;font-weight:500;padding:8px}
+#scopeList label {display:flex;align-items:center;gap:8px;padding:8px;min-height:38px;cursor:pointer;border-radius:6px}
+#scopeList label:hover,#scopeList label:focus-within {background:var(--hover)}
+#scopeList .icon {color:var(--muted);width:14px;height:14px}
+#scopeList input {margin:0 0 0 auto;flex:none;width:16px;height:16px;accent-color:var(--ink)}
+.scopeButtons {align-items:center;flex-wrap:wrap}
+#scopeCount {margin-right:auto}
+#scopeWarning {color:var(--warning);padding:4px 16px}
+#scopeList p {padding:8px}
+#project-picker-options .across {border-top:1px solid var(--line);margin-top:4px}
+@media(max-width:819px),(pointer:coarse) {
+  #scopeList label,.scopeButtons button {min-height:42px}
+  #scopeSearch {height:40px;font-size:16px}
+  .scopeButtons {padding:8px 12px max(8px,env(safe-area-inset-bottom))}
+}
+@media(max-height:420px) {
+  .scopeIntro {padding:8px 12px;gap:4px}
+  .scopeIntro :is(label,small) {display:none}
+  .scopeButtons {padding:6px 12px}
 }

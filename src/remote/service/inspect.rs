@@ -25,6 +25,8 @@ pub(super) fn inspect(
             &connection.peer,
             grant.workspace,
         ))?),
+        projectless_home: sessions::home(rt, grant.workspace),
+        scoped_start: grant.access == Access::Development,
         parity: true,
         artifact_support: true,
         history_support: grant.access == Access::Development,
@@ -41,6 +43,13 @@ pub(super) fn inspect(
     }
     for (_, p) in rt.store.workspace_projects(grant.workspace) {
         s.projects.push(p.path.clone());
+        s.project_details.insert(
+            p.path.clone(),
+            (
+                p.name.clone(),
+                rt.store.project_appearance(&p.path).current(),
+            ),
+        );
         let mut trees = vec![(p.path.clone(), "Main checkout".to_owned())];
         for tree in rt.trees.get(&p.path).into_iter().flatten() {
             if tree.path == p.path {
@@ -74,13 +83,21 @@ pub(super) fn inspect(
             continue;
         }
         let cwd = &session.cwd;
-        let project = rt
-            .owner(grant.workspace, cwd)
-            .context("Project unavailable")?;
+        let (path, name) = if session.projectless() {
+            if s.projectless_home.as_ref() != Some(cwd) {
+                continue;
+            }
+            ("", "No project")
+        } else {
+            let project = rt
+                .owner(grant.workspace, cwd)
+                .context("Project unavailable")?;
+            (project.path.as_str(), project.name.as_str())
+        };
         let selected = t.session == id
             && t.generation == host.generation
             && t.checkout == *cwd
-            && t.project == project.path;
+            && t.project == path;
         let (title, agent, status, tasks) = match &session.process {
             Process::Terminal(term) if grant.access == Access::Development => {
                 if selected {
@@ -164,22 +181,30 @@ pub(super) fn inspect(
         if grant.access >= Access::Agents {
             s.finishable_sessions.push(id);
         }
+        let roots: Vec<_> = session
+            .paths()
+            .filter(|path| *path != cwd)
+            .map(str::to_owned)
+            .collect();
+        if !roots.is_empty() {
+            s.session_roots.insert(id, roots);
+        }
         let branch = s
             .checkouts
-            .get(&project.path)
+            .get(path)
             .and_then(|v| v.iter().find(|(path, _)| path == cwd))
             .map_or_default(|v| v.1.clone());
         s.sessions.push((
             id,
-            format!("{} · {} · {title}", project.name, agent.label()),
+            format!("{} · {} · {title}", name, agent.label()),
             cwd.clone(),
-            project.path.clone(),
+            path.to_owned(),
         ));
         s.session_cards.insert(
             id,
             SessionCard {
-                project: project.name.clone(),
-                identity: rt.store.project_appearance(&project.path).current(),
+                project: name.to_owned(),
+                identity: rt.store.project_appearance(path).current(),
                 title,
                 branch,
                 agent,
