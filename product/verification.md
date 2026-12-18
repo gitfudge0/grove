@@ -1,3 +1,7 @@
+## Remote Checkout context
+
+Native visual and live provider checks remain open for Codex and Claude. At normal and narrow widths, verify that 36,633 of 258,400 tokens used shows 14% used and 221,767 tokens left. Check the amber threshold at 80%, missing capacity, and a separate weekly allowance. Fail a refresh, switch sessions, and retry in the original session. Confirm the warning stays with its session and clears on success without a dispatch receipt.
+
 ## Remote computer setup and recovery
 
 Verify typed and pasted code lookup, cancellation, alias persistence, connection checks, nearby repair and removal confirmation in the native Computers screen on macOS, Linux and Windows. Time discovery and pairing separately from host approval. Exercise real LAN, SSH, Tailscale and relay routes across sleep and network changes. Run a 24-hour soak with worker and socket counts. Verify Codex and Claude independently with live sessions and interrupted submissions. Loopback handshake timings and simulated disconnects cover transport behavior only.

@@ -19,6 +19,7 @@ pub(super) struct Conversation {
     pub(super) session: Entity<CodexSession>,
     pub(super) view: Entity<CodexView>,
     pub(super) readonly: bool,
+    pub(super) refresh_error: Option<String>,
     pub(super) disclosure: crate::views::sidebar::AgentDisclosure,
     pub(super) side_chat: side_chat::SideChat,
     _drafts: Vec<gpui::Subscription>,
@@ -100,6 +101,7 @@ impl Conversation {
             session,
             view,
             readonly,
+            refresh_error: None,
             disclosure: Default::default(),
             side_chat,
             _drafts: Vec::new(),
@@ -273,20 +275,23 @@ impl Machines {
         };
         let state = &active.session.read(cx).state;
         let mut panel = render::checkout_body();
-        if let Some(usage) = state.saved.context.filter(|u| u.window > 0) {
+        let usage = state.saved.context.filter(|u| u.window > 0);
+        let mut percent = None;
+        if let Some(usage) = usage {
             let color = if usage.percent() >= 80 {
                 c::AMBER()
             } else {
                 c::FG()
             };
             let fraction = (usage.used as f32 / usage.window as f32).min(1.);
-            const SEGMENTS: usize = 26;
+            const SEGMENTS: usize = 20;
+            const METER_HEIGHT: f32 = 5.;
             let meter = div()
                 .flex()
                 .gap(rpx(SPACE_XS))
                 .children((0..SEGMENTS).map(|i| {
                     let fill = (fraction * SEGMENTS as f32 - i as f32).clamp(0., 1.);
-                    div().flex_1().h(rpx(SPACE_XL)).bg(c::BORDER()).child(
+                    div().flex_1().h(rpx(METER_HEIGHT)).bg(c::BORDER()).child(
                         div()
                             .h_full()
                             .w(gpui::relative(fill))
@@ -297,30 +302,26 @@ impl Machines {
                             }),
                     )
                 }));
-            panel = panel
-                .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(rpx(SPACE_MD))
-                        .child(
-                            div()
-                                .text_size(rpx(TEXT_DISPLAY))
-                                .text_color(color)
-                                .child(token_count(usage.used)),
-                        )
-                        .child(render::note("tokens used")),
-                )
-                .child(meter)
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .child(render::note(format!("{} total", token_count(usage.window))))
-                        .child(
-                            render::note(format!("{}% used", usage.percent())).text_color(color),
-                        ),
-                );
+            percent = Some(
+                render::note(format!("{}% used", usage.percent()))
+                    .text_size(rpx(TEXT_TITLE))
+                    .text_color(color)
+                    .ml_auto(),
+            );
+            panel = panel.child(meter).child(render::note(format!(
+                "{} tokens left",
+                token_count(usage.window.saturating_sub(usage.used))
+            )));
+        } else {
+            panel = panel.child(render::note("Usage unavailable"));
+        }
+        if let Some(error) = &active.refresh_error {
+            let warning = if usage.is_some() {
+                "Refresh failed. Values may be stale."
+            } else {
+                "Refresh failed."
+            };
+            panel = panel.child(render::note(format!("{warning} {error}")).text_color(c::AMBER()));
         }
         if let Some(details) = &state.saved.context_details {
             for category in &details.categories {
@@ -373,7 +374,14 @@ impl Machines {
                 if let Err(e) =
                     this.send(Op::Session(crate::remote::SessionCommand::RefreshContext))
                 {
-                    this.status = e.to_string();
+                    if let Some(conversation) = this
+                        .conversations
+                        .get_mut(&(target.generation.clone(), target.session))
+                    {
+                        conversation.refresh_error = Some(e.to_string());
+                    }
+                } else {
+                    this.pending_context = Some((target.generation.clone(), target.session));
                 }
                 cx.notify();
             }
@@ -387,8 +395,11 @@ impl Machines {
             ))
             .child(
                 crate::views::sidebar::checkout_section_heading("remote-context-header", "Context")
-                    .justify_between()
-                    .child(refresh),
+                    .gap(rpx(SPACE_MD))
+                    .text_size(rpx(TEXT_TITLE))
+                    .text_color(c::FG())
+                    .child(refresh)
+                    .children(percent),
             )
             .child(panel)
     }

@@ -577,7 +577,7 @@ Selected native Codex and Claude sessions show a Context card below Checkout,
 in the space used by Commit activity on Home. The card shows provider/model
 identity, occupancy, a compact measurement footer and relevant unavailable,
 loading, error, compaction or last-known states. It has no inner scroll area.
-Remote Checkout omits Session history. Its Context section leads with tokens used, a segmented occupancy meter, total capacity and percent used. At 80% usage the count, fill and percentage turn amber. Account allowances appear separately below. Refresh stays in the heading.
+Remote Checkout omits Session history. Its Context heading pairs refresh with the label and aligns percent used at the trailing edge. A thin segmented meter sits above the remaining token count. At 80% usage the fill and percentage turn amber. Missing or zero capacity shows “Usage unavailable” without a meter or percentage. Account allowances remain separate below. Keep refresh errors beside usage and suppress routine “Dispatched to host” acknowledgements.
 
 The existing composer meter remains compact. Data and refresh actions belong to
 the selected provider session; switching sessions must never reuse another

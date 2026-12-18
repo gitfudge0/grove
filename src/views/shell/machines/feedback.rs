@@ -14,6 +14,9 @@ use crate::{
 };
 
 pub(super) fn completion_status(op: Option<&Op>, message: String) -> String {
+    if message == "Dispatched to host" {
+        return String::new();
+    }
     match op {
         Some(Op::Continue(_, true) | Op::Queue(_, QueueAction::Steer(_))) => String::new(),
         _ => message,
@@ -180,12 +183,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dispatch_receipts_stay_out_of_checkout() {
+        assert!(completion_status(
+            Some(&Op::Session(crate::remote::SessionCommand::RefreshContext)),
+            "Dispatched to host".into()
+        )
+        .is_empty());
+        assert!(completion_status(None, "Dispatched to host".into()).is_empty());
+    }
+
+    #[test]
     fn steering_acknowledgments_stay_out_of_checkout() {
         for op in [
             Op::Continue("adjust".into(), true),
             Op::Queue(4, QueueAction::Steer(1)),
         ] {
-            assert!(completion_status(Some(&op), "Dispatched to host".into()).is_empty());
+            assert!(completion_status(Some(&op), "Sent".into()).is_empty());
         }
         assert_eq!(
             completion_status(Some(&Op::Queue(4, QueueAction::Resume)), "Resumed".into()),

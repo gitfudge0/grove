@@ -230,6 +230,7 @@ enum LinkPhase {
 
 pub(crate) struct Machines {
     fork_draft: Option<(String, u64, grove_core::provider::SavedComposerDraft)>,
+    pending_context: Option<(String, u64)>,
     conversations: HashMap<(String, u64), conversation::Conversation>,
     pub(crate) header_insets: Option<(f32, f32)>,
     side_chat_open: bool,
@@ -400,6 +401,7 @@ impl Machines {
         Self {
             draft: None,
             fork_draft: None,
+            pending_context: None,
             conversations: HashMap::new(),
             header_insets: None,
             side_chat_open: false,
@@ -597,6 +599,7 @@ impl Machines {
         self.result = None;
         self.trees.clear();
         self.confirm = None;
+        self.pending_context = None;
         self.status = if self.pending.take().is_some() {
             "Outcome unknown. Check host state before repeating the action.".into()
         } else {
@@ -825,6 +828,7 @@ impl Machines {
                 self.archive = None;
                 self.artifacts = Default::default();
                 self.buffer.clear();
+                self.pending_context = None;
                 self.pending = None;
                 self.awaiting_checkout = false;
                 self.online = false;
@@ -1047,6 +1051,26 @@ impl Machines {
             }
             Update::Reply(response) => {
                 let sent = self.pending.take();
+                if matches!(
+                    sent,
+                    Some(Op::Session(crate::remote::SessionCommand::RefreshContext))
+                ) {
+                    if let Some(conversation) = self
+                        .pending_context
+                        .take()
+                        .and_then(|key| self.conversations.get_mut(&key))
+                    {
+                        if let Response::Error(error) = response {
+                            conversation.refresh_error = Some(error);
+                            self.status.clear();
+                            cx.notify();
+                            return;
+                        }
+                        if matches!(response, Response::Done(_)) {
+                            conversation.refresh_error = None;
+                        }
+                    }
+                }
                 if matches!(sent, Some(Op::RegisterProject { .. })) {
                     fleet::registration::reply(&self.key, &response, w, cx);
                     self.status.clear();
