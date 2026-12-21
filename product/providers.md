@@ -13,6 +13,14 @@ does not authorize an action while disconnected; active-turn availability also
 checks turn identity, status, compaction and recovery. There is no second
 persisted capability cache.
 
+## Send-time checkpoints
+
+Codex and Claude keep conversation rewind anchors even when file restore is
+unavailable. A main checkout in any root rules out restoring the whole workspace,
+so ordinary sends skip the file snapshot for that scope. Linked worktrees still
+capture files immediately before dispatch with the existing 500 ms budget.
+Explicit recovery snapshots are independent of this optimization.
+
 ## Model discovery
 
 The Dashboard discovers only its selected provider. Model browsing discovers the

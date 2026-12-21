@@ -30,7 +30,7 @@ pub(crate) const CLAUDE_GUIDANCE: &str = task_guidance!(
     "Use TodoWrite or TaskCreate/TaskUpdate. If TaskCreate/TaskUpdate are deferred, load them with ToolSearch (select:TaskCreate,TaskUpdate) before starting. Keep task statuses current as work starts and finishes, including delegated work. TaskCreate creates pending tasks; use TaskUpdate to mark each started task in_progress, including tasks being implemented by workers. TaskCreate/TaskUpdate can represent multiple active tasks; preserve owners and dependencies, and read the latest task state before updating shared tasks. TodoWrite replaces the list and its instructions limit it to one in_progress task: when using it, keep other delegated outcomes listed and disclose their active work in progress notes without claiming completion."
 );
 pub(crate) const CODEX_GUIDANCE: &str = task_guidance!(
-    "Use update_plan. Keep step statuses current as work starts and finishes, including delegated work. update_plan replaces the plan and allows at most one in_progress step: retain all unfinished outcomes, use that active step for the outcome currently being coordinated, and identify other concurrently active or delegated outcomes by title in the explanation or progress notes without collapsing their tasks into a vague bucket. Do not mark parallel work completed just to satisfy that limit, and do not treat pending as proof that no worker is active."
+    "Use update_plan. In Codex code mode, use one functions.exec call to look up mcp__grove_activity__report_activity in ALL_TOOLS, await update_plan when needed, await the opening report, then perform the first authorized read if its inputs are known. Check each result before continuing. Use a separate search only if the tool is missing or its contract is unclear. Keep step statuses current as work starts and finishes, including delegated work. update_plan replaces the plan and allows at most one in_progress step: retain all unfinished outcomes, use that active step for the outcome currently being coordinated, and identify other concurrently active or delegated outcomes by title in the explanation or progress notes without collapsing their tasks into a vague bucket. Do not mark parallel work completed just to satisfy that limit, and do not treat pending as proof that no worker is active."
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -558,6 +558,8 @@ mod tests {
 
     #[test]
     fn provider_guidance_respects_active_task_limits() {
+        assert!(CODEX_GUIDANCE.contains("one functions.exec call"));
+        assert!(!CLAUDE_GUIDANCE.contains("functions.exec"));
         assert!(CODEX_GUIDANCE.contains("at most one in_progress step"));
         assert!(CODEX_GUIDANCE.contains("retain all unfinished outcomes"));
         assert!(CODEX_GUIDANCE.contains("other concurrently active or delegated outcomes by title"));

@@ -90,6 +90,9 @@ struct Root {
     git_dir: PathBuf,
 }
 
+const LINKED_ONLY: &str =
+    "File restoration is available only in a linked worktree. You can rewind and keep the files.";
+
 // Optional send-time snapshots must not hold provider dispatch indefinitely.
 thread_local! {
     static SEND_DEADLINE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
@@ -103,6 +106,12 @@ fn capture_for_send_with_budget(
     paths: &[PathBuf],
     budget: std::time::Duration,
 ) -> Result<Checkpoint, String> {
+    // Restore requires every root to be a linked worktree. Avoid starting
+    // Git at all for a normal project root, including mixed-root sessions.
+    // A subdirectory needs resolution first, so check its root again below.
+    if paths.iter().any(|path| path.join(".git").is_dir()) {
+        return Err(LINKED_ONLY.into());
+    }
     struct Reset(Option<std::time::Instant>);
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -111,7 +120,11 @@ fn capture_for_send_with_budget(
     }
     let _reset =
         Reset(SEND_DEADLINE.with(|slot| slot.replace(Some(std::time::Instant::now() + budget))));
-    repository_roots(paths).and_then(|roots| capture(&roots))
+    let roots = repository_roots(paths)?;
+    if roots.iter().any(|root| !root.join(".git").is_file()) {
+        return Err(LINKED_ONLY.into());
+    }
+    capture(&roots)
 }
 
 fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -388,7 +401,7 @@ impl Checkpoint {
         for root in &self.roots {
             validate_root(&root.path)?;
             if !root.path.join(".git").is_file() {
-                return Err("File restoration is available only in a linked worktree. You can rewind and keep the files.".into());
+                return Err(LINKED_ONLY.into());
             }
             let common = git(
                 &root.path,
@@ -483,49 +496,84 @@ mod tests {
         .unwrap();
         dir
     }
+    fn linked_worktree() -> (tempfile::TempDir, PathBuf) {
+        let project = repo();
+        git(
+            project.path(),
+            None,
+            &["worktree", "add", "--detach", "linked", "HEAD"],
+        )
+        .unwrap();
+        let linked = project.path().join("linked");
+        (project, linked)
+    }
+
+    #[test]
+    fn send_skips_main_checkout_before_git_even_in_mixed_workspaces() {
+        let (project, linked) = linked_worktree();
+        let main = project.path().to_path_buf();
+        for paths in [vec![main.clone()], vec![linked, main.clone()]] {
+            // No time for even one Git subprocess.
+            assert_eq!(
+                capture_for_send_with_budget(&paths, std::time::Duration::ZERO).unwrap_err(),
+                LINKED_ONLY
+            );
+        }
+        let nested = main.join("src");
+        fs_err::create_dir(&nested).unwrap();
+        assert_eq!(
+            capture_for_send_with_budget(&[nested], std::time::Duration::from_secs(5)).unwrap_err(),
+            LINKED_ONLY
+        );
+        assert!(
+            git(&main, None, &["for-each-ref", "refs/grove/checkpoints"])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn send_checkpoint_preserves_worktrees_within_its_budget() {
-        let directory = repo();
+        let (_project, directory) = linked_worktree();
         // This verifies capture correctness, not external Git process latency.
         // Keep the public 500ms dispatch budget and its slow-filter bound test.
         let checkpoint = capture_for_send_with_budget(
-            &[directory.path().to_path_buf()],
+            std::slice::from_ref(&directory),
             std::time::Duration::from_secs(5),
         )
         .unwrap();
         assert_eq!(checkpoint.roots.len(), 1);
+        checkpoint.validate_linked_worktrees().unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn send_checkpoint_bounds_slow_git_filters_and_resets_budget() {
-        let directory = repo();
+        let (_project, directory) = linked_worktree();
         git(
-            directory.path(),
+            directory.as_path(),
             None,
             &["config", "filter.slow.clean", "sleep 5; cat"],
         )
         .unwrap();
-        fs_err::write(
-            directory.path().join(".gitattributes"),
-            "tracked filter=slow\n",
-        )
-        .unwrap();
-        fs_err::write(directory.path().join("tracked"), "changed").unwrap();
+        fs_err::write(directory.join(".gitattributes"), "tracked filter=slow\n").unwrap();
+        fs_err::write(directory.join("tracked"), "changed").unwrap();
         let started = std::time::Instant::now();
-        assert!(capture_for_send(&[directory.path().to_path_buf()]).is_err());
+        assert!(capture_for_send(std::slice::from_ref(&directory))
+            .unwrap_err()
+            .contains("exceeded its time budget"));
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
         assert!(SEND_DEADLINE.with(std::cell::Cell::get).is_none());
         // No partial checkpoint escaped; a subsequent ordinary snapshot works.
         git(
-            directory.path(),
+            directory.as_path(),
             None,
             &["config", "filter.slow.clean", "cat"],
         )
         .unwrap();
-        assert!(capture(&[directory.path().to_path_buf()]).is_ok());
+        assert!(capture(std::slice::from_ref(&directory)).is_ok());
         assert_eq!(
-            fs_err::read_to_string(directory.path().join("tracked")).unwrap(),
+            fs_err::read_to_string(directory.join("tracked")).unwrap(),
             "changed"
         );
     }
