@@ -211,6 +211,8 @@ pub fn export(theme: &str) -> Result<Snapshot, String> {
         ("icon_sm", ICON_SM),
         ("control_h", CONTROL_H),
         ("radius_control", RADIUS_CONTROL),
+        ("radius_group", RADIUS_GROUP),
+        ("icon_btn_w", ICON_BTN_W),
         ("radius_panel", RADIUS_PANEL),
         ("row_px", ROW_PX),
         ("row_py", ROW_PY),
@@ -237,15 +239,26 @@ pub fn export(theme: &str) -> Result<Snapshot, String> {
         font_data.insert(path.to_owned(), STANDARD.encode(&asset.data));
     }
     // This is the certified pilot's allowlist, not a duplicate icon implementation.
-    let icons = ["plus", "play", "folder", "check", "reset", "status-working"]
-        .into_iter()
-        .map(|name| {
-            (
-                name.to_owned(),
-                icons::svg_for_path(&format!("icons/{name}.svg")).unwrap(),
-            )
-        })
-        .collect();
+    let icons = [
+        "plus",
+        "play",
+        "folder",
+        "check",
+        "reset",
+        "status-working",
+        "refresh",
+        "list",
+        "git-branch",
+        "gallery",
+    ]
+    .into_iter()
+    .map(|name| {
+        (
+            name.to_owned(),
+            icons::svg_for_path(&format!("icons/{name}.svg")).unwrap(),
+        )
+    })
+    .collect();
     let mut result = Snapshot {
         schema_version: SCHEMA_VERSION,
         rem_base: crate::zoom::REM_BASE,

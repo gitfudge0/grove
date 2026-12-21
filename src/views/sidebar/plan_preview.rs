@@ -4,12 +4,20 @@ use grove_core::visuals::Reference;
 
 impl Sidebar {
     pub(super) fn selected_plan_artifacts(&self, cx: &App) -> Vec<Reference> {
-        let Some(Selection::Session(id)) = self.selection else {
+        let Some(Selection::Session(id) | Selection::Home(id)) = self.selection else {
             return Vec::new();
         };
         let Some(session) = self.runtime.read(cx).registry.read(cx).codex(id) else {
             return Vec::new();
         };
+        if !self.is_zen() {
+            return session
+                .read(cx)
+                .state
+                .pending_plans()
+                .filter_map(|plan| plan.publication.clone())
+                .collect();
+        }
         let mut seen = std::collections::HashSet::new();
         let mut plans: Vec<_> = session
             .read(cx)
@@ -34,7 +42,7 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let Some(Selection::Session(id)) = self.selection else {
+        let Some(Selection::Session(id) | Selection::Home(id)) = self.selection else {
             return None;
         };
         let plans = self.selected_plan_artifacts(cx);
@@ -80,7 +88,7 @@ impl Sidebar {
                         .child(reference.title.clone()),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.selection == Some(Selection::Session(id)) {
+                    if matches!(this.selection, Some(Selection::Session(active) | Selection::Home(active)) if active == id) {
                         if let Some(view) = this.codex_views.get(&id) {
                             view.read(cx)
                                 .html

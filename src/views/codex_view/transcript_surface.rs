@@ -123,6 +123,10 @@ impl CodexView {
             }
             remote_rows.get(&crate::remote::artifacts::anchor(item["id"].as_str()?))
         };
+        let jump_target = self
+            .pending_history_jump
+            .take()
+            .and_then(|jump| jump.resolve(state));
         let history_start = {
             let following = near_bottom
                 && !self.composer_collapsed
@@ -130,17 +134,21 @@ impl CodexView {
                 && !gpui_component::text::has_active_text_selection(window, cx)
                 && window.text_selection_snapshot(cx).is_none();
             self.turn_history
-                .sync(&state.saved.items, &transcript.minimap_entries, following)
+                .sync(&state.saved.items, &transcript.minimap_entries, following);
+            if let Some(target) = jump_target {
+                self.turn_history.reveal_through(
+                    target,
+                    &state.saved.items,
+                    &transcript.minimap_entries,
+                );
+            }
+            self.turn_history.start
         };
         let response_groups = &transcript.response_groups;
         let response_ends = &transcript.response_ends;
         let minimap_entries = &transcript.minimap_entries;
         let mut minimap_anchors = Vec::new();
         // Only the pending jump needs the first child at or after its item.
-        let jump_target = self
-            .pending_history_jump
-            .take()
-            .map(|i| i.max(history_start));
         let mut jump_child = None;
         let mut message_child = 0;
         let mut rendered_selection_keys = HashSet::new();
@@ -268,7 +276,15 @@ impl CodexView {
                 .header(state, &transcript.prepared, index)
                 .filter(|_| !self.remote_target.as_ref().is_some_and(|t| t.session == 0))
             {
+                // An invisible checklist can coincide with the beginning of a
+                // work block. Its jump should align the first visible content
+                // below that heading, even on the first frame after remount.
+                let task_header = jump_child == Some(message_child)
+                    && jump_target.is_some_and(|i| tasks::is_checklist(&state.saved.items[i]));
                 message_child += 1;
+                if task_header {
+                    jump_child = Some(message_child);
+                }
                 let expanded = self.expanded.contains(&key);
                 let focus_key = format!(
                     "work-header:{}:{index}:{key}",
@@ -370,7 +386,7 @@ impl CodexView {
                 continue;
             }
             if tasks::is_checklist(item) || grove_core::activity::is_internal(item) {
-                // Checklist updates belong in the docked panel, not the transcript.
+                // The session pane owns checklist updates.
                 continue;
             }
             let tool = is_tool_item(item);
@@ -707,7 +723,9 @@ impl CodexView {
             }
         }
         if jump_target.is_some() {
-            let child = jump_child.unwrap_or(message_child.saturating_sub(1));
+            let child = jump_child
+                .unwrap_or(message_child)
+                .min(message_child.saturating_sub(1));
             self.jump_to_message(child, window, cx);
         }
         self.prune_idle_snippets(&rendered_selection_keys);

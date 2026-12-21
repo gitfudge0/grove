@@ -48,6 +48,42 @@ fn generated_composition_compiles_with_ordinary_test_bindings() {
     assert_eq!(bindings.run_label.as_ref(), "Run");
 }
 
+#[test]
+fn session_tabs_use_the_approved_static_composition_with_runtime_selection() {
+    use crate::views::session_pane::tabs;
+    let snapshot = contract::export("grove-dark").unwrap();
+    let mut doc: Document = serde_json::from_str(include_str!(
+        "../../ui-references/fixtures/session-pane.json"
+    ))
+    .unwrap();
+    // Host font and renderer fingerprints vary. Generation must still reproduce
+    // the entire checked-in composition after binding the current host contract.
+    doc.contract_hash = snapshot.contract_hash.clone();
+    doc.owners = contract::effective_owners(&snapshot);
+    let generated = generate::generate(&doc, &snapshot).unwrap();
+    assert_eq!(
+        generated.lines().skip(3).collect::<Vec<_>>(),
+        include_str!("../views/session_pane/tabs.rs")
+            .lines()
+            .skip(3)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(tabs::LAYOUT_HASH, generate::layout_hash(&doc));
+    assert!(tabs::Bindings::fixture(std::rc::Rc::new(|_, _, _| panic!(
+        "tab faces own no actions"
+    )))
+    .tab_group
+    .is_none());
+    let mut invalid = doc.clone();
+    invalid.root.kind = document::Kind::Column;
+    assert!(document::validate(&invalid, &snapshot).is_err());
+    let mut invalid = doc.clone();
+    invalid.root.children[1].icon = None;
+    assert!(document::validate(&invalid, &snapshot).is_err());
+    doc.root.children[0].layout.width = document::Width::Auto;
+    assert!(document::validate(&doc, &snapshot).is_err());
+}
+
 fn output() -> PathBuf {
     PathBuf::from(std::env::var("GROVE_REFERENCE_OUTPUT").expect("GROVE_REFERENCE_OUTPUT"))
 }

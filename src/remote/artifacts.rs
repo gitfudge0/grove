@@ -207,7 +207,7 @@ fn row(a: &Artifact, saved: &SavedSession) -> Option<Row> {
             .filter(|c| !c.is_control())
             .take(256)
             .collect(),
-        kind: a.kind.to_owned(),
+        kind: a.session_kind().to_owned(),
         updated_at: a.updated_at,
         extension,
     })
@@ -402,6 +402,9 @@ mod tests {
                 panic!()
             };
             assert_eq!(rows.len(), PAGE);
+            assert!(rows
+                .iter()
+                .all(|row| row.kind == "Dashboard" && row.extension.is_none()));
             assert!(rows
                 .iter()
                 .all(|row| row.anchor == Some(anchor("private-item"))));

@@ -1,9 +1,8 @@
 //! Connection recovery, context usage, review summary, and provider notices.
 
 use super::{
-    action_key, c, codex, composer_tray, form_action, literal_notice_text, question_key, rpx,
-    status, Action, CodexView, CodexViewEvent, HashSet, StatusKind, CHAT_MAX_W, TASK_LABEL_INSET,
-    TASK_MARK_INSET, TASK_STRIP_HEAD_H, TOOL_DETAIL_MAX_H,
+    action_key, c, codex, composer_tray, form_action, literal_notice_text, rpx, status, Action,
+    CodexView, CodexViewEvent, StatusKind, CHAT_MAX_W, TOOL_DETAIL_MAX_H,
 };
 use crate::views::tokens::{
     CHROME_CONTROL_H, CONTROL_H, ICON_MD, ICON_SM, RADIUS_CONTROL, SPACE_3XL, SPACE_LG, SPACE_MD,
@@ -21,6 +20,9 @@ const CONTEXT_WARN_PERCENT: u32 = 80;
 const CONTEXT_RING_STROKE: f32 = 1.5;
 /// Polyline segments per full turn of the context ring.
 const CONTEXT_RING_SEGMENTS: f32 = 48.0;
+// Attached status trays align their summaries with the leading status and label slots.
+const STATUS_MARK_INSET: f32 = ICON_MD + SPACE_SM;
+const STATUS_LABEL_INSET: f32 = STATUS_MARK_INSET + ICON_SM + SPACE_LG;
 const TOOL_WARNING_COPY_BASIS: f32 = 270.0;
 const TOOL_WARNING_LIST_MAX_H: f32 = 90.0;
 const TOOL_WARNING_INSET: f32 = ICON_SM + ICON_MD + 2.0 * SPACE_SM;
@@ -195,39 +197,6 @@ fn context_ring(fraction: f32, color: gpui::Hsla) -> impl IntoElement {
 }
 
 impl CodexView {
-    pub(super) fn sync_status_cards(&mut self, state: &codex::Snapshot) {
-        let mut keys = HashSet::new();
-        if state.session_status() == "Review" {
-            if let Some(period) = state.review_completion() {
-                keys.insert(format!("review:{period}"));
-            }
-        }
-        if state.error.is_some() || state.status == codex::Status::Disconnected {
-            keys.insert(format!("notice:{:?}:{:?}", state.status, state.error));
-        }
-        if state.plan_ready() {
-            for plan in &state.saved.rich_plans.revisions {
-                keys.insert(format!(
-                    "plan:{}:{}",
-                    plan.document.plan_id, plan.document.revision_id
-                ));
-            }
-        }
-        for approval in &state.approvals {
-            keys.insert(Self::approval_key(approval, state.interaction_epoch));
-        }
-        for question in &state.questions {
-            keys.insert(question_key(state, question));
-        }
-        for request in &state.elicitations {
-            keys.insert(format!("elicitation:{request:?}"));
-        }
-        if keys.difference(&self.status_card_keys).next().is_some() {
-            self.tasks_expanded = false;
-        }
-        self.status_card_keys = keys;
-    }
-
     pub(super) fn status_card_header(
         &self,
         key: &'static str,
@@ -239,7 +208,7 @@ impl CodexView {
         super::super::components::inline_disclosure(key, label)
             .debug_selector(move || key.into())
             .w_full()
-            .h(rpx(TASK_STRIP_HEAD_H))
+            .h(rpx(CONTROL_H))
             .justify_start()
             .gap(rpx(SPACE_SM))
             .text_size(rpx(TEXT_SMALL))
@@ -267,7 +236,7 @@ impl CodexView {
             }))
     }
 
-    /// Current session feedback shares the task dock’s exact horizontal inset.
+    /// Current session feedback shares the attached composer tray inset.
     pub(super) fn session_review(
         &self,
         attached_above: bool,
@@ -331,17 +300,15 @@ impl CodexView {
                                 })
                                 .when(summary.is_none(), |header| {
                                     header.child(
-                                        div()
-                                            .h(rpx(TASK_STRIP_HEAD_H))
-                                            .flex()
-                                            .items_center()
-                                            .child(status::label(
+                                        div().h(rpx(CONTROL_H)).flex().items_center().child(
+                                            status::label(
                                                 "session-review-status",
                                                 StatusKind::Success,
                                                 "Ready for review",
                                                 ICON_SM,
                                                 cx,
-                                            )),
+                                            ),
+                                        ),
                                     )
                                 }),
                         )
@@ -389,7 +356,7 @@ impl CodexView {
                             .id("session-review-summary")
                             .debug_selector(|| "session-review-summary".into())
                             .line_clamp(2)
-                            .pl(rpx(TASK_MARK_INSET))
+                            .pl(rpx(STATUS_MARK_INSET))
                             .pb(rpx(SPACE_LG))
                             .text_size(rpx(TEXT_SMALL))
                             .text_color(c::FG_DIM())
@@ -626,7 +593,7 @@ impl CodexView {
                     |panel| {
                         panel.child(
                             div()
-                                .pl(rpx(TASK_LABEL_INSET))
+                                .pl(rpx(STATUS_LABEL_INSET))
                                 .pb(rpx(SPACE_LG))
                                 .child(content),
                         )

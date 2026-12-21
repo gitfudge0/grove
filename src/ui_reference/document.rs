@@ -41,6 +41,8 @@ pub enum Kind {
     Icon,
     DenseAction,
     CheckoutRow,
+    /// Presentation only. Interactive tabs own selection and focus at runtime.
+    TabFace,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -143,14 +145,17 @@ fn validate_node(
     if n.kind != Kind::DenseAction && n.state != State::Rest {
         return Err(format!("{}: state only supported on dense_action", n.id));
     }
-    let text_bearing = matches!(n.kind, Kind::Text | Kind::DenseAction | Kind::CheckoutRow);
+    let text_bearing = matches!(
+        n.kind,
+        Kind::Text | Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace
+    );
     if if text_bearing {
         !(n.text.is_some() ^ n.text_binding.is_some())
     } else {
         n.text.is_some() || n.text_binding.is_some()
     } {
         return Err(format!(
-            "{}: text is required only on text/action/checkout_row",
+            "{}: text is required only on text/action/checkout_row/tab_face",
             n.id
         ));
     }
@@ -218,7 +223,11 @@ fn validate_node(
     if n.kind != Kind::DenseAction && n.action.is_some() {
         return Err(format!("{}: action belongs to dense_action", n.id));
     }
-    if matches!(n.kind, Kind::Text | Kind::Icon | Kind::DenseAction) && !n.children.is_empty() {
+    if matches!(
+        n.kind,
+        Kind::Text | Kind::Icon | Kind::DenseAction | Kind::TabFace
+    ) && !n.children.is_empty()
+    {
         return Err(format!("{}: leaf node cannot contain children", n.id));
     }
     if n.kind == Kind::CheckoutRow
@@ -243,6 +252,16 @@ fn validate_node(
                 && n.color.is_none()
                 && default_leaf
                 && n.layout.width == Width::Auto
+                && n.layout.text_policy == TextPolicy::SingleLine
+        }
+        Kind::TabFace => {
+            n.icon.is_some()
+                && n.text.is_some()
+                && n.text_role.as_deref() == Some("text_small")
+                && matches!(n.color.as_deref(), Some("foreground" | "supporting"))
+                && n.layout.gap == "space_sm"
+                && n.layout.padding == "space_sm"
+                && n.layout.width == Width::Fill
                 && n.layout.text_policy == TextPolicy::SingleLine
         }
         Kind::CheckoutRow => {
@@ -271,6 +290,9 @@ fn validate_node(
         ));
     }
     for child in &n.children {
+        if child.kind == Kind::TabFace && n.kind != Kind::Row {
+            return Err(format!("{}: tab face requires a row", child.id));
+        }
         validate_node(child, depth + 1, ids, actions, values, s)?;
     }
     Ok(())
@@ -317,6 +339,9 @@ pub fn validate(doc: &Document, snapshot: &Snapshot) -> Result<(), String> {
             return Err(format!("invalid/conflicting value binding {key:?}"));
         }
     }
+    if doc.root.kind == Kind::TabFace {
+        return Err("tab face requires a row".into());
+    }
     let mut ids = BTreeSet::new();
     validate_node(&doc.root, 0, &mut ids, &actions, &doc.values, snapshot)?;
     let mut used_values = BTreeSet::new();
@@ -359,7 +384,10 @@ pub fn validate(doc: &Document, snapshot: &Snapshot) -> Result<(), String> {
     let authored = ids.clone();
     let mut error = None;
     doc.root.walk(&mut |n| {
-        if matches!(n.kind, Kind::DenseAction | Kind::CheckoutRow) {
+        if matches!(
+            n.kind,
+            Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace
+        ) {
             for suffix in ["label", "icon"] {
                 let id = format!("{}-{suffix}", n.id);
                 if authored.contains(&id) || !ids.insert(id.clone()) {
@@ -520,6 +548,7 @@ pub fn validate_measurement(
             Kind::Icon => "icon",
             Kind::DenseAction => "dense_action",
             Kind::CheckoutRow => "checkout_row",
+            Kind::TabFace => "tab_face",
         };
         let is_text = n.kind == Kind::Text;
         let fill = if n.kind == Kind::DenseAction {
@@ -529,6 +558,14 @@ pub fn validate_measurement(
                     State::Loading => "rail_loading",
                     State::Hover | State::Focus => "hover",
                     State::Rest => "rail",
+                }],
+            )
+        } else if n.kind == Kind::TabFace {
+            Some(
+                s.colors_rgba[if n.color.as_deref() == Some("foreground") {
+                    "hover"
+                } else {
+                    "rail"
                 }],
             )
         } else if n.kind == Kind::Surface {
@@ -561,7 +598,9 @@ pub fn validate_measurement(
                     None
                 },
                 truncate: false,
-                radius: if n.kind == Kind::Surface {
+                radius: if n.kind == Kind::TabFace {
+                    Some(s.tokens["radius_group"] * ratio)
+                } else if n.kind == Kind::Surface {
                     Some(0.)
                 } else {
                     (n.kind == Kind::DenseAction)
@@ -570,8 +609,13 @@ pub fn validate_measurement(
                 fill,
             },
         );
-        if matches!(n.kind, Kind::DenseAction | Kind::CheckoutRow) {
-            let color = s.colors_rgba[if n.kind == Kind::CheckoutRow {
+        if matches!(
+            n.kind,
+            Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace
+        ) {
+            let color = s.colors_rgba[if n.kind == Kind::TabFace {
+                n.color.as_deref().unwrap()
+            } else if n.kind == Kind::CheckoutRow {
                 "foreground"
             } else {
                 match n.state {
@@ -585,7 +629,9 @@ pub fn validate_measurement(
                 Expected {
                     kind: "text",
                     text: n.source(&doc.values).map(str::to_owned),
-                    size: Some(if n.kind == Kind::CheckoutRow {
+                    size: Some(if n.kind == Kind::TabFace {
+                        s.tokens["text_small"] * ratio
+                    } else if n.kind == Kind::CheckoutRow {
                         s.checkout_row["text_size"].as_f64().unwrap() as f32 * ratio
                     } else {
                         s.dense_action["text_size"].as_f64().unwrap() as f32 * ratio
@@ -703,6 +749,9 @@ pub fn validate_measurement(
                 return Err(format!(
                     "{id}: actual native button recipe differs from exported design system"
                 ));
+            }
+            if e.kind == "tab_face" && n.bounds.height != s.tokens["icon_btn_w"] * ratio {
+                return Err(format!("{id}: wrong native tab height"));
             }
             if e.kind == "dense_action"
                 && n.bounds.height != s.dense_action["height"].as_f64().unwrap() as f32 * ratio

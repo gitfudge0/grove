@@ -48,9 +48,13 @@ impl Sidebar {
                 CodexViewEvent::DescribeChanges(preference, source) if matches!(this.selection, Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id) => {
                     this.invoke_description_skill(preference.clone(), source.clone(), cx);
                 }
+                CodexViewEvent::TaskJump if matches!(this.selection, Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id) => {
+                    this.finish_task_jump(cx);
+                }
                 CodexViewEvent::FileOpened if matches!(this.selection, Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id) => {
                     this.files_active = true;
                     this.files_owner = this.selection.clone();
+                    this.checkout_panel.panel_motion = None;
                     this.checkout_panel.hidden = false;
                     this.checkout_panel.side_chat_owner = None;
                     this.hide_review();
@@ -59,6 +63,7 @@ impl Sidebar {
                 }
                 CodexViewEvent::FileClosed if matches!(this.selection, Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id) => {
                     this.files_active = false;
+                    this.checkout_panel.panel_motion = None;
                     this.checkout_panel.hidden = false;
                     this.checkout_panel.side_chat_owner = None;
                     cx.notify();
@@ -66,6 +71,35 @@ impl Sidebar {
                 _ => {}
             }
         }));
+    }
+
+    /// A compact page can mount before (or instead of) the conversation.
+    /// Both surfaces use the same view, subscriptions and task jump destinations.
+    pub(in crate::views::sidebar) fn ensure_conversation_view(
+        &mut self,
+        id: crate::entities::session_registry::SessionId,
+        session: &gpui::Entity<crate::entities::codex_session::CodexSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (gpui::Entity<crate::views::codex_view::CodexView>, bool) {
+        session.update(
+            cx,
+            crate::entities::codex_session::CodexSession::ensure_connected,
+        );
+        let newly_created = !self.codex_views.contains_key(&id);
+        let view = self
+            .codex_views
+            .entry(id)
+            .or_insert_with(|| {
+                cx.new(|cx| crate::views::codex_view::CodexView::new(session.clone(), window, cx))
+            })
+            .clone();
+        if newly_created {
+            // The session page may have been composed earlier in this frame.
+            cx.notify();
+            self.observe_session_view_events(id, &view, cx);
+        }
+        (view, newly_created)
     }
 
     pub(in crate::views::sidebar) fn terminal_content(
@@ -77,26 +111,7 @@ impl Sidebar {
     ) -> Option<AnyElement> {
         let native = self.runtime.read(cx).registry.read(cx).codex(id).cloned();
         let native_view = if let Some(session) = native.as_ref() {
-            session.update(
-                cx,
-                crate::entities::codex_session::CodexSession::ensure_connected,
-            );
-            let newly_created = !self.codex_views.contains_key(&id);
-            let view = self
-                .codex_views
-                .entry(id)
-                .or_insert_with(|| {
-                    cx.new(|cx| {
-                        crate::views::codex_view::CodexView::new(session.clone(), window, cx)
-                    })
-                })
-                .clone();
-            if newly_created {
-                // The tools section precedes the canvas in render order. Publish the
-                // newly constructed plan entities on the next parent render.
-                cx.notify();
-                self.observe_session_view_events(id, &view, cx);
-            }
+            let (view, newly_created) = self.ensure_conversation_view(id, session, window, cx);
             let description_scope = self.description_scope_for_session(id);
             let review_scope = self.review_scope_for_session(id);
             view.update(cx, |view, cx| {
@@ -111,10 +126,6 @@ impl Sidebar {
                     cx.notify();
                 }
                 view.set_script_runtime(self.runtime.clone(), cx);
-                if view.agents_in_checkout != self.checkout_panel.agents_visible {
-                    view.agents_in_checkout = self.checkout_panel.agents_visible;
-                    cx.notify();
-                }
             });
             self.canvas_focus_observers.entry(id).or_insert_with(|| {
                 cx.on_focus_in(&view.focus_handle(cx), window, move |this, _, cx| {
@@ -304,11 +315,15 @@ impl Sidebar {
             self.selection,
             Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id
         );
+        let tight = !grid
+            && bounds.get().size.width
+                < rpx(crate::views::session_pane::HEADER_PATH_MIN).to_pixels(window.rem_size());
         let compact_status =
             bounds.get().size.width <= rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size());
         let toggle_width = CHROME_CONTROL_H + 2. * crate::views::tokens::SIDEBAR_CONTENT_INSET;
         let caption_width = crate::platform::window_chrome::trailing_inset(window);
         self.shares_window_header = !cfg!(target_os = "macos")
+            && self.checkout_panel.frame.is_none()
             && !grid
             && Self::logical_window_width(window)
                 - self.rail_width(window, cx).max(toggle_width)
@@ -335,9 +350,13 @@ impl Sidebar {
                         let compact_threshold =
                             rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size());
                         let was_compact = bounds.get().size.width <= compact_threshold;
+                        let tight_threshold = rpx(crate::views::session_pane::HEADER_PATH_MIN)
+                            .to_pixels(window.rem_size());
+                        let was_tight = bounds.get().size.width < tight_threshold;
                         bounds.set(rect);
                         if was_wide != (rect.size.width > threshold)
                             || was_compact != (rect.size.width <= compact_threshold)
+                            || was_tight != (rect.size.width < tight_threshold)
                         {
                             cx.notify(header_owner);
                         }
@@ -410,9 +429,46 @@ impl Sidebar {
             format!("canvas-session-status-{}-{}", id.raw(), status_label),
             cx,
         );
-        let task_progress = native.as_ref().filter(|_| grid).and_then(|native| {
-            self.header_task_progress(id, native.read(cx).state.status, window, cx)
-        });
+        let task_progress = if grid {
+            native.as_ref().and_then(|native| {
+                self.header_task_progress(id, native.read(cx).state.status, window, cx)
+            })
+        } else if active
+            && self.checkout_panel.toggle_available
+            && (self.checkout_panel.frame.is_none()
+                || self.files_active
+                || self.checkout_panel.side_chat_owner.is_some()
+                || self
+                    .checkout_panel
+                    .pages
+                    .get(&id)
+                    .is_some_and(|s| s.page != crate::views::session_pane::Page::Session))
+        {
+            self.codex_views
+                .get(&id)
+                .and_then(|view| {
+                    view.update(
+                        cx,
+                        crate::views::codex_view::CodexView::session_task_progress,
+                    )
+                })
+                .map(|progress| {
+                    crate::views::session_pane::task_shortcut(
+                        progress,
+                        tight || (compact_status && progress.1 >= 100),
+                        cx.listener(|this, _, w, cx| {
+                            this.select_session_page(
+                                crate::views::session_pane::Page::Session,
+                                w,
+                                cx,
+                            );
+                        }),
+                    )
+                    .into_any_element()
+                })
+        } else {
+            None
+        };
         let header_status = div()
             .flex_shrink_0()
             .flex()
@@ -421,7 +477,7 @@ impl Sidebar {
             .child(status)
             .when_some(task_progress, gpui::ParentElement::child)
             .into_any_element();
-        let breadcrumbs = (home || !meta.project.is_empty()).then(|| {
+        let breadcrumbs = (!tight && (home || !meta.project.is_empty())).then(|| {
             self.session_breadcrumbs(
                 id,
                 if home {
@@ -495,7 +551,8 @@ impl Sidebar {
                     .when(
                         !grid
                             && self.checkout_panel.toggle_available
-                            && (self.checkout_panel.hidden
+                            && (native.is_some()
+                                || self.checkout_panel.hidden
                                 || Self::logical_window_width(window)
                                     < super::super::checkout_panel::WIDE_VIEWPORT),
                         |actions| actions.w(rpx(CHROME_CONTROL_H * 3. + SPACE_MD * 2. + SPACE_3XL)),

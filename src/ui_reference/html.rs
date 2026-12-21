@@ -99,7 +99,10 @@ fn box_node(id: &str, nodes: &BTreeMap<String, super::native::MeasuredNode>, svg
 }
 fn visit(n: &Node, nodes: &BTreeMap<String, super::native::MeasuredNode>, svg: &mut String) {
     box_node(&n.id, nodes, svg);
-    if matches!(n.kind, Kind::CheckoutRow | Kind::DenseAction) {
+    if matches!(
+        n.kind,
+        Kind::CheckoutRow | Kind::DenseAction | Kind::TabFace
+    ) {
         if n.icon.is_some() {
             box_node(&format!("{}-icon", n.id), nodes, svg);
         }

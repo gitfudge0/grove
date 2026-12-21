@@ -1,63 +1,72 @@
-//! Read-only transcript checklist, completion summary, and task markers.
+//! Session-owned task progress, disclosure and transcript navigation.
 
 use super::{
-    action_key, c, codex, composer_tray, hash_transcript_value, rpx, task_mark, task_meter, tasks,
-    tooltip, CodexView, Hash, Hasher, StatusKind, TaskList, TaskPhase, TaskStatus,
-    COMPOSER_MENU_MAX_H,
+    action_key, c, codex, rpx, task_mark, task_meter, tasks, tooltip, CodexSession, CodexView,
+    CodexViewEvent, StatusKind, TaskList, TaskPhase, TaskStatus,
 };
-use crate::views::tokens::{
-    CONTROL_H, ICON_BTN_W, ICON_MD, ICON_SM, MOTION_SLOW_MS, RADIUS_CONTROL, RADIUS_GROUP,
-    SPACE_2XL, SPACE_LG, SPACE_SM, TEXT_MICRO, TEXT_SMALL,
+use crate::views::{
+    components::focusable_inline_disclosure,
+    tokens::{
+        CARD_LINE_SM_H, CONTROL_H, ICON_MD, ICON_SM, MOTION_SLOW_MS, RADIUS_CONTROL, SPACE_2XL,
+        SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_SMALL,
+    },
 };
 use gpui::prelude::{
-    FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled,
+    FluentBuilder, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled,
 };
-use gpui::AnimationExt as _;
-use gpui::{div, App, Context, Window};
+use gpui::{
+    div, AnimationExt as _, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
+    Subscription, WeakEntity, Window,
+};
+use grove_core::activity::{self, Step, StepStatus};
 
-/// The task strip header uses the compact control height.
-pub(super) const TASK_STRIP_HEAD_H: f32 = CONTROL_H;
-
-/// One task row in the expanded strip (product/design.md row-h).
-const TASK_ROW_H: f32 = CONTROL_H + SPACE_SM;
-/// Rows reserve the header disclosure column before their status mark.
-pub(super) const TASK_MARK_INSET: f32 = ICON_MD + SPACE_SM;
-pub(super) const TASK_LABEL_INSET: f32 = TASK_MARK_INSET + ICON_SM + SPACE_LG;
+const TASK_METER_W: f32 = 46.;
+const FOLD_AFTER: usize = 8;
+const MIN_COMPLETED: usize = 5;
 /// One full turn of the running task mark.
 const TASK_SPINNER_PERIOD: std::time::Duration =
     std::time::Duration::from_millis(MOTION_SLOW_MS * 4);
 /// Clock ticks per spinner frame, the inverse of `animation_clock::spinner_frame`.
 pub(super) const SPINNER_TICKS_PER_FRAME: u64 = 3;
 
-/// The agent's checklist, derived once per checklist change rather than per frame.
+/// Only checklist and accepted activity updates affect the projection. Keep the
+/// shared transcript snapshot so a streaming suffix can be checked independently
+/// of its length, including after a rewind or an equal-length replacement.
+#[derive(Default)]
 pub(super) struct TaskCache {
-    pub(super) key: u64,
+    source: codex::TranscriptItems,
     pub(super) list: Option<TaskList>,
+    steps: Vec<Step>,
 }
 
-/// Changes when a checklist snapshot changes or transcript indices change, so
-/// streaming text reuses the cache.
-pub(super) fn task_cache_key<T: std::borrow::Borrow<serde_json::Value>>(items: &[T]) -> u64 {
-    let mut hasher = rustc_hash::FxHasher::default();
-    items.len().hash(&mut hasher);
-    for (index, item) in items.iter().enumerate() {
-        let item = item.borrow();
-        if tasks::is_checklist(item) {
-            index.hash(&mut hasher);
-            hash_transcript_value(item, &mut hasher);
+impl TaskCache {
+    pub(super) fn refresh(&mut self, items: &codex::TranscriptItems) -> bool {
+        if self.source.revision() == items.revision() {
+            return false;
         }
-    }
-    hasher.finish()
-}
-
-pub(super) fn task_cache<T: std::borrow::Borrow<serde_json::Value>>(
-    items: &[T],
-    key: u64,
-) -> TaskCache {
-    TaskCache {
-        key,
-        list: tasks::current(items),
+        let prefix = items.common_prefix_len(&self.source);
+        let mut checklist = false;
+        let mut activity = false;
+        for item in self.source[prefix..].iter().chain(&items[prefix..]) {
+            checklist |= tasks::is_checklist(item);
+            activity |= activity::is_internal(item) || item["type"] == "userMessage";
+        }
+        self.source = items.clone();
+        if checklist {
+            self.list = tasks::current(items);
+        }
+        if checklist || activity {
+            self.steps = if self.list.as_ref().and_then(TaskList::current).is_some() {
+                activity::steps(items)
+                    .into_iter()
+                    .filter(|step| step.current_turn && step.status == StepStatus::InProgress)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        }
+        checklist || activity
     }
 }
 
@@ -80,17 +89,6 @@ pub(super) fn task_mark_phase(status: TaskStatus, phase: TaskPhase) -> TaskPhase
         TaskPhase::Running
     } else {
         phase
-    }
-}
-
-/// The status whose mark leads the strip header.
-pub(super) fn task_header_status(list: &TaskList) -> TaskStatus {
-    if list.all_done() {
-        TaskStatus::Completed
-    } else if list.current().is_some() {
-        TaskStatus::InProgress
-    } else {
-        TaskStatus::Pending
     }
 }
 
@@ -161,9 +159,6 @@ fn animated_task_mark_inner(
     cx: &App,
 ) -> gpui::AnyElement {
     let selector = match &id {
-        gpui::ElementId::Name(name) if name.as_ref() == "codex-task-strip-mark" => {
-            "codex-task-header-mark".to_owned()
-        }
         gpui::ElementId::NamedInteger(name, index) if name.as_ref() == "codex-task-row-mark" => {
             format!("codex-task-row-status-{index}")
         }
@@ -192,100 +187,173 @@ fn animated_task_mark_inner(
     }
 }
 
+/// A sibling of the conversation, also mounted while the narrow pane replaces
+/// it. Only the jump callback reaches back into the conversation.
+pub(super) struct SessionTasks {
+    owner: WeakEntity<CodexView>,
+    session: Entity<CodexSession>,
+    _updates: Subscription,
+    cache: TaskCache,
+    expanded: bool,
+    completed_open: bool,
+    row_focus: Vec<FocusHandle>,
+}
+
 impl CodexView {
-    /// Collapse once per arriving identity, never on a routine rerender.
-    pub(super) fn toggle_tasks(&mut self, cx: &mut Context<Self>) {
-        if self.composer_collapsed {
-            self.set_composer_collapsed(false, cx);
-            self.tasks_expanded = true;
-        } else {
-            self.tasks_expanded = !self.tasks_expanded;
-        }
-        cx.notify();
+    fn task_view(&mut self, cx: &mut Context<Self>) -> Entity<SessionTasks> {
+        self.session_tasks
+            .get_or_insert_with(|| {
+                let owner = cx.weak_entity();
+                let session = self.session.clone();
+                cx.new(|cx| SessionTasks {
+                    owner,
+                    _updates: cx.observe(&session, |_, _, cx| cx.notify()),
+                    session,
+                    cache: TaskCache::default(),
+                    expanded: true,
+                    completed_open: false,
+                    row_focus: Vec::new(),
+                })
+            })
+            .clone()
     }
 
-    /// The docked, read-only checklist; jumps identify the task’s transcript start.
-    pub(super) fn task_strip(
-        &self,
-        attached_above: bool,
-        list: &TaskList,
-        status: codex::Status,
-        jumps: Vec<usize>,
-        window: &Window,
+    pub(in crate::views) fn session_tasks(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.task_view(cx).into_any_element()
+    }
+
+    pub(in crate::views) fn session_task_progress(
+        &mut self,
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        // Browsing temporarily compacts both docked surfaces without changing
-        // the user's task disclosure preference.
-        let expanded = self.tasks_expanded && !self.composer_collapsed;
-        let phase = task_phase(status);
-        let (done, total) = (list.done(), list.total());
-        let summary = task_summary(list, phase);
-        let header_status = task_header_status(list);
-        let separator = || div().flex_shrink_0().text_color(c::FG_MUTE()).child("·");
-        let note = match (&summary, expanded) {
-            // Expanded, the rows carry the step; the header keeps only the state.
-            (TaskSummary::Waiting(_), true) => Some(
+    ) -> Option<(usize, usize)> {
+        self.task_view(cx).update(cx, |panel, cx| {
+            panel.refresh(cx);
+            panel
+                .cache
+                .list
+                .as_ref()
+                .map(|list| (list.done(), list.total()))
+        })
+    }
+}
+
+impl Render for SessionTasks {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh(cx);
+        let panel = div()
+            .id("codex-task-strip-panel")
+            .debug_selector(|| "codex-task-strip-panel".into())
+            .role(gpui::Role::Group)
+            .aria_label("Agent tasks")
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(rpx(SPACE_LG))
+            .px(rpx(SPACE_3XL))
+            .py(rpx(SPACE_2XL))
+            .text_size(rpx(TEXT_SMALL))
+            .text_color(c::FG_DIM());
+        let Some(list) = self.cache.list.as_ref() else {
+            self.row_focus.clear();
+            return panel.child(
                 div()
-                    .flex_shrink_0()
-                    .text_color(StatusKind::NeedsInput.color())
-                    .child("Waiting for you")
-                    .into_any_element(),
-            ),
-            (TaskSummary::Stopped(_), true) => Some(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(summary.text())
-                    .into_any_element(),
-            ),
-            (_, true) | (TaskSummary::None, false) => None,
-            // Trailing notes grow into the slack: GPUI truncates by summed glyph
-            // advances, which exceed a content-sized box's kerned width. The
-            // step therefore trails the fixed "Waiting for you".
-            (TaskSummary::Waiting(step), false) => Some(
-                div()
-                    .flex_1()
-                    .min_w_0()
+                    .id("codex-tasks-empty")
+                    .debug_selector(|| "codex-tasks-empty".into())
                     .flex()
-                    .items_center()
                     .gap(rpx(SPACE_LG))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(StatusKind::NeedsInput.color())
-                            .child("Waiting for you"),
-                    )
-                    .child(separator())
+                    .py(rpx(SPACE_SM))
+                    .child(crate::icons::icon("list", ICON_MD, c::FG_DIM()))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_color(c::FG())
-                            .child(step.clone()),
-                    )
-                    .into_any_element(),
-            ),
-            (TaskSummary::Now(label), false) => Some(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(c::FG())
-                    .child(label.clone())
-                    .into_any_element(),
-            ),
-            (TaskSummary::AllDone(_) | TaskSummary::Stopped(_), false) => Some(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(summary.text())
-                    .into_any_element(),
-            ),
+                            .flex()
+                            .flex_col()
+                            .gap(rpx(SPACE_SM))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c::FG())
+                                    .child("No tasks yet"),
+                            )
+                            .child("The agent’s checklist will appear here."),
+                    ),
+            );
         };
-        let progress = format!("{done} of {total} done");
+        let phase = task_phase(self.session.read(cx).state.status);
+        self.row_focus.resize_with(list.total(), || {
+            cx.focus_handle().tab_stop(true).tab_index(0)
+        });
+        let panel = panel.child(self.task_strip(list, phase, cx));
+        if !self.expanded {
+            return panel.when_some(list.current(), |panel, _| {
+                panel.child(
+                    div()
+                        .whitespace_normal()
+                        .child(task_summary(list, phase).text()),
+                )
+            });
+        }
+        let completed = list
+            .tasks
+            .iter()
+            .take_while(|task| task.status == TaskStatus::Completed)
+            .count();
+        let fold = list.total() > FOLD_AFTER && completed >= MIN_COMPLETED;
+        let mut rows = div()
+            .id("codex-task-list")
+            .debug_selector(|| "codex-task-list".into())
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .flex_shrink_0();
+        if let Some(explanation) = list.explanation.as_ref() {
+            rows = rows.child(
+                div()
+                    .id("codex-task-explanation")
+                    .debug_selector(|| "codex-task-explanation".into())
+                    .pl(rpx(ICON_SM + SPACE_LG))
+                    .pb(rpx(SPACE_MD))
+                    .whitespace_normal()
+                    .child(
+                        div()
+                            .debug_selector(|| "codex-task-explanation-text".into())
+                            .child(explanation.clone()),
+                    ),
+            );
+        }
+        if fold {
+            rows = rows.child(self.completed_disclosure(completed, cx));
+        }
+        for (index, task) in list.tasks.iter().enumerate() {
+            if index < completed && fold && !self.completed_open {
+                continue;
+            }
+            rows = rows.child(self.task_row(index, task, phase, window, cx));
+        }
+        panel.child(rows)
+    }
+}
+
+impl SessionTasks {
+    fn refresh(&mut self, cx: &App) {
+        self.cache.refresh(&self.session.read(cx).state.saved.items);
+    }
+
+    fn toggle(&mut self, cx: &mut Context<Self>) {
+        self.expanded = !self.expanded;
+        cx.notify();
+    }
+
+    fn task_strip(
+        &self,
+        list: &TaskList,
+        phase: TaskPhase,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (done, total) = (list.done(), list.total());
         let cluster = div()
             .id("codex-task-strip-summary")
             .debug_selector(|| "codex-task-strip-summary".into())
@@ -294,188 +362,228 @@ impl CodexView {
             .flex()
             .items_center()
             .gap(rpx(SPACE_LG))
-            .child(animated_task_mark(
-                "codex-task-strip-mark",
-                header_status,
-                task_mark_phase(header_status, phase),
-                cx,
-            ))
             .child(
                 div()
                     .debug_selector(|| "codex-task-header-label".into())
-                    .flex_shrink_0()
-                    .text_color(if expanded { c::FG() } else { c::FG_DIM() })
-                    .group_hover("neutral-control", |text| text.text_color(c::FG()))
+                    .flex_1()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c::FG())
                     .child("Tasks"),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(format!("{done}/{total}")),
-            )
-            .child(task_meter(done, total, ICON_BTN_W))
-            .when_some(note, |cluster, note| cluster.child(separator()).child(note));
-        let header = div()
-            .id("codex-task-strip")
+            .child(format!("{done}/{total}"))
+            .child(task_meter(done, total, TASK_METER_W));
+        focusable_inline_disclosure("codex-task-strip", format!("Tasks, {done} of {total} done"))
             .debug_selector(|| "codex-task-strip".into())
-            .role(gpui::Role::Button)
-            .cursor_pointer()
-            .group("neutral-control")
-            .aria_label(format!("Tasks, {progress}"))
-            .aria_description(summary.text())
-            .aria_expanded(expanded)
-            .tab_index(0)
+            .aria_description(task_summary(list, phase).text())
+            .aria_expanded(self.expanded)
             .w_full()
-            .h(rpx(TASK_STRIP_HEAD_H))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
+            .h(rpx(CONTROL_H))
             .gap(rpx(SPACE_SM))
-            .text_size(rpx(TEXT_SMALL))
-            .text_color(c::FG_DIM())
             .whitespace_nowrap()
-            .when(expanded, |style| style.text_color(c::FG()))
-            .hover(|style| style.text_color(c::FG()))
             .focus_visible(|style| style.bg(c::MENU_HOVER()))
             .child(crate::icons::icon(
-                if expanded { "chev-down" } else { "chev-right" },
-                ICON_MD,
-                if expanded { c::FG() } else { c::FG_DIM() },
+                if self.expanded {
+                    "chev-down"
+                } else {
+                    "chev-right"
+                },
+                ICON_SM,
+                c::FG_DIM(),
             ))
             .child(cluster)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if action_key(event) {
-                    this.toggle_tasks(cx);
+                    window.prevent_default();
+                    this.toggle(cx);
                     cx.stop_propagation();
                 }
             }))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_tasks(cx)));
-        let body = expanded.then(|| {
-            let mut rows = div()
-                .id("codex-task-list")
-                .debug_selector(|| "codex-task-list".into())
-                .flex_1()
-                .min_h_0()
-                .max_h(rpx(COMPOSER_MENU_MAX_H))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .when_some(list.explanation.clone(), |rows, explanation| {
-                    rows.child(
-                        div()
-                            .id("codex-task-explanation")
-                            .debug_selector(|| "codex-task-explanation".into())
-                            .pl(rpx(TASK_LABEL_INSET))
-                            .pr(rpx(SPACE_LG))
-                            .py(rpx(SPACE_SM))
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .whitespace_normal()
-                            .child(
-                                div()
-                                    .debug_selector(|| "codex-task-explanation-text".into())
-                                    .child(explanation),
-                            ),
-                    )
-                });
-            for (task_index, (task, child)) in list.tasks.iter().zip(jumps).enumerate() {
-                let current = task.status == TaskStatus::InProgress;
-                rows = rows.child(
-                    div()
-                        .id(("codex-task-row", task_index))
-                        .debug_selector(move || format!("codex-task-row-{task_index}"))
-                        .group("codex-task-row")
-                        .relative()
-                        .role(gpui::Role::Button)
-                        .cursor_pointer()
-                        .aria_label(format!("Jump to start: {}", task.step))
-                        .tooltip({
-                            let step = task.step.clone();
-                            move |window, cx| tooltip(step.clone(), window).build(window, cx)
-                        })
-                        .tab_index(0)
-                        .min_h(rpx(TASK_ROW_H))
-                        .flex()
-                        .items_center()
-                        .gap(rpx(SPACE_LG))
-                        .pl(rpx(TASK_MARK_INSET))
-                        .pr(rpx(SPACE_LG))
-                        .rounded(rpx(RADIUS_CONTROL))
-                        .text_size(rpx(TEXT_SMALL))
-                        .hover(|style| style.text_color(c::FG()))
-                        .focus_visible(|style| style.bg(c::MENU_HOVER()))
-                        .child(animated_task_mark(
-                            ("codex-task-row-mark", task_index),
-                            task.status,
-                            task_mark_phase(task.status, phase),
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .debug_selector(move || format!("codex-task-title-{task_index}"))
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(if task.status == TaskStatus::Completed {
-                                    c::FG_DIM()
-                                } else {
-                                    c::FG()
-                                })
-                                .when(current, |text| text.font_weight(gpui::FontWeight::MEDIUM))
-                                .child(task.step.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(("codex-task-jump", task_index))
-                                .debug_selector(move || format!("codex-task-jump-{task_index}"))
-                                // Reserve the action slot so revealing it never covers task text.
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .gap(rpx(SPACE_SM))
-                                .px(rpx(SPACE_LG))
-                                .rounded_r(rpx(RADIUS_GROUP))
-                                .bg(c::MENU_HOVER())
-                                .opacity(0.0)
-                                .group_hover("codex-task-row", |style| style.opacity(1.0))
-                                .text_size(rpx(TEXT_MICRO))
-                                .text_color(c::FG_DIM())
-                                .child(crate::icons::icon("arrow-up", ICON_SM, c::FG_DIM()))
-                                .child("Jump to start"),
-                        )
-                        .on_key_down(cx.listener(
-                            move |this, event: &gpui::KeyDownEvent, window, cx| {
-                                if action_key(event) {
-                                    this.jump_to_transcript_item(child, window, cx);
-                                    cx.stop_propagation();
-                                }
-                            },
-                        ))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.jump_to_transcript_item(child, window, cx);
-                        })),
-                );
-            }
-            rows
-        });
-        composer_tray(window)
-            .when(attached_above, gpui::Styled::rounded_none)
-            .id("codex-task-strip-panel")
-            .debug_selector(|| "codex-task-strip-panel".into())
-            // Balance the visible bottom attachment against the header's top inset.
-            .when(!expanded, |panel| panel.pb(rpx(SPACE_2XL + SPACE_LG)))
-            .when(!expanded, |panel| panel.bg(c::BG()))
-            .role(gpui::Role::Group)
-            .aria_label(format!("Agent tasks, {progress}"))
-            // Shrinks by default: in a short pane the strip yields height to
-            // the composer, its list scrolls, and the header row stays visible.
-            .min_h(rpx(TASK_STRIP_HEAD_H))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
+    }
+
+    fn completed_disclosure(&self, n: usize, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let label = format!("{n} completed");
+        focusable_inline_disclosure("codex-task-completed", label.clone())
+            .debug_selector(|| "codex-task-completed".into())
+            .aria_expanded(self.completed_open)
+            .w_full()
+            .h(rpx(CONTROL_H + SPACE_LG))
+            .justify_start()
+            .gap(rpx(SPACE_SM))
+            .focus_visible(|style| style.bg(c::MENU_HOVER()))
+            .child(crate::icons::icon(
+                if self.completed_open {
+                    "chev-down"
+                } else {
+                    "chev-right"
+                },
+                ICON_SM,
+                c::FG_DIM(),
+            ))
+            .child(task_mark(TaskStatus::Completed, TaskPhase::Running, 0))
+            .child(label)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if action_key(event) {
+                    window.prevent_default();
+                    this.completed_open = !this.completed_open;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.completed_open = !this.completed_open;
+                cx.notify();
+            }))
+    }
+
+    fn task_row(
+        &self,
+        index: usize,
+        task: &tasks::Task,
+        phase: TaskPhase,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let current = task.status == TaskStatus::InProgress;
+        let detail = match (current, phase) {
+            (true, TaskPhase::Waiting) => Some("Waiting for you"),
+            (true, TaskPhase::Halted) => Some("Stopped"),
+            (true, TaskPhase::Running) => self
+                .cache
+                .steps
+                .iter()
+                .rev()
+                .find(|step| {
+                    step.task
+                        .as_ref()
+                        .is_some_and(|owner| task.owns_activity(owner))
+                })
+                .map(|step| step.label.as_str())
+                .or(task.active_form.as_deref())
+                .filter(|label| *label != task.step),
+            _ => None,
+        };
+        let state = match (task.status, phase) {
+            (TaskStatus::Completed, _) => "Completed",
+            (TaskStatus::Pending, _) => "Pending",
+            (_, TaskPhase::Waiting) => "Waiting for you",
+            (_, TaskPhase::Halted) => "Stopped",
+            (_, TaskPhase::Running) => "In progress",
+            (_, TaskPhase::Stale) => "Unfinished",
+        };
+        let row = div()
+            .id(("codex-task-row", index))
+            .debug_selector(move || format!("codex-task-row-{index}"))
+            .group("codex-task-row")
+            .min_w_0()
+            .flex_shrink_0()
             .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(header)
-            .children(body)
-            .into_any_element()
+            .items_start()
+            .gap(rpx(SPACE_LG))
+            .py(rpx(SPACE_LG))
+            .rounded(rpx(RADIUS_CONTROL))
+            .text_size(rpx(TEXT_BODY))
+            .line_height(rpx(CARD_LINE_SM_H))
+            .text_color(if task.status == TaskStatus::Completed {
+                c::FG_DIM()
+            } else {
+                c::FG()
+            })
+            .child(
+                div()
+                    .h(rpx(CARD_LINE_SM_H))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .child(animated_task_mark(
+                        ("codex-task-row-mark", index),
+                        task.status,
+                        task_mark_phase(task.status, phase),
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(rpx(SPACE_XS))
+                    .whitespace_normal()
+                    .child(
+                        div()
+                            .debug_selector(move || format!("codex-task-title-{index}"))
+                            .when(current, |text| text.font_weight(FontWeight::SEMIBOLD))
+                            .child(task.step.clone()),
+                    )
+                    .when_some(detail, |row, text| {
+                        row.child(
+                            div()
+                                .debug_selector(move || format!("codex-task-detail-{index}"))
+                                .text_size(rpx(TEXT_SMALL))
+                                .text_color(if phase == TaskPhase::Waiting {
+                                    StatusKind::NeedsInput.color()
+                                } else {
+                                    c::FG_DIM()
+                                })
+                                .child(text.to_owned()),
+                        )
+                    }),
+            );
+        if task.status == TaskStatus::Pending {
+            return row
+                .role(gpui::Role::Group)
+                .aria_label(format!("{state}, {}", task.step));
+        }
+        let focus = &self.row_focus[index];
+        let target = task.clone();
+        let key_target = target.clone();
+        row.role(gpui::Role::Button)
+            .aria_label(format!("{state}, {}. Jump to start", task.step))
+            .cursor_pointer()
+            .tab_index(0)
+            .track_focus(focus)
+            .hover(|style| style.text_color(c::FG()))
+            .focus_visible(|style| style.bg(c::MENU_HOVER()))
+            .tooltip(|window, cx| tooltip("Jump to start", window).build(window, cx))
+            .child(
+                div()
+                    .debug_selector(move || format!("codex-task-jump-{index}"))
+                    .h(rpx(CARD_LINE_SM_H))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .when(!focus.is_focused(window), |arrow| arrow.opacity(0.))
+                    .group_hover("codex-task-row", |style| style.opacity(1.))
+                    .child(crate::icons::icon("arrow-up", ICON_SM, c::FG_DIM())),
+            )
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if action_key(event) {
+                        window.prevent_default();
+                        this.jump(&key_target, window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.jump(&target, window, cx)))
+    }
+
+    fn jump(&mut self, target: &tasks::Task, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh(cx);
+        let Some(task) = self.cache.list.as_ref().and_then(|list| {
+            list.tasks
+                .iter()
+                .find(|task| task.owns_activity(target) && task.status != TaskStatus::Pending)
+        }) else {
+            return;
+        };
+        let Some(source) = self.cache.source.get(task.started_at) else {
+            return;
+        };
+        let _ = self.owner.update(cx, |view, cx| {
+            view.queue_history_jump(task.started_at, Some(source.clone()), window, cx);
+            cx.emit(CodexViewEvent::TaskJump);
+        });
     }
 }

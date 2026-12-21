@@ -17,87 +17,28 @@ pub fn content_header() -> Div {
         .gap(rpx(SPACE_LG))
 }
 
-/// Keep both actions aligned even for a single revision.
-pub(crate) fn artifact_line(
-    title: &str,
-    open: impl IntoElement,
-    disclosure: impl IntoElement,
-) -> Div {
-    let short = title
-        .split_once(" · ")
-        .map_or(title, |(name, _)| name)
-        .trim();
+/// A navigation tab's measured face. The enclosing tab owns focus, actions and badges.
+pub(crate) fn pane_tab_face(selected: bool) -> Div {
     div()
         .flex()
-        .items_center()
         .w_full()
         .min_w_0()
-        .gap(rpx(SPACE_XS))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(rpx(TEXT_BODY))
-                .text_color(c::FG())
-                .child(if short.is_empty() { title } else { short }.to_owned()),
-        )
-        .child(open)
-        .child(disclosure)
-}
-
-pub(crate) fn artifact_action(
-    id: String,
-    label: String,
-    disclosure: Option<(usize, bool)>,
-    window: &gpui::Window,
-    cx: &App,
-) -> gpui_component::button::Button {
-    let button = transcript_action(id, label, false, window, cx)
-        .icon_only()
-        .flex_shrink_0()
-        .bg(c::FIELD_FILL())
-        .h(rpx(CONTROL_H))
-        .px(rpx(SPACE_SM));
-    if let Some((count, expanded)) = disclosure {
-        button
-            .w(rpx(CONTROL_H + SPACE_20))
-            .justify_end()
-            .gap(rpx(SPACE_SM))
-            .child(
-                div()
-                    .w(rpx(SPACE_20))
-                    .text_right()
-                    .text_size(rpx(TEXT_MICRO))
-                    .when(count > 1, |d| d.child(format!("v{count}"))),
-            )
-            .child(crate::icons::icon(
-                if expanded { "chev-down" } else { "chev-right" },
-                ICON_SM,
-                c::FG_DIM(),
-            ))
-    } else {
-        button
-            .w(rpx(CONTROL_H))
-            .child(crate::icons::icon("external-link", ICON_MD, c::FG_DIM()))
-    }
-}
-
-pub(crate) fn artifact_details(title: &str, kind: &str, updated: u64) -> Div {
-    let mut detail = kind.to_owned();
-    if updated > 0 {
-        detail.push_str(" · ");
-        detail.push_str(&super::codex_view::relative_message_time(updated));
-    }
-    div()
-        .ml(rpx(SPACE_SM))
-        .pl(rpx(SPACE_LG))
-        .border_l_1()
-        .border_color(c::BORDER())
+        .h(rpx(ICON_BTN_W))
+        .px(rpx(SPACE_SM))
+        .items_center()
+        .justify_center()
+        .gap(rpx(SPACE_SM))
+        .rounded(rpx(RADIUS_GROUP))
+        .bg(if selected {
+            c::BG_HOVER()
+        } else {
+            c::BG_RAIL()
+        })
+        .font_family(crate::fonts::UI_FAMILY)
         .text_size(rpx(TEXT_SMALL))
-        .text_color(c::FG_DIM())
-        .child(div().text_color(c::FG()).child(title.to_owned()))
-        .child(div().child(detail))
+        .line_height(rpx(TEXT_SMALL))
+        .whitespace_nowrap()
+        .text_color(if selected { c::FG() } else { c::FG_DIM() })
 }
 
 /// Decorative leading icon for a title and supporting description.

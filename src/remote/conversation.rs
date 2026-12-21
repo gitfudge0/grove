@@ -17,6 +17,9 @@ pub(crate) struct ConversationState {
     pub history: Option<super::history::Display>,
     pub periods: Vec<(usize, Option<usize>, Option<u64>)>,
     pub context: Option<ContextUsage>,
+    /// Opaque publication anchors, never the host's plan source or response draft.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_plan_anchors: Vec<String>,
     pub catalog: Option<ModelCatalog>,
     #[serde(default)]
     pub queued: Vec<(u64, String)>,
@@ -163,6 +166,13 @@ impl ConversationState {
             history: None,
             periods,
             context: s.saved.context,
+            pending_plan_anchors: if control {
+                s.pending_plans()
+                    .map(|plan| super::artifacts::anchor(&plan.message_id))
+                    .collect()
+            } else {
+                Vec::new()
+            },
             catalog,
             queued: vec![],
             queue: Default::default(),
@@ -337,6 +347,43 @@ mod tests {
                 1
             );
             assert_eq!(client.status, Status::Working);
+        }
+    }
+
+    #[test]
+    fn session_plan_shortcuts_are_grant_scoped_and_bound_to_the_pending_revision() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut host = session(provider);
+            host.saved
+                .items
+                .push(json!({"id":"published","type":"agentMessage","text":"Plan"}));
+            host.saved.work_periods.push(WorkPeriod {
+                start_item: 0,
+                end_item: Some(1),
+                duration_ms: Some(10),
+                subagents: vec![],
+            });
+            host.status = Status::Done;
+            host.saved.session_review.pending =
+                Some(grove_core::provider::ReviewCompletion { id: 1, period: 0 });
+            let plan: grove_core::rich_plan::PlanRevision = serde_json::from_value(json!({
+                "message_id":"published","source":"private.grove-plan.json","assets":[],
+                "document":{"schema_version":1,"plan_id":"pane","revision_id":"r1","title":"Pane","claims":[{"id":"result","text":"Show status"}]}
+            })).unwrap();
+            host.saved.rich_plans.revisions.push(plan.clone());
+            let project = |host: &Snapshot, access| {
+                ConversationState::capture_for_poll(host, access, false).pending_plan_anchors
+            };
+            assert_eq!(project(&host, Access::View), Vec::<String>::new());
+            assert_eq!(
+                project(&host, Access::Agents),
+                [super::super::artifacts::anchor("published")]
+            );
+            let mut sent = plan;
+            sent.document.revision_id = "r2".into();
+            sent.review.delivery = grove_core::rich_plan::ResponseDelivery::Sent { id: 1 };
+            host.saved.rich_plans.revisions.push(sent);
+            assert_eq!(project(&host, Access::Development), Vec::<String>::new());
         }
     }
 

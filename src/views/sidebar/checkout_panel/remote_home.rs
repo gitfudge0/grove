@@ -125,7 +125,23 @@ impl Sidebar {
                 )
                 .disabled(true),
             ),
-            Some(Err(())) => detail("Couldn’t load changes"),
+            Some(Err(())) => {
+                let source = checkout.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(detail("Couldn’t load changes"))
+                    .child(
+                        checkout_row("remote-changes-retry", "Retry", "refresh", window, cx)
+                            .debug_selector(|| "remote-changes-retry".into())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.checkout_panel.remote_source.as_ref() == Some(&source) {
+                                    this.checkout_panel.remote_changes = None;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+            }
             Some(Ok(summary)) if summary.files == 0 => detail("No local changes"),
             Some(Ok(summary)) => self.change_rows(
                 DiffTarget::Remote(std::rc::Rc::new(checkout.clone())),

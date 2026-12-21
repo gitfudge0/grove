@@ -1,6 +1,6 @@
 //! Session-owned, read-only side conversations.
 use super::*;
-use crate::views::components::{project_field_well, shimmer_label, transcript_action};
+use crate::views::components::{shimmer_label, transcript_action};
 use futures::StreamExt;
 use gpui::AnimationExt;
 use gpui_component::{
@@ -9,9 +9,7 @@ use gpui_component::{
     Disableable,
 };
 
-pub(super) const SIDE_CHAT_WIDTH: f32 = 400.;
 const SIDE_CHAT_NARROW_HEIGHT: f32 = 280.;
-const SIDE_CHAT_MAX_HEIGHT_FRACTION: f32 = 0.4;
 const SIDE_CHAT_USER_MAX_WIDTH: f32 = 320.;
 
 pub(super) struct SideChat {
@@ -146,19 +144,18 @@ impl Sidebar {
         }
     }
     pub(super) fn toggle_side_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_visible = self.checkout_panel.frame.is_some();
         self.files_active = false;
-        let was_visible = !self.checkout_panel.hidden;
         if self.checkout_panel.side_chat_owner == self.selection {
             self.checkout_panel.side_chat_owner = None;
-            self.checkout_panel.hidden = true;
         } else {
             self.dismiss_agent_peek(window, cx);
             self.dismiss_script_peek(window, cx);
             self.checkout_panel.side_chat_owner = self.selection.clone();
-            self.checkout_panel.hidden = false;
             self.checkout_panel.expanded = true;
         }
-        self.start_panel_motion(was_visible, !self.checkout_panel.hidden, cx);
+        let visible = self.checkout_panel.side_chat_owner.is_some() || !self.checkout_panel.hidden;
+        self.start_panel_motion(was_visible, visible, cx);
         cx.notify();
     }
 
@@ -405,42 +402,22 @@ impl Sidebar {
             .cloned()
             .or_else(|| (recovery_paths.len() == 1).then(|| recovery_paths[0].clone()));
         let available = selected.is_some();
-        let wide = Self::logical_window_width(window) >= super::checkout_panel::WIDE_VIEWPORT;
-        let measured_height = self.checkout_panel.panel_last_narrow_height.clone();
         let panel_scroll = self.checkout_panel.side_chat_panel_scroll.clone();
         let Some(path) = selected.map(|(_, path)| path).or(recovered) else {
             let mut panel = div()
                 .id("side-chat-checkout-required")
                 .debug_selector(|| "side-chat-checkout-required".into())
-                .when(wide, |panel| panel.w(rpx(SIDE_CHAT_WIDTH)))
                 .relative()
+                .size_full()
                 .min_h_0()
-                .when(wide, |panel| panel.flex_shrink_0().h_full())
-                .when(!wide, |panel| {
-                    panel
-                        .w_full()
-                        .h(rpx(SIDE_CHAT_NARROW_HEIGHT))
-                        .max_h(gpui::relative(SIDE_CHAT_MAX_HEIGHT_FRACTION))
-                        .overflow_y_scroll()
-                        .track_scroll(&panel_scroll)
-                })
+                .overflow_y_scroll()
+                .track_scroll(&panel_scroll)
                 .p(rpx(SPACE_3XL))
-                .when(wide, |panel| panel.pt(rpx(SIDE_PANEL_TOP_INSET)))
                 .text_size(rpx(TEXT_BODY))
                 .text_color(c::FG_DIM())
                 .flex()
                 .flex_col()
-                .gap(rpx(SPACE_LG))
-                .when(!wide, |panel| {
-                    panel.child(
-                        gpui::canvas(
-                            move |bounds, _, _| measured_height.set(bounds.size.height),
-                            |_, (), _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                });
+                .gap(rpx(SPACE_LG));
             if recovery_paths.is_empty() {
                 panel = panel.child("Choose a checkout in the right panel before using Side chat.");
             } else {
@@ -463,11 +440,7 @@ impl Sidebar {
                     );
                 }
             }
-            return if wide {
-                panel.into_any_element()
-            } else {
-                self.narrow_panel_entrance(panel, cx)
-            };
+            return panel.into_any_element();
         };
         let key = (id, path.clone());
         let provider = self
@@ -900,14 +873,9 @@ impl Sidebar {
         };
         let input_label = format!("Ask about this session or worktree. {context_disclosure}");
         let panel = div().id("side-chat-panel").debug_selector(|| "side-chat-panel".into())
-            .relative().min_h_0().when(wide, gpui::Styled::flex_shrink_0)
-            .when(!wide, |panel| panel.child(gpui::canvas(move |bounds, _, _| measured_height.set(bounds.size.height), |_, (), _, _| {}).absolute().inset_0()))
-            .when(wide, |panel| panel.w(rpx(SIDE_CHAT_WIDTH)).h_full().pt(rpx(SIDE_PANEL_TOP_INSET)))
-            .when(!wide, |panel| panel.w_full().h(rpx(SIDE_CHAT_NARROW_HEIGHT)).max_h(gpui::relative(SIDE_CHAT_MAX_HEIGHT_FRACTION)).overflow_y_scroll().track_scroll(&panel_scroll).pt(rpx(SPACE_3XL)))
-            .px(rpx(SPACE_3XL)).pb(if wide { super::super::codex_view::composer_bottom_inset(window) } else { rpx(SPACE_3XL).to_pixels(window.rem_size()) }).flex().flex_col()
-            .text_size(rpx(TEXT_BODY)).text_color(c::FG())
-            .child(project_field_well(false, false).debug_selector(|| "side-chat-card".into()).h_full().min_h_0()
-                .when(!wide, |card| card.min_h(rpx(SIDE_CHAT_NARROW_HEIGHT - SPACE_3XL * 2.))).w_full().p(rpx(SPACE_2XL)).justify_start().gap(rpx(SPACE_LG))
+            .relative().min_h_0().size_full().overflow_y_scroll().track_scroll(&panel_scroll)
+            .flex().flex_col().text_size(rpx(TEXT_BODY)).text_color(c::FG())
+            .child(div().flex().flex_col().debug_selector(|| "side-chat-card".into()).h_full().min_h(rpx(SIDE_CHAT_NARROW_HEIGHT - SPACE_3XL * 2.)).w_full().p(rpx(SPACE_2XL)).justify_start().gap(rpx(SPACE_LG))
                 .when(!available, |panel| panel.child(div().text_color(c::FG_DIM()).child("This checkout is unavailable. History remains readable; restore the checkout to ask another question.")))
                 .when(!available && recovery_paths.len() > 1, |panel| panel.child(recovery_choices))
                 .when(available && !supported, |panel| panel.child(div().text_color(c::FG_DIM()).child("Side chat is unavailable for this provider.")))
@@ -915,7 +883,7 @@ impl Sidebar {
                 .child(div().id("side-chat-composer").debug_selector(|| "side-chat-composer".into())
                   .w_full().min_w_0().flex_shrink_0().flex().flex_col()
                   .p(rpx(SPACE_2XL)).gap(rpx(SPACE_LG))
-                  .rounded(rpx(RADIUS_PANEL)).border_1().border_color(c::BORDER_SOFT()).bg(c::BG_RAIL())
+                  .rounded(rpx(RADIUS_PANEL)).border_1().border_color(c::BORDER_SOFT()).bg(c::BG())
                   .child(div().id("side-chat-input").debug_selector(|| "side-chat-input".into()).min_h(rpx(FORM_VALUE_LINE_H * 2.0))
                     .child(Input::new(&input).file_drop_overlay(crate::views::components::file_drop_overlay()).aria_label(input_label).appearance(false).bordered(false).focus_bordered(false).text_color(c::FG()).p_0()))
                   .child(div().id("side-chat-composer-footer").debug_selector(|| "side-chat-composer-footer".into()).flex().items_center().justify_between().gap(rpx(SPACE_SM))
@@ -943,11 +911,7 @@ impl Sidebar {
                         }))
                         .on_click(cx.listener(move |this, _, window, cx| this.send_side_chat(action_key.clone(), window, cx)))
                 }))));
-        if wide {
-            panel.into_any_element()
-        } else {
-            self.narrow_panel_entrance(panel, cx)
-        }
+        panel.into_any_element()
     }
 }
 
@@ -1201,16 +1165,12 @@ mod tests {
             cx.debug_bounds("side-chat-message-0").is_some(),
             "assistant Markdown is mounted in the transcript"
         );
-        // The lower context strip is the outer border of the two-layer composer.
-        let main_composer = cx
-            .debug_bounds("codex-composer-context")
-            .unwrap_or_else(|| cx.debug_bounds("codex-composer").unwrap());
+        let main_composer = cx.debug_bounds("codex-composer").unwrap();
         let card = cx.debug_bounds("side-chat-card").unwrap();
-        assert!(
-            (main_composer.bottom() - card.bottom()).abs() <= gpui::px(1.),
-            "side chat must align with the main composer: {main_composer:?} {card:?}"
-        );
         let composer = cx.debug_bounds("side-chat-composer").unwrap();
+        assert!(main_composer.right() <= card.left());
+        assert!((card.bottom() - gpui::px(800.)).abs() <= gpui::px(1.));
+        assert!((card.bottom() - composer.bottom() - gpui::px(SPACE_2XL)).abs() <= gpui::px(1.));
         let input = cx.debug_bounds("side-chat-input").unwrap();
         let footer = cx.debug_bounds("side-chat-composer-footer").unwrap();
         assert!(
@@ -1330,15 +1290,17 @@ mod tests {
                     .debug_bounds("codex-composer-context")
                     .unwrap_or_else(|| cx.debug_bounds("codex-composer").unwrap());
                 let side = cx.debug_bounds("side-chat-card").unwrap();
+                let back = cx.debug_bounds("session-pane-back").unwrap();
+                assert!(main.right() <= side.left() && back.bottom() <= side.top());
                 assert!(
-                    (main.bottom() - side.bottom()).abs() <= gpui::px(1.),
+                    (side.bottom() - gpui::px(height)).abs() <= gpui::px(1.),
                     "{provider:?} at {width}/{rem}: {main:?} vs {side:?}"
                 );
             }
         }
         cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
         cx.update(|window, _| window.set_rem_size(gpui::px(16.)));
-        // Both provider fixtures share the short-pane budget, including zoom.
+        // One full-width surface is visible at a time, including under zoom.
         // No live provider process is started by this geometry regression.
         for provider in [
             grove_core::codex::Provider::Codex,
@@ -1377,16 +1339,35 @@ mod tests {
                     });
                 }
                 let panel = cx.debug_bounds("side-chat-panel").unwrap();
+                let back = cx.debug_bounds("session-pane-back").unwrap();
+                assert!(back.bottom() <= panel.top());
+                assert!(cx.debug_bounds("codex-composer-rail").is_none());
+                assert!((panel.bottom() - gpui::px(height)).abs() <= gpui::px(1.));
+                sidebar.read_with(cx, |sidebar, _| {
+                    let scroll = &sidebar.checkout_panel.side_chat_panel_scroll;
+                    if height <= 200. {
+                        assert!(
+                            scroll.max_offset().y > gpui::px(0.),
+                            "short side chat must scroll"
+                        );
+                    }
+                    scroll.set_offset(gpui::point(gpui::px(0.), -scroll.max_offset().y));
+                });
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    let _ = window.draw(cx);
+                });
+                let footer = cx.debug_bounds("side-chat-composer-footer").unwrap();
+                assert!(footer.bottom() <= panel.bottom() + gpui::px(1.), "{provider:?}: side composer footer must be reachable by scrolling: {footer:?} vs {panel:?}");
+                cx.simulate_click(back.center(), gpui::Modifiers::default());
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    let _ = window.draw(cx);
+                });
+                assert!(cx.debug_bounds("side-chat-panel").is_none());
                 let rail = cx.debug_bounds("codex-composer-rail").unwrap();
-                assert!(
-                    panel.size.height <= gpui::px(height * 0.4 + 1.),
-                    "{provider:?}: short pane exceeded its budget: {panel:?}"
-                );
-                assert!(
-                    rail.bottom() <= gpui::px(height + 1.),
-                    "{provider:?}: composer scroll area left the window: {rail:?}"
-                );
-                let send = cx.debug_bounds("codex-send").unwrap();
+                assert!(rail.bottom() <= gpui::px(height + 1.));
                 sidebar.read_with(cx, |sidebar, cx| {
                     let scroll = &sidebar
                         .codex_views
@@ -1395,11 +1376,7 @@ mod tests {
                         .unwrap()
                         .read(cx)
                         .composer_rail_scroll;
-                    let offset = scroll.offset();
-                    scroll.set_offset(gpui::point(
-                        offset.x,
-                        offset.y + rail.bottom() - send.bottom(),
-                    ));
+                    scroll.set_offset(gpui::point(gpui::px(0.), -scroll.max_offset().y));
                 });
                 cx.update(|window, cx| {
                     window.simulate_next_frame(cx);
@@ -1409,34 +1386,6 @@ mod tests {
                 assert!(
                     send.bottom() <= rail.bottom() && send.top() >= rail.top(),
                     "{provider:?}: main send control must remain reachable: {send:?} vs {rail:?}"
-                );
-                sidebar.read_with(cx, |sidebar, _| {
-                    let scroll = &sidebar.checkout_panel.side_chat_panel_scroll;
-                    assert!(
-                        scroll.max_offset().y > gpui::px(0.),
-                        "short side chat must allow reaching its composer"
-                    );
-                    scroll.set_offset(gpui::point(gpui::px(0.), -scroll.max_offset().y));
-                });
-                cx.update(|window, cx| {
-                    window.simulate_next_frame(cx);
-                    let _ = window.draw(cx);
-                });
-                let footer = cx.debug_bounds("side-chat-composer-footer").unwrap();
-                assert!(footer.bottom() <= panel.bottom() + gpui::px(1.), "{provider:?}: side composer footer must be reachable by scrolling: {footer:?} vs {panel:?}");
-                cx.update(|window, cx| {
-                    cx.set_reduce_motion(false);
-                    sidebar.update(cx, |sidebar, cx| {
-                        sidebar.toggle_side_chat(window, cx);
-                        sidebar.hold_panel_motion_at_start();
-                    });
-                    window.simulate_next_frame(cx);
-                    let _ = window.draw(cx);
-                });
-                let exiting = cx.debug_bounds("narrow-session-panel-exit").unwrap();
-                assert!(
-                    exiting.size.height == panel.size.height,
-                    "{provider:?}: closing changed the outgoing height: {panel:?} -> {exiting:?}"
                 );
             }
         }
@@ -1496,8 +1445,9 @@ mod tests {
             }
             let required = cx.debug_bounds("side-chat-checkout-required").unwrap();
             assert!(
-                required.size.height <= gpui::px(height * 0.4 + 1.),
-                "checkout recovery must share the short-pane budget: {required:?}"
+                required.top() >= cx.debug_bounds("session-pane-back").unwrap().bottom()
+                    && required.bottom() <= gpui::px(height + 1.),
+                "checkout selection must fit beneath Back: {required:?}"
             );
         }
         drop(updates);

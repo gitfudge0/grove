@@ -52,7 +52,7 @@ Files are limited to 64 KiB and 256 rules. A missing mapping uses built-ins. An 
 
 ## Artifact versions
 
-Workspace Artifacts and the conversation’s Checkout panel collect revisions of the same visual or plan under a single title. Grove uses the saved visual or plan identifier within that conversation. Separate publications with the same title stay separate. Opening the title shows the latest version. Expand the history to open an earlier version, or search Workspace Artifacts for a phrase from that revision. Each original transcript link still opens its own saved version.
+Workspace Artifacts and the current conversation’s Artifacts tab collect revisions of the same visual or plan under a single title. Grove uses the saved visual or plan identifier within that conversation. Separate publications with the same title stay separate. Opening the title shows the latest version. Expand the history to open an earlier version, or search Workspace Artifacts for a phrase from that revision. Each original transcript link still opens its own saved version.
 
 ## Plan artifacts
 

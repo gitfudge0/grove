@@ -88,6 +88,47 @@ pub fn artifact_groups<'a>(rows: impl IntoIterator<Item = &'a Artifact>) -> Vec<
 }
 
 impl Artifact {
+    /// Display metadata for session rows. File routing and publication access
+    /// continue to depend exclusively on the underlying target.
+    pub fn session_kind(&self) -> &'static str {
+        use crate::change_artifacts::ResultDocument;
+        match &self.target {
+            Target::SavedPlan { .. } => "Plan",
+            Target::HistoricalReport { .. } => "Report",
+            Target::Change { document, .. } => match document {
+                ResultDocument::Review(_) => "Review",
+                ResultDocument::Description(_) => "Description",
+            },
+            Target::File { .. } => self.kind,
+            Target::Visual(reference) => {
+                // A published plan retains its plan series while its open
+                // target becomes the immutable visual receipt.
+                if self
+                    .group_id()
+                    .strip_prefix(&self.session_key)
+                    .is_some_and(|s| s.starts_with(":plan:"))
+                {
+                    "Plan"
+                } else if reference.turn_id.starts_with("grove-review-") {
+                    "Review"
+                } else if reference.turn_id.starts_with("grove-description-") {
+                    "Description"
+                } else if legacy_reports::is_link(reference) {
+                    self.kind
+                } else if legacy_reports::is_report(reference) {
+                    "Report"
+                } else {
+                    match reference.presentation.mode {
+                        visuals::Presentation::Document => "Report",
+                        visuals::Presentation::Dashboard => "Dashboard",
+                        visuals::Presentation::Inline => "Visual",
+                        visuals::Presentation::Canvas => "Canvas",
+                    }
+                }
+            }
+        }
+    }
+
     pub fn published_reference(&self) -> Option<&visuals::Reference> {
         if let Target::Visual(reference) = &self.target {
             Some(reference)

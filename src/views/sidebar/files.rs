@@ -33,7 +33,11 @@ impl Sidebar {
         self.files_owner = self.selection.clone();
         if self.files_active && self.remote_files.is_none() {
             self.checkout_panel.side_chat_owner = None;
-            self.checkout_panel.hidden = false;
+            if self.pane_session(cx).is_some() {
+                self.checkout_panel.panel_motion = None;
+            } else {
+                self.checkout_panel.hidden = false;
+            }
             self.dismiss_agent_peek(window, cx);
             self.dismiss_script_peek(window, cx);
         }
@@ -104,7 +108,14 @@ impl Sidebar {
                 .min_w_0()
                 .flex()
                 .child(div().flex_1().min_w_0().min_h_0().child(body))
-                .child(files.explorer(window, cx))
+                .child(
+                    div()
+                        .w(rpx(EXPLORER_WIDTH))
+                        .max_w(gpui::relative(0.4))
+                        .h_full()
+                        .flex_shrink_0()
+                        .child(files.explorer(window, cx)),
+                )
                 .into_any_element();
         }
         let browser = if let Some(Selection::Session(id) | Selection::Home(id)) = self.selection {
@@ -200,9 +211,23 @@ impl Sidebar {
                     crate::paths::path_basename(&root.to_string_lossy()),
                 )
             });
+        let in_session = self.pane_session(cx).is_some();
         let explorer = browser.update(cx, |browser, cx| {
-            browser.explorer(labels.0, labels.1, window, cx)
+            browser.explorer(labels.0, labels.1, in_session, window, cx)
         });
+        if in_session {
+            if self.session_frame(window, cx).single && browser.read(cx).visible {
+                self.checkout_panel.frame = None;
+                return body;
+            }
+            return self.render_session_tool(
+                "Files",
+                explorer.into_any_element(),
+                body,
+                window,
+                cx,
+            );
+        }
         div()
             .size_full()
             .min_h_0()

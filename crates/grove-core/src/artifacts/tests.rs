@@ -22,6 +22,7 @@ fn explicit_deliverable_survives_for_both_providers_and_open_rechecks_file() {
         let rows = conversation_artifacts(&saved);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, "PDF");
+        assert_eq!(rows[0].session_kind(), "PDF");
         assert_eq!(rows[0].title, "Report");
         assert!(matches!(
             rows[0].open_document(),
@@ -144,6 +145,7 @@ fn latest_plan_revision_opens_saved_body_even_after_source_file_disappears() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].len(), 2);
     for (&index, expected) in groups[0].iter().zip(["Changed revision", "First revision"]) {
+        assert_eq!(rows[index].session_kind(), "Plan");
         assert_eq!(rows[index].content.as_ref(), expected);
         let OpenDocument::Html(html) = rows[index].open_document().unwrap() else {
             panic!("expected plan HTML")
@@ -182,7 +184,44 @@ fn historical_fences_are_artifacts_only_under_legacy_transcript_policy() {
     saved.html_policy = visuals::HtmlPolicy::Legacy;
     let rows = conversation_artifacts(&saved);
     assert_eq!(rows[0].title, "Previous report");
+    assert_eq!(rows[0].session_kind(), "Report");
     assert_eq!(rows[0].content.as_ref(), "Some text");
+}
+
+#[test]
+fn session_kind_follows_retained_receipts_instead_of_titles() {
+    let mut saved = SavedSession::empty(
+        "owner".into(),
+        codex::Provider::Claude,
+        String::new(),
+        String::new(),
+    );
+    for (turn, expected) in [
+        ("grove-review-abc", "Review"),
+        ("grove-description-abc", "Description"),
+        ("normal", "Report"),
+    ] {
+        let reference: visuals::Reference = serde_json::from_value(serde_json::json!({
+            "scope":"scope","visual_id":"visual","revision_id":"rev","publication_id":"pub",
+            "source_digest":"digest","item_id":"item","turn_id":turn,"title":"Plan",
+            "presentation":{"mode":"document","width":800,"height":480}
+        }))
+        .unwrap();
+        saved.visuals = vec![reference];
+        let rows = conversation_artifacts(&saved);
+        assert_eq!(rows[0].session_kind(), expected);
+        assert_eq!(rows[0].kind, "HTML");
+        assert!(rows[0].file_opening().is_none());
+    }
+    saved.rich_plans.revisions.push(serde_json::from_value(serde_json::json!({
+        "message_id":"item","source":"missing.grove-plan.json","assets":[],
+        "publication":saved.visuals[0],
+        "document":{"schema_version":1,"plan_id":"stable","revision_id":"r1","title":"Report","markdown":"Plan body"}
+    })).unwrap());
+    let rows = conversation_artifacts(&saved);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session_kind(), "Plan");
+    assert_eq!(rows[0].published_reference(), Some(&saved.visuals[0]));
 }
 
 #[test]

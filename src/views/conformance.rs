@@ -545,7 +545,7 @@ fn disclosure_buttons_keep_icons_before_their_labels() {
     for (file, start, end, icon, label) in [
         (
             "src/views/codex_view/task_strip.rs",
-            ".id(\"codex-task-strip\")",
+            "focusable_inline_disclosure(\"codex-task-strip\",",
             ".on_key_down(",
             ".child(crate::icons::icon(",
             ".child(cluster)",

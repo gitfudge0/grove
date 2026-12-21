@@ -1,7 +1,7 @@
 //! Passive file requests keep the selected worker and its connection generation.
 //! Never construct controller filesystem paths from a remote checkout.
 use super::*;
-use crate::views::file_browser::{FileBrowser, FileBrowserEvent, EXPLORER_WIDTH};
+use crate::views::file_browser::{FileBrowser, FileBrowserEvent};
 
 #[derive(Clone)]
 pub(crate) struct FilesSource {
@@ -129,12 +129,11 @@ impl RemoteFiles {
         } else {
             name(&t.checkout)
         };
-        let explorer = self
-            .browser
-            .update(cx, |browser, cx| browser.explorer(project, tree, w, cx));
+        let explorer = self.browser.update(cx, |browser, cx| {
+            browser.explorer(project, tree, self.source.in_session(), w, cx)
+        });
         div()
-            .w(rpx(EXPLORER_WIDTH))
-            .max_w(gpui::relative(0.4))
+            .w_full()
             .h_full()
             .min_w_0()
             .flex_shrink_0()

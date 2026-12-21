@@ -724,7 +724,7 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
                 let _ = window.draw(cx);
             });
             assert!(cx.debug_bounds("checkout-agents").is_some());
-            let card = cx.debug_bounds("checkout-card").unwrap();
+            let card = cx.debug_bounds("session-page-session").unwrap();
             let name = cx.debug_bounds("checkout-agent-name-old-running").unwrap();
             let status = cx
                 .debug_bounds("checkout-agent-status-old-running")
@@ -925,7 +925,7 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
         assert!(sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.peek.is_some()));
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
-        let card = cx.debug_bounds("checkout-card").unwrap();
+        let card = cx.debug_bounds("session-page-session").unwrap();
         let divider = cx.debug_bounds("checkout-agents-divider").unwrap();
         assert!(divider.left() <= card.left() + gpui::px(SPACE_XS));
         assert!(divider.right() >= card.right() - gpui::px(SPACE_XS));
@@ -939,8 +939,8 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
                 [&id]
                 .previous)
         );
-        // Taller two-line tasks may put Show more below the checkout viewport.
-        let panel = cx.debug_bounds("checkout-panel").unwrap();
+        // Taller two-line tasks may put Show more below the Session viewport.
+        let panel = cx.debug_bounds("session-page-session").unwrap();
         cx.simulate_event(gpui::ScrollEvent {
             position: panel.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
@@ -964,8 +964,8 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
                 [&id]
                 .show_all)
         );
-        // Expanded activity rows use the existing checkout scroll region.
-        let panel = cx.debug_bounds("checkout-panel").unwrap();
+        // Expanded activity rows stay within the same Session scroll region.
+        let panel = cx.debug_bounds("session-page-session").unwrap();
         cx.simulate_event(gpui::ScrollEvent {
             position: panel.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
@@ -1004,9 +1004,9 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
-        assert!(sidebar.read_with(cx, |sidebar, cx| sidebar.codex_views[&id]
-            .read(cx)
-            .agents_in_checkout));
+        assert!(cx.debug_bounds("checkout-agents").is_some());
+        assert!(cx.debug_bounds("session-page-session").is_some());
+        assert!(sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.agents_visible));
         cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
         cx.update(|window, cx| {
             sidebar.update(cx, |sidebar, _| {
@@ -1017,9 +1017,9 @@ fn codex_and_claude_checkout_agents_follow_session_updates_and_disclosures(
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
-        assert!(sidebar.read_with(cx, |sidebar, cx| sidebar.codex_views[&id]
-            .read(cx)
-            .agents_in_checkout));
+        assert!(cx.debug_bounds("checkout-agents").is_some());
+        assert!(cx.debug_bounds("session-page-session").is_some());
+        assert!(sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.agents_visible));
         cx.update(|window, cx| {
             sidebar.update(cx, |sidebar, cx| sidebar.toggle_zen(window, cx));
             let _ = window.draw(cx);

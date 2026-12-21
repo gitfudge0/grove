@@ -19,8 +19,13 @@ impl Sidebar {
 
     pub(crate) fn navigation_collapsed(&self, window: &Window, cx: &App) -> bool {
         let width = Self::logical_window_width(window);
+        let content_min = if self.pane_session(cx).is_some() || self.connected.is_some() {
+            crate::views::session_pane::DEFAULT_WIDTH + crate::views::tokens::MODAL_W_MD
+        } else {
+            MODAL_W_LG
+        };
         self.is_collapsed(cx)
-            || (width < self.context_width(window, cx) + MODAL_W_LG
+            || (width < self.context_width(window, cx) + content_min
                 && self.navigation_width_override != Some(width))
     }
 

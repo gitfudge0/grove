@@ -351,6 +351,9 @@ fn branch_history_preserves_codex_and_claude_drafts_and_canvas(cx: &mut gpui::Te
         });
         cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
         draw(cx);
+        let changes = cx.debug_bounds("session-tab-changes").unwrap();
+        cx.simulate_click(changes.center(), gpui::Modifiers::default());
+        draw(cx);
         cx.update(|window, cx| {
             sidebar.update(cx, |sidebar, cx| {
                 sidebar.open_branch_peek(true, window, cx);

@@ -108,6 +108,34 @@ impl Render for ConversationNavigationFixture {
     }
 }
 
+/// Hosts the real task and conversation views as siblings. A narrow fixture
+/// mounts just the checklist, as when the Session page replaces a conversation.
+struct SessionTaskFixture(Entity<CodexView>);
+impl Render for SessionTaskFixture {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const PANE_WIDTH: f32 = 336.;
+        let wide = window.viewport_size().width
+            >= rpx(MODAL_W_LG + PANE_WIDTH).to_pixels(window.rem_size());
+        let panel = self.0.update(cx, CodexView::session_tasks);
+        div()
+            .size_full()
+            .flex()
+            .on_key_down(super::super::shell::traverse_unhandled_tab)
+            .when(wide, |body| {
+                body.child(div().min_w_0().flex_1().child(self.0.clone()))
+            })
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .h_full()
+                    .bg(c::BG_RAIL())
+                    .when(wide, |p| p.w(rpx(PANE_WIDTH)))
+                    .when(!wide, gpui::Styled::w_full)
+                    .child(panel),
+            )
+    }
+}
+
 struct UnmountedDashboardHost;
 impl Render for UnmountedDashboardHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -254,11 +282,33 @@ pub(super) fn fixture(
     mpsc::Receiver<Action>,
     mpsc::Sender<Snapshot>,
 ) {
-    fixture_with_navigation(cx, false)
+    mounted_fixture(cx, false, false)
+}
+fn task_fixture(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    Entity<CodexView>,
+    &mut gpui::VisualTestContext,
+    mpsc::Receiver<Action>,
+    mpsc::Sender<Snapshot>,
+) {
+    mounted_fixture(cx, false, true)
 }
 fn fixture_with_navigation(
     cx: &mut gpui::TestAppContext,
     shell_navigation: bool,
+) -> (
+    Entity<CodexView>,
+    &mut gpui::VisualTestContext,
+    mpsc::Receiver<Action>,
+    mpsc::Sender<Snapshot>,
+) {
+    mounted_fixture(cx, shell_navigation, false)
+}
+fn mounted_fixture(
+    cx: &mut gpui::TestAppContext,
+    shell_navigation: bool,
+    with_tasks: bool,
 ) -> (
     Entity<CodexView>,
     &mut gpui::VisualTestContext,
@@ -287,7 +337,10 @@ fn fixture_with_navigation(
             view.next_reply_generate = |_, _| Ok(Vec::new());
         });
         view = Some(chat.clone());
-        if shell_navigation {
+        if with_tasks {
+            let panel = cx.new(|_| SessionTaskFixture(chat));
+            gpui_component::Root::new(panel, window, cx).bordered(false)
+        } else if shell_navigation {
             let shell = cx.new(|_| ConversationNavigationFixture(chat));
             gpui_component::Root::new(shell, window, cx).bordered(false)
         } else {

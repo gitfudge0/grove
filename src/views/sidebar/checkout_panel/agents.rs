@@ -96,7 +96,15 @@ impl super::AgentDisclosure {
                     .items_center()
                     .text_size(rpx(TEXT_MICRO))
                     .text_color(c::FG_DIM())
-                    .child(format!("Agents · {running} running")),
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_color(c::FG())
+                            .text_size(rpx(TEXT_SMALL))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Agents"),
+                    )
+                    .child(format!("{running} running")),
             )
             .children(
                 active

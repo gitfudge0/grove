@@ -93,7 +93,10 @@ impl Render for Sidebar {
             use crate::views::tokens::{CHROME_CONTROL_H, MODAL_W_MD, SIDEBAR_CONTENT_INSET};
             let toggle = CHROME_CONTROL_H + 2. * SIDEBAR_CONTENT_INSET;
             let caption = crate::platform::window_chrome::trailing_inset(window);
+            let available = Self::logical_window_width(window) - self.rail_width(window, cx);
+            panel.update(cx, |p, _| p.set_session_width(available));
             self.shares_window_header = !cfg!(target_os = "macos")
+                && !panel.read(cx).has_right_pane()
                 && (panel.read(cx).conversation_view().is_some()
                     || panel.read(cx).loading_conversation())
                 && Self::logical_window_width(window)
@@ -106,11 +109,9 @@ impl Render for Sidebar {
                     caption,
                 )
             });
-            let available = Self::logical_window_width(window) - self.rail_width(window, cx);
             let sidebar = cx.weak_entity();
             panel.update(cx, |p, _| {
                 p.header_insets = insets;
-                p.set_session_width(available);
                 p.checkout_sidebar = Some(sidebar);
             });
             self.sync_checkout_source(

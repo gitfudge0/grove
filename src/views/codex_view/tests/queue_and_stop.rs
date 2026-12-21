@@ -754,7 +754,11 @@ fn queueing_with_enter_while_browsing_returns_to_latest(cx: &mut gpui::TestAppCo
             .advance_clock(std::time::Duration::from_millis(16));
         draw(cx);
     }
-    assert!(cx.debug_bounds("codex-task-strip").is_some());
+    assert!(cx.debug_bounds("codex-task-strip").is_none());
+    assert_eq!(
+        view.update(cx, CodexView::session_task_progress),
+        Some((1, 2))
+    );
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert!(view.scroll.max_offset().y > gpui::px(100.));

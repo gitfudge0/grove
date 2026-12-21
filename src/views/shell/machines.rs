@@ -7,6 +7,8 @@ mod discovery;
 mod drafts;
 mod feedback;
 pub(crate) mod fleet;
+#[cfg(test)]
+mod pane_tests;
 mod server_controls;
 mod side_chat;
 mod terminal_panel;
@@ -256,6 +258,7 @@ pub(crate) struct Machines {
     checkout_open: bool,
     session_width: Option<f32>,
     checkout_width_override: bool,
+    pane_width: Option<f32>,
     files_open: bool,
     remote_files: Option<fleet::RemoteFiles>,
     draft: Option<HomeDraft>,
@@ -430,6 +433,7 @@ impl Machines {
             checkout_open: false,
             session_width: None,
             checkout_width_override: false,
+            pane_width: None,
             files_open: false,
             remote_files: None,
             service,
@@ -1824,7 +1828,6 @@ impl Machines {
                 self.result = None;
                 self.checkout_page = None;
                 self.files_open = false;
-                self.checkout_open = false;
                 self.side_chat_open = !self.side_chat_open;
             }
             Ui::Files => {
@@ -1859,23 +1862,26 @@ impl Machines {
                     self.awaiting_checkout = false;
                     self.file_path.update(cx, |i, cx| i.set_value("", w, cx));
                     self.side_chat_open = false;
-                    self.checkout_open = false;
                     self.checkout_page = None;
                     self.result = None;
                     self.files_open = true;
                 }
             }
             Ui::Checkout => {
+                let show = !self.checkout_visible();
                 self.awaiting_checkout = false;
                 self.checkout_page = None;
                 self.result = None;
                 self.files_open = false;
                 self.side_chat_open = false;
-                self.checkout_open = !self.checkout_visible();
-                self.checkout_width_override = self.checkout_open;
+                if self.narrow_conversation() {
+                    self.checkout_width_override = show;
+                } else {
+                    self.checkout_open = show;
+                }
                 // Artifact-only browsing must not acquire the host control lease.
                 // On capable hosts Status remains an explicit checkout action.
-                if self.checkout_open
+                if show
                     && !self.state.artifact_support
                     && self.pending.is_none()
                     && self.access == Access::Development

@@ -773,6 +773,7 @@ impl FileBrowser {
         &mut self,
         project: String,
         worktree: String,
+        in_session: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -837,31 +838,30 @@ impl FileBrowser {
             }
         }
         let rows = self.rows(window, cx);
+        // Session tools already own the full-height rail and its header.
+        let tree = if in_session {
+            div().min_w_0().flex().flex_col()
+        } else {
+            project_field_well(false, false).h_auto()
+        };
         div()
             .debug_selector(|| "file-explorer".into())
             .size_full()
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(c::BG())
-            // Reserve the toolbar row; persistent side-container controls own its actions.
-            .when(
-                self.remote
-                    .as_ref()
-                    .is_none_or(|source| !source.in_session()),
-                |d| d.child(div().h(rpx(APPBAR_H)).flex_shrink_0()),
-            )
+            .when(!in_session, |d| {
+                d.bg(c::BG()).child(div().h(rpx(APPBAR_H)).flex_shrink_0())
+            })
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .p(rpx(SPACE_3XL))
+                    .when(!in_session, |d| d.p(rpx(SPACE_3XL)))
                     .flex()
                     .flex_col()
                     .child(
-                        project_field_well(false, false)
-                            .debug_selector(|| "file-explorer-card".into())
-                            .h_auto()
+                        tree.debug_selector(|| "file-explorer-card".into())
                             .flex_1()
                             .min_h_0()
                             .justify_start()
@@ -1210,7 +1210,7 @@ mod tests {
     impl Render for ExplorerFixture {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             self.browser.update(cx, |browser, cx| {
-                browser.explorer("Fixture".into(), "Checkout".into(), window, cx)
+                browser.explorer("Fixture".into(), "Checkout".into(), false, window, cx)
             })
         }
     }
@@ -1342,7 +1342,7 @@ mod tests {
             window.activate_window();
             browser.update(cx, |browser, cx| {
                 browser.toggle_directory(nested.clone(), cx);
-                let _ = browser.explorer("Project".into(), "Checkout".into(), window, cx);
+                let _ = browser.explorer("Project".into(), "Checkout".into(), false, window, cx);
             });
         });
         cx.run_until_parked();

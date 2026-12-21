@@ -535,11 +535,15 @@ fn worktree_removal_preserves_conversation_geometry(cx: &mut gpui::TestAppContex
             draw(cx);
             let ids = [
                 "sidebar-canvas",
-                "checkout-panel",
+                "session-pane",
                 "codex-messages",
                 "codex-composer",
             ];
-            let before = ids.map(|id| cx.debug_bounds(id).unwrap());
+            let before = ids.map(|id| cx.debug_bounds(id));
+            assert!(before[0].is_some() && before[1].is_some());
+            let narrow = width < crate::views::session_pane::SPLIT_MIN;
+            assert_eq!(before[2].is_none(), narrow);
+            assert_eq!(before[3].is_none(), narrow);
             for cancel in [true, false] {
                 cx.update(|window, cx| {
                     sidebar.update(cx, |sidebar, cx| {
@@ -551,7 +555,7 @@ fn worktree_removal_preserves_conversation_geometry(cx: &mut gpui::TestAppContex
                 for (id, expected) in ids.into_iter().zip(before) {
                     assert_eq!(
                         cx.debug_bounds(id),
-                        Some(expected),
+                        expected,
                         "{provider:?} {id} shifted at {width}px"
                     );
                 }
@@ -571,7 +575,7 @@ fn worktree_removal_preserves_conversation_geometry(cx: &mut gpui::TestAppContex
                 for (id, expected) in ids.into_iter().zip(before) {
                     assert_eq!(
                         cx.debug_bounds(id),
-                        Some(expected),
+                        expected,
                         "{id} changed after dismissal"
                     );
                 }

@@ -4,7 +4,7 @@ use super::{
     action_key, active_turn_redirect_available, attachment_preview, c, codex,
     collapsed_draft_preview, composer_icon, composer_placeholder, composer_tray,
     composer_tray_inset, context_meter, form_action, rpx, Action, Cell, CodexView, ComposerMenu,
-    ComposerPlacement, Disableable, Input, Rc, StatusKind, TaskList, APPROVAL_TRAY_VIEWPORT_SHARE,
+    ComposerPlacement, Disableable, Input, Rc, StatusKind, APPROVAL_TRAY_VIEWPORT_SHARE,
     CHAT_MAX_W, COMPOSER_MIN_H, DASHBOARD_COMPOSER_MIN_H, NEXT_REPLY_POSITION_W,
     QUESTION_PANEL_MAX_H, STEER_DESCRIPTION,
 };
@@ -43,7 +43,6 @@ impl CodexView {
     pub(super) fn render_composer_rail(
         &mut self,
         state: &codex::Snapshot,
-        task_list: Option<&TaskList>,
         frame: &ComposerFrame,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -59,7 +58,6 @@ impl CodexView {
         let launching = self.remote_target.as_ref().is_some_and(|t| t.session == 0);
         let busy = state.status.busy();
         let stopping = busy && self.interrupt_requested_for_turn.is_some();
-        self.sync_status_cards(state);
         let session_notice = self.session_notice(false, state, window, cx);
         let (notice_above, notice_below) = if self.dashboard_tray.is_some() {
             (None, session_notice)
@@ -75,8 +73,7 @@ impl CodexView {
             self.session_review(status_attached, state, window, cx)
         };
         let has_review = session_review.is_some();
-        let tasks_attached = status_attached || has_review;
-        let lower_attached = tasks_attached || task_list.is_some();
+        let lower_attached = status_attached || has_review;
         let command_approvals = !state.approvals.is_empty()
             && state
                 .approvals
@@ -168,10 +165,6 @@ impl CodexView {
             window,
             cx,
         );
-        let task_strip = task_list.map(|list| {
-            let jumps = list.tasks.iter().map(|task| task.started_at).collect();
-            self.task_strip(tasks_attached, list, state.status, jumps, window, cx)
-        });
         let mut attachments = div()
             .id("codex-attachments")
             .debug_selector(|| "codex-attachments".into())
@@ -874,7 +867,6 @@ impl CodexView {
                             .when_some(notice_above, gpui::ParentElement::child)
                             .when_some(agent_controls, gpui::ParentElement::child)
                             .when_some(session_review, gpui::ParentElement::child)
-                            .when_some(task_strip, gpui::ParentElement::child)
                             .when_some(rewind_drafts, gpui::ParentElement::child)
                             .when_some(choices, gpui::ParentElement::child)
                             .when(!self.queue_motion_rows.is_empty(), |rail| rail.child(queued))

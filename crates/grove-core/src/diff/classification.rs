@@ -368,6 +368,8 @@ impl ChangeClassifier {
 pub struct ChangeSummary {
     pub files: usize,
     pub groups: Vec<(ChangeGroup, u32, u32)>,
+    /// Includes renames and binary-only changes even when numstat is zero.
+    pub files_by_group: std::collections::BTreeMap<ChangeGroup, usize>,
     pub subgroups: Vec<(ChangeGroup, String, u32, u32)>,
     pub classifier: ChangeClassifier,
 }
@@ -381,10 +383,12 @@ pub fn summarize_checkout(checkout: &str) -> ChangeSummary {
 }
 
 pub fn summarize_with(files: &[FileChange], classifier: ChangeClassifier) -> ChangeSummary {
+    let mut files_by_group = std::collections::BTreeMap::new();
     let mut parents = std::collections::BTreeMap::<_, (u32, u32)>::new();
     let mut children = std::collections::BTreeMap::<_, (u32, u32)>::new();
     for file in files {
         let (group, child) = classifier.classify(&file.path);
+        *files_by_group.entry(group).or_default() += 1;
         let totals = parents.entry(group).or_default();
         totals.0 = totals.0.saturating_add(file.added);
         totals.1 = totals.1.saturating_add(file.removed);
@@ -396,6 +400,7 @@ pub fn summarize_with(files: &[FileChange], classifier: ChangeClassifier) -> Cha
     }
     ChangeSummary {
         files: files.len(),
+        files_by_group,
         groups: parents.into_iter().map(|(g, (a, r))| (g, a, r)).collect(),
         subgroups: children
             .into_iter()

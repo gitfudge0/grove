@@ -17,7 +17,7 @@ session identity and focus routing remain in typed bindings owned by the view.
 ## Supported scope
 
 The initial vocabulary is row, column, surface, text, icon, dense action and a
-checkout-style row with fixed icon/action slots. Validation enforces allowed
+checkout-style row with fixed icon/action slots. Tab faces support one icon and one single-line label. Their grouping, selection and keyboard behavior belong to the native navigation owner and require separate input checks. Validation enforces allowed
 property combinations and explicit state/layout semantics. Single-line text
 and supported truncation are bounded cases; wrapping, unsupported glyphs,
 unknown properties/variants and unmeasured contexts are rejected. Application
@@ -117,6 +117,7 @@ with `rpx` applied once.
 | Text role and color | `text_small`, `text_body` or `text_title` select native tokens; UI font, equal token line height and `.whitespace_nowrap()`. Allowlisted color roles select current theme APIs. |
 | Icon | Catalog asset through `icons::icon`, native `ICON_SM` size and foreground role; checkout leading icons use the supporting role. |
 | Dense action | Shared complete dense-action recipe; `rest`, `disabled`, `loading` map to native flags. Optional icon occupies the native recipe slot; loading uses the recipe's Working ring. |
+| Tab face | A full-width tab label with a catalog icon and `text_small` type. Foreground selects the neutral active fill. Supporting uses the rail surface. The live owner supplies available pages and actions. |
 | Checkout row | Shared frame, fixed leading slot, `.flex_1().min_w_0().truncate()` label and one trailing dense action; recipe owns padding, gap, text and height. |
 | Text policy | `single_line` for ordinary text/containers/icons/actions; `truncate` only for the checkout recipe. Its native truncation owns clipping and visible ellipsis. |
 

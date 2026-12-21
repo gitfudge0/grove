@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     entities::codex_session::CodexSession,
-    views::{codex_view::CodexView, components, status},
+    views::{codex_view::CodexView, components, session_pane::usage, status},
 };
 use grove_core::provider::SavedSession;
 
@@ -16,14 +16,6 @@ fn same_session(a: &Target, b: &Target) -> bool {
         && a.checkout == b.checkout
 }
 
-fn token_count(value: u64) -> String {
-    let mut text = value.to_string();
-    for index in (1..text.len()).rev().skip(2).step_by(3) {
-        text.insert(index, ',');
-    }
-    text
-}
-
 pub(super) struct Conversation {
     pub(super) session: Entity<CodexSession>,
     pub(super) view: Entity<CodexView>,
@@ -31,6 +23,8 @@ pub(super) struct Conversation {
     pub(super) refresh_error: Option<String>,
     pub(super) disclosure: crate::views::sidebar::AgentDisclosure,
     pub(super) side_chat: side_chat::SideChat,
+    pub(super) pane: crate::views::session_pane::PaneState,
+    _pane_events: gpui::Subscription,
     _drafts: Vec<gpui::Subscription>,
 }
 
@@ -116,6 +110,16 @@ impl Conversation {
             view
         });
         let side_chat = side_chat::SideChat::new(w, cx);
+        let pane_events = cx.subscribe(&view, |this, view, event, cx| {
+            if matches!(event, crate::views::codex_view::CodexViewEvent::TaskJump)
+                && this.narrow_conversation()
+                && this.conversation_view().as_ref() == Some(&view)
+            {
+                this.checkout_width_override = false;
+                this.sync_artifacts();
+                cx.notify();
+            }
+        });
         Self {
             session,
             view,
@@ -123,6 +127,8 @@ impl Conversation {
             refresh_error: None,
             disclosure: Default::default(),
             side_chat,
+            pane: crate::views::session_pane::PaneState::default(),
+            _pane_events: pane_events,
             _drafts: Vec::new(),
         }
     }
@@ -339,47 +345,58 @@ impl Machines {
             return div();
         };
         let state = &active.session.read(cx).state;
-        let mut panel = render::checkout_body();
+        let mut panel = render::checkout_body()
+            .px(rpx(SPACE_3XL))
+            .gap(rpx(SPACE_LG));
         let usage = state.saved.context.filter(|u| u.window > 0);
-        let mut percent = None;
-        if let Some(usage) = usage {
-            let color = if usage.percent() >= 80 {
-                c::AMBER()
-            } else {
-                c::FG()
-            };
-            let fraction = (usage.used as f32 / usage.window as f32).min(1.);
-            const SEGMENTS: usize = 20;
-            const METER_HEIGHT: f32 = 5.;
-            let meter = div()
+        let provider = state.saved.provider;
+        let identity = usage::context_model(state)
+            .or(state.model.as_deref())
+            .unwrap_or(provider.label());
+        panel = panel.child(
+            div()
                 .flex()
-                .gap(rpx(SPACE_XS))
-                .children((0..SEGMENTS).map(|i| {
-                    let fill = (fraction * SEGMENTS as f32 - i as f32).clamp(0., 1.);
-                    div().flex_1().h(rpx(METER_HEIGHT)).bg(c::BORDER()).child(
+                .w_full()
+                .min_w_0()
+                .gap(rpx(SPACE_SM))
+                .items_center()
+                .text_size(rpx(TEXT_SMALL))
+                .text_color(c::FG_DIM())
+                .child(icon(provider.agent().icon_name(), ICON_SM, c::FG_DIM()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(identity.to_owned()),
+                )
+                .when_some(state.saved.context_details.as_ref(), |row, details| {
+                    row.child(
                         div()
-                            .h_full()
-                            .w(gpui::relative(fill))
-                            .bg(if usage.percent() >= 80 {
-                                color
-                            } else {
-                                c::FG_MUTE()
-                            }),
+                            .flex_shrink_0()
+                            .text_size(rpx(TEXT_MICRO))
+                            .child(format!(
+                                "Measured {}",
+                                usage::measured_age(details.measured_at)
+                            )),
                     )
-                }));
-            percent = Some(
-                render::note(format!("{}% used", usage.percent()))
-                    .text_size(rpx(TEXT_TITLE))
-                    .text_color(color)
-                    .ml_auto(),
-            );
-            panel = panel.child(meter).child(render::note(format!(
-                "{} tokens left",
-                token_count(usage.window.saturating_sub(usage.used))
-            )));
-        } else {
-            panel = panel.child(render::note("Usage unavailable"));
-        }
+                }),
+        );
+        let percent = usage.map(|usage| {
+            div()
+                .ml_auto()
+                .text_size(rpx(TEXT_SMALL))
+                .text_color(if usage.percent() >= usage::WARNING_PERCENT {
+                    c::AMBER()
+                } else {
+                    c::FG()
+                })
+                .child(format!("{}% used", usage.percent()))
+        });
+        panel = match usage {
+            Some(usage) => panel.child(usage::occupancy(usage)),
+            None => panel.child(render::note("Usage unavailable").text_size(rpx(TEXT_SMALL))),
+        };
         if let Some(error) = &active.refresh_error {
             let warning = if usage.is_some() {
                 "Refresh failed. Values may be stale."
@@ -405,22 +422,7 @@ impl Machines {
         if let Some(usage) = &state.account_usage {
             for limit in &usage.windows {
                 if let Some(remaining) = limit.remaining_percent {
-                    panel = panel.child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .gap(rpx(SPACE_SM))
-                            .mt(rpx(SPACE_SM))
-                            .pt(rpx(SPACE_LG))
-                            .border_t_1()
-                            .border_color(c::BORDER())
-                            .child(render::note(format!("{} limit", limit.name)).min_w_0())
-                            .child(
-                                render::note(format!("{remaining:.0}% remaining"))
-                                    .text_color(c::FG())
-                                    .flex_shrink_0(),
-                            ),
-                    );
+                    panel = panel.child(usage::allowance(&limit.name, remaining));
                 }
             }
         }
@@ -433,7 +435,7 @@ impl Machines {
             cx,
         )
         .icon_only()
-        .child(icon("refresh", ICON_MD, c::FG_DIM()))
+        .child(icon("refresh", ICON_SM, c::FG_DIM()))
         .on_click(cx.listener(move |this, _, _, cx| {
             if this.matches_session(&target) {
                 if let Err(e) =
@@ -455,13 +457,15 @@ impl Machines {
             .flex()
             .flex_col()
             .gap(rpx(SPACE_SM))
+            .flex_shrink_0()
+            .pb(rpx(SPACE_3XL))
             .child(crate::views::sidebar::checkout_divider(
                 "remote-context-divider",
             ))
             .child(
                 crate::views::sidebar::checkout_section_heading("remote-context-header", "Context")
                     .gap(rpx(SPACE_MD))
-                    .text_size(rpx(TEXT_TITLE))
+                    .px(rpx(SPACE_3XL))
                     .text_color(c::FG())
                     .child(refresh)
                     .children(percent),
@@ -469,6 +473,23 @@ impl Machines {
             .child(panel)
     }
     pub(super) fn conversation_header(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::views::session_pane::{self as pane, Page as PanePage};
+        let width = self.session_width.map_or(f32::INFINITY, |available| {
+            let frame = pane::Frame::new(self.pane_width, available);
+            if self.has_right_pane() && !frame.single {
+                available - frame.width
+            } else {
+                available
+            }
+        });
+        let tight = width < pane::HEADER_PATH_MIN;
+        let progress = (self.access >= Access::Agents
+            && (!self.checkout_visible() || self.pane_page() != PanePage::Session))
+            .then(|| {
+                self.active_conversation()
+                    .and_then(|c| c.view.update(cx, CodexView::session_task_progress))
+            })
+            .flatten();
         let launch = self.active_launch();
         let loading = self.loading_conversation();
         let card = launch
@@ -508,14 +529,16 @@ impl Machines {
             .text_size(rpx(TEXT_SMALL))
             .text_color(c::FG_MUTE())
             .min_w_0()
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(gpui::relative(0.17))
-                    .truncate()
-                    .child(card.project.clone()),
-            )
-            .when(!self.target.project.is_empty(), |row| {
+            .when(!tight, |d| {
+                d.child(
+                    div()
+                        .min_w_0()
+                        .max_w(gpui::relative(0.17))
+                        .truncate()
+                        .child(card.project.clone()),
+                )
+            })
+            .when(!tight && !self.target.project.is_empty(), |row| {
                 row.child("/").child(
                     div()
                         .min_w_0()
@@ -524,7 +547,7 @@ impl Machines {
                         .child(card.branch.clone()),
                 )
             })
-            .when(self.remote_files.is_some(), |d| {
+            .when(!tight && self.remote_files.is_some(), |d| {
                 d.child(icon("laptop", ICON_SM, c::MAGENTA())).child(
                     div()
                         .min_w_0()
@@ -551,9 +574,21 @@ impl Machines {
                     .gap(rpx(SPACE_SM))
                     .text_size(rpx(TEXT_MICRO))
                     .text_color(kind.color())
+                    .id("remote-header-status-label")
+                    .role(gpui::Role::Status)
                     .child(status::mark("remote-header-status", kind, ICON_SM, cx))
-                    .child(label.to_owned()),
+                    .aria_label(label.to_owned())
+                    .when(width >= MODAL_W_SM, |d| d.child(label.to_owned())),
             )
+            .when_some(progress, |row, progress| {
+                row.child(pane::task_shortcut(
+                    progress,
+                    tight || (width < MODAL_W_SM && progress.1 >= 100),
+                    cx.listener(|this, _, w, cx| {
+                        this.pane_action(&pane::Action::Select(PanePage::Session), w, cx);
+                    }),
+                ))
+            })
             .child(
                 Shell::window_drag_area("remote-session-drag")
                     .flex_1()

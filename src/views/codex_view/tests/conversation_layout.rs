@@ -538,7 +538,7 @@ fn transcript_preparation_benchmark() {
             for _ in 0..100 {
                 let prepared = TranscriptRenderCache::new(Rc::new(source.as_ref().clone()), vec![]);
                 assert_eq!(prepared.content, cache.content);
-                assert_eq!(prepared.task_key, cache.task_key);
+                assert_eq!(prepared.item_data.len(), cache.item_data.len());
                 assert_eq!(prepared.minimap_entries, cache.minimap_entries);
                 assert_eq!(prepared.state.saved.items.len(), 2000);
                 black_box(prepared);
@@ -1388,10 +1388,10 @@ fn double_escape_preserves_ime_and_fits_narrow_themes(cx: &mut gpui::TestAppCont
             let composer = cx.debug_bounds("codex-composer").unwrap();
             assert!(hint.left() >= composer.left() && hint.right() <= composer.right());
             assert!(hint.bottom() <= composer.top());
-            let tasks = cx.debug_bounds("codex-task-strip-panel").unwrap();
-            assert!(
-                hint.bottom() <= tasks.top(),
-                "stop feedback stays above tasks"
+            assert!(cx.debug_bounds("codex-task-strip-panel").is_none());
+            assert_eq!(
+                view.update(cx, CodexView::session_task_progress),
+                Some((0, 1))
             );
             assert!(!actions.try_iter().any(|a| matches!(a, Action::Interrupt)));
         }

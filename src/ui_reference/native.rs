@@ -145,7 +145,7 @@ fn paint(
         p["background_rgba"] = serde_json::json!(bg);
         p["html_background"] = serde_json::json!(composite(bg, bg));
         p["html_fill"] = serde_json::json!(composite(fg, bg));
-        if n.kind == Kind::DenseAction {
+        if matches!(n.kind, Kind::DenseAction | Kind::TabFace) {
             child_bg = opaque(composite(fg, bg));
         }
     }
@@ -236,6 +236,10 @@ pub fn observe_icon(id: &str, name: &str, color: gpui::Hsla) {
     measurements.borrow_mut().insert(id.into(),MeasuredNode{kind:"icon".into(),bounds:Rect{x:0.,y:0.,width:0.,height:0.},text:None,paint:Some(serde_json::json!({"kind":"svg","foreground_rgba":[c.r,c.g,c.b,c.a],"asset_svg":source,"asset_sha256":hash(source.as_bytes())}))});
 }
 pub fn observe_surface(id: &str, fill: gpui::Hsla) {
+    observe_fill(id, fill, 0., "surface");
+}
+
+pub fn observe_fill(id: &str, fill: gpui::Hsla, radius: f32, shape: &str) {
     let Some(measurements) = active() else {
         return;
     };
@@ -252,7 +256,7 @@ pub fn observe_surface(id: &str, fill: gpui::Hsla) {
             },
             text: None,
             paint: Some(
-                serde_json::json!({"kind":"surface","radius":0.,"fill_rgba":[c.r,c.g,c.b,c.a]}),
+                serde_json::json!({"kind":shape,"radius":radius,"fill_rgba":[c.r,c.g,c.b,c.a]}),
             ),
         },
     );

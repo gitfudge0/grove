@@ -145,20 +145,21 @@ export function auditSource(document, snapshot, native) {
     expected.set(id, record);
   }
   function walk(node) {
-    const allowed = ['row', 'column', 'surface', 'text', 'icon', 'dense_action', 'checkout_row'];
+    const allowed = ['row', 'column', 'surface', 'text', 'icon', 'dense_action', 'checkout_row', 'tab_face'];
     if (!allowed.includes(node.kind)) fail(`${node.id}.source.kind`, allowed, node.kind);
     add(node.id, { kind: node.kind, source: node });
     const originalText = node.text_binding ? document.values?.[node.text_binding] : node.text;
     if (node.kind === 'text') expected.get(node.id).text = { source: originalText, size: snapshot.tokens[node.text_role] * ratio, color: node.color ?? 'foreground', truncate: node.layout.text_policy === 'truncate' };
     if (node.kind === 'icon') expected.get(node.id).icon = node.icon;
-    if (['dense_action', 'checkout_row'].includes(node.kind)) {
+    if (['dense_action', 'checkout_row', 'tab_face'].includes(node.kind)) {
       const action = node.kind === 'dense_action';
+      const tab = node.kind === 'tab_face';
       const color = action ? node.state === 'disabled' ? 'supporting_disabled' : node.state === 'loading' ? 'supporting_loading' : 'supporting' : node.color ?? 'foreground';
-      add(`${node.id}-label`, { kind: 'text', source: node, text: { source: originalText, size: (action ? snapshot.dense_action.text_size : snapshot.checkout_row?.text_size) * ratio, color, truncate: !action } });
+      add(`${node.id}-label`, { kind: 'text', source: node, text: { source: originalText, size: (tab ? snapshot.tokens.text_small : action ? snapshot.dense_action.text_size : snapshot.checkout_row?.text_size) * ratio, color, truncate: !action && !tab } });
       const loadingIcon = snapshot.dense_action.loading_icon;
       if (action && node.state === 'loading' && (typeof loadingIcon !== 'string' || !loadingIcon || !snapshot.icons?.[loadingIcon]))
         fail(`${node.id}.source.loading_icon`, 'registered loading identity from the native dense action recipe', loadingIcon);
-      if (node.icon) add(`${node.id}-icon`, { kind: 'icon', source: node, icon: action && node.state === 'loading' ? loadingIcon : node.icon, color: action ? color : 'supporting', icon_size: action ? snapshot.tokens.icon_sm : snapshot.checkout_row?.icon_size });
+      if (node.icon) add(`${node.id}-icon`, { kind: 'icon', source: node, icon: action && node.state === 'loading' ? loadingIcon : node.icon, color: action || tab ? color : 'supporting', icon_size: action || tab ? snapshot.tokens.icon_sm : snapshot.checkout_row?.icon_size });
     }
     for (const child of node.children ?? []) walk(child);
   }
@@ -198,6 +199,13 @@ export function auditSource(document, snapshot, native) {
       numeric(`${id}.source.icon_width`, (spec.icon_size ?? snapshot.tokens.icon_sm) * ratio, actual.bounds?.width);
       numeric(`${id}.source.icon_height`, (spec.icon_size ?? snapshot.tokens.icon_sm) * ratio, actual.bounds?.height);
     }
+    if (spec.kind === 'tab_face') {
+      const role = spec.source.color === 'foreground' ? 'hover' : 'rail';
+      if (actual.paint?.kind !== 'rounded_rect' || !sameNativeColor(actual.paint?.fill_rgba, snapshot.colors_rgba?.[role]))
+        fail(`${id}.source.tab`, role, actual.paint);
+      numeric(`${id}.source.radius`, snapshot.tokens.radius_group * ratio, actual.paint?.radius);
+      numeric(`${id}.source.height`, snapshot.tokens.icon_btn_w * ratio, actual.bounds.height);
+    }
     if (spec.kind === 'dense_action') {
       const state = spec.source.state;
       const role = state === 'disabled' ? 'rail_disabled' : state === 'loading' ? 'rail_loading' : ['hover', 'focus'].includes(state) ? 'hover' : 'rail';
@@ -221,7 +229,7 @@ export function comparePaint(native, browser) {
   };
   let paints = 0;
   for (const [id, node] of Object.entries(native.nodes ?? {})) {
-    if (!['dense_action', 'surface', 'text', 'icon'].includes(node.kind)) continue;
+    if (!['dense_action', 'tab_face', 'surface', 'text', 'icon'].includes(node.kind)) continue;
     const expected = node.paint, actual = browser.nodes?.[id]?.paint;
     if (!expected || !actual) { fail(`${id}.paint`, 'native and independently observed browser paint', null); continue; }
     paints++;
@@ -661,7 +669,7 @@ export function measureBrowserDocument({ expectedSvgSources = {}, measuredRefere
   for (const [id, entry] of Object.entries(nodes)) {
     const element = [...document.querySelectorAll('[data-node]')].find(e => e.getAttribute('data-node') === id);
     const target = [...document.querySelectorAll('[data-text]')].find(e => e.getAttribute('data-text') === id);
-    if (['dense_action', 'surface'].includes(entry.kind) && element instanceof SVGRectElement) {
+    if (['dense_action', 'tab_face', 'surface'].includes(entry.kind) && element instanceof SVGRectElement) {
       const style = getComputedStyle(element); ancestry(element); unitMatrix(element, id);
       const radius = Number.parseFloat(style.rx), radiusY = style.ry === 'auto' ? radius : Number.parseFloat(style.ry);
       if (style.fillOpacity !== '1' || style.stroke !== 'none') errors.push(`${id}: unsupported rect stroke/fill opacity`);
@@ -705,7 +713,7 @@ export function measureBrowserDocument({ expectedSvgSources = {}, measuredRefere
       if (primitive.matches('text[data-glyph]') && primitive.closest('g[data-layout-mode="native-measured"]')) continue;
       if (primitive.matches('rect[data-node],rect[data-linebox],rect[data-textbox]')) {
         const style = getComputedStyle(primitive);
-        if (['dense_action', 'surface'].includes(primitive.getAttribute('data-kind'))) continue;
+        if (['dense_action', 'tab_face', 'surface'].includes(primitive.getAttribute('data-kind'))) continue;
         if (style.fill === 'none' && style.stroke === 'none') continue;
       }
       errors.push(`Unowned painted SVG primitive: ${primitive.localName}`);

@@ -52,7 +52,7 @@ fn transcript_and_composer_edges_match_with_navigation_at_each_width_and_zoom(
 }
 
 #[gpui::test]
-fn minimap_stays_anchored_when_tasks_and_composer_expand(cx: &mut gpui::TestAppContext) {
+fn minimap_stays_anchored_with_task_progress_and_composer_expansion(cx: &mut gpui::TestAppContext) {
     let (view, cx, _, _) = fixture(cx);
     cx.update(|_, cx| {
         cx.set_reduce_motion(true);
@@ -76,7 +76,6 @@ fn minimap_stays_anchored_when_tasks_and_composer_expand(cx: &mut gpui::TestAppC
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.tasks_expanded = false;
                 view.composer_collapsed = true;
                 view.input
                     .update(cx, |input, cx| input.set_value("", window, cx));
@@ -88,9 +87,14 @@ fn minimap_stays_anchored_when_tasks_and_composer_expand(cx: &mut gpui::TestAppC
         let marker = minimap_bounds(cx, "codex-minimap-message-0").unwrap();
         let transcript = cx.debug_bounds("codex-messages").unwrap();
         let composer = cx.debug_bounds("codex-composer").unwrap();
-        cx.update(|_, cx| view.update(cx, CodexView::toggle_tasks));
+        assert_eq!(
+            view.update(cx, CodexView::session_task_progress),
+            Some((1, 3))
+        );
         draw(cx);
-        assert!(cx.debug_bounds("codex-messages").unwrap().size.height < transcript.size.height);
+        assert!(cx.debug_bounds("codex-task-strip").is_none());
+        assert_eq!(cx.debug_bounds("codex-messages").unwrap(), transcript);
+        assert_eq!(cx.debug_bounds("codex-composer").unwrap(), composer);
         assert_eq!(minimap_bounds(cx, "codex-message-minimap").unwrap(), rail);
         assert_eq!(
             minimap_bounds(cx, "codex-minimap-message-0").unwrap(),
@@ -348,12 +352,14 @@ fn composer_ambient_focus_native_capture() {
 }
 
 #[gpui::test]
-fn task_strip_docks_above_composer_toggles_and_jumps_to_task_start(cx: &mut gpui::TestAppContext) {
-    let (view, cx, _, _) = fixture(cx);
+fn task_strip_beside_composer_toggles_and_jumps_to_task_start(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = task_fixture(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(800.0)));
     draw(cx);
     assert!(cx.debug_bounds("codex-task-strip").is_none());
+    assert!(cx.debug_bounds("codex-tasks-empty").is_some());
+    assert_eq!(view.update(cx, CodexView::session_task_progress), None);
     cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.session.update(cx, |session, cx| {
@@ -363,7 +369,7 @@ fn task_strip_docks_above_composer_toggles_and_jumps_to_task_start(cx: &mut gpui
                         json!({"id":"a0", "type":"agentMessage", "text":"Long reply.\n\n".repeat(60)}),
                         json!({"id":"grove-plan-t1", "type":"plan", "text":"", "explanation":"Keep the task register aligned.", "plan":[
                             {"step":"Inspect","status":"completed"},
-                            {"step":"Implement","status":"inProgress"},
+                            {"step":"Cover a late reply after switching to another checkout on a connected computer","status":"inProgress","activeForm":"Checking the original checkout ID"},
                             {"step":"Test","status":"pending"}]}),
                         json!({"id":"a1", "type":"agentMessage", "text":"More work.\n\n".repeat(60)}),
                     ].into();
@@ -372,12 +378,9 @@ fn task_strip_docks_above_composer_toggles_and_jumps_to_task_start(cx: &mut gpui
             });
         });
     draw(cx);
-    assert!(view.read_with(cx, |view, _| view.tasks_expanded));
     assert!(cx.debug_bounds("codex-task-row-2").is_some());
-    // Both providers use this native checklist; fixtures exercise rendering,
-    // not live provider transport. Narrow widths and rem zoom keep its columns.
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
-        for (width, rem) in [(1000., 16.), (600., 16.), (600., 20.)] {
+        for (width, rem) in [(1000., 16.), (280., 16.), (360., 20.)] {
             cx.update(|window, cx| {
                 window.set_rem_size(gpui::px(rem));
                 gpui_component::Theme::global_mut(cx).font_size = gpui::px(rem);
@@ -390,23 +393,35 @@ fn task_strip_docks_above_composer_toggles_and_jumps_to_task_start(cx: &mut gpui
             });
             cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
             draw(cx);
-            let label = cx.debug_bounds("codex-task-header-label").unwrap();
-            let mark = cx.debug_bounds("codex-task-header-mark").unwrap();
+            let panel = cx.debug_bounds("codex-task-strip-panel").unwrap();
+            let header = cx.debug_bounds("codex-task-strip").unwrap();
+            let label = cx.debug_bounds("codex-task-title-0").unwrap();
+            let mark = cx.debug_bounds("codex-task-row-status-0").unwrap();
+            assert_eq!(header.left(), mark.left());
+            assert_eq!(
+                header.left() - panel.left(),
+                rpx(SPACE_3XL).to_pixels(gpui::px(rem))
+            );
             for selector in [
-                "codex-task-title-0",
                 "codex-task-title-1",
                 "codex-task-title-2",
+                "codex-task-detail-1",
                 "codex-task-explanation-text",
             ] {
-                assert_eq!(cx.debug_bounds(selector).unwrap().left(), label.left());
+                let text = cx.debug_bounds(selector).unwrap();
+                assert_eq!(text.left(), label.left());
+                assert!(text.right() <= header.right());
             }
-            for selector in [
-                "codex-task-row-status-0",
-                "codex-task-row-status-1",
-                "codex-task-row-status-2",
-            ] {
+            for selector in ["codex-task-row-status-1", "codex-task-row-status-2"] {
                 assert_eq!(cx.debug_bounds(selector).unwrap().left(), mark.left());
             }
+            let current = cx.debug_bounds("codex-task-title-1").unwrap();
+            assert!(
+                current.size.height > label.size.height,
+                "The current task title must wrap"
+            );
+            assert!(cx.debug_bounds("codex-task-detail-1").unwrap().top() >= current.bottom());
+            assert!(cx.debug_bounds("codex-task-jump-2").is_none());
         }
     }
     cx.update(|window, cx| {
@@ -415,55 +430,26 @@ fn task_strip_docks_above_composer_toggles_and_jumps_to_task_start(cx: &mut gpui
     });
     cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
     draw(cx);
-    let initial_header = cx.debug_bounds("codex-task-strip").unwrap();
-    cx.simulate_click(initial_header.center(), gpui::Modifiers::default());
-    draw(cx);
-    assert!(!view.read_with(cx, |view, _| view.tasks_expanded));
-    let strip = cx.debug_bounds("codex-task-strip-panel").unwrap();
+    let expanded = cx.debug_bounds("codex-task-strip-panel").unwrap();
+    let header = cx.debug_bounds("codex-task-strip").unwrap();
     let composer = cx.debug_bounds("codex-composer").unwrap();
-    let header = cx.debug_bounds("codex-task-strip").unwrap();
-    let rem_size = cx.update(|window, _| window.rem_size());
-    assert_eq!(header.size.height, rpx(CONTROL_H).to_pixels(rem_size));
-    assert_eq!(
-        header.top() - strip.top(),
-        rpx(SPACE_LG).to_pixels(rem_size) + gpui::px(1.0),
-        "the header keeps the tray's top padding inside its border"
-    );
-    assert_eq!(
-        header.top() - strip.top(),
-        composer.top() - header.bottom(),
-        "the collapsed header has equal visible top and bottom gaps"
-    );
-    assert!(strip.top() < composer.top());
-    assert!(
-        strip.left() > composer.left(),
-        "tasks share the queue tray inset"
-    );
-    assert!(
-        strip.right() < composer.right(),
-        "tasks stay inside the composer rail"
-    );
-    assert!(cx.debug_bounds("codex-task-row-0").is_none());
-    assert!(cx.debug_bounds("codex-task-strip-stale").is_none());
-    // Click and keyboard both toggle the in-memory expansion.
-    let header = cx.debug_bounds("codex-task-strip").unwrap();
+    let transcript = cx.debug_bounds("codex-messages").unwrap();
+    assert!(expanded.left() >= transcript.right());
+    assert!(expanded.left() > composer.right());
     cx.simulate_click(header.center(), gpui::Modifiers::default());
     draw(cx);
-    assert!(view.read_with(cx, |view, _| view.tasks_expanded));
+    let collapsed = cx.debug_bounds("codex-task-strip-panel").unwrap();
+    assert_eq!(cx.debug_bounds("codex-task-strip").unwrap(), header);
+    assert!(collapsed.size.height < expanded.size.height);
+    assert!(cx.debug_bounds("codex-task-row-0").is_none());
+    assert_eq!(cx.debug_bounds("codex-composer").unwrap(), composer);
+    assert_eq!(cx.debug_bounds("codex-messages").unwrap(), transcript);
+    cx.simulate_keystrokes("space");
+    draw(cx);
     assert!(cx.debug_bounds("codex-task-row-2").is_some());
-    let expanded = cx.debug_bounds("codex-task-strip-panel").unwrap();
-    assert!(expanded.top() < strip.top(), "the strip grows upward");
-    let expanded_header = cx.debug_bounds("codex-task-strip").unwrap();
-    assert_eq!(
-        header.top() - strip.top(),
-        expanded_header.top() - expanded.top(),
-        "collapsed and expanded headers keep the same top corner inset"
-    );
-    assert_eq!(
-        header.left() - strip.left(),
-        expanded_header.left() - expanded.left(),
-        "collapsed and expanded headers keep the same horizontal corner inset"
-    );
+    assert_eq!(cx.debug_bounds("codex-task-strip-panel").unwrap(), expanded);
+    assert_eq!(cx.debug_bounds("codex-composer").unwrap(), composer);
+    assert_eq!(cx.debug_bounds("codex-messages").unwrap(), transcript);
     let row = cx.debug_bounds("codex-task-row-1").unwrap();
     let jump = cx.debug_bounds("codex-task-jump-1").unwrap();
     let title = cx.debug_bounds("codex-task-title-1").unwrap();
@@ -487,26 +473,127 @@ fn task_strip_docks_above_composer_toggles_and_jumps_to_task_start(cx: &mut gpui
             "jump aligns the first transcript content after the hidden task update: anchor={anchor:?}, transcript={transcript:?}"
         );
     assert!(view.read_with(cx, |view, _| view.composer_collapsed));
-    // Answering a clarification keeps the session checklist current.
-    cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.tasks_expanded = false;
-            view.session.update(cx, |session, cx| {
-                session.state.saved.items.push(
-                    json!({"id":"u2", "type":"userMessage", "content":[{"text":"Both equally"}]}),
-                );
-                cx.notify();
-            });
-        });
+    assert!(
+        cx.debug_bounds("codex-task-row-2").is_some(),
+        "browsing never collapses Tasks"
+    );
+}
+
+#[gpui::test]
+fn narrow_session_task_jump_reveals_original_turn_on_remount(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = task_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(336.), gpui::px(760.)));
+    let jumps = Rc::new(Cell::new(0));
+    let observed = jumps.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        cx.subscribe(&view, move |_, event, _| {
+            if matches!(event, CodexViewEvent::TaskJump) {
+                observed.set(observed.get() + 1);
+            }
+        })
+    });
+    let session = view.read_with(cx, |view, _| view.session.clone());
+    session.update(cx, |session, cx| {
+        let saved = &mut session.state.saved;
+        saved.thread_id = Some("loaded-behind-session-pane".into());
+        saved.items = vec![
+            json!({"id":"user","type":"userMessage","content":[{"text":"Go"}]}),
+            json!({"id":"tasks","type":"plan","plan":[
+                {"step":"Check input","status":"completed"},
+                {"step":"Run checks","status":"pending"}
+            ]}),
+            json!({"id":"start","type":"agentMessage","text":"First task starts here."}),
+        ]
+        .into();
+        for i in 0..15 {
+            saved.items.push(
+                json!({"id":format!("user-{i}"),"type":"userMessage","content":[{"text":"Next"}]}),
+            );
+            saved.items.push(
+                json!({"id":format!("answer-{i}"),"type":"agentMessage","text":"Another reply."}),
+            );
+        }
+        cx.notify();
     });
     draw(cx);
-    assert!(cx.debug_bounds("codex-task-strip").is_some());
-    assert!(cx.debug_bounds("codex-task-strip-stale").is_none());
-    let list = view.read_with(cx, |view, _| {
-        view.task_cache.as_ref().unwrap().list.clone().unwrap()
+    assert!(cx.debug_bounds("codex-composer").is_none());
+    for (selector, expected) in [("codex-task-row-1", 0), ("codex-task-row-0", 1)] {
+        let row = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(row.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert_eq!(jumps.get(), expected);
+    }
+    // An input inserted ahead of the original task must not redirect the jump.
+    session.update(cx, |session, cx| {
+        session.state.saved.items.insert(
+            1,
+            json!({"id":"late","type":"userMessage","content":[{"text":"One more detail"}]}).into(),
+        );
+        cx.notify();
     });
-    assert_eq!((list.done(), list.total()), (1, 3));
-    assert_eq!(list.now_label(), Some("Implement"));
+    cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(760.)));
+    for _ in 0..4 {
+        cx.update(gpui::Window::simulate_next_frame);
+        draw(cx);
+    }
+    assert!(view.read_with(cx, |view, _| view.turn_history.expanded));
+    let transcript = cx.debug_bounds("codex-messages").unwrap();
+    let anchor = cx.debug_bounds("codex-message-anchor-3").unwrap();
+    assert!(
+        (anchor.top() - transcript.top()).abs() < gpui::px(1.),
+        "task content must align after remount: anchor={anchor:?}, transcript={transcript:?}"
+    );
+}
+
+#[gpui::test]
+fn long_checklist_folds_only_earlier_completed_rows(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = task_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(336.), gpui::px(760.)));
+    let mut plan = Vec::new();
+    for index in 0..12 {
+        let status = match index {
+            0..=5 | 8 => "completed",
+            6 => "inProgress",
+            _ => "pending",
+        };
+        plan.push(json!({"step":format!("Task {index}"),"status":status}));
+    }
+    let session = view.read_with(cx, |view, _| view.session.clone());
+    session.update(cx, |session, cx| {
+        session.state.saved.items = vec![json!({"id":"tasks","type":"plan","plan":plan})].into();
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(
+        view.update(cx, CodexView::session_task_progress),
+        Some((7, 12))
+    );
+    assert!(cx.debug_bounds("codex-task-row-5").is_none());
+    assert!(cx.debug_bounds("codex-task-row-6").is_some());
+    assert!(cx.debug_bounds("codex-task-row-8").is_some());
+    let earlier = cx.debug_bounds("codex-task-completed").unwrap();
+    cx.simulate_click(earlier.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("codex-task-row-5").is_some());
+    let header = cx.debug_bounds("codex-task-strip").unwrap();
+    for _ in 0..2 {
+        cx.simulate_click(header.center(), gpui::Modifiers::default());
+        draw(cx);
+    }
+    assert!(cx.debug_bounds("codex-task-row-5").is_some());
+    session.update(cx, |session, cx| {
+        session
+            .state
+            .saved
+            .items
+            .push(json!({"id":"reset","type":"plan","plan":[]}));
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(view.update(cx, CodexView::session_task_progress), None);
+    assert!(cx.debug_bounds("codex-task-strip").is_none());
+    assert!(cx.debug_bounds("codex-tasks-empty").is_some());
 }
 
 #[gpui::test]

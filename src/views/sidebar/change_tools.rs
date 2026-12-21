@@ -137,8 +137,8 @@ impl Sidebar {
                         }
                     })
                     .text_size(rpx(TEXT_SMALL))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(c::FG_DIM())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(c::FG())
                     .child(title),
             );
         if !states.is_empty() {

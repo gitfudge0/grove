@@ -1354,19 +1354,16 @@ impl CodexView {
                             .child(crate::icons::icon(icon, ICON_SM, c::FG_DIM())),
                     )
                     .when(menu == ComposerMenu::Settings, |button| {
-                        button
-                            .max_w_full()
-                            .min_h(rpx(CHROME_CONTROL_H))
-                            .when(self.dashboard_tray.is_some(), gpui::Styled::h_auto)
+                        button.max_w_full().min_h(rpx(CHROME_CONTROL_H)).h_auto()
                     })
                     .when(menu == ComposerMenu::Access, |button| {
                         button.max_w_full().h_auto().min_h(rpx(CHROME_CONTROL_H))
                     })
                     .child(if menu == ComposerMenu::Settings {
                         full_model_label(gpui::StyledText::new(label))
-                            .when(self.dashboard_tray.is_some(), |label| {
-                                label.min_w_0().flex_shrink_1().whitespace_normal()
-                            })
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .whitespace_normal()
                             .id(summary_id)
                             .debug_selector(move || summary_id.into())
                     } else {

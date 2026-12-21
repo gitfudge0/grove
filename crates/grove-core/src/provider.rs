@@ -426,33 +426,46 @@ pub(crate) fn next_interaction_epoch() -> u64 {
 }
 impl SavedSession {
     pub(crate) fn has_pending_plan(&self) -> bool {
-        let Some(receipt) = self.session_review.pending.as_ref() else {
-            return false;
-        };
-        let Some(period) = self.work_periods.get(receipt.period) else {
-            return false;
-        };
+        self.pending_plans().next().is_some()
+    }
+
+    fn pending_plans(&self) -> impl Iterator<Item = &crate::rich_plan::PlanRevision> {
+        let period = self
+            .session_review
+            .pending
+            .as_ref()
+            .and_then(|receipt| self.work_periods.get(receipt.period));
         let mut latest = HashSet::new();
-        self.rich_plans.revisions.iter().rev().any(|plan| {
-            if !latest.insert(&plan.document.plan_id) || !plan.actionable_in(&self.key) {
-                return false;
-            }
-            let actionable = matches!(
-                plan.review.delivery,
-                crate::rich_plan::ResponseDelivery::Draft
-                    | crate::rich_plan::ResponseDelivery::Failed { .. }
-            ) && matches!(
-                plan.review.approval,
-                crate::rich_plan::ResponseDelivery::Draft
-                    | crate::rich_plan::ResponseDelivery::Failed { .. }
-            );
-            actionable
-                && self.items.iter().enumerate().any(|(index, item)| {
-                    index >= period.start_item
-                        && index < period.end_item.unwrap_or(0)
-                        && item["id"].as_str() == Some(plan.message_id.as_str())
-                })
-        })
+        period
+            .into_iter()
+            .flat_map(move |period| {
+                self.rich_plans
+                    .revisions
+                    .iter()
+                    .rev()
+                    .map(move |plan| (period, plan))
+            })
+            .filter(move |(period, plan)| {
+                if !latest.insert(&plan.document.plan_id) || !plan.actionable_in(&self.key) {
+                    return false;
+                }
+                let actionable = matches!(
+                    plan.review.delivery,
+                    crate::rich_plan::ResponseDelivery::Draft
+                        | crate::rich_plan::ResponseDelivery::Failed { .. }
+                ) && matches!(
+                    plan.review.approval,
+                    crate::rich_plan::ResponseDelivery::Draft
+                        | crate::rich_plan::ResponseDelivery::Failed { .. }
+                );
+                actionable
+                    && self.items.iter().enumerate().any(|(index, item)| {
+                        index >= period.start_item
+                            && index < period.end_item.unwrap_or(0)
+                            && item["id"].as_str() == Some(plan.message_id.as_str())
+                    })
+            })
+            .map(|(_, plan)| plan)
     }
 }
 impl Snapshot {
@@ -604,10 +617,13 @@ impl Snapshot {
         });
     }
     pub fn plan_ready(&self) -> bool {
-        if self.review_completion().is_none() {
-            return false;
-        }
-        self.saved.has_pending_plan()
+        self.pending_plans().next().is_some()
+    }
+    /// Only the current completed turn may prompt for a plan response.
+    pub fn pending_plans(&self) -> impl Iterator<Item = &crate::rich_plan::PlanRevision> {
+        self.review_completion()
+            .into_iter()
+            .flat_map(|_| self.saved.pending_plans())
     }
     /// Waiting is proven by an open parent wait tool, never by a child roster.
     pub fn waiting_on_work(&self) -> bool {

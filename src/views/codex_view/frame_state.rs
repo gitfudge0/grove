@@ -335,7 +335,8 @@ impl CodexView {
         let changed_thread = self.stream_thread != state.saved.thread_id;
         if changed_thread {
             self.turn_history = TurnHistory::default();
-            self.pending_history_jump = None;
+            // HistoryJump checks the source thread when it resolves. A task
+            // may already have been selected on this thread in the narrow pane.
             self.message_slots.clear();
             self.work_header_slots.clear();
             self.tool_slots.clear();

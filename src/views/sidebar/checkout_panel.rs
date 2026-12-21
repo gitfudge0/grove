@@ -16,6 +16,8 @@ pub(in crate::views) use agents::checkout_agent_row;
 #[cfg(test)]
 use agents::{checkout_agent_groups, checkout_agents};
 mod panel_layout;
+mod session_pages;
+use crate::views::session_pane::{self as pane, Page as PanePage};
 
 mod pull_request;
 
@@ -46,8 +48,8 @@ const STAT_COL_W: f32 = 48.;
 /// Top-level action and supporting copy starts after the leading icon slot.
 const CHECKOUT_LABEL_INSET: f32 = SPACE_2XL + ICON_LG + SPACE_SM;
 
-/// Reuse compact shared actions on the card's neutral field surface.
-pub(super) fn checkout_action(
+/// Let the same action sit on a checkout well or a flat session page.
+pub(in crate::views) fn checkout_action(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     primary: bool,
@@ -55,7 +57,7 @@ pub(super) fn checkout_action(
     cx: &App,
 ) -> gpui_component::button::Button {
     transcript_action(id, label, primary, window, cx)
-        .bg(c::FIELD_FILL())
+        .bg(gpui::transparent_black())
         .justify_start()
 }
 
@@ -89,6 +91,9 @@ pub(super) struct CheckoutPanel {
     pub(super) remote_source: Option<fleet::RemoteCheckout>,
     remote_changes: Option<remote_home::Changes>,
     artifacts: artifacts::ConversationArtifacts,
+    pub(super) pages: HashMap<SessionId, pane::PaneState>,
+    pane_width: Option<f32>,
+    pub(super) frame: Option<pane::Frame>,
     pub(super) change_tools: super::change_tools::ChangeTools,
     pub(super) feedback: super::action_feedback::Feedbacks,
     pub(super) script_feedback_observers: HashMap<u64, gpui::Subscription>,
@@ -152,7 +157,7 @@ pub(super) struct CheckoutPanel {
     pub(super) toggle_focus: Option<FocusHandle>,
     pub(super) side_chat_owner: Option<Selection>,
     pub(super) side_chat_focus: Option<FocusHandle>,
-    panel_motion: Option<(Instant, f32, f32, u64)>,
+    pub(super) panel_motion: Option<(Instant, f32, f32, u64)>,
     panel_motion_revision: u64,
     // Preserve the outgoing panel's width while its empty shell collapses.
     panel_last_wide_width: f32,
@@ -309,7 +314,11 @@ impl Sidebar {
             (None, DiffTarget::Remote(_)) => None,
         };
         let stat_widths = change_stat_widths(totals, summary, window);
+        let in_session = self.checkout_panel.frame.is_some() || self.connected.is_some();
+        let row_height = if in_session { ROW_H } else { CARD_LINE_SM_H };
         let changes_label = match summary {
+            Some(summary) if in_session && summary.files == 1 => "1 changed file".to_owned(),
+            Some(summary) if in_session => format!("{} changed files", summary.files),
             Some(summary) if summary.files == 1 => "1 file".to_owned(),
             Some(summary) => format!("{} files", summary.files),
             None => "Changes".to_owned(),
@@ -377,7 +386,7 @@ impl Sidebar {
                         )
                         .icon_only()
                         .w(rpx(CONTROL_H))
-                        .h(rpx(CARD_LINE_SM_H))
+                        .h(rpx(row_height))
                         .flex_shrink_0()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.checkout_panel.expanded_categories.remove(&group) {
@@ -385,6 +394,20 @@ impl Sidebar {
                             }
                             cx.notify();
                         })),
+                    );
+                } else if in_session {
+                    let glyph = match group {
+                        diff::ChangeGroup::Tests => "status-success",
+                        diff::ChangeGroup::Config => "cog",
+                        _ => "file",
+                    };
+                    row = row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w(rpx(ICON_LG + SPACE_XS))
+                            .flex_shrink_0()
+                            .child(icon(glyph, ICON_MD, c::FG_DIM())),
                     );
                 } else {
                     row = row.child(div().w(rpx(CONTROL_H)).flex_shrink_0());
@@ -401,7 +424,7 @@ impl Sidebar {
                     .icon_only()
                     .flex_1()
                     .min_w_0()
-                    .h(rpx(CARD_LINE_SM_H))
+                    .h(rpx(row_height))
                     .px(rpx(SPACE_XS))
                     .child(
                         div()
@@ -412,6 +435,22 @@ impl Sidebar {
                             .text_color(c::FG_DIM())
                             .group_hover("neutral-control", |text| text.text_color(c::FG()))
                             .child(group.label()),
+                    )
+                    .when_some(
+                        summary
+                            .files_by_group
+                            .get(&group)
+                            .copied()
+                            .filter(|_| in_session),
+                        |row, count| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(rpx(TEXT_MICRO))
+                                    .text_color(c::FG_DIM())
+                                    .child(count.to_string()),
+                            )
+                        },
                     )
                     .child(change_stat_counts(added, removed, stat_widths))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -437,7 +476,7 @@ impl Sidebar {
                             .debug_selector(move || selector.clone())
                             .icon_only()
                             .w_full()
-                            .h(rpx(CARD_LINE_SM_H))
+                            .h(rpx(row_height))
                             .px(rpx(SPACE_2XL))
                             .child(
                                 div()
@@ -620,7 +659,7 @@ impl Sidebar {
             .and_then(Clone::clone)
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(super) fn configure_checkout_group_capture(
         &mut self,
         path: &str,
@@ -694,6 +733,7 @@ impl Sidebar {
         self.checkout_panel.narrow_content = None;
         self.checkout_panel.agents_visible = false;
         self.checkout_panel.toggle_available = false;
+        self.checkout_panel.frame = None;
         for kind in [
             "checkout",
             "terminal",
@@ -725,6 +765,9 @@ impl Sidebar {
         );
         if computer_changed || self.checkout_panel.root_owner != owner {
             self.checkout_panel.root_owner = owner;
+            self.branch_entry = None;
+            self.branch_peek = None;
+            self.branch_peek_task = None;
             self.checkout_panel.peek = None;
             self.checkout_panel.peek_task = None;
             self.checkout_panel.peek_hover_target = None;
@@ -750,8 +793,29 @@ impl Sidebar {
             self.checkout_panel.remote_changes = None;
             self.checkout_panel.expanded_categories.clear();
         }
+        let session_id = self.pane_session(cx);
+        // Subscribe even when the first subagent hasn't appeared yet. A session
+        // without a registered checkout has no Git refresh to drive a repaint.
         let has_agents = !self.dashboard_open && self.selected_session_has_agents(cx);
-        let has_plan = !self.dashboard_open && !self.selected_plan_artifacts(cx).is_empty();
+        let zen_tasks = if self.is_zen() {
+            match self.selection {
+                Some(Selection::Session(id) | Selection::Home(id)) => {
+                    self.codex_views.get(&id).cloned().filter(|view| {
+                        view.update(
+                            cx,
+                            crate::views::codex_view::CodexView::session_task_progress,
+                        )
+                        .is_some()
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let has_plan = session_id.is_none()
+            && !self.dashboard_open
+            && !self.selected_plan_artifacts(cx).is_empty();
         let no_project = targets.is_empty()
             && (self.dashboard_open
                 || self.selection.as_ref().is_some_and(|selection| {
@@ -777,8 +841,13 @@ impl Sidebar {
                 .as_ref()
                 .is_some_and(|panel| panel.read(cx).is_open())
             || (remote_home && fleet::projectless_home(cx))
-            || (targets.is_empty() && !has_agents && !has_plan && !no_project)
-            || (self.is_zen() && !has_agents && !has_plan)
+            || (session_id.is_none()
+                && targets.is_empty()
+                && zen_tasks.is_none()
+                && !has_agents
+                && !has_plan
+                && !no_project)
+            || (self.is_zen() && zen_tasks.is_none() && !has_agents && !has_plan)
         {
             self.branch_peek = None;
             self.branch_peek_task = None;
@@ -786,6 +855,45 @@ impl Sidebar {
             return self.render_content_body(window, cx);
         }
         self.checkout_panel.toggle_available = !self.is_zen();
+        let frame = self.session_frame(window, cx);
+        let pane_state =
+            session_id.map(|id| self.checkout_panel.pages.entry(id).or_default().clone());
+        if let Some(state) = &pane_state {
+            let shown = if frame.single {
+                self.checkout_panel.width_override.is_some()
+            } else {
+                !self.checkout_panel.hidden
+            };
+            if shown || self.files_active || self.checkout_panel.side_chat_owner.is_some() {
+                self.checkout_panel.frame = Some(frame);
+            }
+            if frame.single && shown {
+                if let Some(id) = session_id {
+                    let session = self.runtime.read(cx).registry.read(cx).codex(id).cloned();
+                    if let Some(session) = session {
+                        self.ensure_conversation_view(id, &session, window, cx);
+                    }
+                }
+            }
+            self.restore_session_description(cx);
+            self.restore_session_review(cx);
+            let visible = shown
+                && !self.files_active
+                && self.checkout_panel.side_chat_owner.is_none()
+                && state.page == PanePage::Artifacts;
+            let outputs = self.render_conversation_artifacts(&state.outputs, visible, window, cx);
+            if visible {
+                let page = outputs.unwrap_or_else(|| {
+                    pane::artifacts::empty(
+                        "gallery",
+                        "No artifacts yet",
+                        "Saved outputs will appear here.",
+                    )
+                    .into_any_element()
+                });
+                return self.render_session_page(state, frame, page, window, cx);
+            }
+        }
         if self.files_active && self.files_owner == self.selection && !self.is_zen() {
             return self.render_files_layout(window, cx);
         }
@@ -794,16 +902,13 @@ impl Sidebar {
             && self.checkout_panel.side_chat_owner == self.selection
             && !self.is_zen()
         {
-            let wide = Self::logical_window_width(window) >= WIDE_VIEWPORT;
-            let panel = self.render_side_chat(window, cx);
-            if wide {
-                let body = self.render_content_body(window, cx);
-                return self.wide_panel_layout(body, panel, window, cx);
-            }
-            self.checkout_panel.narrow_content = Some(panel);
-            return self.render_content_body(window, cx);
+            let chat = self.render_side_chat(window, cx);
+            let body = self.render_content_body(window, cx);
+            return self.render_session_tool("Side chat", chat, body, window, cx);
         }
-        if self.checkout_panel.hidden && !self.is_zen() {
+        let compact_page =
+            session_id.is_some() && frame.single && self.checkout_panel.width_override.is_some();
+        if self.checkout_panel.hidden && !compact_page && !self.is_zen() {
             self.branch_peek = None;
             self.branch_peek_task = None;
             self.branch_entry = None;
@@ -815,11 +920,10 @@ impl Sidebar {
                         started.elapsed() < Duration::from_millis(MOTION_BASE_MS)
                     })
             {
-                if !self.is_zen()
-                    && ((self.checkout_panel.side_chat_owner.is_none()
-                        && Self::logical_window_width(window) >= CHECKOUT_SIDE_VIEWPORT)
-                        || Self::logical_window_width(window) >= WIDE_VIEWPORT)
-                {
+                if session_id.map_or_else(
+                    || Self::logical_window_width(window) >= CHECKOUT_SIDE_VIEWPORT,
+                    |_| !frame.single,
+                ) {
                     let body = self.render_content_body(window, cx);
                     return self.wide_panel_layout(body, div().into_any_element(), window, cx);
                 }
@@ -842,34 +946,57 @@ impl Sidebar {
         // Resize fitting is transient: preserve panel preferences and session state.
         let available = Self::logical_window_width(window) - self.rail_width(window, cx);
         if !self.is_zen()
-            && available < CARD_WIDTH + MODAL_W_LG
+            && available
+                < if session_id.is_some() {
+                    pane::SPLIT_MIN
+                } else {
+                    CARD_WIDTH + MODAL_W_LG
+                }
             && self.checkout_panel.width_override != Some(Self::logical_window_width(window))
         {
             self.checkout_panel.panel_motion = None;
             return self.render_content_body(window, cx);
         }
         let wide = !self.is_zen() && Self::logical_window_width(window) >= CHECKOUT_SIDE_VIEWPORT;
-        self.checkout_panel.agents_visible = !self.is_zen() || self.checkout_panel.expanded;
+        self.checkout_panel.agents_visible = pane_state
+            .as_ref()
+            .map_or(!self.is_zen() || self.checkout_panel.expanded, |s| {
+                s.page == PanePage::Session
+            });
+        if let Some((id, state)) = session_id
+            .zip(pane_state.as_ref())
+            .filter(|(_, state)| state.page == PanePage::Session)
+        {
+            let content = self.session_overview(id, window, cx);
+            return self.render_session_page(state, frame, content, window, cx);
+        }
         let selected = selected_checkout(&targets, self.checkout_panel.chosen_root.as_deref());
-        self.restore_session_description(cx);
+        if pane_state.is_none() {
+            self.restore_session_description(cx);
+            self.restore_session_review(cx);
+        }
         let linked_description = self.linked_description_key();
-        self.restore_session_review(cx);
         let linked_review = self.linked_review_key();
-        let mut card = project_field_well(false, false)
-            .id("checkout-card")
-            .debug_selector(|| "checkout-card".into())
-            .h_auto()
-            .justify_start()
-            .w_full()
-            .px_0()
-            .py(rpx(SPACE_SM))
-            .gap(rpx(SPACE_XS));
+        let mut card = if pane_state.is_some() {
+            pane::stack()
+        } else {
+            project_field_well(false, false)
+        }
+        .id("checkout-card")
+        .debug_selector(|| "checkout-card".into())
+        .h_auto()
+        .justify_start()
+        .w_full()
+        .px_0()
+        .py(rpx(SPACE_SM))
+        .gap(rpx(SPACE_XS));
         let mut changes_section = div().flex().flex_col().min_w_0();
-        let mut tools = div().flex().flex_col().min_w_0();
+        let mut tools = div().flex().flex_col().min_w_0().gap(rpx(SPACE_XS));
         let mut has_tools = false;
         let mut git_section = div().flex().flex_col().min_w_0();
         let mut has_changes = false;
         let mut has_git = false;
+        let mut branch_section = None;
         let mut scripts_section: Option<AnyElement> = None;
         let mut pr_section = None;
         if !agents_only {
@@ -940,6 +1067,13 @@ impl Sidebar {
                 let project = cx.global::<SettingsState>().store.script_project(&path);
                 let target = path.clone();
                 has_tools = true;
+                if pane_state.is_some() {
+                    tools = tools.child(
+                        checkout_row("checkout-files", "Files", "folder", window, cx).on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_files(window, cx)),
+                        ),
+                    );
+                }
                 tools = tools.child(
                     checkout_row("checkout-finder", "Open in Finder", "folder", window, cx)
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -955,6 +1089,25 @@ impl Sidebar {
                             this.open_worktree_terminal(&terminal_path, cx);
                         })),
                 );
+                if pane_state.is_some() && self.settings_panel.is_some() {
+                    if let Some(project) = cx.global::<SettingsState>().store.projects.get(idx) {
+                        let project_path = project.path.clone();
+                        tools = tools.child(
+                            checkout_row("checkout-worktrees", "Worktrees", "folder", window, cx)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(settings) = &this.settings_panel {
+                                        settings.update(cx, |settings, cx| {
+                                            settings.open_project_worktrees(
+                                                Some(&project_path),
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                })),
+                        );
+                    }
+                }
                 scripts_section = Some(
                     self.render_checkout_scripts(&project, &path, window, cx)
                         .into_any_element(),
@@ -967,7 +1120,6 @@ impl Sidebar {
                     || !self.checkout_panel.operation.failures.is_empty()
                 {
                     has_git = true;
-                    git_section = git_section.child(checkout_git_heading());
                     let state = self.checkout_panel.state.clone().and_then(Result::ok);
                     let branch_label = state.as_ref().map_or_else(
                         || "Branch unavailable".to_owned(),
@@ -990,7 +1142,7 @@ impl Sidebar {
                         cx,
                     );
                     let menu_path = path.clone();
-                    git_section = git_section.child(
+                    branch_section = Some(
                         div()
                             .flex()
                             .items_center()
@@ -1226,12 +1378,20 @@ impl Sidebar {
                                 .child(self.checkout_failure(action, cx));
                         }
                     }
-                    if dirty {
+                    if dirty
+                        && (pane_state.is_none()
+                            || self.checkout_panel.state_error.is_none()
+                            || self
+                                .checkout_panel
+                                .summary
+                                .as_ref()
+                                .is_some_and(|summary| summary.files > 0))
+                    {
                         has_changes = true;
                         changes_section = self.change_rows(
                             DiffTarget::Local(path.clone()),
                             self.checkout_panel.summary.as_ref().filter(|s| s.files > 0),
-                            state.is_some(),
+                            state.is_some() && self.checkout_panel.state_error.is_none(),
                             window,
                             cx,
                         );
@@ -1500,12 +1660,18 @@ impl Sidebar {
                 pr_section = self.render_checkout_pr(path, None, window, cx);
             }
         }
-        let plan = (!self.dashboard_open)
+        if let Some(branch) = branch_section.take_if(|_| pane_state.is_some()) {
+            card = card.child(branch);
+        }
+        let plan = (!self.dashboard_open && pane_state.is_none())
             .then(|| self.render_checkout_plan(window, cx))
             .flatten();
-        let agents = (!self.dashboard_open)
+        let agents = (!self.dashboard_open && pane_state.is_none())
             .then(|| self.render_checkout_agents(window, cx))
             .flatten();
+        if let Some(view) = zen_tasks.as_ref().filter(|_| self.checkout_panel.expanded) {
+            card = card.child(view.update(cx, crate::views::codex_view::CodexView::session_tasks));
+        }
         if plan.is_some() {
             card = card
                 .child(checkout_divider("checkout-session-divider"))
@@ -1515,8 +1681,43 @@ impl Sidebar {
                 ))
                 .children(plan);
         }
-        if !self.dashboard_open && !self.is_zen() {
-            card = card.children(self.render_conversation_artifacts(window, cx));
+        if pane_state.is_some() && tools_path.is_some() {
+            if let Some(error) = &self.checkout_panel.state_error {
+                has_changes = true;
+                changes_section = changes_section.child(
+                    checkout_row(
+                        "checkout-changes-retry",
+                        if self.checkout_panel.loading {
+                            "Retrying…"
+                        } else {
+                            "Couldn’t load changes · Retry"
+                        },
+                        "refresh",
+                        window,
+                        cx,
+                    )
+                    .tooltip(error.clone())
+                    .disabled(self.checkout_panel.loading || self.checkout_panel.operation.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.checkout_panel.checked_at = None;
+                        cx.notify();
+                    })),
+                );
+            } else if !has_changes {
+                has_changes = true;
+                changes_section = changes_section.child(
+                    div()
+                        .px(rpx(SPACE_3XL))
+                        .py(rpx(SPACE_SM))
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(if self.checkout_panel.state.is_some() {
+                            "No local changes"
+                        } else {
+                            "Loading changes…"
+                        }),
+                );
+            }
         }
         if has_changes {
             card = card
@@ -1535,6 +1736,38 @@ impl Sidebar {
         if has_git {
             card = card
                 .child(checkout_divider("checkout-divider"))
+                .child(
+                    checkout_git_heading().when(pane_state.is_some(), |heading| {
+                        heading.justify_between().child(
+                            checkout_action(
+                                "checkout-refresh-status",
+                                "Refresh status",
+                                false,
+                                window,
+                                cx,
+                            )
+                            .w(rpx(CHROME_CONTROL_H))
+                            .h(rpx(CHROME_CONTROL_H))
+                            .icon_only()
+                            .icon(
+                                gpui_component::Icon::default()
+                                    .path("icons/refresh.svg")
+                                    .size(rpx(ICON_SM)),
+                            )
+                            .tooltip("Refresh status")
+                            .disabled(
+                                self.checkout_panel.loading || self.checkout_panel.operation.busy,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.checkout_panel.checked_at = None;
+                                this.checkout_panel.pr_checked_at = None;
+                                this.checkout_panel.main_checked_at = None;
+                                cx.notify();
+                            })),
+                        )
+                    }),
+                )
+                .children(branch_section)
                 .child(git_section);
         }
         if has_tools {
@@ -1552,6 +1785,26 @@ impl Sidebar {
             card = card
                 .child(checkout_divider("checkout-agents-divider"))
                 .child(agents);
+        }
+        if let Some(state) = pane_state.as_ref() {
+            if no_project && !has_changes {
+                card = card.child(pane::artifacts::empty(
+                    "git-branch",
+                    "No checkout",
+                    "This session has no project attached.",
+                ));
+            }
+            if let Some(popup) = self.checkout_panel.popup.clone() {
+                card = card.child(gpui::deferred(
+                    gpui::anchored()
+                        .position_mode(gpui::AnchoredPositionMode::Window)
+                        .anchor(gpui::Anchor::TopRight)
+                        .position(self.checkout_panel.popup_position.unwrap_or_default())
+                        .snap_to_window_with_margin(rpx(SPACE_LG).to_pixels(window.rem_size()))
+                        .child(popup),
+                ));
+            }
+            return self.render_session_page(state, frame, card.into_any_element(), window, cx);
         }
         let mut panel = div()
             .id("checkout-panel")
@@ -1592,7 +1845,9 @@ impl Sidebar {
             panel = panel.child(
                 transcript_action(
                     "checkout-summary",
-                    if has_plan {
+                    if zen_tasks.is_some() {
+                        "Tasks"
+                    } else if has_plan {
                         "Plan"
                     } else if has_agents {
                         "Agents"
@@ -1706,8 +1961,8 @@ pub(in crate::views) fn checkout_section_heading(
         .flex()
         .items_center()
         .text_size(rpx(TEXT_SMALL))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(c::FG_DIM())
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(c::FG())
         .child(div().debug_selector(move || id.into()).child(label))
 }
 
@@ -1718,7 +1973,7 @@ pub(in crate::views) fn checkout_divider(id: &'static str) -> gpui::Stateful<gpu
         .w_full()
         .border_t_1()
         .border_color(c::BORDER_SOFT())
-        .my(rpx(SPACE_SM))
+        .my(rpx(SPACE_LG))
 }
 
 pub(in crate::views) fn checkout_row(

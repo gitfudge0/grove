@@ -1,14 +1,19 @@
 //! Session-scoped remote artifact inventory and local open requests.
 use super::*;
 use crate::remote::artifacts::{Reply, Request as Read, Row, MAX_BYTES};
-use crate::views::components::transcript_action;
+use crate::views::{
+    components::transcript_action,
+    session_pane::artifacts::{self as outputs, OutputState, Revision},
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Panel {
     lifetime: std::rc::Rc<()>,
+    // A pane-initiated transfer can outlive the network reply while a linked
+    // file is validated locally. Closing the pane revokes just that handoff.
+    pane_open: Option<std::rc::Rc<()>>,
     drafts: HashMap<
         String,
         std::rc::Rc<std::cell::RefCell<Option<grove_core::rich_plan::ArtifactDraft>>>,
@@ -16,7 +21,7 @@ pub(super) struct Panel {
     revision: Option<u64>,
     rows: Vec<Row>,
     transcript: std::rc::Rc<HashMap<String, Vec<Row>>>,
-    expanded: HashSet<String>,
+    fresh: bool,
     pending: Option<(String, Read)>,
     queued_open: Option<String>,
     download: Option<Download>,
@@ -31,6 +36,16 @@ struct Download {
 }
 
 impl Panel {
+    fn close_pane(&mut self) {
+        if self.pane_open.take().is_some() {
+            if matches!(self.pending, Some((_, Read::Read { .. }))) {
+                self.pending = None;
+            }
+            self.queued_open = None;
+            self.download = None;
+        }
+    }
+
     fn opening_id(&self) -> Option<&str> {
         match &self.pending {
             Some((_, Read::Read { id, .. })) => Some(id),
@@ -89,12 +104,15 @@ impl Machines {
 
     fn artifacts_available(&self) -> bool {
         self.online
-            && (self.checkout_open || self.artifact_navigation.is_some())
+            && (self.checkout_visible() || self.artifact_navigation.is_some())
             && self.state.artifact_support
             && self.active_conversation().is_some()
     }
 
     pub(super) fn sync_artifacts(&mut self) {
+        if !self.has_right_pane() {
+            self.artifacts.close_pane();
+        }
         if !self.artifacts_available() {
             self.artifacts = Panel::default();
         } else if self.artifacts.revision != Some(self.state.artifact_revision)
@@ -106,6 +124,7 @@ impl Machines {
 
     fn refresh_artifacts(&mut self) {
         self.artifacts.rows.clear();
+        self.artifacts.fresh = false;
         self.artifacts.revision = Some(self.state.artifact_revision);
         self.request_artifact(Read::List { offset: 0 });
     }
@@ -154,7 +173,9 @@ impl Machines {
             self.artifacts.queued_open = None;
             self.artifacts.download = None;
             self.artifacts.error = Some(error.to_string());
-            if !self.checkout_visible() {
+            if !self.checkout_visible()
+                || self.pane_page() != crate::views::session_pane::Page::Artifacts
+            {
                 self.service
                     .read(cx)
                     .toast
@@ -198,12 +219,15 @@ impl Machines {
                 .conversation_view()
                 .is_some_and(|v| v.entity_id() == view)
         {
-            self.start_download(id, cx);
+            self.start_download(id, false, cx);
         }
     }
 
-    fn start_download(&mut self, id: String, cx: &mut Context<Self>) {
+    fn start_download(&mut self, id: String, from_pane: bool, cx: &mut Context<Self>) {
         if self.artifacts.opening_id() == Some(&id) {
+            if !from_pane {
+                self.artifacts.pane_open = None;
+            }
             return;
         }
         if matches!(self.artifacts.pending, Some((_, Read::List { .. }))) {
@@ -218,6 +242,7 @@ impl Machines {
         } else {
             return;
         }
+        self.artifacts.pane_open = from_pane.then(Default::default);
         if let Some(view) = self.conversation_view() {
             gpui::App::notify(cx, view.entity_id());
         }
@@ -257,15 +282,14 @@ impl Machines {
                         }
                     }
                     panel.transcript = std::rc::Rc::new(transcript);
-                    panel
-                        .expanded
-                        .retain(|key| panel.rows.iter().any(|r| r.group == *key));
+                    panel.fresh = true;
                     if let Some(id) = panel.queued_open.take() {
                         ensure!(
                             panel.rows.iter().any(|r| r.id == id),
                             "Artifact unavailable"
                         );
-                        self.start_download(id, cx);
+                        let from_pane = panel.pane_open.is_some();
+                        self.start_download(id, from_pane, cx);
                     }
                 }
             }
@@ -335,7 +359,7 @@ impl Machines {
                         row.title.clone(),
                         row.extension.clone(),
                         bytes,
-                        std::rc::Rc::downgrade(&panel.lifetime),
+                        std::rc::Rc::downgrade(panel.pane_open.as_ref().unwrap_or(&panel.lifetime)),
                         toast,
                         cx,
                     );
@@ -350,42 +374,111 @@ impl Machines {
         Ok(())
     }
 
-    pub(super) fn artifact_sections(&self) -> (bool, bool) {
-        let panel = &self.artifacts;
-        if !self.online
-            || panel.error.is_some()
-            || panel.pending.is_some()
-            || panel.download.is_some()
-        {
-            return (false, true);
+    /// View-only connections can open published documents too. Approval
+    /// commands still require the stronger session check in apply_artifact_reply.
+    fn output_action(
+        &self,
+    ) -> impl Fn(&mut Self, &str, &mut Window, &mut Context<Self>) + Clone + use<> {
+        let lifetime = std::rc::Rc::downgrade(&self.artifacts.lifetime);
+        let session = self.target.session;
+        move |this, id, _, cx| {
+            if lifetime.upgrade().is_some()
+                && this.target.session == session
+                && this.checkout_visible()
+                && this.artifacts_available()
+            {
+                this.start_download(id.to_owned(), true, cx);
+            }
         }
-        (
-            panel.rows.iter().any(|row| row.is_plan),
-            panel.rows.iter().any(|row| !row.is_plan),
-        )
     }
 
-    pub(super) fn render_artifacts(
-        &self,
-        plans: bool,
-        w: &Window,
-        cx: &Context<Self>,
-    ) -> gpui::Div {
-        let panel = &self.artifacts;
-        let mut section = render::checkout_body();
-        if !self.online {
-            return section.child(render::note("Disconnected"));
+    pub(super) fn render_session_artifacts(
+        &mut self,
+        output: &OutputState,
+        visible: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if self.artifacts.fresh {
+            output.observe(self.artifacts.rows.iter().map(|row| row.id.as_str()));
+            self.artifacts.fresh = false;
         }
-        if let Some(error) = &panel.error {
-            return section.child(render::note(error.clone())).child(
-                form_action("remote-artifact-retry", "Retry", false, w, cx)
-                    .icon(gpui_component::Icon::default().path("icons/refresh.svg"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.refresh_artifacts();
-                        cx.notify()
-                    })),
+        if !visible {
+            return None;
+        }
+        if !self.online {
+            return Some(
+                outputs::empty(
+                    "gallery",
+                    "Disconnected",
+                    "Reconnect to view session artifacts.",
+                )
+                .into_any_element(),
             );
         }
+        if !self.state.artifact_support {
+            return Some(
+                outputs::empty(
+                    "gallery",
+                    "Artifacts unavailable",
+                    "This host does not support session artifacts.",
+                )
+                .into_any_element(),
+            );
+        }
+        let panel = &self.artifacts;
+        let section = render::checkout_body().py(rpx(SPACE_3XL));
+        if let Some(error) = &panel.error {
+            let lifetime = std::rc::Rc::downgrade(&panel.lifetime);
+            return Some(
+                section
+                    .child(render::note(error.clone()))
+                    .child(
+                        form_action("remote-artifact-retry", "Retry", false, w, cx)
+                            .icon(gpui_component::Icon::default().path("icons/refresh.svg"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if lifetime.upgrade().is_some()
+                                    && this.artifacts_available()
+                                    && this.artifacts.pending.is_none()
+                                {
+                                    this.refresh_artifacts();
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if matches!(panel.pending, Some((_, Read::List { .. })))
+            || self.active_conversation().is_none()
+        {
+            return Some(
+                section
+                    .child(feedback::working(
+                        "remote-artifact-list",
+                        "Loading artifacts…",
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        let rows = panel
+            .rows
+            .iter()
+            .map(|row| Revision {
+                id: &row.id,
+                group: &row.group,
+                title: &row.title,
+                kind: if row.is_plan { "Plan" } else { &row.kind },
+                updated_at: row.updated_at,
+                file: row
+                    .extension
+                    .as_deref()
+                    .and_then(grove_core::artifacts::Artifact::download_opening),
+                stale: false,
+            })
+            .collect::<Vec<_>>();
+        let outputs = output.render(&rows, w, cx, self.output_action());
         if let Some(download) = &panel.download {
             let progress = download.identity.map_or_else(
                 || "Opening artifact…".into(),
@@ -396,117 +489,110 @@ impl Machines {
                     )
                 },
             );
-            return section.child(feedback::working("remote-artifact-open", progress, cx));
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .child(section.child(feedback::working("remote-artifact-open", progress, cx)))
+                    .child(outputs)
+                    .into_any_element(),
+            );
         }
-        if panel.pending.is_some() {
-            return section.child(feedback::working(
-                "remote-artifact-list",
-                "Loading artifacts…",
-                cx,
-            ));
-        }
-
-        for versions in panel.rows.chunk_by(|a, b| a.group == b.group) {
-            let latest = &versions[0];
-            if latest.is_plan != plans {
-                continue;
-            }
-            let count = versions.len();
-            let expanded = panel.expanded.contains(&latest.group);
-            use crate::views::components::{artifact_action, artifact_details, artifact_line};
-            let group = latest.group.clone();
-            let verb = if expanded { "Collapse" } else { "Expand" };
-            let toggle = artifact_action(
-                format!("remote-versions-{group}"),
-                format!("{verb} details and versions of {}", latest.title),
-                Some((count, expanded)),
-                w,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.artifacts.expanded.remove(&group) {
-                    this.artifacts.expanded.insert(group.clone());
-                }
-                cx.notify()
-            }));
-            section = section.child(artifact_line(
-                &latest.title,
-                self.artifact_button(latest, None, w, cx),
-                toggle,
-            ));
-            if expanded {
-                section = section.child(artifact_details(
-                    &latest.title,
-                    &format!("{} · {}", latest.kind, destination(latest)),
-                    latest.updated_at,
-                ));
-                for (index, item) in versions.iter().enumerate().skip(1) {
-                    let label = format!("v{}", count - index);
-                    section =
-                        section.child(div().flex().pl(rpx(SPACE_2XL)).child(self.artifact_button(
-                            item,
-                            Some(label),
-                            w,
-                            cx,
-                        )));
-                }
-            }
-        }
-        section
+        Some(outputs)
     }
 
-    fn artifact_button(
+    /// An actionable plan can also be reached from Session. All prior versions
+    /// remain in Artifacts. The host decides which actions the opened plan grants.
+    pub(super) fn render_session_plan(
         &self,
-        row: &Row,
-        version: Option<String>,
         w: &Window,
         cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let id = row.id.clone();
-        let label = format!(
-            "Open {} {} in {}",
-            row.title,
-            version.as_deref().unwrap_or_default(),
-            destination(row)
-        );
-        let key = format!("remote-artifact-{}-{id}", version.is_some());
-        let button = if let Some(version) = version {
-            transcript_action(key, label, false, w, cx)
+    ) -> Option<gpui::AnyElement> {
+        if !self.artifacts_available()
+            || matches!(self.artifacts.pending, Some((_, Read::List { .. })))
+        {
+            return None;
+        }
+        let pending = &self.state.conversation.as_ref()?.pending_plan_anchors;
+        if self.access < Access::Agents || pending.is_empty() {
+            return None;
+        }
+        let mut plans = self
+            .artifacts
+            .rows
+            .chunk_by(|a, b| a.group == b.group)
+            .map(|versions| &versions[0])
+            .filter(|row| row.is_plan && row.anchor.as_ref().is_some_and(|a| pending.contains(a)))
+            .peekable();
+        plans.peek()?;
+        let mut section = render::checkout_body();
+        for plan in plans {
+            let open = self.output_action();
+            let id = plan.id.clone();
+            section = section.child(
+                transcript_action(
+                    format!("remote-plan-{id}"),
+                    format!("Open plan {}", plan.title),
+                    false,
+                    w,
+                    cx,
+                )
                 .icon_only()
-                .flex_1()
+                .justify_start()
+                .w_full()
                 .min_w_0()
-                .justify_between()
-                .child(version)
-                .when(row.updated_at > 0, |b| {
-                    b.child(crate::views::codex_view::relative_message_time(
-                        row.updated_at,
-                    ))
-                })
-        } else {
-            crate::views::components::artifact_action(key, label, None, w, cx)
-        };
-        button.on_click(cx.listener(move |this, _, _, cx| {
-            this.start_download(id.clone(), cx);
-        }))
-    }
-}
-
-fn destination(row: &Row) -> &'static str {
-    use grove_core::artifacts::{Artifact, FileOpening};
-    match row
-        .extension
-        .as_deref()
-        .and_then(Artifact::download_opening)
-    {
-        Some(FileOpening::Browser) => "Browser",
-        Some(FileOpening::External) => "External app",
-        _ => "Grove",
+                .gap(rpx(SPACE_LG))
+                .child(crate::icons::icon("list", ICON_MD, c::FG_DIM()).flex_shrink_0())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(c::FG())
+                        .child(plan.title.clone()),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| open(this, &id, window, cx))),
+            );
+        }
+        Some(section.into_any_element())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_the_pane_retires_its_own_opens_without_disabling_transcript_requests() {
+        let mut panel = Panel {
+            pane_open: Some(std::rc::Rc::default()),
+            pending: Some(("list".into(), Read::List { offset: 128 })),
+            queued_open: Some("v1".into()),
+            ..Default::default()
+        };
+        panel.close_pane();
+        assert!(panel.pending.is_some());
+        assert_eq!(panel.opening_id(), None);
+        panel.pending = Some((
+            "read".into(),
+            Read::Read {
+                id: "v2".into(),
+                offset: 0,
+            },
+        ));
+        panel.download = Some(Download::default());
+        panel.close_pane();
+        assert_eq!(panel.opening_id(), Some("v2"));
+        assert!(panel.download.is_some());
+        panel.pane_open = Some(std::rc::Rc::default());
+        let handoff = std::rc::Rc::downgrade(panel.pane_open.as_ref().unwrap());
+        panel.close_pane();
+        assert_eq!(panel.opening_id(), None);
+        assert!(panel.download.is_none());
+        assert!(handoff.upgrade().is_none());
+    }
 
     #[test]
     fn only_the_requested_revision_loads_across_pages_and_chunks() {

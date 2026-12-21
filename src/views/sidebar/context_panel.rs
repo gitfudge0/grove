@@ -1,34 +1,16 @@
 //! Selected-session context occupancy and provider-backed attribution.
 use super::*;
-use crate::views::components::{form_action, project_field_well};
+use crate::views::components::form_action;
 use gpui_component::Disableable;
 use grove_core::provider::{self, ContextCategoryKind, ContextMeasurement, Provider, Status};
 use std::fmt::Write as _;
 
+use crate::views::session_pane::usage::{self, context_model, measured_age, WARNING_PERCENT};
+
 const METER_H: f32 = 5.;
-const WARNING_PERCENT: u32 = 80;
 const REFRESH_W: f32 = 28.;
 /// Quiet measurement provenance, smaller than the category rows.
 const FOOTER_TEXT: f32 = 10.;
-
-fn context_model(state: &provider::Snapshot) -> Option<&str> {
-    let measured = state
-        .saved
-        .context_details
-        .as_ref()
-        .and_then(|d| d.model.as_deref());
-    if state.saved.provider == Provider::Codex {
-        // Usage snapshots retain the thread's original model after a per-turn override.
-        // Identity follows the same selection as the composer; occupancy stays measured.
-        state
-            .model
-            .as_deref()
-            .or(state.resolved_model.as_deref())
-            .or(measured)
-    } else {
-        measured
-    }
-}
 
 #[derive(Default)]
 pub(super) struct ContextPanel {
@@ -64,25 +46,14 @@ fn metric(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div
                 .child(value.into()),
         )
 }
-fn meter(used: u64, window: u64, warn: bool) -> Div {
-    let fraction = if window == 0 {
-        0.
-    } else {
-        (used as f32 / window as f32).clamp(0., 1.)
-    };
+fn meter(fraction: f32) -> Div {
     div()
         .h(rpx(METER_H))
         .w_full()
         .rounded_full()
         .bg(c::BORDER())
         .overflow_hidden()
-        .child(div().h_full().w(gpui::relative(fraction)).bg(
-            if warn && fraction >= WARNING_PERCENT as f32 / 100. {
-                c::AMBER()
-            } else {
-                c::FG_MUTE()
-            },
-        ))
+        .child(div().h_full().w(gpui::relative(fraction)).bg(c::FG_MUTE()))
 }
 
 /// Missing/zero denominators and inconsistent subcounts do not become zero bars.
@@ -146,23 +117,10 @@ fn share_metric(label: &str, count: u64, parent: Option<u64>) -> gpui::Stateful<
                     parent.unwrap_or(0),
                     fraction * 100.
                 ))
-                .child(meter(count, parent.unwrap_or(0), false)),
+                .child(meter(fraction)),
         );
     }
     row
-}
-
-fn measured_age(at: u64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    match now.saturating_sub(at) {
-        0..=59 => "just now".into(),
-        seconds @ 60..=3599 => format!("{} minutes ago", seconds / 60),
-        seconds @ 3600..=86399 => format!("{} hours ago", seconds / 3600),
-        seconds => format!("{} days ago", seconds / 86400),
-    }
 }
 
 impl Sidebar {
@@ -175,7 +133,7 @@ impl Sidebar {
             self.context_panel.observer = None;
             return None;
         }
-        let Some(Selection::Session(id)) = self.selection else {
+        let Some(Selection::Session(id) | Selection::Home(id)) = self.selection else {
             self.context_panel.observer = None;
             return None;
         };
@@ -226,7 +184,8 @@ impl Sidebar {
         let details = state.saved.context_details.as_ref();
         let disconnected =
             matches!(state.status, Status::Disconnected | Status::Starting) || state.reconnecting;
-        let mut panel = project_field_well(false, false)
+        let mut panel = div()
+            .flex_shrink_0()
             .id("session-context")
             .debug_selector(|| "session-context".into())
             .w_full()
@@ -234,7 +193,7 @@ impl Sidebar {
             .h_auto()
             .flex()
             .flex_col()
-            .p(rpx(SPACE_2XL))
+            .p(rpx(SPACE_3XL))
             .gap(rpx(SPACE_LG));
         let title = if state.compacting {
             "Compacting context"
@@ -250,7 +209,8 @@ impl Sidebar {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(rpx(TEXT_BODY))
+                    .text_size(rpx(TEXT_SMALL))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(title),
             );
         if let Some(usage) = usage {
@@ -334,11 +294,11 @@ impl Sidebar {
             );
         }
         panel = panel.child(header);
-        let source = details.map_or("Waiting for measurement", |details| match details.source {
-            ContextMeasurement::Full => "",
-            ContextMeasurement::Estimate => "Estimated breakdown",
-            ContextMeasurement::ProviderUsage => "",
-        });
+        let source = match details.map(|details| details.source) {
+            Some(ContextMeasurement::Estimate) => "Estimated breakdown",
+            None if usage.is_none() => "Waiting for measurement",
+            _ => "",
+        };
         let model = context_model(&state);
         let provenance = if (usage.is_some() || details.is_some())
             && (disconnected || !state.context_measurement_live)
@@ -368,23 +328,7 @@ impl Sidebar {
                 .child(text(identity).flex_1().min_w_0()),
         );
         if let Some(usage) = usage {
-            panel = panel
-                .child(
-                    div()
-                        .id("session-context-meter")
-                        .role(gpui::Role::Meter)
-                        .aria_label(format!(
-                            "Context {}% used, {} of {} tokens",
-                            usage.percent(),
-                            usage.used,
-                            usage.window
-                        ))
-                        .child(meter(usage.used, usage.window, true)),
-                )
-                .child(metric(
-                    format!("{} used", provider::compact_tokens(usage.used)),
-                    format!("{} window", provider::compact_tokens(usage.window)),
-                ));
+            panel = panel.child(usage::occupancy(usage));
         } else {
             panel = panel.child(text(
                 "Usage has not been reported yet. Instructions and tools also take space.",
@@ -423,6 +367,13 @@ impl Sidebar {
                     .text_color(c::FG_DIM())
                     .child(format!("Measured {}", measured_age(details.measured_at))),
             );
+        }
+        if let Some(usage) = &state.account_usage {
+            for limit in &usage.windows {
+                if let Some(remaining) = limit.remaining_percent {
+                    panel = panel.child(usage::allowance(&limit.name, remaining));
+                }
+            }
         }
         Some(panel.into_any_element())
     }

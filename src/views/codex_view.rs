@@ -104,9 +104,7 @@ use responses::{
     hash_transcript_value, response_groups_from, transcript_content_signature, ResponseGroup,
 };
 use session_status::context_meter;
-use task_strip::{
-    task_cache, task_cache_key, TaskCache, TASK_LABEL_INSET, TASK_MARK_INSET, TASK_STRIP_HEAD_H,
-};
+use task_strip::SessionTasks;
 use transcript_surface::{ComposerPlacement, InteractiveTranscript, TranscriptSurface};
 use work_activity::{
     active_work_start, compacting, compaction_divider, is_tool_item, live_activity,
@@ -125,8 +123,7 @@ use responses::response_groups;
 use session_status::{context_detail, context_tone, review_overview};
 #[cfg(test)]
 use task_strip::{
-    task_header_status, task_mark_phase, task_phase, task_summary, TaskSummary,
-    SPINNER_TICKS_PER_FRAME,
+    task_mark_phase, task_phase, task_summary, TaskCache, TaskSummary, SPINNER_TICKS_PER_FRAME,
 };
 #[cfg(test)]
 use work_activity::{
@@ -144,21 +141,11 @@ struct StopConfirmation {
     started: std::time::Instant,
 }
 
-/// Bottom of the session composer, including its canvas inset and hint row.
-/// The wide side conversation shares this baseline rather than the pane edge.
-pub(super) fn composer_bottom_inset(window: &Window) -> gpui::Pixels {
-    rpx(SPACE_3XL * 2.0 + SPACE_MD).to_pixels(window.rem_size())
-        + gpui::phi()
-            .to_pixels(rpx(TEXT_MICRO).into(), window.rem_size())
-            .round()
-}
-
 pub(super) const CHAT_MAX_W: f32 = 760.0;
 const COMPOSER_MENU_W: f32 = 320.0;
 /// Compact reference card, kept local rather than adding a one-use scale tier.
 const MODEL_EFFORT_CARD_W: f32 = 256.0;
 const MINIMAP_PREVIEW_W: f32 = 320.0;
-const COMPOSER_MENU_MAX_H: f32 = 280.0;
 const COMPOSER_MIN_H: f32 = 72.0;
 const DASHBOARD_COMPOSER_MIN_H: f32 = 48.0;
 const USER_BUBBLE_MAX_W: f32 = 600.0;
@@ -699,6 +686,7 @@ pub(crate) enum CodexViewEvent {
     ForkRequested(usize, bool),
     FileOpened,
     FileClosed,
+    TaskJump,
 }
 impl gpui::EventEmitter<CodexViewEvent> for CodexView {}
 
@@ -765,7 +753,6 @@ pub struct CodexView {
     pub(super) composer_rail_scroll: gpui::ScrollHandle,
     checkout_context: Option<(String, String)>,
     expanded: HashSet<String>,
-    pub(super) agents_in_checkout: bool,
     work_tick_pending: Rc<Cell<bool>>,
     question_drafts: HashMap<String, QuestionGroupDraft>,
     question_receipts: Vec<QuestionReceipt>,
@@ -860,16 +847,14 @@ pub struct CodexView {
     composer_transition_from: Option<gpui::Pixels>,
     composer_transition_generation: usize,
     composer_motion_finished: Rc<Cell<bool>>,
-    tasks_expanded: bool,
-    status_card_keys: HashSet<String>,
-    task_cache: Option<Rc<TaskCache>>,
+    session_tasks: Option<Entity<SessionTasks>>,
     transcript_cache: Option<Rc<TranscriptRenderCache>>,
     minimap_view: Option<Entity<TranscriptMinimap>>,
     snippet_sources: std::cell::RefCell<snippets::SnippetSources>,
     turn_history: TurnHistory,
     history_earlier_focus: FocusHandle,
     history_latest_focus: FocusHandle,
-    pending_history_jump: Option<usize>,
+    pending_history_jump: Option<history::HistoryJump>,
     subscriptions: Vec<Subscription>,
 }
 impl CodexView {
@@ -951,15 +936,6 @@ impl Render for CodexView {
         let transcript = self.prepare_frame(window, cx);
         let follow = self.update_transcript_follow(&transcript, window, cx);
         let state = transcript.state.clone();
-        let task_key = transcript.task_key;
-        let task_cache = match &self.task_cache {
-            Some(cache) if cache.key == task_key => cache.clone(),
-            _ => {
-                let cache = Rc::new(task_cache(&state.saved.items, task_key));
-                self.task_cache = Some(cache.clone());
-                cache
-            }
-        };
         let provider = state.saved.provider.label();
         // Codex keeps its empty bootstrap interstitial. Claude starts in the composer.
         // Existing work,
@@ -1012,13 +988,7 @@ impl Render for CodexView {
         };
         let mut surface = self
             .render_conversation(&state, body, &composer, window, cx)
-            .child(self.render_composer_rail(
-                &state,
-                task_cache.list.as_ref(),
-                &composer,
-                window,
-                cx,
-            ));
+            .child(self.render_composer_rail(&state, &composer, window, cx));
         let closing = self
             .closing_popup
             .as_ref()

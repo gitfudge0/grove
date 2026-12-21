@@ -1071,17 +1071,20 @@ fn task_strip_native_snapshots() {
         cx.set_reduce_motion(true);
     });
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
-        for (width, rem) in [(1024., 16.), (600., 16.), (600., 20.)] {
+        for (width, rem) in [(1024., 16.), (280., 16.), (360., 20.)] {
             cx.update(|cx| gpui_component::Theme::global_mut(cx).font_size = gpui::px(rem));
             let mut state = snapshot();
             state.saved.provider = provider;
             state.status = Status::Working;
             state.saved.items = vec![
-                json!({"id":"u","type":"userMessage","content":[{"text":"Align the task register"}]}),
-                json!({"id":"tasks","type":"plan","explanation":"Keep task labels aligned with the header while preserving jump actions.","plan":[
-                    {"step":"Inspect the existing task dock","status":"completed"},
-                    {"step":"Align task text and stable status slots","status":"inProgress"},
-                    {"step":"Verify narrow widths and larger text","status":"pending"}
+                json!({"id":"u","type":"userMessage","content":[{"text":"Fix endless loop"}]}),
+                json!({"id":"tasks","type":"plan","plan":[
+                    {"step":"Trace the Local changes loading loop","status":"completed"},
+                    {"step":"Keep the latest checkout result","status":"completed"},
+                    {"step":"Add regression tests for slow Git reads","status":"inProgress","activeForm":"Running slow and out-of-order reads"},
+                    {"step":"Verify Local changes in the native app","status":"pending"},
+                    {"step":"Commit and push verified changes","status":"pending"},
+                    {"step":"Install and verify the local build","status":"pending"}
                 ]}),
             ].into();
             let (handle, _actions) = Handle::channel();
@@ -1095,8 +1098,9 @@ fn task_strip_native_snapshots() {
                     window.set_rem_size(gpui::px(rem));
                     let session = cx.new(|cx| CodexSession::from_connection(state, connection, cx));
                     let chat = cx.new(|cx| CodexView::new(session, window, cx));
+                    let panel = cx.new(|_| SessionTaskFixture(chat));
                     cx.new(|cx| {
-                        gpui_component::Root::new(chat, window, cx)
+                        gpui_component::Root::new(panel, window, cx)
                             .bordered(false)
                             .bg(c::BG())
                     })
@@ -1110,12 +1114,14 @@ fn task_strip_native_snapshots() {
                 })
                 .unwrap();
             }
-            let path = format!("/tmp/grove-task-strip-{provider:?}-{width:.0}-{rem:.0}.png");
+            let path = std::env::temp_dir().join(format!(
+                "grove-task-strip-{provider:?}-{width:.0}-{rem:.0}.png"
+            ));
             cx.capture_screenshot(window.into())
                 .unwrap()
                 .save(&path)
                 .unwrap();
-            eprintln!("Native task strip fixture: {path}");
+            eprintln!("Native session checklist fixture: {}", path.display());
             cx.update_window(window.into(), |_, window, _| window.remove_window())
                 .unwrap();
         }

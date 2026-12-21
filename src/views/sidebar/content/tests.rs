@@ -649,7 +649,7 @@ fn title_first_header_fixture(
     let (sidebar, cx) =
         cx.add_window_view(|window, cx| header_layout_sidebar(window, cx, provider));
     let bounds = |cx: &mut gpui::VisualTestContext, name| cx.debug_bounds(name).unwrap();
-    cx.simulate_resize(gpui::size(gpui::px(650.), gpui::px(500.)));
+    cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(500.)));
     draw(cx);
     for segment in [
         "session-header-project-1",
@@ -676,9 +676,20 @@ fn title_first_header_fixture(
     let natural_title = bounds(cx, "session-header-title-1").size.width;
     let full_status = bounds(cx, "session-header-status-1").size.width;
 
+    // The smallest split trims text before the pane controls can overlap.
+    cx.simulate_resize(gpui::size(gpui::px(650.), gpui::px(500.)));
+    draw(cx);
+    draw(cx);
+    let title = bounds(cx, "session-header-title-1");
+    assert!(
+        title.size.width > gpui::px(0.)
+            && title.right() <= bounds(cx, "session-header-status-1").left()
+    );
+    assert!(bounds(cx, "terminal-header-right-1").right() <= bounds(cx, "session-pane").left());
     cx.simulate_resize(gpui::size(gpui::px(475.), gpui::px(500.)));
     draw(cx);
     draw(cx);
+    assert!(cx.debug_bounds("session-pane").is_none());
     assert_eq!(
         bounds(cx, "session-header-title-1").size.width,
         natural_title

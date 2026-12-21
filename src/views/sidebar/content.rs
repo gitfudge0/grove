@@ -512,8 +512,12 @@ impl Sidebar {
                 && self.checkout_panel.side_chat_owner == self.selection)
                 || (self.files_active && self.files_owner == self.selection)
                 || self.checkout_panel.hidden
-                || (Self::logical_window_width(window) < super::checkout_panel::WIDE_VIEWPORT
-                    && !self.checkout_panel.expanded);
+                || if self.pane_session(cx).is_some() {
+                    self.checkout_panel.frame.is_none()
+                } else {
+                    Self::logical_window_width(window) < super::checkout_panel::WIDE_VIEWPORT
+                        && !self.checkout_panel.expanded
+                };
             let label = if hidden {
                 "Show right panel"
             } else {

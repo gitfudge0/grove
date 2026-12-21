@@ -807,7 +807,14 @@ fn metadata_only_notifications_reuse_work_index_and_review_parse() {
     ));
     state.saved.items[0]["text"] = json!("Changed answer");
     let changed = TranscriptRenderCache::refreshed(Rc::new(state), vec![], Some(&metadata));
-    assert!(!Rc::ptr_eq(&metadata.work, &changed.work));
+    // Text edits invalidate review text while retaining the structure-only
+    // work index. A phase change must invalidate that index as well.
+    assert!(Rc::ptr_eq(&metadata.work, &changed.work));
+    assert_eq!(changed.response_groups[0].copy_text(), "Changed answer");
+    let mut phased = changed.state.as_ref().clone();
+    phased.saved.items[0]["phase"] = json!("commentary");
+    let phased = TranscriptRenderCache::refreshed(Rc::new(phased), vec![], Some(&changed));
+    assert!(!Rc::ptr_eq(&changed.work, &phased.work));
     assert!(!Rc::ptr_eq(
         &metadata.review_overview,
         &changed.review_overview
@@ -852,10 +859,14 @@ fn claude_checklists_are_hidden_and_legacy_plan_keeps_tool_details(cx: &mut gpui
     cx.simulate_click(toggle.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("codex-plan-detail-0").is_none());
-    // Structured checklist updates only appear in the docked task panel.
+    // Structured checklist updates only appear in the session pane.
     assert!(cx.debug_bounds("codex-task-diff-1").is_none());
     assert!(cx.debug_bounds("codex-message-anchor-1").is_none());
-    assert!(cx.debug_bounds("codex-task-strip").is_some());
+    assert!(cx.debug_bounds("codex-task-strip").is_none());
+    assert_eq!(
+        view.update(cx, CodexView::session_task_progress),
+        Some((1, 1))
+    );
     assert!(cx.debug_bounds("codex-message-body-1").is_none());
     assert!(cx.debug_bounds("codex-toggle-details-1").is_none());
     cx.update(|_, cx| {
@@ -898,12 +909,20 @@ fn checklist_snapshots_are_hidden_and_proposed_plans_stay(cx: &mut gpui::TestApp
     assert!(cx.debug_bounds("codex-message-body-2").is_some());
     assert!(cx.debug_bounds("codex-task-diff-3").is_none());
     assert!(cx.debug_bounds("codex-message-anchor-3").is_none());
-    let list = view.read_with(cx, |view, _| {
-        view.task_cache.as_ref().unwrap().list.clone().unwrap()
-    });
-    assert_eq!(list.total(), 2);
-    assert_eq!(list.tasks[0].status, TaskStatus::InProgress);
-    assert!(cx.debug_bounds("codex-task-strip").is_some());
+    assert_eq!(
+        view.update(cx, CodexView::session_task_progress),
+        Some((0, 2))
+    );
+    assert!(cx.debug_bounds("codex-task-strip").is_none());
+    assert_eq!(
+        view.read_with(cx, |view, cx| {
+            tasks::current(&view.session.read(cx).state.saved.items)
+                .unwrap()
+                .tasks[0]
+                .status
+        }),
+        TaskStatus::InProgress
+    );
 }
 
 #[test]

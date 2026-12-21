@@ -211,9 +211,19 @@ fn summarize_totals_nonempty_groups_in_order() {
         change("tests/a.rs", 10, 1),
         change("src/a.rs", 5, 2),
         change("src/b.rs", 3, 4),
+        change("src/renamed.rs", 0, 0),
         change("Cargo.toml", 1, 1),
     ]);
-    assert_eq!(summary.files, 4);
+    assert_eq!(summary.files, 5);
+    assert_eq!(
+        summary.files_by_group,
+        [
+            (ChangeGroup::Code, 3),
+            (ChangeGroup::Tests, 1),
+            (ChangeGroup::Config, 1)
+        ]
+        .into()
+    );
     assert_eq!(
         summary.groups,
         vec![

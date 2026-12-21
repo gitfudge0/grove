@@ -38,43 +38,45 @@ fn tool_shimmer_tracks_active_calls_and_claude_thinking() {
 }
 
 #[gpui::test]
-fn codex_and_claude_status_arrival_collapses_tasks_once(cx: &mut gpui::TestAppContext) {
-    let (view, cx, _, _) = fixture(cx);
+fn codex_and_claude_status_arrivals_preserve_session_task_disclosure(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, _, _) = task_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
-        cx.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                let mut state = view.session.read(cx).state.clone();
-                state.saved.provider = provider;
-                state.error = None;
-                state.status = Status::Working;
-                view.sync_status_cards(&state);
-                view.tasks_expanded = true;
-                state.error = Some("First failure".into());
-                view.sync_status_cards(&state);
-                assert!(
-                    !view.tasks_expanded,
-                    "{provider:?}: new card collapses Tasks"
-                );
-                view.tasks_expanded = true;
-                view.sync_status_cards(&state);
-                assert!(
-                    view.tasks_expanded,
-                    "{provider:?}: rerender preserves manual expansion"
-                );
-                state.error = Some("Second failure".into());
-                view.sync_status_cards(&state);
-                assert!(
-                    !view.tasks_expanded,
-                    "{provider:?}: replacement card collapses Tasks"
-                );
-                state.error = None;
-                view.sync_status_cards(&state);
-                assert!(
-                    !view.tasks_expanded,
-                    "{provider:?}: removal does not reopen Tasks"
-                );
-            });
+        let session = view.read_with(cx, |view, _| view.session.clone());
+        session.update(cx, |session,cx| {
+            session.state.saved.provider = provider;
+            session.state.saved.items = vec![json!({"id":"tasks","type":"plan","plan":[{"step":"Test the session","status":"inProgress"}]})].into();
+            session.state.status=Status::Working;
+            cx.notify();
         });
+        draw(cx);
+        assert!(cx.debug_bounds("codex-task-row-0").is_some());
+        for (error, expanded) in [
+            (Some("First failure"), true),
+            (Some("Replacement failure"), false),
+            (None, false),
+        ] {
+            session.update(cx, |session, cx| {
+                session.state.error = error.map(str::to_owned);
+                cx.notify();
+            });
+            draw(cx);
+            assert_eq!(cx.debug_bounds("codex-error").is_some(), error.is_some());
+            assert_eq!(
+                cx.debug_bounds("codex-task-row-0").is_some(),
+                expanded,
+                "{provider:?}: {error:?}"
+            );
+            if expanded || error.is_none() {
+                let header = cx.debug_bounds("codex-task-strip").unwrap();
+                cx.simulate_click(header.center(), gpui::Modifiers::default());
+                draw(cx);
+                assert_eq!(cx.debug_bounds("codex-task-row-0").is_some(), !expanded);
+            }
+        }
     }
 }
 
@@ -689,7 +691,6 @@ fn task_phase_maps_session_status() {
 fn task_summary_reads_per_state() {
     use TaskStatus::{Completed, InProgress, Pending};
     let list = task_list(&[Completed, InProgress, Pending]);
-    assert_eq!(task_header_status(&list), InProgress);
     assert_eq!(
         task_summary(&list, TaskPhase::Running).text(),
         "Doing step 1"
@@ -708,12 +709,10 @@ fn task_summary_reads_per_state() {
     );
     assert_eq!(task_summary(&list, TaskPhase::Stale).text(), "Doing step 1");
     let done = task_list(&[Completed; 7]);
-    assert_eq!(task_header_status(&done), Completed);
     for phase in [TaskPhase::Running, TaskPhase::Halted, TaskPhase::Waiting] {
         assert_eq!(task_summary(&done, phase).text(), "All 7 tasks done");
     }
     let pending = task_list(&[Completed, Pending]);
-    assert_eq!(task_header_status(&pending), Pending);
     assert_eq!(
         task_summary(&pending, TaskPhase::Running),
         TaskSummary::None
@@ -721,27 +720,33 @@ fn task_summary_reads_per_state() {
 }
 
 #[test]
-fn task_cache_ignores_streaming_text_but_tracks_checklists_and_new_items() {
-    let mut items = vec![
+fn task_cache_tracks_checklist_edits_without_reprojecting_streaming_text() {
+    let mut items: codex::TranscriptItems = vec![
         json!({"id":"u1", "type":"userMessage", "content":[{"text":"Go"}]}),
         json!({"id":"p1", "type":"plan", "text":"", "plan":[{"step":"A","status":"inProgress"}]}),
         json!({"id":"a1", "type":"agentMessage", "text":"Working"}),
-    ];
-    let key = task_cache_key(&items);
+    ]
+    .into();
+    let mut cache = TaskCache::default();
+    assert!(cache.refresh(&items));
+    assert_eq!(cache.list.as_ref().unwrap().done(), 0);
     items[2]["text"] = json!("Working on it");
-    assert_eq!(task_cache_key(&items), key);
+    assert!(!cache.refresh(&items));
     items[1]["plan"][0]["status"] = json!("completed");
-    let changed = task_cache_key(&items);
-    assert_ne!(changed, key);
+    assert!(cache.refresh(&items));
+    assert_eq!(cache.list.as_ref().unwrap().done(), 1);
     items.push(json!({"id":"u2", "type":"userMessage", "content":[{"text":"Next"}]}));
-    assert_ne!(task_cache_key(&items), changed);
-    let cache = task_cache(&items, task_cache_key(&items));
-    assert_eq!(cache.list.unwrap().done(), 1);
+    assert!(cache.refresh(&items));
+    assert_eq!(cache.list.as_ref().unwrap().done(), 1);
+    items.truncate(1);
+    assert!(cache.refresh(&items));
+    assert!(cache.list.is_none());
 }
 
 #[gpui::test]
 fn session_task_strip_survives_a_clarification_answer(cx: &mut gpui::TestAppContext) {
-    let (view, cx, _, _) = fixture(cx);
+    let (view, cx, _, _) = task_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(336.), gpui::px(720.)));
     cx.update(|_, cx| {
         cx.set_reduce_motion(true);
         view.update(cx, |view, cx| {
@@ -761,11 +766,12 @@ fn session_task_strip_survives_a_clarification_answer(cx: &mut gpui::TestAppCont
     });
     draw(cx);
     assert!(cx.debug_bounds("codex-task-strip").is_some());
-    let before = view.read_with(cx, |view, _| {
-        view.task_cache.as_ref().unwrap().list.clone().unwrap()
-    });
-    assert_eq!((before.done(), before.total()), (1, 3));
-    assert_eq!(before.now_label(), Some("Implement"));
+    assert!(cx.debug_bounds("codex-composer").is_none());
+    assert!(cx.debug_bounds("codex-task-detail-1").is_some());
+    assert_eq!(
+        view.update(cx, CodexView::session_task_progress),
+        Some((1, 3))
+    );
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.session.update(cx, |session, cx| {
@@ -781,10 +787,11 @@ fn session_task_strip_survives_a_clarification_answer(cx: &mut gpui::TestAppCont
     assert!(cx.debug_bounds("codex-task-strip").is_some());
     assert!(cx.debug_bounds("codex-task-row-1").is_some());
     assert!(cx.debug_bounds("codex-task-strip-stale").is_none());
-    let after = view.read_with(cx, |view, _| {
-        view.task_cache.as_ref().unwrap().list.clone().unwrap()
-    });
-    assert_eq!(after, before);
+    assert!(cx.debug_bounds("codex-task-detail-1").is_none());
+    assert_eq!(
+        view.update(cx, CodexView::session_task_progress),
+        Some((1, 3))
+    );
 }
 
 #[test]

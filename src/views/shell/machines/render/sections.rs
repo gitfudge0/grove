@@ -117,6 +117,22 @@ impl Machines {
                 .child(files());
         }
         card = card
+            .child(if let Some(trigger) = shared_branch {
+                trigger
+            } else {
+                item(
+                    "remote-branch",
+                    branch,
+                    "git-branch",
+                    if parity {
+                        open(Browse::History)
+                    } else {
+                        repo(Repo::Status)
+                    },
+                )
+                .into_any_element()
+            })
+            .child(checkout_divider("remote-local-divider"))
             .child(checkout_section_heading(
                 "remote-local-header",
                 "Local changes",
@@ -140,6 +156,9 @@ impl Machines {
                 } else {
                     "Waiting for checkout…"
                 })
+                .text_size(rpx(TEXT_SMALL))
+                .px(rpx(SPACE_2XL))
+                .py(rpx(SPACE_SM))
                 .into_any_element()
             }));
         if parity {
@@ -153,30 +172,38 @@ impl Machines {
                     open(Browse::PullRequest),
                 ));
         }
-        card = card
-            .child(checkout_divider("remote-git-divider"))
-            .child(checkout_section_heading("remote-git-header", "Git"))
-            .child(if let Some(trigger) = shared_branch {
-                trigger
-            } else {
-                item(
-                    "remote-branch",
-                    branch,
-                    "git-branch",
-                    if parity {
-                        open(Browse::History)
-                    } else {
-                        repo(Repo::Status)
-                    },
-                )
-                .into_any_element()
-            })
-            .child(item(
-                "remote-status",
-                "Refresh status".into(),
-                "refresh",
-                repo(Repo::Status),
-            ));
+        card = card.child(checkout_divider("remote-git-divider")).child(
+            checkout_section_heading("remote-git-header", "Git")
+                .justify_between()
+                .child(
+                    crate::views::sidebar::checkout_action(
+                        "remote-status",
+                        "Refresh status",
+                        false,
+                        w,
+                        cx,
+                    )
+                    .w(rpx(CHROME_CONTROL_H))
+                    .h(rpx(CHROME_CONTROL_H))
+                    .px_0()
+                    .icon_only()
+                    .icon(
+                        gpui_component::Icon::default()
+                            .path("icons/refresh.svg")
+                            .size(rpx(ICON_SM)),
+                    )
+                    .tooltip("Refresh status")
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        if let Err(error) =
+                            this.action(Ui::Call(Op::Repository(Repo::Status)), w, cx)
+                        {
+                            this.status = error.to_string();
+                        }
+                        cx.notify();
+                    })),
+                ),
+        );
         if ready {
             card = card.child(item(
                 "remote-commit",
@@ -286,7 +313,11 @@ impl Machines {
                 "remote-files-open",
                 "Files".into(),
                 "folder",
-                Ui::CheckoutTool(Files),
+                if parity && self.active_conversation().is_some() {
+                    Ui::Files
+                } else {
+                    Ui::CheckoutTool(Files)
+                },
             ));
         if tool == Some(Files) {
             card = card.child(files());

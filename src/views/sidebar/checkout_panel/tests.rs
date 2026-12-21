@@ -1,4 +1,5 @@
 mod agents;
+mod pages;
 
 use super::*;
 #[gpui::test]

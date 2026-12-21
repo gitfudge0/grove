@@ -190,7 +190,10 @@ fn main() -> Result<(), String> {
             && state.turn_id.is_none()
             && state.saved.items.iter().any(|item| {
                 item["type"] == "agentMessage"
-                    && codex::item_text(item).trim() == "TASK_ACTIVITY_SMOKE_DONE"
+                    // Keep the visible completion marker exact. Grove separately
+                    // requests a machine-readable review brief after the answer.
+                    && grove_core::review_brief::display_text(&codex::item_text(item)).trim()
+                        == "TASK_ACTIVITY_SMOKE_DONE"
             })
     })?;
     let evidence = verify(&settled.saved.items)?;

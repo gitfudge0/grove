@@ -16,6 +16,7 @@ pub(crate) mod artifact_open;
 pub mod motion;
 pub(crate) mod package_update;
 pub mod release_highlights;
+pub(crate) mod session_pane;
 pub mod settings_panel;
 pub mod shell;
 pub mod tokens;

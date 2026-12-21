@@ -1,11 +1,10 @@
 use super::*;
 use crate::views::{
     components::settings_control,
+    session_pane::{self as pane, Page as PanePage},
     status::{self, StatusKind},
 };
 use gpui::Div;
-const SIDE_SPLIT_MIN_WIDTH: f32 = 1070.;
-const SIDE_CHAT_WIDTH: f32 = 400.;
 const CHECKOUT_WIDTH: f32 = 280.;
 
 impl Machines {
@@ -17,16 +16,83 @@ impl Machines {
         }
     }
 
-    fn narrow_conversation(&self) -> bool {
+    pub(super) fn narrow_conversation(&self) -> bool {
         self.session_width
-            .is_some_and(|width| width < CHECKOUT_WIDTH + MODAL_W_LG)
+            .is_some_and(|width| width < pane::SPLIT_MIN)
             && (self.active_conversation().is_some()
                 || self.active_launch().is_some()
                 || self.loading_conversation())
     }
 
+    pub(crate) fn has_right_pane(&self) -> bool {
+        self.checkout_visible() || self.files_open || self.side_chat_open
+    }
+
     pub(crate) fn checkout_visible(&self) -> bool {
-        self.checkout_open && (self.checkout_width_override || !self.narrow_conversation())
+        !self.files_open
+            && !self.side_chat_open
+            && if self.narrow_conversation() {
+                self.checkout_width_override
+            } else {
+                self.checkout_open
+            }
+    }
+
+    fn pane_pages(&self) -> pane::Pages {
+        match self.access {
+            Access::Development => pane::Pages::All,
+            Access::Agents => pane::Pages::Agents,
+            Access::View => pane::Pages::View,
+        }
+    }
+
+    pub(super) fn pane_page(&self) -> PanePage {
+        self.pane_pages().allowed(
+            self.active_conversation()
+                .map_or(PanePage::Session, |c| c.pane.page),
+        )
+    }
+
+    pub(super) fn pane_action(
+        &mut self,
+        action: &pane::Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match *action {
+            pane::Action::Resize(width) => self.pane_width = Some(width),
+            pane::Action::Back if self.files_open || self.side_chat_open => {
+                self.files_open = false;
+                self.remote_files = None;
+                self.side_chat_open = false;
+                self.focus.focus(w, cx);
+            }
+            pane::Action::Back => {
+                if !self.narrow_conversation() {
+                    self.checkout_open = false;
+                }
+                self.checkout_width_override = false;
+                self.focus.focus(w, cx);
+                self.sync_artifacts();
+            }
+            pane::Action::Select(page) => {
+                if self.pane_pages().allowed(page) != page || self.active_conversation().is_none() {
+                    return;
+                }
+                if let Some(conversation) = self
+                    .conversations
+                    .get_mut(&(self.target.generation.clone(), self.target.session))
+                {
+                    conversation.pane.page = page;
+                }
+                if !self.checkout_visible() {
+                    if let Err(error) = self.action(Ui::Checkout, w, cx) {
+                        self.conversation_error(error.to_string(), cx);
+                    }
+                }
+            }
+        }
+        cx.notify();
     }
 }
 
@@ -151,12 +217,35 @@ impl Render for Machines {
             .map(|files| files.browser.clone())
             .filter(|v| v.read(cx).visible);
         let checkout_open = self.checkout_visible();
+        let pane_page = self.pane_page();
+        let pane_state = self.active_conversation().map(|active| active.pane.clone());
+        let frame = pane::Frame::new(
+            self.pane_width,
+            self.session_width.unwrap_or_else(|| {
+                f32::from(w.viewport_size().width)
+                    / (f32::from(w.rem_size()) / crate::zoom::REM_BASE)
+            }),
+        );
+        let tabs = checkout_open
+            && pane_state.is_some()
+            && self.confirm.is_none()
+            && !self.loading_conversation();
+        let show_changes = tabs && pane_page == PanePage::Changes;
+        let show_session = tabs && pane_page == PanePage::Session;
+        let outputs = pane_state.as_ref().and_then(|state| {
+            self.render_session_artifacts(
+                &state.outputs,
+                tabs && pane_page == PanePage::Artifacts,
+                w,
+                cx,
+            )
+        });
         let shared_rows = if self.managed
             && self.state.history_support
             && self.online
             && self.access == Access::Development
             && !self.files_open
-            && (self.target.session == 0 || checkout_open)
+            && (self.target.session == 0 || show_changes || (checkout_open && pane_state.is_none()))
             && self.confirm.is_none()
         {
             let panel = cx.entity();
@@ -169,7 +258,7 @@ impl Render for Machines {
         } else {
             None
         };
-        let agents = if checkout_open
+        let agents = if show_session
             && self.state.artifact_support
             && self.state.parity
             && self.access >= Access::Agents
@@ -188,10 +277,26 @@ impl Render for Machines {
         let conversation = self.displayed_conversation(cx);
         let loading = self.loading_conversation();
         let native = conversation.is_some() || loading;
-        let show_artifacts = native && !loading && checkout_open && self.state.artifact_support;
-        let session_details = show_artifacts && self.state.parity && self.access >= Access::Agents;
-        let host = &self.service.read(cx).host;
+        let session_details = show_session && self.state.parity && self.access >= Access::Agents;
 
+        let overview = if show_session {
+            self.active_conversation().map(|active| {
+                let tasks = active
+                    .view
+                    .update(cx, crate::views::codex_view::CodexView::session_tasks);
+                let plan = self.render_session_plan(w, cx);
+                pane::stack()
+                    .min_h_full()
+                    .child(tasks)
+                    .children(plan)
+                    .children(agents)
+                    .child(div().flex_1())
+                    .when(session_details, |d| d.child(self.session_details(w, cx)))
+                    .into_any_element()
+            })
+        } else {
+            None
+        };
         let button = |glyph: &'static str, label: String, action: Ui, primary: bool| {
             let identity = match &action {
                 Ui::Change(k, a) => format!("change-{k}-{a:?}"),
@@ -263,55 +368,34 @@ impl Render for Machines {
             && self.side_chat_open
             && self.access >= Access::Agents
             && self.state.side_chat.is_some();
-        let narrow_side = side_chat
-            && w.viewport_size().width < rpx(SIDE_SPLIT_MIN_WIDTH).to_pixels(w.rem_size());
         let mut composer = crate::views::components::composer_surface()
             .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
             .mx_auto();
-        let mut checkout = crate::views::components::project_field_well(false, false)
-            .h_auto()
-            .justify_start()
-            .w_full()
-            .px_0()
-            .py(rpx(SPACE_SM));
         let tools = show_checkout && !self.target.project.is_empty();
-        let stack_checkout = (tools || show_artifacts)
+        let legacy_checkout = tools && (!native || self.files_open);
+        let stack_checkout = legacy_checkout
             && (self.narrow_conversation()
                 || w.viewport_size().width < rpx(MODAL_W_XL).to_pixels(w.rem_size()));
-        let (plans, artifacts) = self.artifact_sections();
-
-        if show_artifacts && plans {
-            checkout = checkout
-                .child(crate::views::sidebar::checkout_section_heading(
-                    "remote-plan",
-                    "Plan",
-                ))
-                .child(self.render_artifacts(true, w, cx));
-        }
-        if show_artifacts && artifacts {
-            if plans {
-                checkout = checkout.child(crate::views::sidebar::checkout_divider(
-                    "remote-artifacts-divider",
-                ));
-            }
-            checkout = checkout
-                .child(crate::views::sidebar::checkout_section_heading(
-                    "remote-artifacts-header",
-                    "Artifacts",
-                ))
-                .child(self.render_artifacts(false, w, cx));
-        }
-        if tools {
-            if show_artifacts && (plans || artifacts) {
-                checkout = checkout.child(crate::views::sidebar::checkout_divider(
-                    "remote-changes-divider",
-                ));
-            }
+        let mut checkout = if legacy_checkout {
+            crate::views::components::project_field_well(false, false)
+                .h_auto()
+                .justify_start()
+                .w_full()
+                .px_0()
+                .py(rpx(SPACE_SM))
+        } else {
+            pane::stack().py(rpx(SPACE_LG))
+        };
+        if tools && (show_changes || legacy_checkout) {
             checkout = checkout.child(self.checkout_sections(shared_rows, w, cx));
+        } else if show_changes {
+            checkout = checkout.child(pane::artifacts::empty(
+                "git-branch",
+                "No checkout",
+                "This session has no project attached.",
+            ));
         }
-        if session_details {
-            checkout = checkout.children(agents).child(self.session_details(w, cx));
-        }
+        let host = &self.service.read(cx).host;
         let mut page = div()
             .w_full()
             .max_w(rpx(MODAL_W_LG * 1.5))
@@ -1070,7 +1154,7 @@ impl Render for Machines {
                     }
                 }
             }
-            if native && (self.files_open || checkout_open) {
+            if native && (self.files_open || show_changes) {
                 if matches!(
                     self.pending,
                     Some(
@@ -1222,6 +1306,57 @@ impl Render for Machines {
         {
             header = header.child(note(self.status.clone()).min_w_0().max_w_full());
         }
+        let mut checkout = Some(checkout);
+        let right = if side_chat {
+            Some(pane::tool(
+                "Side chat",
+                frame,
+                self.side_chat_panel(w, cx),
+                cx.listener(Self::pane_action),
+                w,
+                cx,
+            ))
+        } else if let Some(tree) = explorer {
+            Some(pane::tool(
+                "Files",
+                frame,
+                tree,
+                cx.listener(Self::pane_action),
+                w,
+                cx,
+            ))
+        } else if let Some(state) = pane_state
+            .as_ref()
+            .filter(|_| tabs && (!frame.single || !viewing))
+        {
+            let content = match pane_page {
+                PanePage::Session => overview,
+                PanePage::Changes => checkout.take().map(IntoElement::into_any_element),
+                PanePage::Artifacts => Some(outputs.unwrap_or_else(|| {
+                    pane::artifacts::empty(
+                        "gallery",
+                        "Artifacts unavailable",
+                        "Update Grove on the other computer to view artifacts.",
+                    )
+                    .into_any_element()
+                })),
+            };
+            content.map(|content| {
+                pane::render(
+                    state,
+                    self.pane_pages(),
+                    frame,
+                    content,
+                    cx.listener(Self::pane_action),
+                    w,
+                    cx,
+                )
+            })
+        } else {
+            None
+        };
+        let covered = frame.single && right.is_some() && viewer.is_none();
+        let hide_tree = frame.single && viewer.is_some();
         div()
             .size_full()
             .rounded_tl(rpx(RADIUS_PANEL))
@@ -1229,7 +1364,6 @@ impl Render for Machines {
             .text_color(c::FG())
             .text_size(rpx(TEXT_BODY))
             .flex()
-            .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
                 if e.keystroke.key == "escape" && this.escape_preview(w, cx) {
@@ -1267,99 +1401,108 @@ impl Render for Machines {
                     cx.stop_propagation()
                 }
             }))
-            .child(header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .when(narrow_side || stack_checkout, |d| d.flex_col())
-                    .when(side_chat, |d| d.gap(rpx(SPACE_MD)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .when_some(viewer.clone(), |d, view| d.child(view))
-                            .when(
-                                viewer.is_none() && (!native || viewing || self.confirm.is_some()),
-                                |d| {
+            .when(!covered, |root| {
+                root.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .child(header)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .when(stack_checkout, gpui::Styled::flex_col)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .flex()
+                                        .flex_col()
+                                        .when_some(viewer.clone(), gpui::ParentElement::child)
+                                        .when(
+                                            viewer.is_none()
+                                                && (!native || viewing || self.confirm.is_some()),
+                                            |d| {
+                                                d.child(
+                                                    div()
+                                                        .id("machines-scroll")
+                                                        .flex_1()
+                                                        .min_h_0()
+                                                        .overflow_y_scroll()
+                                                        .child(page),
+                                                )
+                                            },
+                                        )
+                                        .when(
+                                            loading
+                                                && conversation.is_none()
+                                                && !viewing
+                                                && viewer.is_none(),
+                                            |d| {
+                                                d.child(
+                                                    div()
+                                                        .flex_1()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(feedback::working(
+                                                            "remote-loading-conversation",
+                                                            "Loading conversation…",
+                                                            cx,
+                                                        )),
+                                                )
+                                            },
+                                        )
+                                        .when_some(
+                                            conversation.filter(|_| !viewing && viewer.is_none()),
+                                            |d, view| {
+                                                d.child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_h_0()
+                                                        .min_w_0()
+                                                        .p(rpx(SPACE_3XL))
+                                                        .overflow_hidden()
+                                                        .child(view),
+                                                )
+                                            },
+                                        )
+                                        .when(
+                                            viewer.is_none()
+                                                && !viewing
+                                                && !native
+                                                && session
+                                                && self.access != Access::View,
+                                            |d| d.child(div().p(rpx(SPACE_LG)).child(composer)),
+                                        ),
+                                )
+                                .when(legacy_checkout, |d| {
                                     d.child(
                                         div()
-                                            .id("machines-scroll")
-                                            .flex_1()
-                                            .min_h_0()
-                                            .overflow_y_scroll()
-                                            .child(page),
-                                    )
-                                },
-                            )
-                            .when(
-                                loading && conversation.is_none() && !viewing && viewer.is_none(),
-                                |d| {
-                                    d.child(
-                                        div()
-                                            .flex_1()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(feedback::working(
-                                                "remote-loading-conversation",
-                                                "Loading conversation…",
-                                                cx,
-                                            )),
-                                    )
-                                },
-                            )
-                            .when_some(
-                                conversation.filter(|_| !viewing && viewer.is_none()),
-                                |d, view| {
-                                    d.child(
-                                        div()
-                                            .flex_1()
-                                            .min_h_0()
+                                            .id("machine-checkout")
+                                            .flex_shrink_0()
+                                            .when(stack_checkout, |d| {
+                                                d.w_full().h(gpui::relative(0.4))
+                                            })
+                                            .when(!stack_checkout, |d| {
+                                                d.w(rpx(CHECKOUT_WIDTH)).h_full()
+                                            })
+                                            .p(rpx(SPACE_LG))
                                             .min_w_0()
-                                            .p(rpx(SPACE_3XL))
-                                            .overflow_hidden()
-                                            .child(view),
+                                            .overflow_y_scroll()
+                                            .children(checkout),
                                     )
-                                },
-                            )
-                            .when(
-                                viewer.is_none()
-                                    && !viewing
-                                    && !native
-                                    && session
-                                    && self.access != Access::View,
-                                |d| d.child(div().p(rpx(SPACE_LG)).child(composer)),
-                            ),
-                    )
-                    .when_some(explorer, |d, tree| d.child(tree))
-                    .when(side_chat, |d| {
-                        d.child(
-                            div()
-                                .flex_shrink_0()
-                                .when(narrow_side, |d| d.w_full().h(gpui::relative(0.4)))
-                                .when(!narrow_side, |d| d.w(rpx(SIDE_CHAT_WIDTH)).h_full())
-                                .child(self.side_chat_panel(w, cx)),
-                        )
-                    })
-                    .when(show_artifacts || tools, |d| {
-                        d.child(
-                            div()
-                                .id("machine-checkout")
-                                .flex_shrink_0()
-                                .when(stack_checkout, |d| d.w_full().h(gpui::relative(0.4)))
-                                .when(!stack_checkout, |d| d.w(rpx(CHECKOUT_WIDTH)).h_full())
-                                .p(rpx(SPACE_LG))
-                                .min_w_0()
-                                .overflow_y_scroll()
-                                .child(checkout),
-                        )
-                    }),
-            )
+                                }),
+                        ),
+                )
+            })
+            .when(!hide_tree, |d| d.children(right))
             .into_any_element()
     }
 }

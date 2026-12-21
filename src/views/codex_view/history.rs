@@ -3,6 +3,36 @@ use super::*;
 
 const HISTORY_BATCH_TURNS: usize = 10;
 
+/// A task is selected in the session's raw transcript. An optimistic input
+/// bubble may shift that entry in the next rendered transcript. Minimap
+/// targets are already in rendered coordinates and only need the thread guard.
+pub(super) struct HistoryJump {
+    thread: Option<String>,
+    index: usize,
+    source: Option<codex::TranscriptItem>,
+}
+
+impl HistoryJump {
+    pub(super) fn resolve(self, state: &codex::Snapshot) -> Option<usize> {
+        if self.thread != state.saved.thread_id {
+            return None;
+        }
+        let Some(source) = self.source else {
+            return Some(self.index);
+        };
+        let items = &state.saved.items;
+        if items
+            .get(self.index)
+            .is_some_and(|item| TurnHistory::same_source(item, &source))
+        {
+            return Some(self.index);
+        }
+        items
+            .iter()
+            .position(|item| TurnHistory::same_source(item, &source))
+    }
+}
+
 // Each user message and its following agent response count separately. Keep
 // commentary and tools together with that response rather than counting events.
 pub(super) fn history_boundaries(
@@ -128,14 +158,24 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(transcript) = &self.transcript_cache {
-            self.turn_history.reveal_through(
-                index,
-                &transcript.state.saved.items,
-                &transcript.minimap_entries,
-            );
-        }
-        self.pending_history_jump = Some(index);
+        self.queue_history_jump(index, None, window, cx);
+    }
+
+    pub(super) fn queue_history_jump(
+        &mut self,
+        index: usize,
+        source: Option<codex::TranscriptItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The conversation can be unmounted under a narrow session pane. Resolve
+        // the target against the next frame's transcript and history boundary.
+        self.preview_follow_latest = false;
+        self.pending_history_jump = Some(HistoryJump {
+            thread: self.session.read(cx).state.saved.thread_id.clone(),
+            index,
+            source,
+        });
         self.smooth_follow = false;
         self.follow_after_submit = false;
         self.composer_pin_bottom = false;

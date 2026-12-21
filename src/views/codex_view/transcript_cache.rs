@@ -2,7 +2,7 @@
 
 use super::{
     active_work_start, codex, hash_transcript_value, is_tool_item, message_minimap_entries_from,
-    project_pending_bubbles, response_groups_from, snippets, task_cache_key, tasks, tool_detail,
+    project_pending_bubbles, response_groups_from, snippets, tasks, tool_detail,
     transcript_content_signature, transcript_item_text, work_duration_label, Hash, HashMap,
     HashSet, Hasher, MessageMinimapEntry, Rc, ResponseGroup,
 };
@@ -79,7 +79,6 @@ pub(super) struct TranscriptStructure {
     pub(super) id_index: rustc_hash::FxHashMap<String, usize>,
     pub(super) commentary: Vec<bool>,
     activity_prefix: Vec<usize>,
-    pub(super) task_key: u64,
     pub(super) has_timestamp: bool,
     nearest_user: Vec<usize>,
     work_keys: rustc_hash::FxHashMap<usize, String>,
@@ -540,7 +539,6 @@ impl TranscriptStructure {
                     ),
             );
         }
-        let task_key = task_cache_key(items);
         let has_timestamp = items.iter().any(|item| item["groveReceivedAt"].is_u64());
         let mut nearest_user = Vec::with_capacity(items.len() + 1);
         let mut latest_user = 0;
@@ -569,7 +567,6 @@ impl TranscriptStructure {
             id_index,
             commentary,
             activity_prefix,
-            task_key,
             has_timestamp,
             nearest_user,
             work_keys,

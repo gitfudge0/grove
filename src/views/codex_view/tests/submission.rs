@@ -259,7 +259,9 @@ fn mention_triggers_require_a_token_boundary_and_commands_start_the_draft() {
 }
 
 #[gpui::test]
-fn provider_notices_match_task_panel_and_recover_without_reconnect(cx: &mut gpui::TestAppContext) {
+fn provider_notices_stay_with_composer_and_recover_without_reconnect(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx, _, _) = fixture(cx);
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
         for (width, rem) in [(1000.0, 16.0), (560.0, 16.0), (560.0, 20.0)] {
@@ -280,18 +282,25 @@ fn provider_notices_match_task_panel_and_recover_without_reconnect(cx: &mut gpui
                 });
             draw(cx);
             let notice = cx.debug_bounds("codex-error").unwrap();
-            let tasks = cx.debug_bounds("codex-task-strip-panel").unwrap();
+            let composer = cx.debug_bounds("codex-composer").unwrap();
+            let inset = cx
+                .update(|window, _| rpx(composer_tray_inset(window)).to_pixels(window.rem_size()));
             assert_eq!(
                 notice.left(),
-                tasks.left(),
+                composer.left() + inset,
                 "{provider:?} width={width} rem={rem}"
             );
             assert_eq!(
                 notice.right(),
-                tasks.right(),
+                composer.right() - inset,
                 "{provider:?} width={width} rem={rem}"
             );
-            assert!(notice.bottom() <= tasks.top());
+            assert!(notice.bottom() <= composer.top());
+            assert!(cx.debug_bounds("codex-task-strip-panel").is_none());
+            assert_eq!(
+                view.update(cx, CodexView::session_task_progress),
+                Some((1, 2))
+            );
             assert!(cx.debug_bounds("codex-reconnect").is_none());
             let first = cx.debug_bounds("session-notice-body-line-0").unwrap();
             let second = cx.debug_bounds("session-notice-body-line-1").unwrap();

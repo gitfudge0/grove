@@ -361,6 +361,9 @@ impl Sidebar {
         self.canvas_signatures.retain(|id, _| live.contains(id));
         self.codex_views
             .retain(|id, _| registry.meta(*id).is_some());
+        self.checkout_panel
+            .pages
+            .retain(|id, _| registry.codex(*id).is_some());
         self.terminal_views
             .retain(|id, _| registry.meta(*id).is_some());
         self.home_terminal_views

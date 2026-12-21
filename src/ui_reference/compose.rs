@@ -15,6 +15,7 @@ pub fn measure(id: &str, kind: &str, fill: bool, child: AnyElement) -> AnyElemen
         .flex()
         .when(fill, |element| element.w_full().min_w_0())
         .when(!fill, gpui::Styled::flex_shrink_0);
+    let element = element.when(kind == "tab_face", |tab| tab.flex_1().min_w_0());
     #[cfg(test)]
     let element = super::native::instrument_node(element, id, kind);
     #[cfg(not(test))]
@@ -104,6 +105,67 @@ pub fn action(
     let button = super::native::instrument_action(button, id, label, icon, window);
     button
 }
+/// The reference fixes the visible label and glyph of each destination. The
+/// application supplies the current selection, allowed pages and input handlers.
+pub struct TabGroup {
+    pub selected: &'static str,
+    pub visible: &'static [&'static str],
+    pub control: std::rc::Rc<dyn Fn(&'static str, &'static str, AnyElement) -> AnyElement>,
+}
+
+pub fn tab_face(
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    fixture_selected: bool,
+    group: Option<&TabGroup>,
+    window: &Window,
+) -> AnyElement {
+    let selected = group.map_or(fixture_selected, |g| g.selected == id);
+    let foreground = if selected { c::FG() } else { c::FG_DIM() };
+    let face = components::pane_tab_face(selected);
+    #[cfg(test)]
+    super::native::observe_fill(
+        id,
+        if selected {
+            c::BG_HOVER()
+        } else {
+            c::BG_RAIL()
+        },
+        rpx(RADIUS_GROUP).to_pixels(window.rem_size()).into(),
+        "rounded_rect",
+    );
+    #[cfg(not(test))]
+    let _ = window;
+    let label_id = format!("{id}-label");
+    let content = gpui::StyledText::new(label);
+    let text = div()
+        .flex_shrink_0()
+        .group_hover("neutral-control", |s| s.text_color(c::FG()));
+    #[cfg(test)]
+    let text = super::native::instrument_text(text, &label_id, label, content.layout().clone());
+    #[cfg(test)]
+    let face = super::native::instrument_checkout(face, &label_id);
+    let icon_id = format!("{id}-icon");
+    let face = face
+        .child(measure(
+            &icon_id,
+            "icon",
+            false,
+            catalog_icon(&icon_id, glyph, foreground).into_any_element(),
+        ))
+        .child(
+            text.child(content)
+                .id(SharedString::from(format!("ui-reference-{label_id}")))
+                .debug_selector(move || format!("ui-reference-{label_id}")),
+        )
+        .into_any_element();
+    match group {
+        Some(group) => (group.control)(id, label, face),
+        None => face,
+    }
+}
+
 pub fn checkout(
     id: &str,
     label: &str,
