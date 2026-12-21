@@ -806,7 +806,7 @@ function render(s,controls) {
     $('destination').textContent='A selected worktree is unavailable. Review the selection before sending.'
   }
   if(missingHome){$('project').selectedIndex=-1;$('project').dispatchEvent(new Event('picker-sync'))}
-  $('checkout').hidden=!target.project||scoped&&worktreeScope.count()>1
+  $('checkout').hidden=!target.project||scoped
   $('checkout').dataset.scoped=String(scoped)
   const trees=(s.checkouts[target.project]||[]).map(([p,b])=>[p,b||filename(p)])
   if(full()&&target.project&&target.checkout)trees.push(['','Manage checkout and worktrees…'])
