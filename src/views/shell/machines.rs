@@ -254,6 +254,8 @@ pub(crate) struct Machines {
     archive: Option<archive::Page>,
     agent_panel: agent_panel::AgentPanel,
     checkout_open: bool,
+    session_width: Option<f32>,
+    checkout_width_override: bool,
     files_open: bool,
     remote_files: Option<fleet::RemoteFiles>,
     draft: Option<HomeDraft>,
@@ -426,6 +428,8 @@ impl Machines {
             archive: None,
             agent_panel: Default::default(),
             checkout_open: false,
+            session_width: None,
+            checkout_width_override: false,
             files_open: false,
             remote_files: None,
             service,
@@ -704,6 +708,15 @@ impl Machines {
     }
 
     fn fail_draft(&mut self, error: &str, w: &mut Window, cx: &mut Context<Self>) {
+        self.finish_failed_draft(error, false, w, cx);
+    }
+    fn finish_failed_draft(
+        &mut self,
+        error: &str,
+        rejected: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(d) = self.draft.take() {
             if d.accepted {
                 return;
@@ -715,7 +728,11 @@ impl Machines {
                 if d.cleared_on_home {
                     view.recover_home_draft(&d.captured, w, cx);
                 }
-                view.transfer_failed(error, cx)
+                if rejected {
+                    view.transfer_rejected(error, &d.captured, d.source.turn, cx);
+                } else {
+                    view.transfer_failed(error, cx);
+                }
             });
         }
     }
@@ -910,7 +927,9 @@ impl Machines {
                     .as_ref()
                     .is_some_and(|d| unsent.contains(&d.operation))
                 {
-                    self.fail_draft(not_sent, w, cx);
+                    // The worker positively identified an untransmitted request.
+                    // Only this case can offer the same explicit retry as a rejection.
+                    self.finish_failed_draft(not_sent, true, w, cx);
                 }
                 if matches!(self.pending, Some(Op::RegisterProject { .. })) {
                     fleet::registration::reply(&self.key, &Response::Denied, w, cx);
@@ -1274,6 +1293,7 @@ impl Machines {
                             // Preserve a dismissal during launch, but open for a newly forked session.
                             if self.draft.is_none() && self.target.session != session {
                                 self.checkout_open = true;
+                                self.checkout_width_override = false;
                             }
                             self.archive = None;
                             self.artifacts = Default::default();
@@ -1305,17 +1325,7 @@ impl Machines {
                             sent,
                             Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
                         ) {
-                            if let Some(d) = self.draft.take() {
-                                if d.matches_launch(&self.target) {
-                                    fleet::launch_failed(cx.entity(), cx);
-                                }
-                                let _ = d.captured.view.update(cx, |v, cx| {
-                                    if d.cleared_on_home {
-                                        v.recover_home_draft(&d.captured, w, cx);
-                                    }
-                                    v.transfer_rejected(&e, &d.captured, cx)
-                                });
-                            }
+                            self.finish_failed_draft(&e, true, w, cx);
                         }
                         if matches!(sent, Some(Op::Catalog { .. } | Op::Start { .. })) {
                             if let Some(h) = fleet::fleet(cx) {
@@ -1545,6 +1555,12 @@ impl Machines {
             .as_ref()
             .is_some_and(|d| !d.captured.selection.empty() && d.captured.view.entity_id() == id)
     }
+    pub(crate) fn can_retry_prompt(&self, target: &Target, turn: &Option<String>) -> bool {
+        self.matches_session(target)
+            && &self.target.turn == turn
+            && self.pending.is_none()
+            && self.draft.is_none()
+    }
     pub(crate) fn follow_up(
         &mut self,
         target: &Target,
@@ -1669,13 +1685,20 @@ impl Machines {
                 return Ok(());
             }
         }
-        self.worker
-            .as_ref()
-            .context(self.unavailable_label())?
-            .try_send((
-                self.connection,
-                client::Job::Command(Request { target, op, id }),
-            ))
+        let worker = self.worker.as_ref().context(self.unavailable_label())?;
+        let request = Request { target, op, id };
+        if self.key == local::KEY
+            && matches!(
+                request.op,
+                Op::Start { .. } | Op::Prompt(_) | Op::Continue(..) | Op::Outgoing(..)
+            )
+        {
+            if let Some(handle) = &self.monitor {
+                return handle.submit_local(self.connection, request, worker);
+            }
+        }
+        worker
+            .try_send((self.connection, client::Job::Command(request)))
             .map_err(|_| anyhow::anyhow!("The server is busy. Try again."))?;
         Ok(())
     }
@@ -1848,7 +1871,8 @@ impl Machines {
                 self.result = None;
                 self.files_open = false;
                 self.side_chat_open = false;
-                self.checkout_open = !self.checkout_open;
+                self.checkout_open = !self.checkout_visible();
+                self.checkout_width_override = self.checkout_open;
                 // Artifact-only browsing must not acquire the host control lease.
                 // On capable hosts Status remains an explicit checkout action.
                 if self.checkout_open
@@ -2144,6 +2168,11 @@ impl Machines {
                 if self.key == local::KEY && target.local_workspace.is_none() {
                     target.local_workspace = self.target.local_workspace;
                 }
+                // Sidebar cards carry no turn. Reselecting the live session
+                // may produce an identical snapshot and no further refresh.
+                if self.key == local::KEY && self.matches_session(&target) {
+                    target.turn.clone_from(&self.target.turn);
+                }
                 let navigating_during_send = self.managed
                     && self.draft.is_some()
                     && (target.session != 0
@@ -2180,11 +2209,24 @@ impl Machines {
                 self.remember(cx);
                 self.status.clear();
                 self.side_chat_open = false;
+                if self.target.session != target.session
+                    || self.target.generation != target.generation
+                {
+                    self.checkout_width_override = false;
+                }
                 self.checkout_open =
                     checkout_on_selection(&self.target, &target, self.checkout_open);
                 self.archive = None;
                 self.artifacts = Default::default();
                 self.files_open = false;
+                if self.key == local::KEY && target.session != self.target.session {
+                    // Returning to the previous row before the next poll must
+                    // not make its old turn actionable again.
+                    self.state.selected = 0;
+                    self.state.conversation = None;
+                    self.state.side_chat = None;
+                    self.state.turn = None;
+                }
                 self.target = target;
                 self.restore(w, cx);
                 self.checkout_page = None;
@@ -2366,6 +2408,70 @@ use pairing::Page;
 
 #[cfg(all(test, target_os = "linux"))]
 mod network_qa;
+
+#[cfg(test)]
+#[gpui::test]
+fn local_reselection_keeps_steering_bound_to_the_current_turn(cx: &mut gpui::TestAppContext) {
+    use grove_core::codex::SubmissionMode;
+    cx.update(super::tests::init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        let view = shell.read(cx).sidebar.read(cx).remote_home_view();
+        shell.update(cx, |shell, cx| shell.open_machines(w, cx));
+        let panel = shell.read(cx).machines.clone().unwrap();
+        panel.update(cx, |p, cx| {
+            let (tx, rx) = mpsc::sync_channel(2);
+            p.worker = Some(tx);
+            p.key = local::KEY.into();
+            p.online = true;
+            p.managed = true;
+            p.access = Access::Development;
+            p.state.attachment_support = true;
+            p.state.generation = "host".into();
+            p.state.selected = 7;
+            let row = Target {
+                generation: p.state.generation.clone(),
+                session: p.state.selected,
+                local_workspace: Some(1),
+                ..Default::default()
+            };
+            let turn = Some("busy-turn".to_owned());
+            p.target = row.clone();
+            p.target.turn.clone_from(&turn);
+            p.state.turn.clone_from(&turn);
+            p.action(Ui::Select(row.clone()), w, cx).unwrap();
+            let draft = RemoteDraft {
+                destination: None,
+                view: view.downgrade(),
+                text: "pause".into(),
+                prompt: "pause".into(),
+                selection: std::sync::Arc::default(),
+            };
+            p.follow_up(&row, draft, SubmissionMode::Steer, cx).unwrap();
+            let (_, client::Job::Command(send)) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert!(matches!(send.op, Op::Continue(_, true)));
+            assert_eq!(send.target.turn, turn);
+            p.receive(
+                Update::Offline {
+                    reason: "offline".into(),
+                    unsent: vec![send.id],
+                },
+                w,
+                cx,
+            );
+            assert!(p.draft.is_none());
+            assert!(!p.can_retry_prompt(&row, &turn));
+            p.online = true;
+            assert!(p.can_retry_prompt(&row, &turn));
+            p.target.turn = Some("another-turn".into());
+            assert!(!p.can_retry_prompt(&row, &turn));
+            assert!(rx.try_recv().is_err(), "never automatically replay a steer");
+        });
+    });
+}
 
 #[cfg(test)]
 #[gpui::test]

@@ -1050,8 +1050,11 @@ fn remote_retry_requires_rejection_and_the_same_destination_and_draft(
                 view.input
                     .update(cx, |i, cx| i.set_value("Check search", window, cx));
                 let draft = view.remote_draft(cx).unwrap();
-                view.transfer_rejected("Host declined", &draft, cx);
+                view.transfer_rejected("Host declined", &draft, None, cx);
                 assert!(view.can_retry_remote(cx));
+                view.remote_target.as_mut().unwrap().local_workspace = Some(2);
+                assert!(!view.can_retry_remote(cx));
+                view.remote_target.as_mut().unwrap().local_workspace = None;
                 view.remote_target.as_mut().unwrap().generation = "second".into();
                 assert!(!view.can_retry_remote(cx));
                 view.remote_target.as_mut().unwrap().generation = "first".into();

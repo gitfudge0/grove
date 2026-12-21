@@ -3,11 +3,20 @@
 use super::*;
 use std::sync::{Mutex, Weak};
 
+// The desktop only permits one outstanding composer submission. Reserve its
+// place independently of navigation, completions and background reads.
+#[derive(Default)]
+struct LocalDraft {
+    pending: Option<(u64, Request)>,
+    closed_through: u64,
+}
+
 #[derive(Default)]
 pub struct Control {
     stopped: AtomicBool,
     retry: AtomicBool,
     selection: Mutex<Option<Target>>,
+    draft: Mutex<LocalDraft>,
     hints: Mutex<Option<(Instant, Vec<String>)>>,
     routes: Mutex<Option<Vec<String>>>,
     sockets: Mutex<Vec<Weak<wire::Cancellation>>>,
@@ -16,6 +25,30 @@ pub struct Control {
 pub struct Handle(pub Arc<Control>);
 
 impl Handle {
+    pub fn submit_local(
+        &self,
+        connection: u64,
+        request: Request,
+        worker: &mpsc::SyncSender<(u64, Job)>,
+    ) -> Result<()> {
+        let mut slot = self.0.local_draft();
+        ensure!(
+            !self.0.stopped() && connection > slot.closed_through,
+            "Local server unavailable. Action not sent."
+        );
+        ensure!(
+            slot.pending.is_none(),
+            "Waiting for the last message on this computer"
+        );
+        // A full queue already wakes the worker. Hold the lock until the
+        // request is visible so neither a wakeup nor a disconnect can race it.
+        if let Err(mpsc::TrySendError::Disconnected(_)) = worker.try_send((0, Job::Wake)) {
+            bail!("Local server unavailable. Action not sent.");
+        }
+        slot.pending = Some((connection, request));
+        Ok(())
+    }
+
     /// A selection supersedes any earlier read, even when the bounded command
     /// queue is full. A queued command already wakes the worker in that case.
     pub fn select_local(&self, target: Target, worker: &mpsc::SyncSender<(u64, Job)>) {
@@ -61,6 +94,22 @@ impl Drop for Handle {
 }
 
 impl Control {
+    fn local_draft(&self) -> std::sync::MutexGuard<'_, LocalDraft> {
+        self.draft
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn take_local_draft(&self) -> Option<(u64, Request)> {
+        self.local_draft().pending.take()
+    }
+
+    pub(super) fn close_local(&self, connection: u64) -> Option<String> {
+        let mut slot = self.local_draft();
+        slot.closed_through = connection;
+        slot.pending.take().map(|(_, req)| req.id)
+    }
+
     pub(super) fn take_selection(&self) -> Option<Target> {
         self.selection
             .lock()
@@ -104,6 +153,48 @@ impl Control {
         }
         socket
     }
+}
+
+#[test]
+fn local_draft_has_one_place_bound_to_the_current_connection() {
+    let handle = Handle(Arc::new(Control::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    tx.try_send((0, Job::Wake)).unwrap();
+    let submit = |connection, id: &str| {
+        handle.submit_local(
+            connection,
+            Request {
+                target: Target {
+                    session: 7,
+                    ..Default::default()
+                },
+                op: Op::Continue("message".into(), true),
+                id: id.into(),
+            },
+            &tx,
+        )
+    };
+    submit(1, "first").unwrap();
+    assert!(submit(1, "duplicate").is_err());
+    assert_eq!(handle.0.close_local(1).as_deref(), Some("first"));
+    assert!(submit(1, "stale").is_err());
+    assert!(handle.0.take_local_draft().is_none());
+    assert!(matches!(rx.try_recv(), Ok((_, Job::Wake))));
+
+    submit(2, "confirmed").unwrap();
+    assert!(matches!(rx.try_recv(), Ok((_, Job::Wake))));
+    let (connection, request) = handle.0.take_local_draft().unwrap();
+    assert_eq!(connection, 2);
+    assert_eq!(request.target.session, 7);
+    assert_eq!(request.id, "confirmed");
+    assert!(matches!(request.op, Op::Continue(text, true) if text == "message"));
+    assert!(
+        handle.0.close_local(2).is_none(),
+        "sent requests own a receipt"
+    );
+    drop(rx);
+    assert!(submit(3, "disconnected").is_err());
+    assert!(handle.0.take_local_draft().is_none());
 }
 
 #[test]

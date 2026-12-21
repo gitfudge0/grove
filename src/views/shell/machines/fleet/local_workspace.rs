@@ -200,6 +200,7 @@ impl Machines {
         self.artifacts = artifact_panel::Panel::default();
         self.side_chat_open = false;
         self.checkout_open = false;
+        self.checkout_width_override = false;
         self.files_open = false;
         self.remote_files = None;
         self.screen = terminal_panel::Screen::default();
@@ -361,6 +362,100 @@ fn local_navigation_rejects_stale_reads_and_delayed_launches(cx: &mut gpui::Test
             p.receive(Update::Reply(Response::Denied), w, cx);
             assert_eq!(p.connection_label(), "Local server unavailable");
             assert!(p.status.contains("local server denied access"));
+        });
+    });
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn local_home_launch_survives_a_full_background_queue(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::views::shell::tests::init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        let hub = fleet(cx).unwrap();
+        let view = shell.read(cx).sidebar.read(cx).remote_home_view();
+        let service = hub.read(cx).service.clone();
+        let panel = cx.new(|cx| Machines::new(service, false, w, cx));
+        let (tx, _rx) = mpsc::sync_channel(2);
+        let (read, _page) = futures::channel::oneshot::channel();
+        let target = Target {
+            local_workspace: Some(1),
+            generation: "server".into(),
+            project: "/repo".into(),
+            checkout: "/repo".into(),
+            ..Default::default()
+        };
+        tx.try_send((
+            1,
+            client::Job::HomeBrowse(target.clone(), Browse::WorkingFiles, read),
+        ))
+        .unwrap();
+        let monitor = client::Handle(std::sync::Arc::default());
+        monitor.select_local(target.clone(), &tx);
+        panel.update(cx, |p, _| {
+            p.key = local::KEY.into();
+            p.connection = 1;
+            p.online = true;
+            p.access = Access::Development;
+            p.worker = Some(tx);
+            p.monitor = Some(monitor);
+            p.target = target.clone();
+            p.state = State {
+                workspace: "Grove".into(),
+                generation: target.generation.clone(),
+                agents: vec!["Claude".into()],
+                projects: vec![target.project.clone()],
+                checkouts: [(
+                    target.project.clone(),
+                    vec![(target.checkout.clone(), "main".into())],
+                )]
+                .into(),
+                detailed_catalogs: true,
+                attachment_support: true,
+                ..Default::default()
+            };
+        });
+        hub.update(cx, |f, cx| {
+            f.selected = Some(local::KEY.into());
+            f.clients.insert(local::KEY.into(), panel.clone());
+            f.choices.insert(
+                local::KEY.into(),
+                Choice {
+                    target: target.clone(),
+                    agent: "Claude".into(),
+                    catalogs: [(
+                        "Claude".into(),
+                        Ok(std::rc::Rc::new(ModelCatalog::default())),
+                    )]
+                    .into(),
+                    ..Default::default()
+                },
+            );
+            let draft = RemoteDraft {
+                destination: None,
+                view: view.downgrade(),
+                text: "check it".into(),
+                prompt: "check it".into(),
+                selection: std::sync::Arc::default(),
+            };
+            // A server without workspace previews can still refresh its
+            // model list independently while the existing choice is valid.
+            f.loading_local_models = true;
+            f.choices.get_mut(local::KEY).unwrap().checked.insert(
+                "Claude".into(),
+                Instant::now()
+                    .checked_sub(grove_core::composer_catalog::MODEL_MAX_AGE)
+                    .unwrap(),
+            );
+            f.prepare_models(cx);
+            assert!(f.note.is_empty() && panel.read(cx).pending.is_none());
+            assert!(f.submit(draft.clone(), false, w, cx), "{}", f.note);
+            assert!(!f.submit(draft, false, w, cx), "duplicate submission");
+            assert_eq!(f.note, "");
+            let client = panel.read(cx);
+            assert!(client.active_launch().is_some());
+            assert!(client.draft.as_ref().unwrap().source == target);
         });
     });
 }

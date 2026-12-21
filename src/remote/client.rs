@@ -5,6 +5,7 @@ use futures::{executor::block_on, SinkExt};
 
 mod control;
 mod dial;
+mod local_reads;
 #[cfg(test)]
 mod outage_tests;
 pub use control::Control;
@@ -69,6 +70,7 @@ pub fn monitor(
     let mut last_restart: Option<Instant> = None;
     let mut network = (!desktop).then(recovery::Network::new);
     let mut health = dial::Health::default();
+    let mut checkout_reads = None;
     'reconnect: loop {
         control.take_retry();
         if control.stopped() {
@@ -280,6 +282,11 @@ pub fn monitor(
                 // A selection arriving during the previous read may already
                 // have been inspected. Discard its wakeup without polling twice.
                 let job = loop {
+                    if desktop {
+                        if let Some((generation, request)) = control.take_local_draft() {
+                            break Ok((generation, Job::Command(request)));
+                        }
+                    }
                     let received = rx.recv_timeout(Duration::from_millis(750));
                     if !matches!(received, Ok((_, Job::Wake))) || control.selection_pending() {
                         break received;
@@ -401,22 +408,18 @@ pub fn monitor(
                         if generation != connection || reply.is_canceled() {
                             continue;
                         }
-                        let request = Request {
+                        let read = local_reads::BrowseRequest {
                             target,
-                            id: random(),
-                            op: Op::Repository(Repo::Browse(query, 0)),
+                            query,
+                            reply,
                         };
-                        match client.call(&request) {
-                            Ok(Response::Repository(text, _, _)) => {
-                                if let Ok(page) = serde_json::from_str(&text) {
-                                    let _ = reply.send(page);
-                                }
-                            }
-                            Ok(_) => (),
-                            Err(error) => {
-                                last = error.to_string();
-                                break;
-                            }
+                        if desktop {
+                            let reads = checkout_reads
+                                .get_or_insert_with(|| local_reads::start(identity.clone()));
+                            let _ = reads.try_send((socket.clone(), read));
+                        } else if let Err(error) = read.run(&mut client, &socket) {
+                            last = error.to_string();
+                            break;
                         }
                     }
                     Ok((generation, Job::Files(source, query, offset, reply))) => {
@@ -536,12 +539,22 @@ pub fn monitor(
             // Only a transmitted request owns a receipt. A queued command
             // never reached the host, even if it has a locally allocated ID.
             let mut unsent = Vec::new();
+            if desktop {
+                unsent.extend(control.close_local(connection));
+            }
             while let Ok((_, job)) = rx.try_recv() {
                 if let Job::Command(req) = job {
                     if !req.op.passive() {
                         unsent.push(req.id);
                     }
                 }
+            }
+            if desktop && (!unsent.is_empty() || uncertain.is_some()) {
+                tracing::warn!(
+                    unsent_count = unsent.len(),
+                    awaiting_receipt = uncertain.is_some(),
+                    "Local connection interrupted during an action"
+                );
             }
             if block_on(events.send(Update::Offline {
                 reason: format!("Disconnected. {last}"),

@@ -133,6 +133,7 @@ pub(crate) struct Fleet {
     choices: HashMap<String, Choice>,
     local_choices: HashMap<u64, Choice>,
     loading_local_models: bool,
+    checkout_focus: FocusHandle,
     scope_picker: Option<Entity<ScopePicker>>,
     registration: Option<Entity<registration::Registration>>,
     selected: Option<String>,
@@ -290,6 +291,7 @@ impl Shell {
                 choices: HashMap::new(),
                 local_choices: HashMap::new(),
                 loading_local_models: false,
+                checkout_focus: cx.focus_handle(),
                 scope_picker: None,
                 registration: None,
                 selected: local::enabled().then(|| local::KEY.to_owned()),
@@ -545,8 +547,8 @@ impl Fleet {
         let key = self.selected.as_ref()?;
         let t = &self.choices.get(key)?.target;
         Some(format!(
-            "{key}\0{}\0{}\0{}",
-            t.generation, t.project, t.checkout
+            "{key}\0{}\0{:?}\0{}\0{}",
+            t.generation, t.local_workspace, t.project, t.checkout
         ))
     }
     pub(crate) fn submit(
@@ -581,6 +583,7 @@ impl Fleet {
             panel.update(cx, |p, cx| {
                 p.side_chat_open = false;
                 p.checkout_open = true;
+                p.checkout_width_override = false;
                 p.files_open = false;
                 p.remember(cx);
                 let snapshot = choice.snapshot(&p.key);
@@ -731,6 +734,11 @@ fn picker(
         gpui::Anchor::TopLeft
     };
     picker_trigger(id, mark, label, w, cx)
+        .when(id == "remote-tree", |button| {
+            button
+                .debug_selector(|| "remote-tree".into())
+                .with_focus_handle(hub.read(cx).checkout_focus.clone())
+        })
         .dropdown_menu_with_anchor(anchor, move |menu, w, _| {
             let mut menu =
                 components::dropdown_menu(menu, w).check_side(gpui_component::Side::Right);
@@ -1244,6 +1252,114 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn session_changes_survive_turns_but_not_checkout_switches(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::views::shell::tests::init);
+        let (shell, cx) = cx.add_window_view(Shell::new);
+        cx.simulate_resize(gpui::size(gpui::px(1340.), gpui::px(760.)));
+        let (tx, rx) = mpsc::sync_channel(8);
+        let panel = cx.update(|w, cx| {
+            let service = fleet(cx).unwrap().read(cx).service.clone();
+            let panel = cx.new(|cx| Machines::new(service, false, w, cx));
+            panel.update(cx, |p, _| {
+                p.online = true;
+                p.managed = true;
+                p.key = local::KEY.into();
+                p.access = Access::Development;
+                p.worker = Some(tx);
+                p.checkout_open = true;
+                p.target = Target {
+                    generation: "host".into(),
+                    session: 7,
+                    project: "/repo".into(),
+                    checkout: "/repo".into(),
+                    ..Default::default()
+                };
+                p.state.generation.clone_from(&p.target.generation);
+                p.state.selected = p.target.session;
+                p.state.history_support = true;
+                p.state.parity = true;
+                p.state.projects.push(p.target.project.clone());
+                p.state.checkouts.insert(
+                    p.target.project.clone(),
+                    vec![
+                        ("/repo".into(), "main".into()),
+                        ("/linked".into(), "fix".into()),
+                    ],
+                );
+            });
+            let sidebar = shell.read(cx).sidebar.clone();
+            sidebar.update(cx, |s, cx| s.present_remote(panel.clone(), cx));
+            panel
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                let _ = w.draw(cx);
+            });
+        };
+        draw(cx);
+        let (_, client::Job::HomeBrowse(target, Browse::WorkingFiles, reply)) =
+            rx.try_recv().unwrap()
+        else {
+            panic!("expected the session checkout read");
+        };
+        assert_eq!(target.session, 7);
+        assert_eq!(target.checkout, "/repo");
+        assert!(cx
+            .debug_bounds("session-spinner-phase-checkout-changes-0")
+            .is_some());
+        cx.update(|_, cx| {
+            panel.update(cx, |p, cx| {
+                p.target.turn = Some("first".into());
+                cx.notify();
+            })
+        });
+        draw(cx);
+        assert!(
+            rx.try_recv().is_err(),
+            "starting a turn restarted the checkout read"
+        );
+        assert!(reply
+            .send(CheckoutPage {
+                text: r#"[{"path":"src/main.rs","status":"Modified","added":2,"removed":1}]"#
+                    .into(),
+                ..Default::default()
+            })
+            .is_ok());
+        draw(cx);
+        assert!(cx.debug_bounds("Code").is_some());
+        cx.update(|_, cx| {
+            panel.update(cx, |p, cx| {
+                p.target.turn = None;
+                cx.notify();
+            })
+        });
+        draw(cx);
+        assert!(
+            cx.debug_bounds("Code").is_some(),
+            "ending the turn lost the summary"
+        );
+        assert!(rx.try_recv().is_err());
+        cx.update(|_, cx| {
+            panel.update(cx, |p, cx| {
+                p.target.checkout = "/linked".into();
+                cx.notify();
+            })
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("Code").is_none());
+        assert!(cx
+            .debug_bounds("session-spinner-phase-checkout-changes-0")
+            .is_some());
+        let (_, client::Job::HomeBrowse(target, Browse::WorkingFiles, _)) = rx.try_recv().unwrap()
+        else {
+            panic!("expected a new worktree read");
+        };
+        assert_eq!(target.checkout, "/linked");
+    }
+
     #[test]
     fn provisional_title_uses_visible_text_and_handles_attachment_only_launches() {
         assert_eq!(launch_title("  Fix search\nmore context"), "Fix search");
@@ -1437,13 +1553,16 @@ pub(crate) fn connected_checkout(panel: &Entity<Machines>, cx: &App) -> Option<R
     let client = panel.read(cx);
     if !client.state.history_support
         || client.target.session != client.state.selected
-        || (client.target.session != 0 && !client.checkout_open)
+        || (client.target.session != 0 && !client.checkout_visible())
         || client.files_open
         || client.confirm.is_some()
     {
         return None;
     }
     let mut target = client.target.clone();
+    // Agent turns and Git write preconditions can change while a passive read
+    // is pending. Neither changes which session and worktree own its result.
+    target.turn = None;
     target.revision.clear();
     checkout_source(panel, &target, client.state.computer.clone(), true, cx).ok()
 }

@@ -7,6 +7,15 @@ use crate::{
 };
 use grove_core::provider::SavedSession;
 
+// Turn and checkout revision change as the same conversation progresses.
+fn same_session(a: &Target, b: &Target) -> bool {
+    a.session == b.session
+        && a.generation == b.generation
+        && a.local_workspace == b.local_workspace
+        && a.project == b.project
+        && a.checkout == b.checkout
+}
+
 fn token_count(value: u64) -> String {
     let mut text = value.to_string();
     for index in (1..text.len()).rev().skip(2).step_by(3) {
@@ -52,6 +61,16 @@ impl RemoteDraft {
 }
 
 impl Conversation {
+    fn matches(&self, target: &Target, readonly: bool, cx: &App) -> bool {
+        self.readonly == readonly
+            && self
+                .view
+                .read(cx)
+                .remote_target
+                .as_ref()
+                .is_some_and(|source| same_session(source, target))
+    }
+
     pub(super) fn launch(
         mut snapshot: grove_core::provider::Snapshot,
         draft: &RemoteDraft,
@@ -138,12 +157,8 @@ impl Machines {
         self.online
             && self.target.session != 0
             && self.state.selected == target.session
-            && self.target.session == target.session
-            && self.target.generation == target.generation
-            && self.target.local_workspace == target.local_workspace
+            && same_session(&self.target, target)
             && self.state.generation == target.generation
-            && self.target.project == target.project
-            && self.target.checkout == target.checkout
             && self.access >= Access::Agents
     }
 
@@ -200,7 +215,7 @@ impl Machines {
         if self
             .conversations
             .get(&key)
-            .is_some_and(|c| c.readonly != readonly)
+            .is_some_and(|c| !c.matches(&self.target, readonly, cx))
         {
             self.conversations.remove(&key);
         }
@@ -250,6 +265,45 @@ impl Machines {
             conversation.view.focus_handle(cx).focus(w, cx);
         }
     }
+    // Selection is immediate. A card or a cached transcript can be displayed
+    // while the monitor catches up, but neither grants access to live actions.
+    pub(crate) fn loading_conversation(&self) -> bool {
+        use grove_core::agent::Agent;
+        let t = &self.target;
+        self.managed
+            && self.key == local::KEY
+            && t.session != 0
+            && t.session != self.state.selected
+            && t.generation == self.state.generation
+            && (self.state.parity || self.state.local_sidebar.is_some())
+            && self
+                .state
+                .session_cards
+                .get(&t.session)
+                .is_some_and(|card| matches!(card.agent, Agent::Codex | Agent::Claude))
+            && self
+                .state
+                .sessions
+                .iter()
+                .any(|(id, _, checkout, project)| {
+                    *id == t.session && *checkout == t.checkout && *project == t.project
+                })
+    }
+
+    pub(crate) fn displayed_conversation(&self, cx: &App) -> Option<Entity<CodexView>> {
+        if let Some((_, launch)) = self.active_launch() {
+            return Some(launch.view.clone());
+        }
+        if self.loading_conversation() {
+            return self
+                .conversations
+                .get(&(self.target.generation.clone(), self.target.session))
+                .filter(|c| c.matches(&self.target, self.access == Access::View, cx))
+                .map(|c| c.view.clone());
+        }
+        self.conversation_view()
+    }
+
     pub(super) fn active_conversation(&self) -> Option<&Conversation> {
         if !self.state.session_cards.contains_key(&self.target.session)
             || self.target.session != self.state.selected
@@ -416,19 +470,24 @@ impl Machines {
     }
     pub(super) fn conversation_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         let launch = self.active_launch();
+        let loading = self.loading_conversation();
         let card = launch
             .map(|(card, _)| card)
-            .unwrap_or_else(|| &self.state.session_cards[&self.state.selected]);
+            .unwrap_or_else(|| &self.state.session_cards[&self.target.session]);
         let label = if self.online {
             if launch.is_some() {
                 self.pending_label().unwrap_or("Starting")
             } else {
                 card.status.as_str()
             }
+        } else if self.key == local::KEY {
+            self.connection_label()
         } else {
             "Disconnected"
         };
-        let kind = if launch.is_some() && self.online {
+        let kind = if !self.online {
+            status::StatusKind::Disconnected
+        } else if launch.is_some() {
             status::StatusKind::Pending
         } else {
             status::session_kind(label)
@@ -518,7 +577,7 @@ impl Machines {
                         "remote-checkout",
                         "right panel",
                         "panel-right",
-                        self.checkout_open,
+                        self.checkout_visible(),
                         Ui::Checkout,
                     ),
                     (
@@ -530,10 +589,11 @@ impl Machines {
                     ),
                 ] {
                     let available = if matches!(action, Ui::SideChat) {
-                        self.access >= Access::Agents && self.state.side_chat.is_some()
+                        self.access >= Access::Agents && (loading || self.state.side_chat.is_some())
                     } else {
                         (self.access == Access::Development && !self.target.project.is_empty())
-                            || (matches!(action, Ui::Checkout) && self.state.artifact_support)
+                            || (matches!(action, Ui::Checkout)
+                                && (loading || self.state.artifact_support))
                     };
                     if launch.is_some() || !available {
                         continue;
@@ -546,6 +606,16 @@ impl Machines {
                         (_, true) => "Hide right panel",
                         (_, false) => "Show right panel",
                     };
+                    if loading {
+                        controls = controls.child(
+                            components::disabled_header_control(id, title).child(icon(
+                                glyph,
+                                ICON_LG,
+                                c::FG_DIM(),
+                            )),
+                        );
+                        continue;
+                    }
                     let click = action.clone();
                     controls = controls.child(
                         components::header_control_with_label_tooltip(id, title)

@@ -26,8 +26,8 @@ use grove_core::agent::Agent;
 
 const TRAFFIC_CONTROL_W: f32 = 22.0;
 const TRAFFIC_LIGHT_D: f32 = 12.0;
-const MAC_FIXED_HEADER_W: f32 =
-    TRAFFIC_CONTROL_W * 3.0 + CHROME_CONTROL_H + SPACE_LG * 2.0 + SIDEBAR_CONTENT_INSET;
+const MAC_CAPTION_END: f32 = SIDEBAR_CONTENT_INSET + TRAFFIC_CONTROL_W * 3.0;
+const MAC_FIXED_HEADER_W: f32 = MAC_CAPTION_END + CHROME_CONTROL_H + SPACE_LG * 2.0;
 
 const SWITCHER_TOP: f32 = APPBAR_TOTAL_H + SPACE_3XL * 2.0;
 const SWITCHER_MIN_H: f32 = APPBAR_H * 3.0 + SPACE_2XL;
@@ -637,7 +637,7 @@ impl Shell {
                                         .await;
                                     let _ = this.update_in(cx, |this, window, cx| {
                                         if window.is_window_active()
-                                            && !this.shortcut_blocked_in(window, cx)
+                                            && !this.caption_blocked_in(window, cx)
                                         {
                                             this.caption_visible = true;
                                             cx.notify();
@@ -804,11 +804,7 @@ impl Shell {
             .px(rpx(SIDEBAR_CONTENT_INSET))
             .pt(rpx(APPBAR_TOP_INSET))
             .when(!mac && !collapsed, |header| header.bg(c::BG_RAIL()))
-            .when(mac, |header| {
-                header.pl(rpx(SIDEBAR_CONTENT_INSET
-                    + TRAFFIC_CONTROL_W * 3.
-                    + SPACE_LG))
-            })
+            .when(mac, |header| header.pl(rpx(MAC_CAPTION_END + SPACE_LG)))
             .child(
                 self.header_action(
                     "sidebar-toggle",
@@ -1047,8 +1043,22 @@ impl Shell {
     }
 
     fn shortcut_blocked(&self, cx: &App) -> bool {
-        self.worktrees.is_some()
-            || self.highlights.is_some()
+        self.worktrees.is_some() || self.overlay_open(cx)
+    }
+
+    // Worktrees is a replacement page. It still needs the Linux window
+    // controls while global navigation shortcuts are suppressed.
+    fn caption_blocked_in(&self, window: &Window, cx: &App) -> bool {
+        super::mermaid::is_expanded(window, cx)
+            || self.overlay_open(cx)
+            || self
+                .worktrees
+                .as_ref()
+                .is_some_and(|page| page.read(cx).sheet_open())
+    }
+
+    fn overlay_open(&self, cx: &App) -> bool {
+        self.highlights.is_some()
             || self.backend_choice_open
             || self.launcher.read(cx).is_open()
             || self.settings.read(cx).is_open()
@@ -1462,7 +1472,7 @@ impl Render for Shell {
                 if event.keystroke.key == "space"
                     && event.keystroke.modifiers.alt
                     && window_chrome::caption(window) == Caption::Reveal
-                    && !this.shortcut_blocked_in(window, cx)
+                    && !this.caption_blocked_in(window, cx)
                 {
                     if !this.caption_focus.contains_focused(window, cx) {
                         this.caption_return = window.focused(cx);
@@ -1690,29 +1700,52 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &k::ZoomReset, window, cx| {
                 this.set_zoom(0.0, window, cx);
             }))
-            .child(div().flex_1().min_h_0().child(match &self.worktrees {
-                Some(page) => page.clone().into_any_element(),
-                None => self.sidebar.clone().into_any_element(),
-            }))
-            .child(self.window_header(window, cx))
+            .map(|root| {
+                if let Some(page) = &self.worktrees {
+                    // Worktrees replaces the entire sidebar. Leave the drag region
+                    // behind the page's actions and keep native captions above it.
+                    let mac = ControlPlatform::current() == ControlPlatform::Mac;
+                    let drag = if mac {
+                        self.mac_window_drag_area(cx)
+                    } else {
+                        Self::window_drag_area("window-header-drag-region")
+                    };
+                    root.child(
+                        drag.absolute()
+                            .top_0()
+                            .left_0()
+                            .w_full()
+                            .h(rpx(APPBAR_TOTAL_H)),
+                    )
+                    .child(page.clone())
+                    .when(mac, |root| root.child(self.caption_host(window, cx)))
+                } else {
+                    root.child(div().flex_1().min_h_0().child(self.sidebar.clone()))
+                        .child(self.window_header(window, cx))
+                }
+            })
             .when(
                 ControlPlatform::current() != ControlPlatform::Mac
                     && window_chrome::caption(window) != Caption::Hidden,
                 |root| root.child(self.caption_host(window, cx)),
             )
             .when_some(
-                (!self.settings.read(cx).is_open())
+                // Both notices open Settings in the sidebar's canvas. Keep them
+                // pending until that canvas is mounted again.
+                (self.worktrees.is_none() && !self.settings.read(cx).is_open())
                     .then(|| self.settings.read(cx).active_provider_account(cx))
                     .flatten(),
                 |root, agent| root.child(self.provider_account_notice(agent, window, cx)),
             )
             .when(
-                self.runtime
-                    .read(cx)
-                    .provider_updates
-                    .read(cx)
-                    .notice()
-                    .is_some(),
+                self.worktrees.is_none()
+                    && self
+                        .runtime
+                        .read(cx)
+                        .provider_updates
+                        .read(cx)
+                        .notice()
+                        .is_some(),
                 |root| root.child(self.provider_update_notice(window, cx)),
             )
             .when_some(

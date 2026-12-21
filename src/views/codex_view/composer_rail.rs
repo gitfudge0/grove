@@ -442,6 +442,7 @@ impl CodexView {
             });
         let draft_disabled = uploading
             || sending
+            || (self.remote.is_some() && conversation.is_none())
             || dashboard_catalog_blocked
             || self.edit_confirmation.is_some()
             || self.edit_request_pending

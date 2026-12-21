@@ -15,6 +15,7 @@ pub mod change_review;
 pub mod checkout_git;
 pub mod checkout_pr;
 pub mod checkpoint;
+mod child_process;
 pub mod claude;
 pub mod claude_agents;
 mod claude_transcript;

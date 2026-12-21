@@ -378,9 +378,56 @@ fn local_workspace_sidebar() {
         assert_eq!(cx.global::<SettingsState>().store.workspaces.active, 2);
     });
     capture(&mut cx, "preview");
+    // The first result in a large workspace need not be the session we
+    // return to below. Select the fixture explicitly before pressing Enter.
+    cx.update_window(window.into(), |_, _, cx| {
+        shell.update(cx, |s, cx| {
+            s.switcher_index = s
+                .switcher_rows(cx)
+                .iter()
+                .position(|row| row.title == "Review sidebar shortcuts" && row.workspace == 1)
+                .unwrap();
+        });
+    })
+    .unwrap();
+    signal("-STOP");
     press(&mut cx, "enter");
+    let check_cold_frame = |cx: &App| {
+        let panel = shell
+            .read(cx)
+            .sidebar
+            .read(cx)
+            .connected
+            .as_ref()
+            .unwrap()
+            .read(cx);
+        assert!(panel.loading_conversation());
+        assert!(panel.displayed_conversation(cx).is_none());
+    };
+    cx.update(|cx| check_cold_frame(cx));
+    capture(&mut cx, "codex-loading");
+    signal("-CONT");
     wait_for(&mut cx, 1, true);
     capture(&mut cx, "codex");
+    let original = cx
+        .update_window(window.into(), |_, w, cx| {
+            let panel = shell.read(cx).sidebar.read(cx).connected.as_ref().unwrap();
+            let view = panel.read(cx).conversation_view().unwrap();
+            view.update(cx, |view, cx| {
+                view.restore_remote_draft(
+                    grove_core::provider::SavedComposerDraft {
+                        id: "saved".into(),
+                        text: "Keep this draft in the Codex session".into(),
+                        images: vec![],
+                        reference: None,
+                    },
+                    w,
+                    cx,
+                );
+            });
+            view
+        })
+        .unwrap();
     cx.update_window(window.into(), |_, w, cx| {
         shell.update(cx, |s, cx| {
             s.open_switcher(w, cx);
@@ -392,11 +439,88 @@ fn local_workspace_sidebar() {
         });
     })
     .unwrap();
+    signal("-STOP");
     press(&mut cx, "enter");
+    cx.update(|cx| check_cold_frame(cx));
+    capture(&mut cx, "claude-loading");
+    signal("-CONT");
     wait_for(&mut cx, 2, true);
     capture(&mut cx, "claude");
+    cx.update_window(window.into(), |_, w, cx| {
+        shell.update(cx, |s, cx| {
+            s.open_switcher(w, cx);
+            s.switcher_query = "Review sidebar shortcuts".into();
+            s.switcher_index = 0;
+            assert_eq!(s.switcher_rows(cx)[0].workspace, 1);
+        });
+    })
+    .unwrap();
+    signal("-STOP");
+    press(&mut cx, "enter");
+    cx.update(|cx| {
+        let panel = shell
+            .read(cx)
+            .sidebar
+            .read(cx)
+            .connected
+            .as_ref()
+            .unwrap()
+            .read(cx);
+        assert!(panel.loading_conversation());
+        assert_eq!(panel.displayed_conversation(cx).unwrap(), original);
+        assert!(!panel.matches_session(original.read(cx).remote_target.as_ref().unwrap()));
+        assert!(original.read(cx).has_unsent_input(cx));
+    });
+    capture(&mut cx, "codex-returning");
+    signal("-CONT");
+    wait_for(&mut cx, 1, true);
+    cx.update(|cx| {
+        let panel = shell.read(cx).sidebar.read(cx).connected.as_ref().unwrap();
+        assert_eq!(panel.read(cx).conversation_view().unwrap(), original);
+        assert!(original.read(cx).has_unsent_input(cx));
+    });
+    capture(&mut cx, "codex-returned");
+    let checkout_visible = |cx: &mut App| {
+        let panel = shell.read(cx).sidebar.read(cx).connected.as_ref().unwrap();
+        panel.read(cx).checkout_visible()
+    };
+    assert_eq!(cx.update(checkout_visible), !compact);
+    if compact {
+        // With no project, Checkout is the trailing header button.
+        for (name, visible) in [("reopened", true), ("dismissed", false)] {
+            cx.update_window(window.into(), |_, w, cx| {
+                use crate::views::tokens::{APPBAR_H, CHROME_CONTROL_H, SPACE_20};
+                use gpui::{point, px, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+                let position = point(
+                    px(width - SPACE_20 - CHROME_CONTROL_H / 2.),
+                    px(APPBAR_H / 2.),
+                );
+                w.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                w.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+            capture(&mut cx, name);
+            assert_eq!(cx.update(checkout_visible), visible);
+        }
+    }
     cx.update(SettingsState::flush_now);
-    assert_eq!(storage::load().unwrap().workspaces.active, 2);
+    assert_eq!(storage::load().unwrap().workspaces.active, 1);
     cx.update_window(window.into(), |_, w, _| w.remove_window())
         .unwrap();
     local::manage(vec!["stop".into()]).unwrap();

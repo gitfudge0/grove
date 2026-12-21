@@ -422,3 +422,207 @@ fn background_prompt_receipt_preserves_foreground_poll() {
         matches!(event,Update::PromptReceipt(id,true) if id=="sent")
     ))));
 }
+
+#[test]
+fn local_launch_does_not_wait_for_home_checkout() {
+    local_checkout_during_submission(false);
+}
+
+#[test]
+fn local_chat_survives_checkout_disconnect() {
+    local_checkout_during_submission(true);
+}
+
+fn local_checkout_during_submission(chat: bool) {
+    // Use the actual authenticated IPC transport without sharing a socket or
+    // environment with other tests (or a running desktop).
+    const CHILD: &str = "GROVE_TEST_LOCAL_LAUNCH";
+    if std::env::var_os(CHILD).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, root.path())
+            .env("GROVE_CONFIG_DIR", root.path())
+            .env("GROVE_TEST_CONFIG_DIR", root.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let root = config_dir().unwrap();
+    assert_eq!(
+        root,
+        std::path::PathBuf::from(std::env::var_os(CHILD).unwrap())
+    );
+    assert!(root.read_dir().unwrap().next().is_none());
+    let identity = Identity::generate().unwrap();
+    let (admin, _admin_rx) = mpsc::sync_channel(1);
+    let (requests, mut calls) = channel::channel(8);
+    let live = Arc::new(AtomicBool::new(true));
+    local::listen(admin, identity.clone(), requests, live.clone()).unwrap();
+    let (dispatch, dispatched) = mpsc::channel();
+    thread::spawn(move || {
+        while let Some(event) = block_on(calls.next()) {
+            match event {
+                Event::Join(_, _, _, reply) => {
+                    reply
+                        .send(Some(Grant {
+                            workspace: 1,
+                            access: Access::Development,
+                        }))
+                        .unwrap();
+                }
+                Event::Call(_, connection, request, reply) => {
+                    if matches!(request.op, Op::Inspect | Op::InspectDelta) {
+                        let _ = reply.send(Response::State(Box::new(State {
+                            generation: "host".into(),
+                            selected: request.target.session,
+                            ..Default::default()
+                        })));
+                    } else if dispatch.send((connection.id, request, reply)).is_err() {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    let (tx, rx) = mpsc::sync_channel(2);
+    let (events, mut updates) = channel::channel(16);
+    let control = Arc::new(Control::default());
+    let handle = Handle(control.clone());
+    let worker = thread::spawn(move || {
+        monitor(
+            vec![local::ROUTE.into()],
+            identity,
+            local::KEY.into(),
+            String::new(),
+            rx,
+            events,
+            control,
+        );
+    });
+    let target = Target {
+        local_workspace: Some(1),
+        session: if chat { 7 } else { 0 },
+        generation: "host".into(),
+        project: "/repo".into(),
+        checkout: "/repo".into(),
+        ..Default::default()
+    };
+    let (reply, page) = futures::channel::oneshot::channel();
+    tx.send((
+        1,
+        Job::HomeBrowse(target.clone(), Browse::WorkingFiles, reply),
+    ))
+    .unwrap();
+    let wait = Duration::from_secs(3);
+    let (read_link, read, finish_read) = dispatched.recv_timeout(wait).unwrap();
+    assert!(matches!(
+        read.op,
+        Op::Repository(Repo::Browse(Browse::WorkingFiles, 0))
+    ));
+    assert!(read.target == target);
+    let id = random();
+    let op = if chat {
+        Op::Continue("follow up".into(), false)
+    } else {
+        Op::Start {
+            agent: "Codex".into(),
+            prompt: "hello".into(),
+            model: None,
+            roots: vec![],
+            settings: ModelSettings::default(),
+        }
+    };
+    handle
+        .submit_local(
+            1,
+            Request {
+                target: target.clone(),
+                id: id.clone(),
+                op,
+            },
+            &tx,
+        )
+        .unwrap();
+    let (finish_read, page) = if chat {
+        // Simulate a server that closes the connection on a checkout timeout.
+        drop(finish_read);
+        assert!(block_on(page).is_err());
+        let (link, queued, reply) = dispatched.recv_timeout(wait).unwrap_or_else(|_| {
+            while let Ok(event) = updates.try_recv() {
+                if let Update::Offline { unsent, .. } = event {
+                    assert!(
+                        !unsent.contains(&id),
+                        "checkout failure discarded queued chat"
+                    );
+                }
+            }
+            panic!("chat request did not reach the host");
+        });
+        assert_ne!(read_link, link);
+        assert!(queued.target == target && queued.id == id);
+        assert!(matches!(queued.op, Op::Continue(text, false) if text == "follow up"));
+        reply.send(Response::Done(id.clone())).unwrap();
+
+        // The panel's next refresh must still work on the same session connection.
+        let (send, page) = futures::channel::oneshot::channel();
+        tx.send((
+            1,
+            Job::HomeBrowse(target.clone(), Browse::WorkingFiles, send),
+        ))
+        .unwrap();
+        let (refresh_link, refresh, finish_read) = dispatched.recv_timeout(wait).unwrap();
+        assert_ne!(refresh_link, link);
+        assert!(refresh.target == target);
+        assert!(matches!(
+            refresh.op,
+            Op::Repository(Repo::Browse(Browse::WorkingFiles, 0))
+        ));
+        (finish_read, page)
+    } else {
+        handle.select_local(target.clone(), &tx);
+        let (launch_link, launch, started) = dispatched
+            .recv_timeout(wait)
+            .expect("Home checkout blocked session creation");
+        assert!(launch.target == target && launch.id == id);
+        assert!(matches!(launch.op, Op::Start { prompt, .. } if prompt == "hello"));
+        assert_ne!(read_link, launch_link);
+        started
+            .send(Response::Started("host".into(), 7, id.clone()))
+            .unwrap();
+        (finish_read, page)
+    };
+    finish_read
+        .send(Response::Repository(
+            serde_json::to_string(&CheckoutPage {
+                text: "[]".into(),
+                ..Default::default()
+            })
+            .unwrap(),
+            String::new(),
+            vec![],
+        ))
+        .unwrap();
+    assert_eq!(block_on(page).unwrap().text, "[]");
+    loop {
+        match block_on(updates.next()).unwrap() {
+            Update::Reply(Response::Started(_, 7, received)) if !chat => {
+                assert_eq!(received, id);
+                break;
+            }
+            Update::Reply(Response::Done(received)) if chat => {
+                assert_eq!(received, id);
+                break;
+            }
+            Update::Connected(_, _, 1) | Update::Reply(Response::State(_)) => {}
+            _ => panic!("unexpected connection change or response"),
+        }
+    }
+    drop(handle);
+    drop(tx);
+    worker.join().unwrap();
+    assert!(dispatched.try_recv().is_err(), "duplicate session request");
+    live.store(false, Ordering::Release);
+}

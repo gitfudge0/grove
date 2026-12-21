@@ -8,7 +8,6 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use wait_timeout::ChildExt as _;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -256,7 +255,7 @@ pub(crate) fn gh(path: &Path, args: &[&str]) -> Result<String, String> {
     let mut child = command.spawn().map_err(|_| {
         "Could not start GitHub CLI. Check the checkout folder and executable permissions"
     })?;
-    match child.wait_timeout(Duration::from_secs(20)) {
+    match crate::child_process::wait_for_exit(&mut child, Duration::from_secs(20)) {
         Ok(Some(status)) => {
             if !status.success() {
                 let _ = err.seek(SeekFrom::Start(0));

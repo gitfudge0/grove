@@ -3,7 +3,6 @@
 
 use std::process::Command;
 use std::time::Duration;
-use wait_timeout::ChildExt as _;
 
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -324,8 +323,7 @@ fn query_environment(
         let _ = sender.send(result);
     });
     let deadline = std::time::Instant::now() + timeout;
-    let success = child
-        .wait_timeout(timeout)
+    let success = crate::child_process::wait_for_exit(&mut child, timeout)
         .ok()
         .flatten()
         .is_some_and(|status| status.success());

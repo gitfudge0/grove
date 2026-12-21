@@ -80,6 +80,7 @@ impl Machines {
             if sidebar.read(cx).connected.as_ref() != Some(&cx.entity()) {
                 this.artifacts = Panel::default();
                 this.checkout_open = false;
+                this.checkout_width_override = false;
                 this.artifact_navigation = None;
             }
         }));
@@ -153,7 +154,7 @@ impl Machines {
             self.artifacts.queued_open = None;
             self.artifacts.download = None;
             self.artifacts.error = Some(error.to_string());
-            if !self.checkout_open {
+            if !self.checkout_visible() {
                 self.service
                     .read(cx)
                     .toast

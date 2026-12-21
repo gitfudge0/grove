@@ -105,7 +105,9 @@ impl Fleet {
             detailed: true,
             refresh,
         };
-        if key == local::KEY && client.state.local_sidebar.is_some() {
+        // Detailed catalogs are passive even on local servers predating
+        // workspace previews. Never hold a session action open for discovery.
+        if key == local::KEY {
             self.query_local_models(t.clone(), op, cx);
             return;
         }

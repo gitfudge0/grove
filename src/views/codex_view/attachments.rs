@@ -8,6 +8,11 @@ use base64::Engine as _;
 use gpui::{Context, Focusable, Window};
 
 use crate::views::shell::machines::{fleet, RemoteDraft};
+pub(super) struct RejectedDraft {
+    draft: RemoteDraft,
+    turn: Option<String>,
+}
+
 impl CodexView {
     pub(super) fn attachment_error(&self, message: &str, cx: &mut Context<Self>) {
         self.session.update(cx, |session, cx| {
@@ -19,8 +24,12 @@ impl CodexView {
     fn attachment_destination(&self, cx: &gpui::App) -> Option<String> {
         if let Some(target) = &self.remote_target {
             return Some(format!(
-                "{}\0{}\0{}\0{}",
-                target.generation, target.session, target.project, target.checkout
+                "{}\0{:?}\0{}\0{}\0{}",
+                target.generation,
+                target.local_workspace,
+                target.session,
+                target.project,
+                target.checkout
             ));
         }
         if self.dashboard_tray.is_some() && fleet::remote(cx) {
@@ -66,18 +75,35 @@ impl CodexView {
         &mut self,
         message: &str,
         draft: &RemoteDraft,
+        turn: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.transfer_failed(message, cx);
-        self.remote_rejected = Some(Box::new(draft.clone()));
+        self.remote_rejected = Some(Box::new(RejectedDraft {
+            draft: draft.clone(),
+            turn,
+        }));
     }
 
     pub(super) fn can_retry_remote(&self, cx: &gpui::App) -> bool {
-        self.remote_rejected.as_ref().is_some_and(|draft| {
-            draft.destination.is_some()
-                && self.matches_remote_draft(draft, cx)
-                && self.queue_editor.is_none()
-        })
+        let Some(rejected) = self.remote_rejected.as_ref() else {
+            return false;
+        };
+        if rejected.draft.destination.is_none()
+            || self.queue_editor.is_some()
+            || !self.matches_remote_draft(&rejected.draft, cx)
+        {
+            return false;
+        }
+        if let Some(remote) = &self.remote {
+            return remote
+                .upgrade()
+                .zip(self.remote_target.as_ref())
+                .is_some_and(|(panel, target)| {
+                    panel.read(cx).can_retry_prompt(target, &rejected.turn)
+                });
+        }
+        self.dashboard_tray.is_none() || fleet::fleet(cx).is_some_and(|f| !f.read(cx).blocked(cx))
     }
 
     pub(crate) fn has_unsent_input(&self, cx: &gpui::App) -> bool {
@@ -109,7 +135,7 @@ impl CodexView {
                 .zip(self.remote_target.as_ref())
                 .is_some_and(|(panel, target)| {
                     let panel = panel.read(cx);
-                    panel.matches_session(target) && panel.pending_prompt().is_some()
+                    !panel.matches_session(target) || panel.pending_prompt().is_some()
                 })
             || self.pending_image_pastes > 0
             || self.pending_attachment_picker

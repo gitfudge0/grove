@@ -4,14 +4,15 @@ use gpui_component::Disableable;
 
 impl Manager {
     pub(super) fn close(&self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.waiting {
+        if self.waiting || self.sheet.is_some() {
             return;
         }
         if let Some(h) = fleet(cx) {
-            h.update(cx, |_, cx| cx.emit(Navigate::Worktrees(None)))
-        }
-        if let Some(handle) = &self.previous {
-            handle.focus(w, cx)
+            // The picker menu that opened this page no longer owns focus.
+            h.update(cx, |fleet, cx| {
+                cx.emit(Navigate::Worktrees(None));
+                fleet.checkout_focus.focus(w, cx);
+            })
         }
     }
     pub(super) fn cancel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -62,6 +63,9 @@ impl Manager {
         }
     }
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.waiting || self.sheet.is_some() {
+            return;
+        }
         self.loading = None;
         self.stats.clear();
         self.notice.clear();
@@ -75,6 +79,9 @@ impl Manager {
         cx.notify()
     }
     pub(super) fn show(&mut self, sheet: Sheet, w: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting || self.sheet.is_some() {
+            return;
+        }
         self.notice.clear();
         self.revision = None;
         self.review = None;
@@ -174,23 +181,53 @@ impl Manager {
         cx.notify()
     }
     pub(super) fn overlay(&self, w: &Window, cx: &Context<Self>) -> Div {
+        let inset = if super::render::stacked(w) {
+            SPACE_LG
+        } else {
+            SPACE_3XL
+        };
         let mut card = div()
             .id("worktree-dialog")
+            .debug_selector(|| "worktree-dialog".into())
+            .tab_group()
             .track_focus(&self.dialog_focus)
+            .capture_key_down(cx.listener(|s, event: &gpui::KeyDownEvent, w, cx| {
+                if event.keystroke.key == "tab" {
+                    // Keep the page's navigation and row actions behind the sheet.
+                    if !s.waiting {
+                        for _ in 0..64 {
+                            if event.keystroke.modifiers.shift {
+                                w.focus_prev(cx);
+                            } else {
+                                w.focus_next(cx);
+                            }
+                            if s.dialog_focus.contains_focused(w, cx) {
+                                break;
+                            }
+                        }
+                        if !s.dialog_focus.contains_focused(w, cx) {
+                            s.dialog_focus.focus(w, cx);
+                        }
+                    }
+                    w.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .role(gpui::Role::Dialog)
             .aria_label("Manage worktrees")
             .w(rpx(MODAL_W_MD))
             .max_w_full()
             .max_h_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .p(rpx(SPACE_3XL))
+            .p(rpx(inset))
             .gap(rpx(SPACE_2XL))
             .rounded(rpx(RADIUS_PANEL))
             .bg(c::BG_RAIL())
             .border_1()
             .border_color(c::BORDER());
-        let mut actions = div().flex().justify_end().gap(rpx(SPACE_LG)).child(
+        let mut actions = components::form_actions().child(
             form_action("close-worktree-sheet", "Close", false, w, cx)
                 .icon(gpui_component::Icon::default().path("icons/close.svg"))
                 .disabled(self.waiting)
@@ -239,12 +276,13 @@ impl Manager {
                             ("worktree-project", ix),
                             label.clone(),
                         )
+                        .debug_selector(move || format!("worktree-project-{ix}"))
                         .aria_selected(selected)
                         .w_full()
                         .h(rpx(ROW_MIN_H))
                         .justify_start()
                         .px(rpx(SPACE_LG))
-                        .gap(rpx(SPACE_LG))
+                        .gap(rpx(SPACE_SM))
                         .focus_visible(|s| s.bg(c::BG_HOVER()).text_color(c::FG()))
                         .child(icon(mark, ICON_SM, c::FG_DIM()))
                         .child(div().flex_1().min_w_0().truncate().child(label))
@@ -277,8 +315,16 @@ impl Manager {
                             .gap(rpx(SPACE_LG))
                             .py(rpx(SPACE_SM))
                             .child(div().flex_1().min_w_0().child(f.path.clone()))
-                            .child(div().text_color(c::GREEN()).child(format!("+{}", f.added)))
-                            .child(div().text_color(c::RED()).child(format!("−{}", f.removed))),
+                            .child(
+                                div()
+                                    .text_color(c::STATUS_SUCCESS())
+                                    .child(format!("+{}", f.added)),
+                            )
+                            .child(
+                                div()
+                                    .text_color(c::STATUS_ERROR())
+                                    .child(format!("−{}", f.removed)),
+                            ),
                     )
                 }
                 card = card.child(list)
@@ -339,7 +385,9 @@ impl Manager {
             .inset_0()
             .occlude()
             .bg(c::SCRIM())
-            .p(rpx(SPACE_3XL))
+            .px(rpx(inset))
+            .pt(rpx(APPBAR_TOTAL_H))
+            .pb(rpx(SPACE_3XL))
             .flex()
             .items_center()
             .justify_center()

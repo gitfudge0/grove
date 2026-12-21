@@ -7,7 +7,6 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use wait_timeout::ChildExt as _;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckoutGitState {
@@ -183,7 +182,7 @@ fn git_with_input(
     let mut child = command
         .spawn()
         .map_err(|_| "Could not start Git. Check that Git is installed".to_string())?;
-    match child.wait_timeout(Duration::from_secs(30)) {
+    match crate::child_process::wait_for_exit(&mut child, Duration::from_secs(30)) {
         Ok(Some(status)) => {
             if !status.success() {
                 let mut errors = errors;
@@ -1165,6 +1164,48 @@ mod tests {
         run(path, &["add", "."]);
         run(path, &["commit", "--allow-empty", "-m", "test"]);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn working_changes_survive_lost_child_exit_notifications() {
+        // Signal dispositions are process-wide. Isolate the change from other tests.
+        const CHILD: &str = "GROVE_TEST_CHECKOUT_SIGCHLD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "checkout_git::tests::working_changes_survive_lost_child_exit_notifications",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        let dir = fixture();
+        let path = dir.path();
+        let read = || crate::diff::checked_changed_files(path.to_str().unwrap()).unwrap();
+        fs_err::write(path.join("tracked"), "first\n").unwrap();
+        commit(path);
+        assert_eq!(read(), []);
+
+        // Simulate another subsystem replacing the handler after the first refresh.
+        // SAFETY: This test runs alone in its own process and installs no callback.
+        assert_ne!(
+            unsafe { libc::signal(libc::SIGCHLD, libc::SIG_DFL) },
+            libc::SIG_ERR
+        );
+        fs_err::write(path.join("tracked"), "first\nsecond\n").unwrap();
+        fs_err::write(path.join("new"), "new\n").unwrap();
+        let changes = read();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].status, crate::diff::Status::Untracked);
+        assert_eq!(changes[1].status, crate::diff::Status::Modified);
+        assert_eq!(changes[1].added, 1);
+    }
+
     #[test]
     fn commits_staged_only_and_rejects_invalid_or_changed_scope() {
         let dir = fixture();

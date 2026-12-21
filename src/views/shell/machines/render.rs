@@ -8,6 +8,28 @@ const SIDE_SPLIT_MIN_WIDTH: f32 = 1070.;
 const SIDE_CHAT_WIDTH: f32 = 400.;
 const CHECKOUT_WIDTH: f32 = 280.;
 
+impl Machines {
+    // Fitting is temporary. A manual reopen lasts until the available width changes.
+    pub(crate) fn set_session_width(&mut self, width: f32) {
+        if self.session_width != Some(width) {
+            self.session_width = Some(width);
+            self.checkout_width_override = false;
+        }
+    }
+
+    fn narrow_conversation(&self) -> bool {
+        self.session_width
+            .is_some_and(|width| width < CHECKOUT_WIDTH + MODAL_W_LG)
+            && (self.active_conversation().is_some()
+                || self.active_launch().is_some()
+                || self.loading_conversation())
+    }
+
+    pub(crate) fn checkout_visible(&self) -> bool {
+        self.checkout_open && (self.checkout_width_override || !self.narrow_conversation())
+    }
+}
+
 fn access_name(access: Access) -> &'static str {
     match access {
         Access::View => "View only",
@@ -128,12 +150,13 @@ impl Render for Machines {
             .as_ref()
             .map(|files| files.browser.clone())
             .filter(|v| v.read(cx).visible);
+        let checkout_open = self.checkout_visible();
         let shared_rows = if self.managed
             && self.state.history_support
             && self.online
             && self.access == Access::Development
             && !self.files_open
-            && (self.target.session == 0 || self.checkout_open)
+            && (self.target.session == 0 || checkout_open)
             && self.confirm.is_none()
         {
             let panel = cx.entity();
@@ -146,7 +169,7 @@ impl Render for Machines {
         } else {
             None
         };
-        let agents = if self.checkout_open
+        let agents = if checkout_open
             && self.state.artifact_support
             && self.state.parity
             && self.access >= Access::Agents
@@ -161,13 +184,11 @@ impl Render for Machines {
         if agents.is_none() {
             self.agent_panel = Default::default();
         }
-        let launch = self.active_launch();
-        let session = self.managed && (self.target.session != 0 || launch.is_some());
-        let conversation = launch
-            .map(|(_, c)| c.view.clone())
-            .or_else(|| self.conversation_view());
-        let native = conversation.is_some();
-        let show_artifacts = native && self.checkout_open && self.state.artifact_support;
+        let session = self.managed && (self.target.session != 0 || self.active_launch().is_some());
+        let conversation = self.displayed_conversation(cx);
+        let loading = self.loading_conversation();
+        let native = conversation.is_some() || loading;
+        let show_artifacts = native && !loading && checkout_open && self.state.artifact_support;
         let session_details = show_artifacts && self.state.parity && self.access >= Access::Agents;
         let host = &self.service.read(cx).host;
 
@@ -232,12 +253,13 @@ impl Render for Machines {
         let show_checkout = explorer.is_none()
             && !local
             && self.access == Access::Development
-            && (!session || self.checkout_open || self.files_open);
+            && (!session || checkout_open || self.files_open);
         let viewing = show_checkout
             && (self.result.is_some() || self.awaiting_checkout)
             && self.confirm.is_none()
             && self.online;
         let side_chat = native
+            && !loading
             && self.side_chat_open
             && self.access >= Access::Agents
             && self.state.side_chat.is_some();
@@ -254,7 +276,8 @@ impl Render for Machines {
             .py(rpx(SPACE_SM));
         let tools = show_checkout && !self.target.project.is_empty();
         let stack_checkout = (tools || show_artifacts)
-            && w.viewport_size().width < rpx(MODAL_W_XL).to_pixels(w.rem_size());
+            && (self.narrow_conversation()
+                || w.viewport_size().width < rpx(MODAL_W_XL).to_pixels(w.rem_size()));
         let (plans, artifacts) = self.artifact_sections();
 
         if show_artifacts && plans {
@@ -1047,7 +1070,7 @@ impl Render for Machines {
                     }
                 }
             }
-            if native && (self.files_open || self.checkout_open) {
+            if native && (self.files_open || checkout_open) {
                 if matches!(
                     self.pending,
                     Some(
@@ -1270,6 +1293,23 @@ impl Render for Machines {
                                             .min_h_0()
                                             .overflow_y_scroll()
                                             .child(page),
+                                    )
+                                },
+                            )
+                            .when(
+                                loading && conversation.is_none() && !viewing && viewer.is_none(),
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(feedback::working(
+                                                "remote-loading-conversation",
+                                                "Loading conversation…",
+                                                cx,
+                                            )),
                                     )
                                 },
                             )

@@ -8,6 +8,9 @@ mod render;
 #[cfg(test)]
 mod tests;
 
+const SEARCH_HINT: &str = "Find a branch, project or folder";
+const PROJECT_HINT: &str = "Find project";
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Tree {
     root: String,
@@ -81,19 +84,23 @@ pub(crate) struct Manager {
     selected: Option<String>,
     search: Entity<InputState>,
     filter: Entity<InputState>,
+    short_hints: bool,
     name: Entity<InputState>,
-    previous: Option<FocusHandle>,
     dialog_focus: FocusHandle,
     scroll: gpui::UniformListScrollHandle,
     sheet: Option<Sheet>,
     stats: HashMap<Tree, Option<Rc<Vec<FileChange>>>>,
-    loading: Option<gpui::Task<()>>,
+    loading: Option<(Tree, gpui::Task<()>)>,
     review: Option<gpui::Task<()>>,
     revision: Option<String>,
     waiting: bool,
     notice: String,
 }
 impl Manager {
+    pub(in crate::views::shell) fn sheet_open(&self) -> bool {
+        self.sheet.is_some()
+    }
+
     pub(super) fn new(
         key: String,
         panel: Entity<Machines>,
@@ -115,17 +122,15 @@ impl Manager {
         manager
     }
     fn build(key: String, current: Target, w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let previous = w.focused(cx);
-        let search =
-            cx.new(|cx| InputState::new(w, cx).placeholder("Find a branch, project or folder"));
-        let filter = cx.new(|cx| InputState::new(w, cx).placeholder("Find project"));
+        let search = cx.new(|cx| InputState::new(w, cx).placeholder(SEARCH_HINT));
+        let filter = cx.new(|cx| InputState::new(w, cx).placeholder(PROJECT_HINT));
         let name = cx.new(|cx| InputState::new(w, cx).placeholder("sidebar polish"));
         for (ix, field) in [&search, &filter, &name].into_iter().enumerate() {
             cx.subscribe(field, move |this, _, e: &InputEvent, cx| {
-                if matches!(e, InputEvent::Change) {
-                    if ix == 0 {
-                        this.scroll = Default::default();
-                    }
+                if ix == 0 && matches!(e, InputEvent::Change) {
+                    this.scroll = Default::default();
+                }
+                if matches!(e, InputEvent::Change | InputEvent::Focus | InputEvent::Blur) {
                     cx.notify()
                 }
             })
@@ -140,10 +145,10 @@ impl Manager {
             workspace: String::new(),
             projects: vec![],
             current,
-            previous,
             dialog_focus: cx.focus_handle(),
             search,
             filter,
+            short_hints: false,
             name,
             selected: None,
             scroll: Default::default(),
@@ -244,19 +249,22 @@ impl Manager {
             self.stats.insert(t.clone(), None);
             return;
         }
-        let Some(worker) = &p.worker else { return };
+        let Some(worker) = &p.worker else {
+            self.stats.insert(t.clone(), None);
+            return;
+        };
         let (tx, rx) = futures::channel::oneshot::channel();
-        if worker
-            .try_send((
-                self.connection,
-                client::Job::HomeBrowse(self.target(t), Browse::WorkingFiles, tx),
-            ))
-            .is_err()
-        {
+        if let Err(err) = worker.try_send((
+            self.connection,
+            client::Job::HomeBrowse(self.target(t), Browse::WorkingFiles, tx),
+        )) {
+            if matches!(err, mpsc::TrySendError::Disconnected(_)) {
+                self.stats.insert(t.clone(), None);
+            }
             return;
         }
         let tree = t.clone();
-        self.loading = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = rx
                 .await
                 .ok()
@@ -267,6 +275,7 @@ impl Manager {
                 s.stats.insert(tree, result);
                 cx.notify()
             });
-        }));
+        });
+        self.loading = Some((t.clone(), task));
     }
 }

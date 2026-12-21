@@ -536,7 +536,7 @@ pub fn form_field(
         })
 }
 
-/// Compact search field for navigation lists. The well owns its border and focus ring.
+/// Compact search field for navigation lists. Focus changes the fill inside a stable border.
 pub fn search_field_well(focused: bool) -> Div {
     compact_field_well(focused)
 }
@@ -552,13 +552,13 @@ pub fn compact_field_well(focused: bool) -> Div {
         .items_center()
         .gap(rpx(SPACE_LG))
         .rounded(rpx(RADIUS_GROUP))
-        .bg(c::FIELD_FILL())
-        .border_1()
-        .border_color(if focused {
-            c::SEL_RING()
+        .bg(if focused {
+            c::BG_HOVER()
         } else {
-            c::BORDER_SOFT()
+            c::FIELD_FILL()
         })
+        .border_1()
+        .border_color(c::BORDER_SOFT())
 }
 
 /// Project-flow field: the neutral outline and compact value match the project canvas.
