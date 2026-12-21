@@ -1,7 +1,7 @@
 import {checkMobile} from './grove-web-mobile.mjs'
 // Run with Node 22+, Chromium, Git and the unified executable. No shared user data.
 import {spawn,execFileSync} from 'node:child_process'
-import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs'
+import {realpathSync,mkdirSync,mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {resolve,join} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
@@ -20,6 +20,8 @@ delete env.WAYLAND_DISPLAY
 const cli=(...args)=>execFileSync(bin,['server',...args],{env,encoding:'utf8',timeout:10000}).trim()
 // Live mode is explicit and uses existing provider accounts only on the server.
 const provider=process.env.GROVE_LIVE_PROVIDER
+const liveScope=provider&&process.env.GROVE_TEST_SCOPE==='1'
+const replies=liveScope?['BIRCH CEDAR MAPLE','MAPLE CEDAR BIRCH']:['MAPLE','CEDAR']
 if(provider)assert(['Codex','Claude'].includes(provider))
 const startHost=()=>spawn(bin,['server','serve','--web','127.0.0.1:0'],{env:provider?{...env,HOME:process.env.HOME,SHELL:process.env.SHELL}:env,cwd:root,stdio:['ignore','ignore','inherit']})
 if(handoff){
@@ -142,9 +144,17 @@ try{
   await wait(()=>existsSync(join(env.GROVE_CONFIG_DIR,'runtime.sock')))
   if(!handoff){
     execFileSync('git',['init','-q',project])
-    if(!provider&&!network){
+    if((!provider||liveScope)&&!network){
       execFileSync('git',['-C',project,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','Base','--allow-empty'])
       execFileSync('git',['-C',project,'worktree','add','-qb','secondary',join(root,'secondary')])
+    }
+    if(liveScope){
+      const third=join(root,'third')
+      execFileSync('git',['init','-q',third])
+      for(const [i,path] of [project,join(root,'secondary'),third].entries()){
+        writeFileSync(join(path,'marker.txt'),['MAPLE','CEDAR','BIRCH'][i])
+      }
+      cli('add',third)
     }
     writeFileSync(join(project,'sample.txt'),'Grove web QA')
     cli('add',project)
@@ -194,7 +204,9 @@ try{
     const ask=async (answer)=>{
       const question=process.env.GROVE_TEST_QUESTION==='1'&&answer==='MAPLE'
       const decline=process.env.GROVE_TEST_DENIAL==='1'&&answer==='CEDAR'
-      const prompt=decline
+      const prompt=liveScope
+        ? 'Read marker.txt in each of the three selected worktrees. Do not modify anything. Reply only with the three values sorted '+(answer.startsWith('B')?'ascending':'descending')+' alphabetically, separated by spaces.'
+        : decline
         ? "Test the approval flow. Request explicit approval using the shell tool with sandbox_permissions=require_escalated and justification 'May I print the Grove test marker?' for exactly printf GROVE_TEST. Never retry. If denied, reply with only CEDAR. If executed or unavailable, reply with only OTHER. Do not use any other tools or access any files."
         : question
         ? "Use your structured question tool to ask Which tree? with two options BIRCH and MAPLE. Wait for my answer. Then respond with the selected word only. Use no other tools and do not read or change files."
@@ -236,13 +248,20 @@ try{
     await until('document.querySelector("#provider")?.options.length>=1')
     await evaluate('document.querySelector("#provider").value='+JSON.stringify(provider)+';document.querySelector("#provider").dispatchEvent(new Event("change"))')
     assert.equal(await evaluate('document.querySelector("#provider").value'),provider)
-    await ask("MAPLE")
+    if(liveScope){
+      await evaluate('document.querySelector("#project-picker").click();document.querySelector("#project-picker-options .across").click()')
+      await until('document.querySelectorAll("#scopeList input").length===3')
+      for(let i=0;i<3;i++)await evaluate('document.querySelector("#scopeList input:not(:checked)")?.click()')
+      await evaluate('document.querySelector("#applyScope").click()')
+      await until('document.querySelector("#project-picker").textContent==="3 worktrees"')
+    }
+    await ask(replies[0])
     const sessions=JSON.parse(cli('list')).State.sessions
     assert.equal(sessions.length,1)
     await send('Page.reload')
     await until('document.querySelector("#feed")?.innerText.includes("MAPLE")')
     await sleep(5200)
-    await ask("CEDAR")
+    await ask(replies[1])
     if(process.env.GROVE_TEST_SESSION_REVIEW==='1'){
       await until('!!document.querySelector(".sessionReview .markReviewed")')
       await capture('live-review-'+provider)
@@ -443,6 +462,11 @@ try{
     assert.equal(await evaluate('testLink.reply.Start.prompt'),'retained text')
     await send('Page.reload')
     await until(selected)
+    await evaluate(scope)
+    await evaluate('document.querySelector("#scopeList input:checked").click();document.querySelector("#applyScope").click()')
+    await until('document.querySelector("#project-picker").textContent==="1 worktree" && document.querySelector("#checkout-picker").hidden')
+    await evaluate(scope)
+    await evaluate('document.querySelector("#cancelScope").click()')
     await evaluate('document.querySelector("#project-picker").click();document.querySelector("#project-picker-options [role=option]:not(.no-project):not(.across)").click()')
     await until('document.getElementById("network").textContent==="Connected" && !document.querySelector("#checkout-picker").hidden')
     await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
@@ -561,12 +585,17 @@ try{
     const recovered=JSON.parse(cli('list')).State
     assert.notEqual(before.generation,recovered.generation)
     assert.equal(recovered.sessions.length,1)
-    const [session,,checkout,project]=recovered.sessions[0]
-    const target={generation:recovered.generation,session,project,checkout,turn:null,revision:''}
+    const [session,,checkout,primaryProject]=recovered.sessions[0]
+    const target={generation:recovered.generation,session,project:primaryProject,checkout,turn:null,revision:''}
     const result=execFileSync(bin,['server','request'],{env,encoding:'utf8',timeout:10000,
       input:JSON.stringify({target,op:'Inspect',id:''})})
     const rows=JSON.parse(result).State.conversation.items
-    for(const word of ['MAPLE','CEDAR'])assert(rows.some(row=>row.type==='agentMessage'&&row.text?.split('<grove-review-summary>')[0].trim()===word))
+    if(liveScope){
+      const paths=[checkout,...recovered.session_roots[session]]
+      assert.deepEqual(paths.map(path=>realpathSync(path)).sort(),
+        [project,join(root,'secondary'),join(root,'third')].map(path=>realpathSync(path)).sort())
+    }
+    for(const word of replies)assert(rows.some(row=>row.type==='agentMessage'&&row.text?.split('<grove-review-summary>')[0].trim()===word))
     console.log('PASS '+provider+' recovered both replies after explicit server restart')
   }
   if(!provider&&!handoff)console.log('PASS pairing, Files, Checkout, terminal input, reload, draft, mobile width, revocation')
