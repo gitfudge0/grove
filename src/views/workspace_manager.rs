@@ -514,7 +514,7 @@ impl WorkspaceManager {
                             el.bg(c::MENU_HOVER())
                         })
                         .when(!self.keyboard_navigation, |el| {
-                            el.hover(|s| s.bg(c::BG_HOVER()).text_color(c::FG()))
+                            el.hover(|s| s.text_color(c::FG()))
                         })
                         .on_mouse_move(cx.listener(move |this, _, _, cx| {
                             if this.panel == Panel::Menu
@@ -622,7 +622,7 @@ impl WorkspaceManager {
                             |el| el.bg(c::MENU_HOVER()),
                         )
                         .when(!self.keyboard_navigation, |el| {
-                            el.hover(|s| s.bg(c::BG_HOVER()).text_color(c::FG()))
+                            el.hover(|s| s.text_color(c::FG()))
                         })
                         .on_mouse_move(cx.listener(move |this, _, _, cx| {
                             if this.selected != position || this.keyboard_navigation {

@@ -205,6 +205,17 @@ impl Sidebar {
         action: Action,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.control_frame(id, label, action, false, cx)
+    }
+
+    fn control_frame(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: impl Into<SharedString>,
+        action: Action,
+        content_row: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let label = label.into();
         let source_bounds = if matches!(action, Action::ToggleUsage) {
             self.usage_anchor.clone()
@@ -232,6 +243,14 @@ impl Sidebar {
         let quiet_launch_control =
             matches!(&action, Action::RunScript(..) | Action::RunNamedScript(..));
         let quiet_launch_control = quiet_launch_control || action.is_fixture_launch();
+        let quiet_row = content_row
+            || hierarchy_row
+            || project_session_row
+            || matches!(
+                &action,
+                Action::PreviewSessionHistory(_) | Action::PreviewCliHistory(_)
+            )
+            || (!icon_rail && matches!(&action, Action::Destination(_)));
         let project_disclosure = matches!(
             &action,
             Action::GroupSessions(_) | Action::ToggleGrid | Action::OpenWorkspaces
@@ -303,7 +322,7 @@ impl Sidebar {
                     s.text_color(c::RED())
                 } else if primary {
                     s.text_color(c::BG())
-                } else if project_disclosure {
+                } else if project_disclosure || quiet_row {
                     s.text_color(c::FG())
                 } else {
                     s.bg(c::BG_HOVER()).text_color(c::FG())
@@ -404,15 +423,7 @@ impl Sidebar {
         action: Action,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let worktree = matches!(&action, Action::Select(Selection::Worktree(..)));
-        let tooltip_label = label.clone();
-        self.control(SharedString::from(id.clone()), label, action, cx)
-            .when(worktree, |row| {
-                row.tooltip(move |window, cx| {
-                    crate::views::components::tooltip(tooltip_label.clone(), window)
-                        .build(window, cx)
-                })
-            })
+        self.control_frame(SharedString::from(id.clone()), label, action, true, cx)
             .debug_selector(move || id.clone())
             .w_full()
             .h(rpx(ROW_H))

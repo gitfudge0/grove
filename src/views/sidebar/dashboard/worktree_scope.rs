@@ -387,7 +387,6 @@ impl ScopePicker {
             .border_1()
             .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .hover(|row| row.bg(c::BG_HOVER()))
             .focus_visible(|row| row.border_color(c::SEL_RING()).bg(c::BG_HOVER()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 focus.focus(window, cx);

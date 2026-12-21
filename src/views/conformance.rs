@@ -963,3 +963,22 @@ fn bound_dense_actions_have_a_leading_icon() {
         "scan must cover the app's bound dense actions"
     );
 }
+
+#[test]
+fn worktree_rows_keep_metadata_inline_and_reserve_fills_for_focus_and_selection() {
+    let navigation = source("src/views/sidebar/navigation_controls.rs");
+    let row = navigation.split_once("pub(super) fn row(").unwrap().1;
+    assert!(!row.contains(".tooltip("));
+    assert!(row.contains("label, action, true, cx"));
+    let projects = source("src/views/settings_panel/projects.rs");
+    let metadata = projects
+        .split_once("fn project_disclosure(")
+        .unwrap()
+        .1
+        .split_once("fn project_row_action_trigger(")
+        .unwrap()
+        .0;
+    assert!(!metadata.contains(".tooltip("));
+    assert!(!metadata.contains(".hover("));
+    assert!(metadata.contains(".focus_visible("));
+}

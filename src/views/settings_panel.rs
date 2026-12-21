@@ -1736,7 +1736,7 @@ impl SettingsPanel {
                             .when(enabled, |row| {
                                 row.track_focus(&self.category_rail_focus[index])
                                     .cursor_pointer()
-                                    .hover(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
+                                    .hover(|style| style.text_color(c::FG()))
                                     .focus_visible(|style| {
                                         style
                                             .bg(c::FIELD_FILL())

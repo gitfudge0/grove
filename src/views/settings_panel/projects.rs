@@ -404,10 +404,6 @@ impl SettingsPanel {
                     .line_height(rpx(PROJECT_META_LINE_H))
                     .child(list_path(&project.path, home)),
             );
-        let tooltip_path = project.path.clone();
-        let path_tooltip = move |window: &mut Window, cx: &mut App| {
-            components::tooltip(tooltip_path.clone(), window).build(window, cx)
-        };
         if project.archived {
             return div()
                 .id(("settings-archived-project", index))
@@ -419,7 +415,6 @@ impl SettingsPanel {
                 .px(rpx(SPACE_MD))
                 .py(rpx(SPACE_LG))
                 .text_color(c::FG_DIM())
-                .tooltip(path_tooltip)
                 .child(components::description_icon(icon(
                     "folder",
                     ICON_MD,
@@ -451,7 +446,6 @@ impl SettingsPanel {
         .px(rpx(SPACE_MD))
         .py(rpx(SPACE_LG))
         .focus_visible(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
-        .tooltip(path_tooltip)
         .child(icon(
             if expanded { "chev-down" } else { "chev-right" },
             ICON_SM,
@@ -579,8 +573,6 @@ impl SettingsPanel {
             };
             let branch_id = format!("settings-worktree-branch-{visual_index}-{row}");
             let path_id = format!("settings-worktree-path-{visual_index}-{row}");
-            let branch_tooltip = worktree.branch.clone();
-            let path_tooltip = worktree.path.clone();
             let mut branch_run = window.text_style().to_run(worktree.branch.len());
             branch_run.font.family = crate::fonts::UI_FAMILY.into();
             let branch_width = components::truncation_safe_label_width(
@@ -591,7 +583,7 @@ impl SettingsPanel {
             );
             let branch = div()
                 .id(format!(
-                    "settings-worktree-branch-tip:{}\0{}",
+                    "settings-worktree-branch:{}\0{}",
                     project.path, worktree.path
                 ))
                 .debug_selector(move || branch_id.clone())
@@ -601,9 +593,6 @@ impl SettingsPanel {
                 .items_center()
                 .gap(rpx(SPACE_SM))
                 .max_w(gpui::relative(if compact { 1.0 } else { 0.5 }))
-                .tooltip(move |window, cx| {
-                    components::tooltip(branch_tooltip.clone(), window).build(window, cx)
-                })
                 .child(
                     div()
                         .flex_shrink_0()
@@ -619,16 +608,13 @@ impl SettingsPanel {
                 );
             let path = div()
                 .id(format!(
-                    "settings-worktree-path-tip:{}\0{}",
+                    "settings-worktree-path-row:{}\0{}",
                     project.path, worktree.path
                 ))
                 .debug_selector(move || path_id.clone())
                 .min_w_0()
                 .when(compact, gpui::Styled::w_full)
                 .when(!compact, gpui::Styled::flex_1)
-                .tooltip(move |window, cx| {
-                    components::tooltip(path_tooltip.clone(), window).build(window, cx)
-                })
                 .child(
                     components::readonly_value(
                         gpui::SharedString::from(format!(

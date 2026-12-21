@@ -140,7 +140,7 @@ impl ProjectPanel {
             .items_center()
             .text_color(if expanded { c::FG() } else { c::FG_DIM() })
             .when(expanded, |s| s.bg(c::BG_HOVER()))
-            .hover(|s| s.bg(c::BG_HOVER()).text_color(c::FG()))
+            .hover(|s| s.text_color(c::FG()))
             .focus_visible(|s| s.bg(c::BG_HOVER()));
         if let Some(glyph) = glyph {
             row = row.child(crate::views::components::description_icon(icon(

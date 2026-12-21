@@ -199,6 +199,8 @@ mod tests {
     fn disposable_checkout_roundtrip() {
         let dir = std::env::temp_dir().join(random());
         std::fs::create_dir(&dir).unwrap();
+        // Git reports a physical worktree path, including macOS /private/var.
+        let dir = dir.canonicalize().unwrap();
         let root = dir.to_str().unwrap();
         git_output(root, &["init", "-b", "main"]).unwrap();
         for (k, v) in [

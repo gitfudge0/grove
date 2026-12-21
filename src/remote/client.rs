@@ -13,6 +13,11 @@ pub use control::Handle;
 
 pub enum Job {
     Command(Request),
+    // A manager review must not change the monitored checkout or claim a command reply.
+    WorktreeRevision(
+        Target,
+        futures::channel::oneshot::Sender<Result<String, String>>,
+    ),
     PromptReceipt(Target, String),
     Check(futures::channel::oneshot::Sender<()>),
     // Home reads must never retarget session polling or consume command replies.
@@ -309,6 +314,28 @@ pub fn monitor(
                             }
                         }
                     }
+                    Ok((generation, Job::WorktreeRevision(target, reply))) => {
+                        if generation != connection || reply.is_canceled() {
+                            continue;
+                        }
+                        let request = Request {
+                            target,
+                            id: random(),
+                            op: Op::Repository(Repo::Status),
+                        };
+                        let result = match client.call(&request) {
+                            Ok(Response::Repository(_, revision, _)) if !revision.is_empty() => {
+                                Ok(revision)
+                            }
+                            Ok(Response::Error(message)) => Err(message),
+                            Ok(_) => Err("Checkout unavailable".into()),
+                            Err(error) => {
+                                last = error.to_string();
+                                break;
+                            }
+                        };
+                        let _ = reply.send(result);
+                    }
                     Ok((generation, Job::HomeBrowse(target, query, reply))) => {
                         if generation != connection || reply.is_canceled() {
                             continue;
@@ -411,7 +438,12 @@ pub fn monitor(
                             }
                         }
                         // Background actions must not redirect session monitoring.
-                        if !matches!(call.op, Op::FinishSession | Op::RegisterProject { .. }) {
+                        if !matches!(
+                            call.op,
+                            Op::FinishSession
+                                | Op::RegisterProject { .. }
+                                | Op::Repository(Repo::Create(_) | Repo::Remove)
+                        ) {
                             target = call.target.clone();
                         }
                         if matches!(call.op, Op::Inspect) {
@@ -556,6 +588,16 @@ mod tests {
         };
         link.put(&checkout::run(&project, &target, op).unwrap())
             .unwrap();
+        let (send, revision) = futures::channel::oneshot::channel();
+        tx.send((1, Job::WorktreeRevision(target.clone(), send)))
+            .unwrap();
+        assert_eq!(link.get::<Request>().unwrap().target.session, 7);
+        link.put(&Response::State(Box::default())).unwrap();
+        let review: Request = link.get().unwrap();
+        assert!(review.target == target && matches!(review.op, Op::Repository(Repo::Status)));
+        link.put(&checkout::run(&project, &target, Repo::Status).unwrap())
+            .unwrap();
+        assert!(!block_on(revision).unwrap().unwrap().is_empty());
         let mut read_page = |query, offset| {
             let (reply, result) = futures::channel::oneshot::channel();
             tx.send((1, Job::Files(target.clone(), query, offset, reply)))

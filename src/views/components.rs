@@ -1154,7 +1154,6 @@ pub fn question_choice(
         .rounded(rpx(RADIUS_CONTROL))
         .text_color(c::FG())
         .bg(if selected { c::BG_HL() } else { c::BG_RAIL() })
-        .hover(|style| style.bg(c::BG_HOVER()))
         .focus_visible(|style| style.bg(c::BG_HOVER()).border_color(c::BORDER_STRONG()))
         .border_1()
         .border_color(c::BORDER_SOFT())

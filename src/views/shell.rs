@@ -110,6 +110,7 @@ pub(crate) fn traverse_unhandled_tab(
 pub struct Shell {
     machines: Option<Entity<machines::Machines>>,
     machines_open: bool,
+    worktrees: Option<Entity<machines::fleet::worktrees::Manager>>,
     machine_return: Option<FocusHandle>,
     highlights: Option<Entity<super::release_highlights::ReleaseCarousel>>,
     highlights_events: Option<gpui::Subscription>,
@@ -317,6 +318,7 @@ impl Shell {
         Self {
             machines: None,
             machines_open: false,
+            worktrees: None,
             machine_return: None,
             highlights: None,
             highlights_events: None,
@@ -1043,7 +1045,8 @@ impl Shell {
     }
 
     fn shortcut_blocked(&self, cx: &App) -> bool {
-        self.highlights.is_some()
+        self.worktrees.is_some()
+            || self.highlights.is_some()
             || self.backend_choice_open
             || self.launcher.read(cx).is_open()
             || self.settings.read(cx).is_open()
@@ -1179,7 +1182,7 @@ impl Shell {
                     } else {
                         c::FIELD_FILL()
                     })
-                    .hover(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
+                    .hover(|style| style.text_color(c::FG()))
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
@@ -1685,7 +1688,10 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &k::ZoomReset, window, cx| {
                 this.set_zoom(0.0, window, cx);
             }))
-            .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
+            .child(div().flex_1().min_h_0().child(match &self.worktrees {
+                Some(page) => page.clone().into_any_element(),
+                None => self.sidebar.clone().into_any_element(),
+            }))
             .child(self.window_header(window, cx))
             .when(
                 ControlPlatform::current() != ControlPlatform::Mac

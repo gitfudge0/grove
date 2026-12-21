@@ -4,6 +4,7 @@ pub(crate) mod catalog;
 mod files;
 pub(super) mod registration;
 mod scope;
+pub(crate) mod worktrees;
 use super::*;
 use crate::views::components;
 use crate::views::sidebar::dashboard::worktree_scope::{
@@ -157,6 +158,7 @@ pub(super) fn finish_error(key: &str, error: &str, cx: &mut App) {
 }
 
 enum Navigate {
+    Worktrees(Option<Entity<worktrees::Manager>>),
     Closed(Entity<Machines>),
     LaunchFailed(Entity<Machines>),
     Launched(Entity<Machines>),
@@ -295,6 +297,11 @@ impl Shell {
         });
         cx.subscribe_in(&fleet, window, |this, _, event: &Navigate, w, cx| {
             match event {
+                Navigate::Worktrees(page) => {
+                    this.worktrees = page.clone();
+                    cx.notify();
+                    return;
+                }
                 Navigate::Closed(panel) => {
                     if this.sidebar.read(cx).connected.as_ref() == Some(panel)
                         && panel.read(cx).target.session == 0
@@ -815,13 +822,17 @@ fn picker(
                                     }
                                     Pick::Checkout => {
                                         if let Some(p) = this.clients.get(k) {
-                                            open_checkout(
-                                                p,
-                                                &choice.target,
-                                                Destination::Overview,
-                                                w,
-                                                cx,
-                                            );
+                                            let page = cx.new(|cx| {
+                                                worktrees::Manager::new(
+                                                    k.clone(),
+                                                    p.clone(),
+                                                    choice.target.clone(),
+                                                    w,
+                                                    cx,
+                                                )
+                                            });
+                                            cx.emit(Navigate::Worktrees(Some(page)));
+                                            return;
                                         }
                                     }
                                     _ => (),
@@ -1592,7 +1603,6 @@ impl RemoteCheckout {
 }
 
 enum Destination {
-    Overview,
     Git,
     Browse(Browse),
 }
@@ -1613,7 +1623,7 @@ fn open_checkout(
             Destination::Browse(query) => {
                 p.action(Ui::OpenCheckoutBrowse(target.clone(), query), w, cx)?
             }
-            Destination::Overview | Destination::Git => {
+            Destination::Git => {
                 ensure!(
                     p.confirm.is_none()
                         && p.access == Access::Development
@@ -1626,8 +1636,7 @@ fn open_checkout(
                     "Choose an available checkout"
                 );
                 p.action(Ui::Select(target.clone()), w, cx)?;
-                p.checkout_tool =
-                    matches!(destination, Destination::Git).then_some(CheckoutTool::Git);
+                p.checkout_tool = Some(CheckoutTool::Git);
                 // Status establishes the revision for Git actions. The shared
                 // summary and viewer issue their own non-authorizing reads.
                 p.send(Op::Repository(Repo::Status))?;

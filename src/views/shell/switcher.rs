@@ -329,7 +329,7 @@ impl Shell {
             .rounded(rpx(RADIUS_GROUP))
             .text_color(if selected { c::FG() } else { c::FG_DIM() })
             .when(selected, |item| item.bg(c::BG_HL()))
-            .hover(|item| item.bg(c::BG_HOVER()).text_color(c::FG()))
+            .hover(|item| item.text_color(c::FG()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_switcher_target(target, workspace, window, cx);
             }));

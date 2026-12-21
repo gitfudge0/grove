@@ -403,7 +403,7 @@ impl CodexView {
                         .pr(rpx(SPACE_LG))
                         .rounded(rpx(RADIUS_CONTROL))
                         .text_size(rpx(TEXT_SMALL))
-                        .hover(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
+                        .hover(|style| style.text_color(c::FG()))
                         .focus_visible(|style| style.bg(c::MENU_HOVER()))
                         .child(animated_task_mark(
                             ("codex-task-row-mark", task_index),

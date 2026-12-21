@@ -1073,7 +1073,6 @@ impl Render for ProjectPanel {
                         let id = workspace.id;
                         let selected = self.destination == Some(id);
                         let full_name = workspace.name.clone();
-                        let tooltip_name = full_name.clone();
                         content = content.child(
                             div()
                                 .id(("project-move-destination", id))
@@ -1082,10 +1081,6 @@ impl Render for ProjectPanel {
                                 .cursor_pointer()
                                 .aria_label(full_name.clone())
                                 .aria_selected(selected)
-                                .tooltip(move |window, cx| {
-                                    crate::views::components::tooltip(tooltip_name.clone(), window)
-                                        .build(window, cx)
-                                })
                                 .tab_index(0)
                                 .w_full()
                                 .min_w_0()
@@ -1095,7 +1090,7 @@ impl Render for ProjectPanel {
                                 .border_1()
                                 .border_color(c::BORDER_SOFT())
                                 .bg(if selected { c::BG_HOVER() } else { c::BG() })
-                                .hover(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
+                                .hover(|style| style.text_color(c::FG()))
                                 .focus_visible(|style| style.border_color(c::FG()))
                                 .flex()
                                 .items_center()

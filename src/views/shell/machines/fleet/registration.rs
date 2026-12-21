@@ -205,6 +205,7 @@ impl Render for Registration {
                             w,
                             cx,
                         )
+                        .icon(gpui_component::Icon::default().path("icons/close.svg"))
                         .with_focus_handle(self.cancel.clone())
                         .on_click(cx.listener(|r, _, w, cx| r.close(w, cx))),
                     )
@@ -220,6 +221,7 @@ impl Render for Registration {
                             w,
                             cx,
                         )
+                        .icon(gpui_component::Icon::default().path("icons/plus.svg"))
                         .with_focus_handle(self.confirm.clone())
                         .disabled(self.waiting)
                         .on_click(cx.listener(|r, _, _, cx| r.submit(cx))),

@@ -1131,10 +1131,7 @@ impl Render for FileBrowser {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(path.clone())
-                            .tooltip(move |window, cx| {
-                                super::components::tooltip(path.clone(), window).build(window, cx)
-                            }),
+                            .child(path),
                     )
                     .when_some(self.external_label(), |row, label| {
                         row.child(

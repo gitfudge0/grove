@@ -952,7 +952,7 @@ impl Render for WorktreeLauncher {
                                     .gap(rpx(SPACE_LG))
                                     .text_color(c::FG_DIM())
                                     .when(index == self.selected, |row| row.bg(c::BG_HL()).text_color(c::FG()))
-                                    .hover(|row| row.bg(c::BG_HOVER()).text_color(c::FG()))
+                                    .hover(|row| row.text_color(c::FG()))
                                     .child(
                                         div().flex().flex_1().items_center().gap(rpx(SPACE_2XL)).min_w_0()
                                             .child(super::components::description_icon(if project_step {

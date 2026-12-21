@@ -72,7 +72,7 @@ pub(super) fn destination(
         .cursor_pointer()
         .px(rpx(SPACE_3XL))
         .py(rpx(ROW_INSET_Y))
-        .hover(|r| r.bg(c::BG_HOVER()).text_color(c::FG()))
+        .hover(|r| r.text_color(c::FG()))
         .focus_visible(|r| r.bg(c::BG_HOVER()).text_color(c::FG()))
         .child(mark(glyph))
         .child(identity(title.into(), note(detail)))
@@ -416,7 +416,7 @@ pub(super) fn hub(this: &Machines, w: &Window, cx: &Context<Machines>) -> Div {
                             .py(rpx(ROW_INSET_Y))
                             .group("neutral-control")
                             .cursor_pointer()
-                            .hover(|r| r.bg(c::BG_HOVER()).text_color(c::FG()))
+                            .hover(|r| r.text_color(c::FG()))
                             .focus_visible(|r| r.bg(c::BG_HOVER()).text_color(c::FG()))
                             .child(mark("laptop"))
                             .child(identity(
