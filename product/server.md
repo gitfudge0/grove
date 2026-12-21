@@ -30,6 +30,21 @@ The local socket requires the installation key. Protect the configuration
 directory and its backups. The server holds an exclusive configuration lock.
 A stale socket can be replaced only after obtaining that lock.
 
+Local desktop windows select their own workspace on authenticated requests.
+The saved preference supplies the default for the next launch and for
+unscoped commands such as `grove server list`. A desktop can display session
+cards for another workspace immediately. Transcripts, checkout data and
+action permissions come from the selected workspace. Paired computers and
+browser clients remain limited to their grants.
+
+The local session socket can stay idle between requests, including across
+sleep. Handshakes, partially received records and requests still have time
+limits. If a managed server crashes, an attached desktop can start a local
+replacement after confirming that the matching build and generation released
+the lock without an orderly shutdown. A busy server, an explicit stop and a
+separately managed server are left alone. Recovery leaves sharing and web
+access off. Check the conversation before retrying interrupted work.
+
 ### Desktop updates
 
 **Update and restart Grove** installs the new application and relaunches the
@@ -213,6 +228,7 @@ temporary directory.
 ```sh
 cargo test -p grove-server -p grove-runtime
 GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove-server --bin grove-server unified_native_reconnect -- --ignored
+GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove-server --bin grove-server local_desktop_survives_idle_and_workspace_changes -- --ignored
 node scripts/test-grove-web.mjs
 python3 scripts/test-grove-desktop.py target/debug/grove --web
 scripts/test-headless-network.sh target/debug/grove

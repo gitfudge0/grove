@@ -12,6 +12,7 @@ pub use control::Control;
 pub use control::Handle;
 
 pub enum Job {
+    Wake,
     Command(Request),
     // A manager review must not change the monitored checkout or claim a command reply.
     WorktreeRevision(
@@ -37,10 +38,16 @@ pub enum Job {
 pub enum Update {
     Connected(String, Access, u64),
     Reply(Response),
+    ActionReceipt(String, String),
     PromptReceipt(String, bool),
     Artifact(String, Response),
     Suggestions(Target, String, Vec<String>),
-    Offline(String),
+    RefreshFailed(Target, String),
+    Offline {
+        reason: String,
+        // Only commands discarded before transmission may be retried as unsent.
+        unsent: Vec<String>,
+    },
 }
 pub fn monitor(
     mut routes: Vec<String>,
@@ -53,10 +60,14 @@ pub fn monitor(
 ) {
     let mut target = Target::default();
     let mut backoff = 1;
-    let mut uncertain = None;
+    let mut uncertain: Option<String> = None;
     let mut connection = 0u64;
     let mut preferred = None;
-    let mut network = recovery::Network::new();
+    let desktop = key == local::KEY && code.is_empty() && routes.as_slice() == [local::ROUTE];
+    let mut local_outage_reported = false;
+    #[cfg(not(grove_server))]
+    let mut last_restart: Option<Instant> = None;
+    let mut network = (!desktop).then(recovery::Network::new);
     let mut health = dial::Health::default();
     'reconnect: loop {
         control.take_retry();
@@ -96,6 +107,21 @@ pub fn monitor(
                     return;
                 }
                 Err(e) => {
+                    #[cfg(not(grove_server))]
+                    if desktop
+                        && !control.stopped()
+                        && last_restart.is_none_or(|at| at.elapsed() >= Duration::from_secs(30))
+                    {
+                        match local::recover_managed(&target.generation, &e) {
+                            Ok(true) => {
+                                last_restart = Some(Instant::now());
+                                backoff = 1;
+                                continue 'reconnect;
+                            }
+                            Ok(false) => {}
+                            Err(error) => tracing::warn!(%error, "Local server recovery failed"),
+                        }
+                    }
                     last = e.to_string();
                     break;
                 }
@@ -129,13 +155,17 @@ pub fn monitor(
                 }
                 if let Some(id) = uncertain.take() {
                     let lookup = Request {
-                        op: Op::Receipt(id),
+                        op: Op::Receipt(id.clone()),
                         target: Target::default(),
                         id: String::new(),
                     };
                     match client.call(&lookup) {
                         Ok(response) => {
-                            if block_on(events.send(Update::Reply(response))).is_err() {
+                            let update = match response {
+                                Response::Done(message) => Update::ActionReceipt(id, message),
+                                other => Update::Reply(other),
+                            };
+                            if block_on(events.send(update)).is_err() {
                                 return;
                             }
                         }
@@ -148,6 +178,9 @@ pub fn monitor(
                         }
                     }
                 }
+                if let Some(selection) = control.take_selection() {
+                    target = selection;
+                }
                 let request = Request {
                     op: if history.ready(&target) {
                         Op::InspectDelta
@@ -159,6 +192,9 @@ pub fn monitor(
                 };
                 match client.call(&request) {
                     Ok(Response::State(mut state)) => {
+                        if control.selection_pending() {
+                            continue;
+                        }
                         if let Some(reply) = check.take() {
                             let _ = reply.send(());
                         }
@@ -185,9 +221,14 @@ pub fn monitor(
                                 return;
                             }
                             if let Some(data) = state.conversation.as_mut() {
-                                if let Err(error) = history.sync(&mut client, &target, data) {
+                                if let Err(error) =
+                                    history.sync(&mut client, &target, data, &control)
+                                {
                                     last = error.to_string();
                                     break;
+                                }
+                                if control.selection_pending() {
+                                    continue;
                                 }
                             }
                         } else {
@@ -200,6 +241,17 @@ pub fn monitor(
                     Ok(Response::Denied) => {
                         let _ = block_on(events.send(Update::Reply(Response::Denied)));
                         return;
+                    }
+                    Ok(Response::Error(message)) => {
+                        // An authenticated application error is not a broken link.
+                        if control.selection_pending() {
+                            continue;
+                        }
+                        if block_on(events.send(Update::RefreshFailed(target.clone(), message)))
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                     Ok(_) => {
                         last = "Host state unavailable".into();
@@ -220,12 +272,21 @@ pub fn monitor(
                     next_probe = Instant::now();
                     control.take_retry();
                 }
-                if network.changed() {
+                if network.as_mut().is_some_and(recovery::Network::changed) {
                     next_probe = Instant::now();
                     preferred = None;
                     health = dial::Health::default();
                 }
-                match rx.recv_timeout(Duration::from_millis(750)) {
+                // A selection arriving during the previous read may already
+                // have been inspected. Discard its wakeup without polling twice.
+                let job = loop {
+                    let received = rx.recv_timeout(Duration::from_millis(750));
+                    if !matches!(received, Ok((_, Job::Wake))) || control.selection_pending() {
+                        break received;
+                    }
+                };
+                match job {
+                    Ok((_, Job::Wake)) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     Err(_) if on_relay => {
                         // Only switch between requests. An old, queued mutation is
@@ -438,12 +499,15 @@ pub fn monitor(
                             }
                         }
                         // Background actions must not redirect session monitoring.
-                        if !matches!(
-                            call.op,
-                            Op::FinishSession
-                                | Op::RegisterProject { .. }
-                                | Op::Repository(Repo::Create(_) | Repo::Remove)
-                        ) {
+                        if !desktop
+                            && !matches!(
+                                call.op,
+                                Op::FinishSession
+                                    | Op::RegisterProject { .. }
+                                    | Op::Catalog { detailed: true, .. }
+                                    | Op::Repository(Repo::Create(_) | Repo::Remove)
+                            )
+                        {
                             target = call.target.clone();
                         }
                         if matches!(call.op, Op::Inspect) {
@@ -471,27 +535,48 @@ pub fn monitor(
             socket.cancel();
             // Only a transmitted request owns a receipt. A queued command
             // never reached the host, even if it has a locally allocated ID.
+            let mut unsent = Vec::new();
             while let Ok((_, job)) = rx.try_recv() {
-                if matches!(job, Job::Command(ref req) if !req.op.passive()) {
-                    last = "Connection changed. Action not sent.".into();
+                if let Job::Command(req) = job {
+                    if !req.op.passive() {
+                        unsent.push(req.id);
+                    }
                 }
             }
-            if block_on(events.send(Update::Offline(format!("Disconnected. {last}")))).is_err() {
+            if block_on(events.send(Update::Offline {
+                reason: format!("Disconnected. {last}"),
+                unsent,
+            }))
+            .is_err()
+            {
                 return;
             }
+            local_outage_reported = desktop;
         }
-        let wait = recovery::delay(backoff);
-        let seconds = wait.as_millis().div_ceil(1000);
-        if block_on(events.send(Update::Offline(format!("{last} · retrying in {seconds}s"))))
+        let wait = if desktop {
+            Duration::from_millis((backoff * 25).min(750))
+        } else {
+            recovery::delay(backoff)
+        };
+        // A fast local retry loop must not invalidate the whole desktop on
+        // every attempt. The next successful handshake publishes Connected.
+        if !local_outage_reported {
+            let seconds = wait.as_millis().div_ceil(1000);
+            if block_on(events.send(Update::Offline {
+                reason: format!("{last} · retrying in {seconds}s"),
+                unsent: Vec::new(),
+            }))
             .is_err()
-        {
-            return;
+            {
+                return;
+            }
+            local_outage_reported = desktop;
         }
         let until = Instant::now() + wait;
         // A slow dial is not evidence of suspend. Watch gaps during the wait.
-        network = recovery::Network::new();
+        network = (!desktop).then(recovery::Network::new);
         while !control.take_retry() && !control.stopped() {
-            if network.changed() {
+            if network.as_mut().is_some_and(recovery::Network::changed) {
                 preferred = None;
                 health = dial::Health::default();
                 backoff = 1;
@@ -505,9 +590,10 @@ pub fn monitor(
             match rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Ok((_, Job::Command(req))) if !req.op.passive() => {
-                    let _ = block_on(events.send(Update::Offline(
-                        "Connection changed. Action not sent.".into(),
-                    )));
+                    let _ = block_on(events.send(Update::Offline {
+                        reason: "Connection changed. Action not sent.".into(),
+                        unsent: vec![req.id],
+                    }));
                 }
                 _ => {}
             }
@@ -650,6 +736,8 @@ mod tests {
         ];
         let id = random();
         let expected = id.clone();
+        let unsent_id = random();
+        let queued_id = unsent_id.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         let queued = tx.clone();
         let server = thread::spawn(move || {
@@ -673,7 +761,7 @@ mod tests {
                 .send((
                     1,
                     Job::Command(Request {
-                        id: random(),
+                        id: queued_id,
                         target: Target::default(),
                         op: Op::Input(vec![66]),
                     }),
@@ -701,19 +789,26 @@ mod tests {
         tx.send((
             1,
             Job::Command(Request {
-                id,
+                id: id.clone(),
                 target: Target::default(),
                 op: Op::Input(vec![65]),
             }),
         ))
         .unwrap();
         let mut seen = false;
+        let mut discarded = Vec::new();
         while let Some(event) = block_on(updates.next()) {
-            if let Update::Reply(Response::Done(result)) = event {
-                seen = result == "seen";
+            match event {
+                Update::Offline { unsent, .. } => discarded.extend(unsent),
+                Update::ActionReceipt(operation, result) => {
+                    assert_eq!(operation, id);
+                    seen = result == "seen";
+                }
+                _ => {}
             }
         }
         assert!(seen);
+        assert_eq!(discarded, [unsent_id]);
         worker.join().unwrap();
         server.join().unwrap();
     }

@@ -161,6 +161,7 @@ impl Machines {
         match self.enqueue(&self.target, op.clone(), id.clone()) {
             Ok(()) => {
                 self.pending = Some(op);
+                self.pending_workspace = self.target.local_workspace;
                 if let Some(chat) = self.side_chat_mut() {
                     chat.error = None;
                     if stop.is_none() {

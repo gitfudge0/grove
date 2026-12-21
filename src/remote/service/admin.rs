@@ -118,13 +118,13 @@ impl Control {
                 self.code=None;
                 self.beacon=Some(nearby::Beacon::start(host.identity.public.clone())?);
             }
-            ["invite"|"copy-invite",level]=>{
+            ["invite"|"copy-invite",level,scope @ ..]=>{
                 let access=access(level)?;
+                let workspace=grant_workspace(rt,scope)?;
                 if host.listener.is_none(){
                     host.listener=Some(Listener::start(host.identity.clone(),true,network.clone())?);
                     self.direct=true;
                 }
-                let workspace=rt.store.workspaces.active;
                 let code=if args[0]=="invite"{random()}else{
                     host.invitation.as_ref().filter(|(_,g,t)|g.access==access&&g.workspace==workspace&&t.elapsed().as_secs()<300).context("Create a new invitation")?.0.clone()
                 };
@@ -202,11 +202,12 @@ impl Control {
                 return Ok(format!("{} · {} · {}",r.name,r.peer,r.number))
             }
             ["deny"]=>{if let Some(r)=self.pending.take(){let _=r.reply.send(false);}self.code=None;}
-            ["approve",number,level]=>{
+            ["approve",number,level,scope @ ..]=>{
                 let access=access(level)?;
+                let workspace=grant_workspace(rt,scope)?;
                 let r=self.pending.as_ref().filter(|r|self.valid(r)&&r.number==*number).context("Pairing request changed")?;
                 let mut book=Book::saved()?;
-                book.grants.insert(r.peer.clone(),Grant{workspace:rt.store.workspaces.active,access});
+                book.grants.insert(r.peer.clone(),Grant{workspace,access});
                 book.names.insert(r.peer.clone(),r.name.clone());
                 book.save()?;host.invalidate(&r.peer);host.book=book;
                 let _=r.reply.send(true);self.pending=None;self.code=None;self.beacon=None;
@@ -220,6 +221,34 @@ impl Control {
         }
         Ok("OK".into())
     }
+}
+
+fn grant_workspace(rt: &Runtime, scope: &[&str]) -> Result<u64> {
+    let workspaces = &rt.store.workspaces;
+    let id = match scope {
+        [] => workspaces.active,
+        [id] => id.parse()?,
+        _ => bail!("Expected one workspace"),
+    };
+    ensure!(
+        workspaces.rows.iter().any(|w| w.id == id),
+        "Workspace removed"
+    );
+    Ok(id)
+}
+
+#[test]
+fn sharing_uses_the_selected_workspace_before_the_default_is_saved() {
+    let mut store = grove_core::storage::Store::default();
+    store.workspaces.create("Second").unwrap();
+    store.workspaces.select(1);
+    let rt = Runtime::new(store);
+    assert_eq!(grant_workspace(&rt, &[]).unwrap(), 1);
+    assert_eq!(grant_workspace(&rt, &["2"]).unwrap(), 2);
+    assert!(grant_workspace(&rt, &["3"]).is_err());
+    assert!(grant_workspace(&rt, &["1", "2"]).is_err());
+    assert!(grant_workspace(&rt, &["invalid"]).is_err());
+    assert_eq!(rt.store.workspaces.active, 1);
 }
 
 pub(super) fn access(level: &str) -> Result<Access> {

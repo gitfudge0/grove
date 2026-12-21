@@ -20,8 +20,15 @@ struct Pending {
 
 pub struct Agent {
     pub state: Snapshot,
+    task_progress: std::cell::Cell<TaskProgress>,
     transport: Option<Connection>,
     pending: Option<Pending>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct TaskProgress {
+    revision: u64,
+    counts: Option<(usize, usize)>,
 }
 
 impl Agent {
@@ -30,9 +37,29 @@ impl Agent {
         state.status = Status::Idle;
         Self {
             state,
+            task_progress: std::cell::Cell::default(),
             pending: None,
             transport: None,
         }
+    }
+
+    /// Sidebar refreshes across multiple workspaces and clients should only
+    /// scan each transcript once per revision, including when it has no tasks.
+    pub fn task_progress(&self) -> Option<(usize, usize)> {
+        let items = &self.state.saved.items;
+        let revision = items.revision();
+        let cached = self.task_progress.get();
+        if cached.revision == revision {
+            return cached.counts;
+        }
+        let counts = items
+            .iter()
+            .rev()
+            .find(|i| grove_core::tasks::is_checklist(i))
+            .and_then(|i| grove_core::tasks::current(std::slice::from_ref(i)))
+            .map(|list| (list.done(), list.total()));
+        self.task_progress.set(TaskProgress { revision, counts });
+        counts
     }
 
     pub fn activate(&mut self, args: Vec<String>) -> &Handle {

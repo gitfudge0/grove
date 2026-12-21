@@ -72,6 +72,12 @@ pub(super) fn connect(
     control: &Control,
     mut health: Option<&mut Health>,
 ) -> Result<Connected> {
+    // The desktop has one installation socket. It does not compete with DNS,
+    // SSH or relay attempts for dial permits, nor depend on interface changes.
+    if key == local::KEY && code.is_empty() && routes.as_slice() == [local::ROUTE] {
+        let route = routes.remove(0);
+        return Ok((route, local::connect(identity)?, control.track()));
+    }
     let (send, recv) = mpsc::channel();
     let mut active = Attempts(Vec::new());
     let mut next = Instant::now();

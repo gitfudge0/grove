@@ -2,6 +2,7 @@
 //! never a display name, project index or host path alone.
 pub(crate) mod catalog;
 mod files;
+mod local_workspace;
 pub(super) mod registration;
 mod scope;
 pub(crate) mod worktrees;
@@ -13,6 +14,7 @@ use crate::views::sidebar::dashboard::worktree_scope::{
 pub(crate) use files::{home_files, FilesSource, RemoteFiles};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use grove_core::storage::identity::ProjectIdentity;
+pub(crate) use local_workspace::{local_sessions, select_workspace};
 
 #[derive(Default, Clone)]
 struct Choice {
@@ -129,6 +131,8 @@ pub(crate) struct Fleet {
     pub(super) clients: std::collections::BTreeMap<String, Entity<Machines>>,
     pub(super) offline_since: HashMap<String, Instant>,
     choices: HashMap<String, Choice>,
+    local_choices: HashMap<u64, Choice>,
+    loading_local_models: bool,
     scope_picker: Option<Entity<ScopePicker>>,
     registration: Option<Entity<registration::Registration>>,
     selected: Option<String>,
@@ -193,8 +197,8 @@ pub(super) fn use_computer(key: String, w: &mut Window, cx: &mut App) {
         });
     }
 }
-/// Settings writes the local workspace before the server's next inventory poll.
-/// Hold the requested checkout until that poll instead of picking a fallback.
+/// Navigation can precede the selected workspace's checkout inventory.
+/// Hold the requested checkout until the scoped response arrives.
 pub(crate) fn use_local_checkout(root: &str, path: &str, cx: &mut App) {
     if !local::enabled() {
         return;
@@ -273,6 +277,10 @@ impl Shell {
         let Ok(host) = Host::load() else { return };
         let service = cx.new(|cx| Service::new(host, runtime.clone(), cx));
         let fleet = cx.new(|cx: &mut Context<Fleet>| {
+            cx.observe_global_in::<crate::settings::SettingsState>(window, |this, w, cx| {
+                this.sync_local_workspace(w, cx);
+            })
+            .detach();
             cx.observe_in(&service, window, |this, _, w, cx| this.sync(w, cx))
                 .detach();
             Fleet {
@@ -280,6 +288,8 @@ impl Shell {
                 clients: Default::default(),
                 offline_since: HashMap::new(),
                 choices: HashMap::new(),
+                local_choices: HashMap::new(),
+                loading_local_models: false,
                 scope_picker: None,
                 registration: None,
                 selected: local::enabled().then(|| local::KEY.to_owned()),
@@ -427,13 +437,16 @@ impl Fleet {
                     this.offline_since.insert(id.clone(), Instant::now());
                 }
                 let mut notices = Vec::new();
-                if client.online {
+                if client.online && !client.awaiting_workspace() {
                     let s = &client.state;
-                    if let Some((generation, previous)) =
-                        last.replace((s.generation.clone(), s.activity.clone()))
-                    {
+                    if let Some((generation, workspace, previous)) = last.replace((
+                        s.generation.clone(),
+                        s.workspace_identity.clone(),
+                        s.activity.clone(),
+                    )) {
                         for (sid, title, _, _) in &s.sessions {
                             if generation == s.generation
+                                && workspace == s.workspace_identity
                                 && s.activity.get(sid) != previous.get(sid)
                                 && s.activity.get(sid).is_some_and(|v| {
                                     matches!(v.as_str(), "Needs you" | "Failed" | "Done")
@@ -448,10 +461,9 @@ impl Fleet {
                             }
                         }
                     }
-                    this.choices
-                        .entry(id.clone())
-                        .or_default()
-                        .reconcile(&client.state);
+                    let choice = this.choices.entry(id.clone()).or_default();
+                    choice.target.local_workspace = client.target.local_workspace;
+                    choice.reconcile(&client.state);
                     if this.selected.as_ref() == Some(&id) {
                         this.prepare_models(cx)
                     }
@@ -502,6 +514,7 @@ impl Fleet {
             .context("Computer removed. Choose another computer.")?;
         let client = panel.read(cx);
         ensure!(client.online, "{} · {}", self.name(key, cx), client.status);
+        ensure!(!client.awaiting_workspace(), "Loading workspace…");
         ensure!(
             client.access >= Access::Agents,
             "View only. Request agent access on the other computer."
@@ -586,7 +599,7 @@ impl Fleet {
                 p.buffer.clear();
                 p.state.approval = None;
                 p.state.question = None;
-                p.send_draft(
+                let submitted = p.send_draft(
                     draft,
                     Op::Start {
                         roots: choice.roots.into_iter().map(|t| t.path).collect(),
@@ -595,7 +608,13 @@ impl Fleet {
                         settings: choice.settings,
                         prompt,
                     },
-                )?;
+                );
+                // A launch changes the selected checkout even when it fails.
+                // Only explicit navigation retargets the local monitor.
+                if p.key == local::KEY {
+                    p.select_local_target(&p.target);
+                }
+                submitted?;
                 if let Some(draft) = &mut p.draft {
                     let mut card = legacy_card(
                         &p.state,
@@ -877,7 +896,12 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
         .and_then(|k| f.clients.get(k))
         .is_some_and(|p| !p.read(cx).online && p.read(cx).monitor.is_some())
     {
-        pcs.push(("Reconnect now".into(), Pick::Retry, false))
+        let label = if key.as_deref() == Some(local::KEY) {
+            "Retry local server"
+        } else {
+            "Reconnect now"
+        };
+        pcs.push((label.into(), Pick::Retry, false));
     }
     pcs.push(("Connect or manage computers…".into(), Pick::Manage, false));
     let name = key
@@ -888,7 +912,11 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     let f = hub.read(cx);
     let browsing = f.clients.get(&k).is_some_and(|p| {
         let p = p.read(cx);
-        p.online && (p.pending.is_some() || p.draft.is_some())
+        p.online
+            && (p.awaiting_workspace()
+                || p.pending.is_some()
+                || p.draft.is_some()
+                || (k == local::KEY && f.loading_local_models))
     });
     let err = f
         .ready(cx)
@@ -1002,24 +1030,27 @@ fn open_target(
     w: &mut Window,
     cx: &mut App,
 ) {
-    let opened = panel.update(cx, |p, cx| {
-        if !p.online
-            || p.state.generation != target.generation
-            || (!p.state.sessions.iter().any(|t| t.0 == target.session)
-                && !p.draft.as_ref().is_some_and(|d| d.matches_launch(target)))
-        {
-            return false;
-        }
-        let result = p.action(Ui::Select(target.clone()), w, cx);
-        cx.notify();
-        match result {
-            Ok(()) => true,
-            Err(e) => {
-                p.status = e.to_string();
-                false
+    let opened =
+        panel.update(cx, |p, cx| {
+            if !p.online
+                || p.target.local_workspace != target.local_workspace
+                || p.state.generation != target.generation
+                || (!p.state.sessions.iter().any(|t| {
+                    t.0 == target.session && t.2 == target.checkout && t.3 == target.project
+                }) && !p.draft.as_ref().is_some_and(|d| d.matches_launch(target)))
+            {
+                return false;
             }
-        }
-    });
+            let result = p.action(Ui::Select(target.clone()), w, cx);
+            cx.notify();
+            match result {
+                Ok(()) => true,
+                Err(e) => {
+                    p.status = e.to_string();
+                    false
+                }
+            }
+        });
     if opened {
         hub.update(cx, |_, cx| cx.emit(Navigate::Open(panel.clone())))
     }
@@ -1140,17 +1171,22 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
     for (key, panel) in &f.clients {
         let client = panel.read(cx);
         let s = &client.state;
-        let computer = f.name(key, cx);
-        let launch = client
-            .draft
-            .as_ref()
-            .filter(|d| d.launch.is_some() && d.generation == s.generation);
+        let computer = if key == local::KEY && cfg!(target_os = "macos") {
+            "This Mac".to_owned()
+        } else {
+            f.name(key, cx)
+        };
+        let launch = client.draft.as_ref().filter(|d| {
+            d.launch.is_some()
+                && d.generation == s.generation
+                && d.source.local_workspace == client.target.local_workspace
+        });
         if let Some(d) = launch {
             if let Some((card, _)) = &d.launch {
                 let mut target = d.source.clone();
                 target.session = d.session.unwrap_or_default();
                 let mut card = card.clone();
-                if !client.online {
+                if !client.online && key != local::KEY {
                     card.status = client.connection_label().into();
                 }
                 rows.push(RemoteRow {
@@ -1175,7 +1211,7 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
                 .get(sid)
                 .cloned()
                 .unwrap_or_else(|| legacy_card(s, *sid, title, wt, project));
-            if !client.online {
+            if !client.online && key != local::KEY {
                 card.status = client.connection_label().into();
             } else if client.closing(*sid) {
                 card.status = "Closing".into();
@@ -1185,6 +1221,7 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
                 destination: RemoteTarget {
                     key: key.clone(),
                     target: Target {
+                        local_workspace: client.target.local_workspace,
                         generation: s.generation.clone(),
                         session: *sid,
                         project: project.clone(),
@@ -1375,6 +1412,7 @@ pub(crate) fn local_launch(
         .context("Wait for the local server to refresh this checkout")?;
     ensure!(matches.next().is_none(), "Choose an unambiguous checkout");
     let target = Target {
+        local_workspace: panel.read(cx).target.local_workspace,
         generation: state.generation.clone(),
         project: root.clone(),
         checkout: checkout.into(),
@@ -1419,7 +1457,7 @@ fn checkout_source(
 ) -> Result<RemoteCheckout, &'static str> {
     let client = panel.read(cx);
     if !client.online {
-        return Err("Computer offline");
+        return Err(client.unavailable_label());
     }
     if client.access != Access::Development {
         return Err("Full access required to browse this checkout");
@@ -1516,11 +1554,12 @@ impl RemoteCheckout {
                 ));
             }
         }
-        async move {
-            rx.await.map_err(|_| {
-                "Couldn’t load remote checkout data. Check the connection and retry.".to_owned()
-            })
-        }
+        let unavailable = if self.panel.read(cx).key == local::KEY {
+            "Couldn’t load checkout data from the local server. Try again."
+        } else {
+            "Couldn’t load remote checkout data. Check the connection and retry."
+        };
+        async move { rx.await.map_err(|_| unavailable.to_owned()) }
     }
 
     pub(crate) fn scripts(&self, cx: &App) -> Vec<(String, String)> {

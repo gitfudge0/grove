@@ -243,6 +243,17 @@ impl WorkspaceManager {
         }
         true
     }
+    fn select(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.try_global::<SettingsState>().is_some() {
+            if let Err(error) = super::shell::machines::fleet::select_workspace(id, window, cx) {
+                self.error = Some(format!("Could not save workspace: {error}"));
+                cx.notify();
+                return;
+            }
+        }
+        self.state.select(id);
+        self.close(window, cx);
+    }
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_hover_open = self.hover_open;
         self.hover_hide_task = None;
@@ -338,11 +349,7 @@ impl WorkspaceManager {
         }
         match self.selected.cmp(&self.state.rows.len()) {
             std::cmp::Ordering::Less => {
-                self.state.select(self.state.rows[self.selected].id);
-                if !self.persist(cx) {
-                    return;
-                }
-                self.close(window, cx);
+                self.select(self.state.rows[self.selected].id, window, cx);
             }
             std::cmp::Ordering::Equal => self.open(Panel::Create, window, cx),
             std::cmp::Ordering::Greater => self.open(Panel::Manage, window, cx),
@@ -507,6 +514,7 @@ impl WorkspaceManager {
                 let id = row.id;
                 rows = rows.child(
                     super::components::dropdown_row(("workspace", id))
+                        .debug_selector(move || format!("workspace-choice-{id}"))
                         .aria_label(row.name.clone())
                         .aria_selected(self.state.active == id)
                         .when(self.state.active == id, |el| el.bg(c::MENU_HOVER()))
@@ -548,11 +556,7 @@ impl WorkspaceManager {
                                 }),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.state.select(id);
-                            if !this.persist(cx) {
-                                return;
-                            }
-                            this.close(window, cx);
+                            this.select(id, window, cx);
                         })),
                 );
             }
@@ -1133,6 +1137,18 @@ mod tests {
         draw(cx);
         manager.read_with(cx, |manager, _| {
             assert_eq!(manager.state.name(manager.state.active), "Grove");
+            assert_eq!(manager.panel, Panel::Closed);
+        });
+        cx.update(|window, cx| {
+            manager.update(cx, |manager, cx| manager.open_menu(window, cx));
+        });
+        draw(cx);
+        let other = cx.debug_bounds("workspace-choice-2").unwrap().center();
+        cx.simulate_mouse_down(other, MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_up(other, MouseButton::Left, gpui::Modifiers::default());
+        draw(cx);
+        manager.read_with(cx, |manager, _| {
+            assert_eq!(manager.state.name(manager.state.active), "Second");
             assert_eq!(manager.panel, Panel::Closed);
         });
     }

@@ -213,8 +213,20 @@ struct HomeDraft {
     since: Instant,
 }
 impl HomeDraft {
+    fn accept(&mut self, w: &mut Window, cx: &mut Context<Machines>) {
+        // History may lag acceptance. Never clear a second, identical draft on echo.
+        if !self.accepted && !self.cleared_on_home {
+            let _ = self
+                .captured
+                .view
+                .update(cx, |v, cx| v.acknowledge_remote(&self.captured, w, cx));
+        }
+        self.accepted = true;
+    }
+
     fn matches_launch(&self, target: &Target) -> bool {
         self.launch.is_some()
+            && self.source.local_workspace == target.local_workspace
             && self.generation == target.generation
             && self.session.unwrap_or_default() == target.session
     }
@@ -227,6 +239,9 @@ enum LinkPhase {
     Recovering,
     Denied,
 }
+
+// A projectless checkout can be the same home directory in multiple workspaces.
+type DraftKey = (String, Option<u64>, String, u64, String);
 
 pub(crate) struct Machines {
     fork_draft: Option<(String, u64, grove_core::provider::SavedComposerDraft)>,
@@ -295,9 +310,10 @@ pub(crate) struct Machines {
     awaiting_checkout: bool,
     screen: terminal_panel::Screen,
     pending: Option<Op>,
+    pending_workspace: Option<u64>,
     closing_session: Option<u64>,
     confirm: Option<Op>,
-    drafts: HashMap<(String, String, u64, String), String>,
+    drafts: HashMap<DraftKey, String>,
     positions: HashMap<String, Target>,
 }
 impl Machines {
@@ -467,6 +483,7 @@ impl Machines {
             awaiting_checkout: false,
             screen: Default::default(),
             pending: None,
+            pending_workspace: None,
             closing_session: None,
             confirm: None,
             drafts: HashMap::new(),
@@ -506,9 +523,10 @@ impl Machines {
             }));
         }
     }
-    fn draft_key(&self) -> (String, String, u64, String) {
+    fn draft_key(&self) -> DraftKey {
         (
             self.key.clone(),
+            self.target.local_workspace,
             self.target.generation.clone(),
             self.target.session,
             self.target.checkout.clone(),
@@ -549,9 +567,22 @@ impl Machines {
             .unwrap_or_default();
         self.input.update(cx, |i, cx| i.set_value(draft, w, cx));
     }
+    fn unavailable_label(&self) -> &'static str {
+        if self.key == local::KEY {
+            "Local server unavailable"
+        } else {
+            "Computer offline"
+        }
+    }
     fn connection_label(&self) -> &'static str {
         if self.online {
             return "Online";
+        }
+        if self.key == local::KEY {
+            return match self.phase {
+                LinkPhase::Recovering | LinkPhase::Denied => self.unavailable_label(),
+                _ => "Loading workspace",
+            };
         }
         match self.phase {
             LinkPhase::Connecting => "Connecting",
@@ -618,15 +649,31 @@ impl Machines {
         self.routes = routes.clone();
         self.key = key.clone();
         self.target = self.positions.get(&key).cloned().unwrap_or_default();
+        if key == local::KEY {
+            self.target.local_workspace = Some(
+                cx.global::<crate::settings::SettingsState>()
+                    .store
+                    .workspaces
+                    .active,
+            );
+        }
         self.restore(w, cx);
         let epoch = self.epoch;
         let identity = self.service.read(cx).host.identity.clone();
         let (tx, rx) = mpsc::sync_channel(2);
         self.worker = Some(tx);
         let (send, mut events) = channel::channel(2);
-        self.status = "Connecting…".into();
+        self.status = if key == local::KEY {
+            "Loading workspace…"
+        } else {
+            "Connecting…"
+        }
+        .into();
         let control = std::sync::Arc::new(client::Control::default());
         self.monitor = Some(client::Handle(control.clone()));
+        if key == local::KEY {
+            self.select_local_target(&self.target);
+        }
         std::thread::spawn(move || client::monitor(routes, identity, key, code, rx, send, control));
         cx.spawn_in(w, async move |this, cx| {
             while let Some(update) = events.next().await {
@@ -651,16 +698,16 @@ impl Machines {
     fn acknowledge_before_switch(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         // The receipt is authoritative even if history hasn't echoed the
         // message yet. Only clear the captured composer if it still matches.
-        if let Some(d) = self.draft.take().filter(|d| !d.cleared_on_home) {
-            let _ = d
-                .captured
-                .view
-                .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
+        if let Some(mut d) = self.draft.take() {
+            d.accept(w, cx);
         }
     }
 
     fn fail_draft(&mut self, error: &str, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(d) = self.draft.take() {
+            if d.accepted {
+                return;
+            }
             if d.matches_launch(&self.target) {
                 fleet::launch_failed(cx.entity(), cx);
             }
@@ -716,6 +763,29 @@ impl Machines {
 
     fn receive(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Update::RefreshFailed(target, error) => {
+                if self.key == local::KEY
+                    && (target.local_workspace != self.target.local_workspace
+                        || target.generation != self.target.generation
+                        || target.session != self.target.session)
+                {
+                    return;
+                }
+                self.online = false;
+                self.phase = LinkPhase::Syncing;
+                self.status = error;
+            }
+            Update::ActionReceipt(operation, message) => {
+                // Dispatch and provider acceptance are separate acknowledgments.
+                // A lost launch response needs Started to identify the new session.
+                if let Some(d) = self.draft.as_ref().filter(|d| d.operation == operation) {
+                    if d.session.is_some() && !message.starts_with("Previous action · Rejected") {
+                        return;
+                    }
+                    self.fail_draft(&message, w, cx);
+                }
+                self.status = message;
+            }
             Update::PromptReceipt(operation, accepted) => {
                 if self
                     .draft
@@ -729,7 +799,7 @@ impl Machines {
                             .filter(|d| d.session == Some(self.target.session))
                         {
                             // Back on the source, retain the pending bubble until history arrives.
-                            d.accepted = true;
+                            d.accept(w, cx);
                         } else {
                             self.acknowledge_before_switch(w, cx);
                         }
@@ -771,7 +841,12 @@ impl Machines {
                     self.confirm = None;
                 }
                 self.access = access;
-                self.status = "Synchronizing…".into();
+                self.status = if self.key == local::KEY {
+                    "Loading workspace…"
+                } else {
+                    "Synchronizing…"
+                }
+                .into();
                 if self.managed {
                     // Only remember an authenticated discovery result if the saved
                     // entry still exists and has not changed during the dial.
@@ -821,7 +896,22 @@ impl Machines {
                     fleet::use_computer(key, w, cx);
                 }
             }
-            Update::Offline(msg) => {
+            Update::Offline {
+                reason: msg,
+                unsent,
+            } => {
+                let not_sent = if self.key == local::KEY {
+                    "Local server unavailable. Action not sent."
+                } else {
+                    "Connection changed. Action not sent."
+                };
+                if self
+                    .draft
+                    .as_ref()
+                    .is_some_and(|d| unsent.contains(&d.operation))
+                {
+                    self.fail_draft(not_sent, w, cx);
+                }
                 if matches!(self.pending, Some(Op::RegisterProject { .. })) {
                     fleet::registration::reply(&self.key, &Response::Denied, w, cx);
                 }
@@ -835,26 +925,39 @@ impl Machines {
                 self.confirm = None;
                 self.phase = LinkPhase::Recovering;
                 self.target.revision.clear();
-                self.status = if msg.contains("Action not sent") {
-                    "Connection changed. Action not sent.".into()
+                self.status = if !unsent.is_empty() {
+                    not_sent.into()
+                } else if self.key == local::KEY {
+                    "Waiting for the local Grove server…".into()
                 } else if let Some((_, delay)) = msg.rsplit_once(" · retrying in ") {
                     format!("Connection lost. Retrying in {delay}.")
                 } else {
                     "Reconnecting…".into()
                 };
-                self.conversation_error(self.status.clone(), cx);
+                if self.key != local::KEY {
+                    self.conversation_error(self.status.clone(), cx);
+                }
                 self.diagnostic = Some(msg);
             }
             Update::Reply(Response::Denied) => {
+                let desktop = self.key == local::KEY;
                 if matches!(self.pending, Some(Op::RegisterProject { .. })) {
                     fleet::registration::reply(&self.key, &Response::Denied, w, cx);
                 }
                 self.disconnect(w, cx);
                 self.phase = LinkPhase::Denied;
-                self.status =
-                    "Access removed or invitation expired. Pair again on the host.".into();
+                if desktop {
+                    self.key = local::KEY.into();
+                    self.status = "The local server denied access. Reopen Grove to retry.".into();
+                } else {
+                    self.status =
+                        "Access removed or invitation expired. Pair again on the host.".into();
+                }
             }
             Update::Reply(Response::State(mut s)) => {
+                if !self.current_workspace(&s, cx) {
+                    return;
+                }
                 s.computer = s
                     .computer
                     .chars()
@@ -878,7 +981,9 @@ impl Machines {
                         || s.sessions.iter().any(|row| row.0 == self.target.session))
                 {
                     if initial {
-                        if let Some(tx) = &self.worker {
+                        if self.key == local::KEY {
+                            self.select_local_target(&self.target);
+                        } else if let Some(tx) = &self.worker {
                             let _ = tx.try_send((
                                 self.connection,
                                 client::Job::Command(Request {
@@ -894,8 +999,9 @@ impl Machines {
                 self.online = true;
                 if self.draft.as_ref().is_some_and(|d| {
                     d.generation != s.generation
-                        || d.session
-                            .is_some_and(|id| !s.sessions.iter().any(|r| r.0 == id))
+                        || d.source.local_workspace == self.target.local_workspace
+                            && d.session
+                                .is_some_and(|id| !s.sessions.iter().any(|r| r.0 == id))
                 }) {
                     self.fail_draft("Host or session changed. Your draft is still here.", w, cx);
                 }
@@ -913,12 +1019,17 @@ impl Machines {
                         }
                     } else {
                         self.target = Target {
+                            local_workspace: self.target.local_workspace,
                             generation: s.generation.clone(),
                             ..Default::default()
                         };
                         if interrupted {
-                            self.status =
-                                "Reconnected. The previous session is unavailable.".into();
+                            self.status = if self.key == local::KEY {
+                                "The local server restarted. The previous session is unavailable."
+                            } else {
+                                "Reconnected. The previous session is unavailable."
+                            }
+                            .into();
                             if self.managed {
                                 fleet::session_closed(cx.entity(), cx);
                             }
@@ -956,7 +1067,8 @@ impl Machines {
                     let _ = self.send(Op::Inspect);
                 }
                 self.target.turn = s.turn.clone();
-                if !s.computer.is_empty()
+                if self.key != local::KEY
+                    && !s.computer.is_empty()
                     && self.service.read(cx).host.book.names.get(&self.key) != Some(&s.computer)
                 {
                     let key = self.key.clone();
@@ -977,10 +1089,7 @@ impl Machines {
                             && s.first_prompt == Some(prompt_digest(&d.captured.prompt)))
                         .then_some(true)
                     });
-                    let failed = s
-                        .activity
-                        .get(&s.selected)
-                        .is_some_and(|v| v == "Failed" || v == "Disconnected");
+                    // Session activity can still describe a previous turn.
                     // Receipts can precede the corresponding history update. Keep
                     // the same view and row until the host can replace them.
                     let ready = if d.launch.is_some() || d.outgoing.is_some() {
@@ -997,7 +1106,8 @@ impl Machines {
                     let confirmed = accepted == Some(true) || d.accepted;
                     let timed_out = d.since.elapsed() > std::time::Duration::from_secs(90);
                     if confirmed && (ready || timed_out) {
-                        if let Some(d) = self.draft.take() {
+                        if let Some(mut d) = self.draft.take() {
+                            d.accept(w, cx);
                             if let Some((_, conversation)) = d.launch {
                                 if self.access >= Access::Agents
                                     && s.conversation.is_some()
@@ -1010,21 +1120,14 @@ impl Machines {
                                         .insert((s.generation.clone(), s.selected), conversation);
                                 }
                             }
-                            // A new Home draft may even have identical text.
-                            if !d.cleared_on_home {
-                                let _ = d
-                                    .captured
-                                    .view
-                                    .update(cx, |v, cx| v.acknowledge_remote(&d.captured, w, cx));
-                            }
                         }
                         self.status.clear();
                     } else if confirmed {
                         // Do not report an accepted prompt as failed or offer to send it again.
                         if let Some(draft) = self.draft.as_mut() {
-                            draft.accepted = true;
+                            draft.accept(w, cx);
                         }
-                    } else if accepted == Some(false) || failed || timed_out {
+                    } else if accepted == Some(false) || timed_out {
                         self.fail_draft(
                             "Prompt not confirmed. Check the conversation before retrying.",
                             w,
@@ -1051,6 +1154,12 @@ impl Machines {
             }
             Update::Reply(response) => {
                 let sent = self.pending.take();
+                if self.pending_workspace != self.target.local_workspace
+                    && (sent.is_some() || matches!(response, Response::Started(..)))
+                {
+                    self.background_workspace_reply(sent.as_ref(), response, w, cx);
+                    return;
+                }
                 if matches!(
                     sent,
                     Some(Op::Session(crate::remote::SessionCommand::RefreshContext))
@@ -1125,8 +1234,15 @@ impl Machines {
                             self.status.clear();
                         }
                     }
-                    Response::Started(generation, session, _) => {
+                    Response::Started(generation, session, operation) => {
                         if generation == self.target.generation {
+                            if let Some(d) = self.draft.as_mut().filter(|d| {
+                                d.operation == operation
+                                    && d.source.local_workspace != self.target.local_workspace
+                            }) {
+                                d.session = Some(session);
+                                return;
+                            }
                             // A launch may finish after the user has already switched sessions.
                             if let Some(d) = self.draft.as_mut().filter(|d| {
                                 d.launch.is_some()
@@ -1252,15 +1368,6 @@ impl Machines {
                         self.status.clear();
                     }
                     Response::Done(msg) => {
-                        if msg.starts_with("Previous action") {
-                            if !msg.contains("Dispatched")
-                                || self.draft.as_ref().is_some_and(|d| d.launch.is_some())
-                            {
-                                self.fail_draft(&msg, w, cx);
-                            }
-                            self.status = msg;
-                            return;
-                        }
                         if !self.state.attachment_support && matches!(sent, Some(Op::Prompt(_))) {
                             if let Some(d) = self.draft.take() {
                                 let _ = d
@@ -1497,6 +1604,7 @@ impl Machines {
             .and_then(|c| c.latest_user_id())
             .map(str::to_owned);
         self.pending = Some(op);
+        self.pending_workspace = self.target.local_workspace;
         self.draft = Some(HomeDraft {
             source: self.target.clone(),
             last_probe: None,
@@ -1529,6 +1637,7 @@ impl Machines {
             self.awaiting_checkout = matches!(op, Op::Repository(_)) && op.passive();
             self.closing_session = matches!(op, Op::FinishSession).then_some(target.session);
             self.pending = Some(op);
+            self.pending_workspace = self.target.local_workspace;
             self.status = self.pending_label().unwrap_or_default().into();
         }
         Ok(())
@@ -1546,19 +1655,28 @@ impl Machines {
         self.queue_request(target, op, id)
     }
     fn queue_request(&self, target: &Target, op: Op, id: String) -> Result<()> {
-        ensure!(self.online, "Offline");
+        ensure!(self.online, self.unavailable_label());
+        let mut target = target.clone();
+        if self.key == local::KEY {
+            ensure!(
+                target.local_workspace.is_none()
+                    || target.local_workspace == self.target.local_workspace,
+                "Workspace changed"
+            );
+            target.local_workspace = self.target.local_workspace;
+            if matches!(op, Op::Inspect) {
+                self.select_local_target(&target);
+                return Ok(());
+            }
+        }
         self.worker
             .as_ref()
-            .context("Offline")?
+            .context(self.unavailable_label())?
             .try_send((
                 self.connection,
-                client::Job::Command(Request {
-                    target: target.clone(),
-                    id,
-                    op,
-                }),
+                client::Job::Command(Request { target, op, id }),
             ))
-            .map_err(|_| anyhow::anyhow!("Connection busy. Retry."))?;
+            .map_err(|_| anyhow::anyhow!("The server is busy. Try again."))?;
         Ok(())
     }
     fn invitation_link(&mut self, copy: bool, cx: &mut Context<Self>) -> Result<String> {
@@ -1670,7 +1788,12 @@ impl Machines {
                     .context("Reconnect from Computers")?
                     .retry();
                 self.phase = LinkPhase::Recovering;
-                self.status = "Reconnecting…".into();
+                self.status = if self.key == local::KEY {
+                    "Waiting for the local Grove server…"
+                } else {
+                    "Reconnecting…"
+                }
+                .into();
                 self.diagnostic = None;
             }
             Ui::SideChat => {
@@ -2017,7 +2140,10 @@ impl Machines {
                     self.focus.focus(w, cx);
                 }
             }
-            Ui::Select(target) => {
+            Ui::Select(mut target) => {
+                if self.key == local::KEY && target.local_workspace.is_none() {
+                    target.local_workspace = self.target.local_workspace;
+                }
                 let navigating_during_send = self.managed
                     && self.draft.is_some()
                     && (target.session != 0
@@ -2030,7 +2156,11 @@ impl Machines {
                         self.pending,
                         None | Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
                     );
-                if !navigating_during_send {
+                let background = self.key == local::KEY
+                    && self.pending.is_some()
+                    && (self.pending_workspace != self.target.local_workspace
+                        || matches!(self.pending, Some(Op::Catalog { detailed: true, .. })));
+                if !navigating_during_send && !background {
                     ensure!(self.pending.is_none(), "Wait for the current action");
                     ensure_send_confirmed(self.draft.as_ref().map(|d| d.accepted))?;
                 }
@@ -2237,7 +2367,7 @@ use pairing::Page;
 #[cfg(all(test, target_os = "linux"))]
 mod network_qa;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 #[gpui::test]
 fn remote_selection_during_send_keeps_receipt_on_source(cx: &mut gpui::TestAppContext) {
     cx.update(super::tests::init);
@@ -2284,7 +2414,17 @@ fn remote_selection_during_send_keeps_receipt_on_source(cx: &mut gpui::TestAppCo
                 panic!()
             };
             assert!(matches!(read.op, Op::Inspect) && read.target == next);
-            p.receive(Update::Reply(Response::Done("Sent".into())), w, cx);
+            p.pending = None; // Disconnect drops the in-flight command.
+            let unknown = "Previous action · Outcome unknown. Check host state before repeating.";
+            p.receive(Update::ActionReceipt("other".into(), unknown.into()), w, cx);
+            assert!(p.draft.is_some());
+            p.status.clear();
+            p.receive(
+                Update::ActionReceipt(send.id.clone(), unknown.into()),
+                w,
+                cx,
+            );
+            assert_eq!(p.status, "");
             p.check_background_prompt(w, cx);
             let (_, client::Job::PromptReceipt(source, id)) = rx.try_recv().unwrap() else {
                 panic!()

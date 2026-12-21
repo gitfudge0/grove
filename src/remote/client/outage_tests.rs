@@ -47,7 +47,10 @@ fn repeated_disconnects() {
         let mut link = accept(&listener, &host);
         link.put(&Response::State(Box::default())).unwrap();
         if index > 0 {
-            assert!(matches!(block_on(updates.next()), Some(Update::Offline(_))));
+            assert!(matches!(
+                block_on(updates.next()),
+                Some(Update::Offline { .. })
+            ));
         }
         assert!(
             matches!(block_on(updates.next()),Some(Update::Connected(_,_,n)) if n==index as u64+1)
@@ -96,7 +99,7 @@ fn retry_during_backoff_retains_monitor() {
     });
     drop(accept(&listener, &host));
     while let Some(update) = block_on(updates.next()) {
-        if matches!(update, Update::Offline(msg) if msg.contains("retrying")) {
+        if matches!(update, Update::Offline { reason, .. } if reason.contains("retrying")) {
             break;
         }
     }
@@ -279,6 +282,51 @@ fn fresh_route_interrupts_silent_saved_handshake() {
     drop(socket);
     worker.join().unwrap();
     assert!(elapsed < Duration::from_millis(250));
+}
+
+#[test]
+fn authenticated_snapshot_error_retries_on_the_same_connection() {
+    let host = Identity::generate().unwrap();
+    let key = host.public.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let routes = vec![listener.local_addr().unwrap().to_string()];
+    let (tx, rx) = mpsc::sync_channel(2);
+    let (events, mut updates) = channel::channel(8);
+    let control = Arc::new(Control::default());
+    let handle = Handle(control.clone());
+    let worker = thread::spawn(move || {
+        monitor(
+            routes,
+            Identity::generate().unwrap(),
+            key,
+            String::new(),
+            rx,
+            events,
+            control,
+        );
+    });
+    let mut link = accept(&listener, &host);
+    link.put(&Response::Error("Workspace unavailable".into()))
+        .unwrap();
+    assert!(matches!(
+        block_on(updates.next()),
+        Some(Update::Connected(_, _, 1))
+    ));
+    assert!(
+        matches!(block_on(updates.next()), Some(Update::RefreshFailed(_, reason)) if reason == "Workspace unavailable")
+    );
+    let (reply, checked) = futures::channel::oneshot::channel();
+    tx.send((1, Job::Check(reply))).unwrap();
+    assert!(matches!(link.get::<Request>().unwrap().op, Op::Inspect));
+    link.put(&Response::State(Box::default())).unwrap();
+    assert!(matches!(
+        block_on(updates.next()),
+        Some(Update::Reply(Response::State(_)))
+    ));
+    block_on(checked).unwrap();
+    drop(handle);
+    drop(tx);
+    worker.join().unwrap();
 }
 
 #[test]

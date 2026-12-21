@@ -71,6 +71,11 @@ pub fn prompt_digest(text: &str) -> [u8; 32] {
     sha2::Sha256::digest(text.trim().as_bytes()).into()
 }
 pub const PORT: u16 = 47219;
+pub(crate) fn workspace_identity(host: &str, peer: &str, workspace: u64) -> Result<String> {
+    Ok(grove_core::visuals::digest(&serde_json::to_vec(&(
+        host, peer, workspace,
+    ))?))
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Access {
     View,
@@ -310,6 +315,10 @@ impl Op {
 }
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Target {
+    /// Only the authenticated desktop adapter may choose a local workspace.
+    /// Absent for network clients and older desktops that follow the saved default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_workspace: Option<u64>,
     pub generation: String,
     pub session: u64,
     pub project: String,
@@ -337,6 +346,8 @@ pub struct SessionCard {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_sidebar: Option<local::Sidebar>,
     pub parity: bool,
     pub history_support: bool,
     pub draft_identity: String,
@@ -420,6 +431,7 @@ impl State {
             id
         };
         Some(Target {
+            local_workspace: target.local_workspace,
             generation: self.generation.clone(),
             session,
             project: target.project.clone(),
@@ -528,6 +540,11 @@ fn serve(
     live: &Arc<AtomicBool>,
 ) -> Result<()> {
     let direct = socket.is_direct();
+    // Accepted streams can inherit O_NONBLOCK from the discovery listener
+    // (notably on macOS). The worker uses blocking, timeout-bounded records.
+    if direct {
+        socket.tcp()?.set_nonblocking(false)?;
+    }
     let mut link = Link::handshake(socket, id, None)?;
     let code: String = link.get()?;
     ensure!(code.len() <= 64 && live.load(Ordering::Acquire));
@@ -549,7 +566,7 @@ fn serve(
         .map_err(|_| anyhow::anyhow!("Busy"))?;
         return link.put(&rx.recv_timeout(Duration::from_secs(90)).unwrap_or(false));
     }
-    serve_authenticated(link, code, tx, live)
+    serve_authenticated(link, code, tx, live, None)
 }
 
 fn serve_authenticated(
@@ -557,6 +574,7 @@ fn serve_authenticated(
     code: String,
     tx: &mut channel::Sender<Event>,
     live: &Arc<AtomicBool>,
+    local_owner: Option<&thread::Thread>,
 ) -> Result<()> {
     let (reply, rx) = mpsc::channel();
     let connection = Connection {
@@ -575,12 +593,19 @@ fn serve_authenticated(
         reply,
     ))
     .map_err(|_| anyhow::anyhow!("Busy"))?;
+    if let Some(owner) = local_owner {
+        owner.unpark();
+    }
     let grant = rx.recv_timeout(Duration::from_secs(5))?;
     link.put(&grant)?;
     ensure!(grant.is_some());
 
     loop {
-        let call: Request = link.get()?;
+        let call: Request = if local_owner.is_some() {
+            link.local_request(live)?
+        } else {
+            link.get()?
+        };
         let mut current = connection.clone();
         let call = if matches!(call.op, Op::Upload(..)) {
             ensure!(grant.as_ref().is_some_and(|g| g.access >= Access::Agents) && current.active());
@@ -608,16 +633,36 @@ fn serve_authenticated(
                 | Op::RefreshModels
         )
         .then(|| call.id.clone());
+        let passive = call.op.passive();
+        // Leave time to report a busy runtime over the same authenticated
+        // connection before a remote controller's four-second poll expires.
+        let timeout = if local_owner.is_none() && matches!(call.op, Op::Inspect | Op::InspectDelta)
+        {
+            REMOTE_INSPECTION_TIMEOUT.saturating_sub(Duration::from_secs(1))
+        } else {
+            HOST_REPLY_TIMEOUT
+        };
         ensure!(live.load(Ordering::Acquire));
         let (reply, rx) = mpsc::channel();
-        tx.try_send(Event::Call(
+        if let Err(error) = tx.try_send(Event::Call(
             link.peer.clone(),
             current,
             Box::new(call),
             reply,
-        ))
-        .map_err(|_| anyhow::anyhow!("Busy"))?;
-        let result = rx.recv_timeout(HOST_REPLY_TIMEOUT)?;
+        )) {
+            ensure!(error.is_full() && connection.active(), "Server stopped");
+            link.put(&Response::Error("The server is busy. Try again.".into()))?;
+            continue;
+        }
+        if let Some(owner) = local_owner {
+            owner.unpark();
+        }
+        let result = match rx.recv_timeout(timeout) {
+            Err(mpsc::RecvTimeoutError::Timeout) if passive => {
+                Response::Error("The server took too long to respond. Try again.".into())
+            }
+            result => result?,
+        };
         if let Some(id) = repo_id {
             let _ = tx.try_send(Event::Finished(
                 link.peer.clone(),
@@ -630,8 +675,9 @@ fn serve_authenticated(
             link.put(&Response::Denied)?;
             break;
         }
-        link.put(&result)?;
-        if matches!(result, Response::Denied) {
+        let denied = matches!(result, Response::Denied);
+        link.put_response(result)?;
+        if denied {
             break;
         }
     }
@@ -889,6 +935,10 @@ impl Host {
         req: &Request,
         grant: Grant,
     ) -> Result<Grant> {
+        ensure!(
+            req.target.local_workspace.is_none() || peer == local::KEY,
+            "Workspace unavailable"
+        );
         ensure!(grant.access >= req.op.access(), "Access denied");
         if matches!(req.op, Op::Inspect | Op::InspectDelta | Op::Receipt(_)) {
             // Passive Home monitors must never hold a control lease.
@@ -935,7 +985,7 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn host() -> Host {
+    pub(super) fn host() -> Host {
         Host {
             listener: Some(Listener(Arc::new(AtomicBool::new(true)), PORT)),
             identity: Identity::generate().unwrap(),
@@ -1120,6 +1170,61 @@ fn saved_computer_alias_is_local_to_the_key() {
     assert!(restored.aliases.is_empty());
     assert_eq!(restored.names["a"], "Host");
     assert_eq!(restored.hosts["a"], ["addr"]);
+}
+
+#[cfg(test)]
+#[test]
+fn accepted_native_socket_waits_for_handshake_and_survives_a_slow_runtime() {
+    use futures::{executor::block_on, StreamExt};
+    let host = Identity::generate().unwrap();
+    let pin = host.public.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    // Reproduce a BSD-style inherited nonblocking socket on all platforms.
+    server.set_nonblocking(true).unwrap();
+    let (mut tx, mut rx) = channel::channel(1);
+    let worker = thread::spawn(move || {
+        let _ = serve(server, &host, &mut tx, &Arc::new(AtomicBool::new(true)));
+    });
+    thread::sleep(Duration::from_millis(100));
+    let mut link = Link::handshake(tcp, &Identity::generate().unwrap(), Some(&pin)).unwrap();
+    link.put(&String::new()).unwrap();
+    let Event::Join(_, _, _, reply) = block_on(rx.next()).unwrap() else {
+        panic!()
+    };
+    reply
+        .send(Some(Grant {
+            access: Access::View,
+            workspace: 1,
+        }))
+        .unwrap();
+    assert_eq!(link.get::<Option<Grant>>().unwrap().unwrap().workspace, 1);
+    let inspect = Request {
+        op: Op::Inspect,
+        target: Target::default(),
+        id: String::new(),
+    };
+    link.put(&inspect).unwrap();
+    let Event::Call(_, _, _, late) = block_on(rx.next()).unwrap() else {
+        panic!()
+    };
+    assert!(matches!(
+        link.get::<Response>().unwrap(),
+        Response::Error(_)
+    ));
+    assert!(late.send(Response::State(Box::default())).is_err());
+    link.put(&inspect).unwrap();
+    let Event::Call(_, _, _, next) = block_on(rx.next()).unwrap() else {
+        panic!()
+    };
+    next.send(Response::State(Box::default())).unwrap();
+    assert!(matches!(
+        link.get::<Response>().unwrap(),
+        Response::State(_)
+    ));
+    drop(link);
+    worker.join().unwrap();
 }
 
 #[cfg(test)]

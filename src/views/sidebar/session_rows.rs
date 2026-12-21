@@ -22,6 +22,13 @@ const SESSION_FULL_HEADER_W: f32 = 240.;
 const SESSION_LABEL_MIN_W: f32 = 32.;
 const SESSION_ROW_H: f32 = 43.0;
 const SESSION_ROW_RADIUS: f32 = 7.0;
+// Connected cards have the three single-line slots and no inline detail rows.
+const CONNECTED_CARD_H: f32 = SPACE_LG * 2.
+    + SESSION_LIST_HEADER_H
+    + SPACE_SM
+    + SESSION_LIST_TITLE_H
+    + SPACE_XS
+    + CHROME_CONTROL_H;
 
 /// Visual slots shared by local and connected sessions. The enclosing control
 /// owns navigation, so host ids can never be interpreted as registry keys.
@@ -312,37 +319,64 @@ impl Sidebar {
                 cx,
             )
             .aria_selected(selected);
-        let body = ListCard {
-            id,
-            key: key.clone(),
-            selected,
-            compact: rail_width < SESSION_FULL_HEADER_W,
-            computer: single_line_session_title(&computer),
-            symbol: if projectless {
-                div()
-                    .flex_shrink_0()
-                    .child(icon("home", ICON_MD, c::FG_DIM()))
+        // Keep both tab stops and their actions even when scrolled away.
+        // Only lay out the text, symbols and progress for visible cards.
+        let render = move |visible: bool, cx: &App| {
+            let body = if visible {
+                ListCard {
+                    id,
+                    key: key.clone(),
+                    selected,
+                    compact: rail_width < SESSION_FULL_HEADER_W,
+                    computer: single_line_session_title(&computer),
+                    symbol: if projectless {
+                        div()
+                            .flex_shrink_0()
+                            .child(icon("home", ICON_MD, c::FG_DIM()))
+                    } else {
+                        crate::views::components::project_symbol(card.identity, ICON_MD)
+                    },
+                    header_project: single_line_session_title(&card.project),
+                    header_worktree: single_line_session_title(&card.branch),
+                    provider: card.agent.icon_name(),
+                    title: div()
+                        .truncate()
+                        .child(single_line_session_title(&card.title))
+                        .into_any_element(),
+                    status: card.status.clone(),
+                    tasks: card
+                        .tasks
+                        .map(|(done, total)| task_glance::count_progress(id, done, total)),
+                    close,
+                }
+                .render(row, [], cx)
             } else {
-                crate::views::components::project_symbol(card.identity, ICON_MD)
+                row.group("session-row")
+                    .h(rpx(CONNECTED_CARD_H))
+                    .children(close)
+            };
+            div()
+                .w_full()
+                .px(rpx(SPACE_LG))
+                .child(list_card_fill(body, &key, selected, &card.status, cx))
+                .into_any_element()
+        };
+        gpui::canvas(
+            move |bounds, window, cx| {
+                let visible = bounds.intersects(&window.content_mask().bounds)
+                    || window.is_a11y_active()
+                    || window.is_inspector_picking(cx);
+                let mut row = render(visible, cx);
+                row.layout_as_root(bounds.size.into(), window, cx);
+                row.prepaint_at(bounds.origin, window, cx);
+                row
             },
-            header_project: single_line_session_title(&card.project),
-            header_worktree: single_line_session_title(&card.branch),
-            provider: card.agent.icon_name(),
-            title: div()
-                .truncate()
-                .child(single_line_session_title(&card.title))
-                .into_any_element(),
-            status: card.status.clone(),
-            tasks: card
-                .tasks
-                .map(|(done, total)| task_glance::count_progress(id, done, total)),
-            close,
-        }
-        .render(row, [], cx);
-        div()
-            .px(rpx(SPACE_LG))
-            .child(list_card_fill(body, &key, selected, &card.status, cx))
-            .into_any_element()
+            |_, mut row, window, cx| row.paint(window, cx),
+        )
+        .w_full()
+        .h(rpx(CONNECTED_CARD_H))
+        .flex_shrink_0()
+        .into_any_element()
     }
 
     pub(super) fn session_title_label(

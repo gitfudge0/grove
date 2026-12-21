@@ -220,6 +220,7 @@ impl Manager {
 
     fn target(&self, t: &Tree) -> Target {
         Target {
+            local_workspace: self.current.local_workspace,
             project: t.root.clone(),
             checkout: t.path.clone(),
             generation: self.current.generation.clone(),

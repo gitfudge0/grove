@@ -31,6 +31,12 @@ impl Server {
         Self::with_environment(|_, _| {})
     }
     fn with_environment(configure: impl FnOnce(&Path, &mut Command)) -> Self {
+        // The host registers canonical checkout paths. On macOS the default
+        // temp directory often starts at the /var -> /private/var symlink.
+        #[cfg(target_os = "macos")]
+        let root =
+            tempfile::tempdir_in(fs_err::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
+        #[cfg(not(target_os = "macos"))]
         let root = tempfile::tempdir().unwrap();
         let mut server = command(root.path());
         configure(root.path(), &mut server);

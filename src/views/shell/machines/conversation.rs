@@ -140,6 +140,7 @@ impl Machines {
             && self.state.selected == target.session
             && self.target.session == target.session
             && self.target.generation == target.generation
+            && self.target.local_workspace == target.local_workspace
             && self.state.generation == target.generation
             && self.target.project == target.project
             && self.target.checkout == target.checkout
@@ -170,7 +171,17 @@ impl Machines {
         }
         let s = &self.state;
         self.conversations.retain(|(generation, id), _| {
-            generation == &s.generation && s.sessions.iter().any(|row| row.0 == *id)
+            generation == &s.generation
+                && (s.session_cards.contains_key(id)
+                    || s.sessions.iter().any(|row| row.0 == *id)
+                    || s.local_sidebar.as_ref().is_some_and(|index| {
+                        index.truncated
+                            || index
+                                .others
+                                .values()
+                                .flatten()
+                                .any(|row| row.session == *id)
+                    }))
         });
         if s.selected == 0
             || s.selected != self.target.session

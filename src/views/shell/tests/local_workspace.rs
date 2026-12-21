@@ -1,0 +1,404 @@
+//! Real desktop monitor, isolated unified server, and native Metal sidebar.
+use super::*;
+use crate::remote::local;
+use crate::settings::SettingsState;
+use crate::views::shell::machines::fleet;
+use grove_core::{
+    provider::{Provider, SavedSession},
+    storage::{self, Store},
+};
+use std::{
+    process::Command,
+    time::{Duration, Instant},
+};
+
+struct Server(std::process::Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+#[ignore = "macOS Metal and GROVE_QA_EXECUTABLE pointing at the unified executable"]
+fn local_workspace_sidebar() {
+    if std::env::var_os("GROVE_WORKSPACE_QA_CHILD").is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "views::shell::tests::local_workspace::local_workspace_sidebar",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("GROVE_WORKSPACE_QA_CHILD", &config)
+            .env("GROVE_CONFIG_DIR", &config)
+            .env("GROVE_TEST_CONFIG_DIR", &config)
+            .env("HOME", root.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("SHELL", "/bin/sh")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let out = std::env::var_os("GROVE_CAPTURE_DIR").map(std::path::PathBuf::from);
+    let config = storage::config_dir().unwrap();
+    assert_eq!(
+        config,
+        std::path::PathBuf::from(std::env::var_os("GROVE_TEST_CONFIG_DIR").unwrap())
+    );
+    assert_eq!(
+        config,
+        std::path::PathBuf::from(std::env::var_os("GROVE_WORKSPACE_QA_CHILD").unwrap())
+    );
+    assert!(config.read_dir().unwrap().next().is_none());
+    let mut store = Store::default();
+    store.workspaces.create("Platform").unwrap();
+    store.workspaces.select(1);
+    let sessions = config.join("codex-sessions");
+    fs_err::create_dir_all(&sessions).unwrap();
+    let many = std::env::var_os("GROVE_WORKSPACE_QA_MANY").is_some();
+    let count = if many { 40 } else { 1 };
+    for (workspace, name, provider, turns) in [
+        (1, "Review sidebar shortcuts", Provider::Codex, 2),
+        (
+            2,
+            "Trace workspace updates across the desktop and server",
+            Provider::Claude,
+            1200,
+        ),
+    ] {
+        let mut saved = SavedSession::empty(
+            format!("session-{workspace}"),
+            provider,
+            String::new(),
+            dirs::home_dir().unwrap().to_string_lossy().into_owned(),
+        );
+        saved.projectless_workspace = Some(workspace);
+        saved.title = Some(name.into());
+        for n in 0..turns {
+            saved.items.push(serde_json::json!({"type":"userMessage", "id":format!("q{n}"),"content":[{"type":"text","text":name}]}));
+            saved.items.push(serde_json::json!({"type":"agentMessage","id":format!("a{n}"), "text":"I checked the navigation path and verified the active session."}));
+        }
+        fs_err::write(
+            sessions.join(format!("{}.json", saved.key)),
+            serde_json::to_vec(&saved).unwrap(),
+        )
+        .unwrap();
+        for n in 1..count {
+            let mut row = SavedSession::empty(
+                format!("extra-{workspace}-{n}"),
+                provider,
+                String::new(),
+                saved.cwd.clone(),
+            );
+            row.projectless_workspace = Some(workspace);
+            row.title = Some(format!("Workspace {workspace} session {n}"));
+            row.items
+                .push(serde_json::json!({"type":"agentMessage","id":"a","text":"Ready."}));
+            fs_err::write(
+                sessions.join(format!("{}.json", row.key)),
+                serde_json::to_vec(&row).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    storage::save(&store).unwrap();
+    let mut server = Server(
+        Command::new(std::env::var_os("GROVE_QA_EXECUTABLE").unwrap())
+            .args(["server", "serve"])
+            .spawn()
+            .unwrap(),
+    );
+    let start = Instant::now();
+    while !local::path().unwrap().exists() {
+        assert!(server.0.try_wait().unwrap().is_none());
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    local::bootstrap().unwrap();
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        crate::platform::test_text_system(),
+        std::sync::Arc::new(crate::assets::Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        init(cx);
+        cx.set_reduce_motion(!many);
+        cx.set_global(SettingsState::new(storage::load().unwrap()));
+        crate::fonts::register(cx).unwrap();
+        assert!(grove_core::theme::set_by_name("grove-dark"));
+        c::sync_component_theme(cx);
+    });
+    let mut shell = None;
+    let compact = std::env::var_os("GROVE_WORKSPACE_QA_COMPACT").is_some();
+    if compact {
+        cx.update(|cx| {
+            assert!(grove_core::theme::set_by_name("grove-light"));
+            c::sync_component_theme(cx);
+        });
+    }
+    let width = if compact { 840. } else { 1120. };
+    let window = cx
+        .open_window(gpui::size(gpui::px(width), gpui::px(760.)), |w, cx| {
+            let view = cx.new(|cx| Shell::new(w, cx));
+            shell = Some(view.clone());
+            cx.new(|cx| {
+                gpui_component::Root::new(view, w, cx)
+                    .bordered(false)
+                    .bg(c::BG())
+            })
+        })
+        .unwrap();
+    let shell = shell.unwrap();
+    let press = |cx: &mut gpui::HeadlessAppContext, key: &'static str| {
+        cx.update_window(window.into(), |_, w, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.switcher_key(
+                    &gpui::KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse(key).unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    },
+                    w,
+                    cx,
+                );
+            });
+        })
+        .unwrap();
+    };
+    let capture = |cx: &mut gpui::HeadlessAppContext, name: &str| {
+        cx.update_window(window.into(), |_, w, cx| {
+            w.simulate_next_frame(cx);
+            let _ = w.draw(cx);
+        })
+        .unwrap();
+        if let Some(ref out) = out {
+            cx.capture_screenshot(window.into())
+                .unwrap()
+                .save(out.join(format!("{name}.png")))
+                .unwrap();
+        }
+    };
+    let mut times = vec![];
+    let mut direct = vec![];
+    let valid = |workspace: u64, rows: &[fleet::RemoteRow]| {
+        let expected = if workspace == 1 {
+            Agent::Codex
+        } else {
+            Agent::Claude
+        };
+        rows.len() == count
+            && rows.iter().all(|row| {
+                row.card.agent == expected
+                    && row.online
+                    && row.destination.target.local_workspace == Some(workspace)
+            })
+    };
+    let check_preview = |workspace, cx: &App| {
+        let rows = fleet::session_rows(None, cx);
+        assert!(valid(workspace, &rows));
+        assert!(rows.iter().all(|row| !row.can_finish));
+    };
+    for step in 0..=12 {
+        let workspace = 1 + step % 2;
+        if step > 0 {
+            cx.update_window(window.into(), |_, w, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_switcher(w, cx);
+                    shell.switcher_index = shell
+                        .switcher_rows(cx)
+                        .iter()
+                        .position(|row| row.target == SwitchTarget::Workspace(workspace))
+                        .unwrap();
+                });
+            })
+            .unwrap();
+        }
+        let started = Instant::now();
+        if step > 0 {
+            press(&mut cx, "enter");
+            // Check before even giving the dispatcher a chance to deliver a response.
+            cx.update(|cx| check_preview(workspace, cx));
+            direct.push(started.elapsed());
+        }
+        let mut first_frame = true;
+        loop {
+            cx.advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            let visible = cx.update(|cx| valid(workspace, &fleet::session_rows(None, cx)));
+            if visible {
+                break;
+            }
+            first_frame = false;
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "workspace {workspace} timed out"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let elapsed = started.elapsed();
+        if step > 0 {
+            assert!(first_frame);
+            eprintln!("selection to sidebar data: {elapsed:?} immediate={first_frame}");
+            times.push(elapsed);
+        }
+        if step < 2 {
+            capture(&mut cx, &format!("workspace-{workspace}"));
+        } else {
+            cx.update_window(window.into(), |_, w, cx| {
+                w.simulate_next_frame(cx);
+                let _ = w.draw(cx);
+            })
+            .unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(35));
+    }
+    for (label, mut samples) in [("immediate", direct), ("first update", times)] {
+        samples.sort();
+        eprintln!(
+            "selection to sidebar data ({label}), 12 switches: median {:?}, worst {:?}",
+            (samples[5] + samples[6]) / 2,
+            samples[11]
+        );
+    }
+    // Only stop the isolated test process. With the server paused, every
+    // switch must still show exactly its own rows, and permit no mutation.
+    let signal = |name: &str| {
+        assert!(Command::new("/bin/kill")
+            .args([name, &server.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success());
+    };
+    signal("-STOP");
+    for step in 0..121 {
+        cx.update_window(window.into(), |_, w, cx| {
+            let workspace = 2 - step % 2;
+            fleet::select_workspace(workspace, w, cx).unwrap();
+            check_preview(workspace, cx);
+        })
+        .unwrap();
+    }
+    capture(&mut cx, "paused-server");
+    // Exercise the actual workspace menu dispatch path, independent of
+    // the command switcher. The server cannot help with either selection.
+    for (arrow, expected) in [("up", 1), ("down", 2)] {
+        cx.update_window(window.into(), |_, w, cx| {
+            let menu = shell.read(cx).workspaces.clone();
+            menu.update(cx, |menu, cx| menu.open_menu(w, cx));
+        })
+        .unwrap();
+        capture(&mut cx, &format!("menu-{arrow}"));
+        for key in [arrow, "enter"] {
+            cx.update_window(window.into(), |_, w, cx| {
+                let keystroke = gpui::Keystroke::parse(key).unwrap();
+                w.dispatch_event(
+                    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+                w.dispatch_event(
+                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                    cx,
+                );
+                w.simulate_next_frame(cx);
+                let _ = w.draw(cx);
+            })
+            .unwrap();
+        }
+        cx.update(|cx| {
+            assert!(!shell.read(cx).workspaces.read(cx).is_open());
+            assert_eq!(
+                cx.global::<SettingsState>().store.workspaces.active,
+                expected
+            );
+            check_preview(expected, cx);
+        });
+    }
+    signal("-CONT");
+    let wait_for = |cx: &mut gpui::HeadlessAppContext, workspace: u64, selected: bool| {
+        let start = Instant::now();
+        loop {
+            cx.advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            let ready = cx.update(|cx| {
+                let connected = shell.read(cx).sidebar.read(cx).connected.as_ref();
+                let rows = fleet::session_rows(connected, cx);
+                assert!(valid(workspace, &rows));
+                if selected {
+                    rows.iter().any(|row| {
+                        row.selected
+                            && connected.is_some_and(|p| {
+                                p.read(cx).matches_session(&row.destination.target)
+                                    && p.read(cx).conversation_view().is_some()
+                            })
+                    })
+                } else {
+                    rows.iter().all(|row| row.can_finish)
+                }
+            });
+            if ready {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "workspace {workspace} did not refresh"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    wait_for(&mut cx, 2, false);
+    cx.update_window(window.into(), |_, w, cx| {
+        shell.update(cx, |s, cx| {
+            s.open_switcher(w, cx);
+            s.switcher_index = s
+                .switcher_rows(cx)
+                .iter()
+                .position(|row| row.target == SwitchTarget::Workspace(1))
+                .unwrap();
+        });
+    })
+    .unwrap();
+    press(&mut cx, "tab");
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        let rows = shell.switcher_rows(cx);
+        assert!(rows[shell.switcher_index].target.is_session());
+        assert_eq!(rows[shell.switcher_index].workspace, 1);
+        assert!(rows
+            .iter()
+            .any(|row| row.title == "Review sidebar shortcuts"));
+        assert_eq!(cx.global::<SettingsState>().store.workspaces.active, 2);
+    });
+    capture(&mut cx, "preview");
+    press(&mut cx, "enter");
+    wait_for(&mut cx, 1, true);
+    capture(&mut cx, "codex");
+    cx.update_window(window.into(), |_, w, cx| {
+        shell.update(cx, |s, cx| {
+            s.open_switcher(w, cx);
+            s.switcher_query = "trace".into();
+            s.switcher_index = 0;
+            let rows = s.switcher_rows(cx);
+            assert!(rows[0].title.starts_with("Trace workspace"));
+            assert_eq!(rows[0].workspace, 2);
+        });
+    })
+    .unwrap();
+    press(&mut cx, "enter");
+    wait_for(&mut cx, 2, true);
+    capture(&mut cx, "claude");
+    cx.update(SettingsState::flush_now);
+    assert_eq!(storage::load().unwrap().workspaces.active, 2);
+    cx.update_window(window.into(), |_, w, _| w.remove_window())
+        .unwrap();
+    local::manage(vec!["stop".into()]).unwrap();
+    assert!(server.0.wait().unwrap().success());
+}

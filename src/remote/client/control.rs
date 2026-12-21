@@ -7,6 +7,7 @@ use std::sync::{Mutex, Weak};
 pub struct Control {
     stopped: AtomicBool,
     retry: AtomicBool,
+    selection: Mutex<Option<Target>>,
     hints: Mutex<Option<(Instant, Vec<String>)>>,
     routes: Mutex<Option<Vec<String>>>,
     sockets: Mutex<Vec<Weak<wire::Cancellation>>>,
@@ -15,6 +16,19 @@ pub struct Control {
 pub struct Handle(pub Arc<Control>);
 
 impl Handle {
+    /// A selection supersedes any earlier read, even when the bounded command
+    /// queue is full. A queued command already wakes the worker in that case.
+    pub fn select_local(&self, target: Target, worker: &mpsc::SyncSender<(u64, Job)>) {
+        let mut selection = self
+            .0
+            .selection
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if selection.replace(target).is_none() {
+            let _ = worker.try_send((0, Job::Wake));
+        }
+    }
+
     pub fn suggest_routes(&self, routes: Vec<String>) {
         *self.0.hints.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), routes));
         self.retry();
@@ -47,6 +61,18 @@ impl Drop for Handle {
 }
 
 impl Control {
+    pub(super) fn take_selection(&self) -> Option<Target> {
+        self.selection
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+    pub(in crate::remote) fn selection_pending(&self) -> bool {
+        self.selection
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
     // Use each set of unverified hints for a single reconnect cycle.
     pub(super) fn take_hints(&self) -> Vec<String> {
         self.hints
@@ -78,6 +104,41 @@ impl Control {
         }
         socket
     }
+}
+
+#[test]
+fn local_selection_coalesces_without_displacing_commands() {
+    let handle = Handle(Arc::new(Control::default()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    let select = |workspace| {
+        handle.select_local(
+            Target {
+                local_workspace: Some(workspace),
+                ..Default::default()
+            },
+            &tx,
+        );
+    };
+    for id in 1..100 {
+        select(id);
+    }
+    assert!(matches!(rx.try_recv(), Ok((_, Job::Wake))));
+    assert_eq!(handle.0.take_selection().unwrap().local_workspace, Some(99));
+    assert!(rx.try_recv().is_err());
+    tx.try_send((
+        42,
+        Job::Command(Request {
+            op: Op::Input(vec![65]),
+            target: Target::default(),
+            id: random(),
+        }),
+    ))
+    .unwrap();
+    select(1);
+    select(2);
+    assert!(matches!(rx.try_recv(), Ok((42, Job::Command(_)))));
+    assert_eq!(handle.0.take_selection().unwrap().local_workspace, Some(2));
+    assert!(!handle.0.selection_pending());
 }
 
 #[test]

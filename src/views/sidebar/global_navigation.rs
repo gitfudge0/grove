@@ -1054,6 +1054,79 @@ mod tests {
     }
 
     #[gpui::test]
+    fn connected_cards_scroll_without_losing_session_or_done_tab_stops(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Cards(Entity<Sidebar>, gpui::ScrollHandle);
+        impl Render for Cards {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.0.update(cx, |sidebar, cx| {
+                    let mut list = div()
+                        .id("cards")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.1);
+                    for id in 1..=12 {
+                        let mut row = remote_row("office", "Done");
+                        row.destination.target.session = id;
+                        row.selected = id == 1;
+                        list = list.child(sidebar.remote_session_row(row, 296., cx));
+                    }
+                    list
+                })
+            }
+        }
+        cx.update(init);
+        let scroll = gpui::ScrollHandle::new();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let runtime = cx.new(Runtime::new);
+            Cards(
+                cx.new(|cx| Sidebar::new(runtime, window, cx)),
+                scroll.clone(),
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(296.), gpui::px(170.)));
+        draw(cx);
+        let first = cx.debug_bounds("remote-office-launch-1").unwrap();
+        let second = cx.debug_bounds("remote-office-launch-2").unwrap();
+        assert_eq!(first.bottom(), second.top());
+        assert!(cx
+            .debug_bounds("session-list-title-remote-office-launch-1")
+            .is_some());
+        assert!(cx
+            .debug_bounds("session-list-title-remote-office-launch-12")
+            .is_none());
+        let tabs = |window: &mut Window, cx: &mut App| {
+            window.blur(cx);
+            let mut stops = Vec::new();
+            for _ in 0..24 {
+                window.focus_next(cx);
+                let stop = window.focused(cx).unwrap();
+                assert!(!stops.contains(&stop));
+                stops.push(stop);
+            }
+            stops
+        };
+        let before = cx.update(tabs);
+        scroll.set_offset(gpui::point(gpui::px(0.), -scroll.max_offset().y));
+        cx.update(|window, _| window.refresh());
+        draw(cx);
+        assert!(cx
+            .debug_bounds("session-list-title-remote-office-launch-1")
+            .is_none());
+        assert!(cx
+            .debug_bounds("session-list-title-remote-office-launch-12")
+            .is_some());
+        let last = cx.debug_bounds("remote-office-launch-12").unwrap();
+        let done = cx
+            .debug_bounds("close-session-remote-office-launch-12")
+            .unwrap();
+        assert_eq!(last.size, first.size);
+        assert!(last.contains(&done.center()));
+        assert_eq!(before, cx.update(tabs));
+    }
+
+    #[gpui::test]
     fn history_cards_replace_sidebar_sessions_and_open_record_in_canvas(
         cx: &mut gpui::TestAppContext,
     ) {

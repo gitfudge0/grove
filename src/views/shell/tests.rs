@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod local_workspace;
 mod session_switcher;
 
 use super::*;

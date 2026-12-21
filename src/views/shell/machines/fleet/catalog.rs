@@ -105,6 +105,10 @@ impl Fleet {
             detailed: true,
             refresh,
         };
+        if key == local::KEY && client.state.local_sidebar.is_some() {
+            self.query_local_models(t.clone(), op, cx);
+            return;
+        }
         panel.update(cx, |p, cx| {
             if let Err(error) = p.send(op) {
                 self.note = error.to_string();
@@ -112,6 +116,52 @@ impl Fleet {
                 cx.notify();
             }
         });
+    }
+
+    // A provider may take seconds to start. Keep this passive read off the
+    // ordered session stream. At most one lookup runs per desktop, and only
+    // the current checkout can consume its answer.
+    fn query_local_models(&mut self, target: Target, op: Op, cx: &mut Context<Self>) {
+        if self.loading_local_models {
+            return;
+        }
+        self.loading_local_models = true;
+        let identity = self.service.read(cx).host.identity.clone();
+        let request = Request {
+            target: target.clone(),
+            op: op.clone(),
+            id: String::new(),
+        };
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    match local::connect(&identity).and_then(|mut client| client.call(&request)) {
+                        Ok(Response::Catalog(rows)) => Ok(*rows),
+                        Ok(Response::Error(message)) => Err(message),
+                        Err(error) => Err(error.to_string()),
+                        _ => Err("The local server did not return a model catalog.".into()),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading_local_models = false;
+                let current = this
+                    .choices
+                    .get(local::KEY)
+                    .filter(|choice| choice.target == target);
+                let requested_current = current.is_some_and(
+                    |choice| matches!(&op, Op::Catalog { agent, .. } if *agent == choice.agent),
+                );
+                if current.is_some() {
+                    this.receive_catalog(local::KEY, &target.generation, &op, result, cx);
+                }
+                if !requested_current && this.selected.as_deref() == Some(local::KEY) {
+                    this.prepare_models(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
     pub(in crate::views::shell::machines) fn receive_catalog(
         &mut self,

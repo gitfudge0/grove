@@ -33,10 +33,17 @@ const SWITCHER_TOP: f32 = APPBAR_TOTAL_H + SPACE_3XL * 2.0;
 const SWITCHER_MIN_H: f32 = APPBAR_H * 3.0 + SPACE_2XL;
 const SWITCHER_MAX_H: f32 = MODAL_SCROLL_MAX_H + APPBAR_H * 3.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum SwitchTarget {
     Workspace(u64),
     Session(SessionId),
+    LocalServer { generation: String, session: u64 },
+}
+
+impl SwitchTarget {
+    fn is_session(&self) -> bool {
+        !matches!(self, Self::Workspace(_))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,13 +60,13 @@ struct SwitcherRow {
     title: String,
     context: Option<String>,
     icon: &'static str,
-    status: Option<(&'static str, gpui::Hsla)>,
+    status: Option<gpui::SharedString>,
     current: bool,
 }
 
 fn switcher_default_index(rows: &[SwitcherRow]) -> usize {
     rows.iter()
-        .position(|row| matches!(row.target, SwitchTarget::Session(_)))
+        .position(|row| row.target.is_session())
         .unwrap_or(0)
 }
 
@@ -970,14 +977,9 @@ impl Shell {
         } else {
             return;
         };
-        if workspace != current {
-            let ((), saved) =
-                crate::settings::SettingsState::update_and_flush_checked(cx, |store| {
-                    store.workspaces.select(workspace);
-                });
-            if saved.is_err() {
-                return;
-            }
+        if workspace != current && machines::fleet::select_workspace(workspace, window, cx).is_err()
+        {
+            return;
         }
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.select_session_id(id, window, cx));

@@ -380,6 +380,9 @@ try{
     await until('document.querySelector("#attachmentWarning")?.textContent.includes("Reattach")')
     assert.equal(await evaluate('document.querySelector("#draft").value.trim()'),'retained text')
     await evaluate('const restored=document.querySelector("#draft");restored.value=restored.value.trim();restored.dispatchEvent(new Event("input"))')
+    // The attachment warning comes from local storage. Wait for the host's
+    // current subscription before the model fixture takes over the socket.
+    await until(homeReady+' && testLink.snapshot?.sequence===testLink.subscription')
     console.log('PASS tab image reload, local file notice, thumbnail cleanup and missing image recovery')
   }
   await capture('web-mobile-projectless')
@@ -532,13 +535,16 @@ try{
   await press('Escape')
   await until('document.activeElement.id==="workspaceButton"')
   await evaluate('document.getElementById("railResize").focus()')
-  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'S',code:'KeyS',windowsVirtualKeyCode:83,modifiers:10})
+  // The workspace switcher uses Command-S on Apple platforms and
+  // Control-Shift-S elsewhere, including when the browser runs headless.
+  const apple=await evaluate('/Mac|iPad|iPhone/.test(navigator.platform)')
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:apple?'s':'S',code:'KeyS',windowsVirtualKeyCode:83,modifiers:apple?4:10})
   await until('document.activeElement.id==="switchQuery"')
   await press('Escape')
   await until('document.activeElement.id==="railResize"')
   console.log('PASS worktree grouping, session grid, sidebar resizing, shortcut focus and workspace preview')
   await testInteractions({evaluate,click,capture})
-  await testLayout({send,evaluate,capture})
+  await testLayout({send,evaluate,capture,until})
   await checkMobile({send,evaluate,capture},'chat')
   await send('Page.reload')
   await wait(async()=>await evaluate('document.querySelector("#termBar input")!=null && document.getElementById("network").textContent==="Connected"'))

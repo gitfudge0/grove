@@ -977,11 +977,14 @@ fn change_mode(mode: &mut ViewMode, last: &mut ViewMode, next: ViewMode) {
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 impl Sidebar {
     pub(crate) fn remote_home_view(&self) -> Entity<super::codex_view::CodexView> {
         self.dashboard.as_ref().unwrap().view.clone()
     }
+}
+#[cfg(all(test, target_os = "linux"))]
+impl Sidebar {
     pub(crate) fn remote_comparison_picker(&self, w: &mut Window, cx: &mut Context<Self>) {
         self.dashboard
             .as_ref()

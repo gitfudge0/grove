@@ -360,9 +360,16 @@ impl Sidebar {
             .global::<SettingsState>()
             .store
             .project_workspace_id(path);
-        SettingsState::update(cx, |store| {
-            store.workspaces.select(workspace);
-        });
+        if let Err(error) =
+            crate::views::shell::machines::fleet::select_workspace(workspace, window, cx)
+        {
+            let toast = self.runtime.read(cx).toast.clone();
+            toast.update(cx, |t, cx| {
+                t.set_error(format!("Could not save workspace: {error}"), cx);
+            });
+            self.focus.focus(window, cx);
+            return;
+        }
         self.project_return_focus = None;
         self.project_return_path = None;
         self.project_return_navigation = None;

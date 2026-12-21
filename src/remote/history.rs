@@ -354,6 +354,7 @@ impl Mirror {
         client: &mut Client,
         target: &Target,
         data: &mut ConversationState,
+        control: &client::Control,
     ) -> Result<()> {
         if !self.matches(target) {
             *self = Self {
@@ -373,6 +374,11 @@ impl Mirror {
         if self.display.revision != data.revision {
             let mut bytes = Vec::new();
             loop {
+                if control.selection_pending() {
+                    // The next target starts a fresh transfer. Don't drain pages
+                    // for a conversation the desktop has already left.
+                    return Ok(());
+                }
                 let req = Request {
                     target: target.clone(),
                     id: String::new(),

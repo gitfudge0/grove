@@ -148,6 +148,10 @@ The session's wide right panel uses a shared-duration width transition when open
 
 ## Navigation and sidebar
 
+Choosing a local workspace shows its known session cards in the same interaction. The picker, keyboard switcher and session list use the same workspace identity. While Grove refreshes the selection, keep the cards usable for navigation and wait for the selected workspace to confirm actions such as Done. Never show the previous workspace’s cards, transcript, approvals or confirmation controls under the new workspace name. A reply from a previous workspace may settle its own draft without changing the current destination.
+
+Local server recovery keeps the last known session titles and agent activity visible. Use local server language for an actual interruption. Reserve network reconnection and pairing guidance for paired computers. An idle window or a workspace change does not indicate a connection failure.
+
 The workspace and session switcher opens with workspace rows followed by sessions in the active workspace. Tab on a highlighted workspace previews its sessions and selects the first one. The footer carries the Tab shortcut. Previewing keeps the current workspace, session and draft in place. Enter on a workspace opens it. Enter on a session opens that session in its workspace. Escape restores the originating focus. Typing searches open sessions across workspaces by title, workspace, project and worktree. Results identify the owning workspace and put session title matches first, followed by workspace rows and other matching sessions.
 
 Expanded sidebar navigation, session cards and terminal rows share an outer row gutter and inner content inset. Leading glyphs occupy a fixed-width slot, independent of glyph size. Sidebar destinations and the workspace selector use `SPACE_LG` between icon and label; session and terminal rows retain the shared dense gap. Trailing controls share the content inset; the New session action precedes the session grouping controls. Session titles and footers intentionally start at the content inset without a leading icon slot.

@@ -9,6 +9,25 @@ use uds_windows as ipc;
 
 pub const ROUTE: &str = "grove-local:1";
 pub const KEY: &str = "local-runtime";
+
+/// Navigation metadata only. The selected workspace still owns all checkout,
+/// transcript, attachment, prompt and action data in the regular snapshot.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sidebar {
+    pub workspace: u64,
+    pub others: BTreeMap<u64, Vec<Row>>,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    pub session: u64,
+    pub project: String,
+    pub checkout: String,
+    pub card: SessionCard,
+}
+
 // The protocol major determines compatibility. Package versions can change
 // without changing the wire format. Echo the exact banner for older hosts.
 const PROTOCOL: &str = "grove-ipc/1/";
@@ -20,6 +39,37 @@ const VERSION: &str = concat!("grove-ipc/1/", env!("CARGO_PKG_VERSION"));
 
 pub fn path() -> Result<PathBuf> {
     Ok(config_dir()?.join("runtime.sock"))
+}
+
+// A failed socket call alone cannot authorize a restart. The runtime lock
+// carries the generation of the managed server until an orderly shutdown.
+// Never replace the locked file or publish credentials in it.
+pub(super) fn record_owner(owner: &grove_runtime::Ownership, managed: Option<&str>) -> Result<()> {
+    use std::io::{Seek, Write};
+    let mut file = owner.file();
+    file.set_len(0)?;
+    if let Some(generation) = managed {
+        file.rewind()?;
+        write!(file, "{BUILD} {generation}")?;
+    }
+    Ok(())
+}
+
+#[cfg(any(not(grove_server), test))]
+fn claim_stopped_owner(root: &std::path::Path, generation: &str) -> Result<bool> {
+    use std::io::Read;
+    let Ok(owner) = grove_runtime::Ownership::acquire(root) else {
+        // The server is still running, possibly busy or replacing its socket.
+        return Ok(false);
+    };
+    let mut marker = String::new();
+    owner.file().take(256).read_to_string(&mut marker)?;
+    if generation.is_empty() || marker != format!("{BUILD} {generation}") {
+        return Ok(false);
+    }
+    // Only one window may recover this generation, even if spawning fails.
+    record_owner(&owner, None)?;
+    Ok(true)
 }
 
 impl wire::Stream for ipc::UnixStream {
@@ -115,6 +165,7 @@ pub fn listen(
         fs_err::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     }
     listener.set_nonblocking(true)?;
+    let owner = thread::current();
     thread::spawn(move || {
         let mut workers = Vec::<thread::JoinHandle<Result<()>>>::new();
         while live.load(Ordering::Acquire) {
@@ -122,6 +173,7 @@ pub fn listen(
             if workers.len() < 24 {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let control = admin.clone();
+                    let owner = owner.clone();
                     let (mut sender, id, alive) = (tx.clone(), identity.clone(), live.clone());
                     workers.push(thread::spawn(move || {
                         stream.set_nonblocking(false)?;
@@ -145,12 +197,14 @@ pub fn listen(
                             control
                                 .try_send((request, reply, delivered))
                                 .map_err(|_| anyhow::anyhow!("Server busy"))?;
+                            owner.unpark();
                             link.put(&rx.recv_timeout(Duration::from_secs(15))?)?;
                             let _ = sent.send(());
                             return Ok(());
                         }
                         ensure!(version == VERSION, "Incompatible client");
-                        serve_authenticated(link, String::new(), &mut sender, &alive)
+                        link.finish_local_handshake()?;
+                        serve_authenticated(link, String::new(), &mut sender, &alive, Some(&owner))
                     }));
                     continue;
                 }
@@ -343,6 +397,44 @@ mod desktop {
         SERVER.get().is_some()
     }
 
+    pub(in crate::remote) fn recover_managed(
+        generation: &str,
+        error: &anyhow::Error,
+    ) -> Result<bool> {
+        if !error.downcast_ref::<io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+            )
+        }) || server_update() != Update::Current
+        {
+            return Ok(false);
+        }
+        let Some(identity) = SERVER.get() else {
+            return Ok(false);
+        };
+        // The first inspect can itself be interrupted after bootstrap.
+        let generation = if generation.is_empty() {
+            UPDATE.get().map_or("", |(_, id, _)| id.as_str())
+        } else {
+            generation
+        };
+        let root = config_dir()?;
+        if !claim_stopped_owner(&root, generation)? {
+            return Ok(false);
+        }
+        let current: Identity =
+            serde_json::from_slice(&fs_err::read(root.join("machine-key.json"))?)?;
+        ensure!(
+            current.public == identity.public,
+            "The local Grove installation changed"
+        );
+        // A crash loses the listener handover. Recover local conversations
+        // without enabling network sharing or resubmitting a user operation.
+        start(Some(generation), Listeners::default())?;
+        Ok(true)
+    }
+
     fn ready() -> Result<(Identity, Status)> {
         let key = config_dir()?.join("machine-key.json");
         let identity = serde_json::from_slice(&fs_err::read(&key)?)?;
@@ -487,6 +579,34 @@ mod desktop {
 }
 #[cfg(not(grove_server))]
 pub use desktop::*;
+
+#[test]
+fn recovery_requires_exclusive_ownership_and_an_unclean_matching_generation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let owner = grove_runtime::Ownership::acquire(root)?;
+    record_owner(&owner, Some("current"))?;
+    assert!(!claim_stopped_owner(root, "current")?);
+    drop(owner);
+    assert!(!claim_stopped_owner(root, "previous")?);
+    // A concurrent process launch can briefly retain the descriptor until
+    // exec. As in the monitor, require exclusive ownership before restarting.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !claim_stopped_owner(root, "current")? {
+        assert!(
+            Instant::now() < deadline,
+            "the stopped generation was never released"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(!claim_stopped_owner(root, "current")?);
+    let owner = grove_runtime::Ownership::acquire(root)?;
+    record_owner(&owner, Some("next"))?;
+    record_owner(&owner, None)?;
+    drop(owner);
+    assert!(!claim_stopped_owner(root, "next")?);
+    Ok(())
+}
 
 /// A display snapshot, never a second listening endpoint in the desktop.
 #[derive(Serialize, Deserialize, Default, Clone)]

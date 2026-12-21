@@ -32,7 +32,7 @@ impl FilesSource {
             epoch: panel.epoch,
             connection: panel.connection,
             target,
-            worker: panel.worker.clone().ok_or("Computer offline")?,
+            worker: panel.worker.clone().ok_or(panel.unavailable_label())?,
         })
     }
     pub(crate) fn session(panel: &Machines, owner: gpui::EntityId) -> Option<Self> {
@@ -64,11 +64,9 @@ impl FilesSource {
                 self.connection,
                 client::Job::Files(self.target.clone(), query, offset, tx),
             ))
-            .map_err(|_| {
-                "Remote computer is busy or disconnected. Retry the request.".to_string()
-            })?;
+            .map_err(|_| "File request unavailable. Try again.".to_owned())?;
         rx.await
-            .map_err(|_| "Remote computer disconnected. Reopen Files.".to_string())?
+            .map_err(|_| "File request interrupted. Reopen Files.".to_owned())?
     }
 }
 

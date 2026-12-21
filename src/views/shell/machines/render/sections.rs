@@ -134,7 +134,7 @@ impl Machines {
                         .into_any_element();
                 }
                 note(if !self.online {
-                    "Computer offline"
+                    self.unavailable_label()
                 } else if !self.state.history_support {
                     "Update Grove on the other computer to view changes"
                 } else {

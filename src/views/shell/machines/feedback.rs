@@ -33,7 +33,7 @@ pub(super) fn working(
 
 impl Machines {
     pub(crate) fn pending_label(&self) -> Option<&'static str> {
-        if !self.online {
+        if !self.online || self.pending_workspace != self.target.local_workspace {
             return None;
         }
         let op = self.pending.as_ref()?;

@@ -42,7 +42,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     };
     let root = config_dir()?;
     let deadline = Instant::now() + Duration::from_secs(12);
-    let _owner = loop {
+    let owner = loop {
         match Ownership::acquire(&root) {
             Ok(owner) => break owner,
             Err(_) if desktop && Instant::now() < deadline => {
@@ -56,6 +56,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
     grove_core::env_path::initialize_login_environment();
     let mut runtime = Runtime::recover()?;
     let mut host = Host::load()?;
+    if let Err(error) = local::record_owner(&owner, desktop.then_some(host.generation.as_str())) {
+        tracing::warn!(%error, "Cannot record the local server owner for crash recovery");
+    }
     let (tx, mut rx) = channel::channel(64);
     let live = Arc::new(AtomicBool::new(true));
     let (controls, admin_rx) = mpsc::sync_channel(16);
@@ -84,10 +87,6 @@ pub fn run(args: Vec<String>) -> Result<()> {
             port,
         )?);
     }
-    let mut local = Grant {
-        workspace: runtime.store.workspaces.active,
-        access: Access::Development,
-    };
     let mut jobs = Jobs::default();
     while live.load(Ordering::Acquire) {
         if let Ok((args, reply, delivered)) = admin_rx.try_recv() {
@@ -162,12 +161,11 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 break;
             }
         }
-        local.workspace = runtime.store.workspaces.active;
         runtime.poll();
         jobs.poll(&mut host, &mut runtime);
-        for (input, grant) in [(&mut rx, Some(&local)), (&mut native, None)] {
+        for (input, desktop) in [(&mut rx, true), (&mut native, false)] {
             if let Ok(event) = input.try_recv() {
-                if grant.is_none() && control.pairing(&event, &host) {
+                if !desktop && control.pairing(&event, &host) {
                     if let Event::Nearby(request) = event {
                         control.pending = Some(request);
                     }
@@ -175,9 +173,23 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 }
                 let changed = matches!(&event, Event::Finished(..))
                     || matches!(&event,Event::Call(_,_,r,_) if !r.op.passive());
-                host.route(event, grant, |host, grant, connection, req, reply| {
-                    jobs.handle(host, &mut runtime, grant, connection, req, reply)
+                // Only the installation-authenticated socket enters this branch.
+                // A paired device or browser can never override its grant.
+                let grant = desktop.then(|| Grant {
+                    workspace: match &event {
+                        Event::Call(_, _, req, _) => req.target.local_workspace,
+                        _ => None,
+                    }
+                    .unwrap_or(runtime.store.workspaces.active),
+                    access: Access::Development,
                 });
+                host.route(
+                    event,
+                    grant.as_ref(),
+                    |host, grant, connection, req, reply| {
+                        jobs.handle(host, &mut runtime, grant, connection, req, reply)
+                    },
+                );
                 if changed {
                     runtime.changed();
                     journal(&host);
@@ -212,9 +224,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 live.store(false, Ordering::Release);
             }
         }
-        thread::sleep(Duration::from_millis(10));
+        // Local IPC wakes the runtime immediately. Continue polling providers,
+        // PTYs and network clients at the existing cadence while idle.
+        thread::park_timeout(Duration::from_millis(10));
     }
     host.listener = None;
+    if let Err(error) = local::record_owner(&owner, None) {
+        tracing::warn!(%error, "Cannot clear local server ownership");
+    }
     let _ = fs_err::remove_file(local::path()?);
     runtime.shutdown()
 }
@@ -312,6 +329,14 @@ impl Jobs {
         mut req: Request,
         reply: mpsc::Sender<Response>,
     ) -> Result<Option<Response>> {
+        if req.target.local_workspace.is_some() {
+            ensure!(
+                c.peer == local::KEY
+                    && req.target.local_workspace == Some(g.workspace)
+                    && rt.store.workspaces.rows.iter().any(|w| w.id == g.workspace),
+                "Workspace unavailable"
+            );
+        }
         if let Op::RegisterProject {
             workspace,
             path,

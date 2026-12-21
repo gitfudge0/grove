@@ -31,7 +31,7 @@ impl Machines {
             Access::Agents => "agents",
             Access::Development => "full",
         };
-        let args = match action {
+        let mut args: Vec<String> = match action {
             Ui::ShowCode => vec!["pair"],
             Ui::Share(true) => vec!["share"],
             Ui::Share(false) => vec!["ssh-only"],
@@ -49,6 +49,24 @@ impl Machines {
         .map(str::to_owned)
         .collect();
         let invite = matches!(action, Ui::Invite | Ui::CopyInvite);
+        // The default persisted workspace can lag behind a desktop selection.
+        // Bind a grant to the workspace visible when the user authorized it.
+        if (invite || matches!(action, Ui::Allow(_, Some(_))))
+            && fleet::fleet(cx).is_some_and(|hub| {
+                hub.read(cx)
+                    .clients
+                    .get(local::KEY)
+                    .is_some_and(|p| p.read(cx).state.local_sidebar.is_some())
+            })
+        {
+            args.push(
+                cx.global::<crate::settings::SettingsState>()
+                    .store
+                    .workspaces
+                    .active
+                    .to_string(),
+            );
+        }
         let nearby = matches!(action, Ui::Share(true));
         let id = self.service.read(cx).host.identity.clone();
         self.status = "Updating sharing…".into();

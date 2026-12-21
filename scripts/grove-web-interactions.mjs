@@ -98,7 +98,7 @@ export async function testInteractions({evaluate,click,capture}) {
 
 // Mirror the native remote_composer_native_qa conversation on the isolated
 // terminal subscription. No fixture message may reach the host.
-export async function testLayout({send,evaluate,capture}) {
+export async function testLayout({send,evaluate,capture,until}) {
   await evaluate(`(()=>{
     const link=window.testLink
     link.fixture=true
@@ -166,6 +166,9 @@ export async function testLayout({send,evaluate,capture}) {
   await evaluate('document.getElementById("dismiss").click()')
   await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
   await send('Emulation.setEmulatedMedia',{features:[]})
+  // Closing the phone drawer hides the rail until the desktop media query
+  // change is delivered. Focusing a hidden Done button would do nothing.
+  await until('innerWidth===1360 && document.getElementById("rail").getClientRects().length>0')
   await testSessionCards({send,evaluate,capture})
   await testHeaderTasks({send,evaluate,capture})
   await testReadingPosition({send,evaluate,capture})
@@ -1136,7 +1139,7 @@ async function testSessionCards({send,evaluate,capture}){
   await publish('Approval needed')
   assert.equal(await evaluate('document.querySelector("#sessions small").textContent'),'Needs you')
   const done='#sessions [data-finish="'+id+'"]'
-  await evaluate('document.querySelector('+JSON.stringify(done)+').focus()')
+  assert(await evaluate('(()=>{const button=document.querySelector('+JSON.stringify(done)+');button.focus();return document.activeElement===button})()'))
   await settle()
   assert(await evaluate('document.querySelector("#sessions .status-approval")!==null'))
   assert.equal(await evaluate('document.querySelector("#sessions .sessionTasks span span").offsetWidth'),12)

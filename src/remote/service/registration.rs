@@ -4,11 +4,7 @@ use grove_core::storage::{self, Store};
 use std::path::Path;
 
 pub(super) fn workspace_identity(host: &Host, c: &Connection, g: &Grant) -> Result<String> {
-    Ok(grove_core::visuals::digest(&serde_json::to_vec(&(
-        &host.identity.public,
-        &c.peer,
-        g.workspace,
-    ))?))
+    crate::remote::workspace_identity(&host.identity.public, &c.peer, g.workspace)
 }
 
 fn prepare(rt: &Runtime, grant: &Grant, path: &str, name: &str) -> Result<(Store, String)> {

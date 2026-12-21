@@ -29,6 +29,7 @@ mod tests {
             ..Default::default()
         };
         let target = Target {
+            local_workspace: None,
             generation: "old".into(),
             project: "repo".into(),
             checkout: "wt".into(),
@@ -67,6 +68,131 @@ mod tests {
 
     #[test]
     #[ignore = "Needs the unified GROVE_QA_EXECUTABLE"]
+    fn local_desktop_survives_idle_and_workspace_changes() {
+        use super::remote::{local, Target};
+        use grove_core::storage::{self, Store};
+        const CHILD: &str = "GROVE_LOCAL_DESKTOP_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let root = tempfile::tempdir().unwrap();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::local_desktop_survives_idle_and_workspace_changes",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env(CHILD, root.path().join("config"))
+                .env("GROVE_CONFIG_DIR", root.path().join("config"))
+                .env("HOME", root.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let exe = std::env::var_os("GROVE_QA_EXECUTABLE").unwrap();
+        let root = storage::config_dir().unwrap();
+        assert_eq!(
+            root,
+            std::path::PathBuf::from(std::env::var_os(CHILD).unwrap())
+        );
+        assert!(root.read_dir().unwrap().next().is_none());
+        let mut store = Store::default();
+        store.workspaces.create("Second").unwrap();
+        store.workspaces.select(1);
+        storage::save(&store).unwrap();
+        let mut server = Host(Command::new(exe).args(["server", "serve"]).spawn().unwrap());
+        for _ in 0..200 {
+            if local::path().unwrap().exists() {
+                break;
+            }
+            assert!(server.0.try_wait().unwrap().is_none());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let identity: Identity =
+            serde_json::from_slice(&fs_err::read(root.join("machine-key.json")).unwrap()).unwrap();
+        let mut client = local::connect(&identity).unwrap();
+        let inspect = Request {
+            op: Op::Inspect,
+            target: Target::default(),
+            id: String::new(),
+        };
+        let Response::State(before) = client.call(&inspect).unwrap() else {
+            panic!()
+        };
+        assert_eq!(before.workspace, "Grove");
+        assert!(before.local_sidebar.is_none());
+        let scoped = |id| Request {
+            op: Op::Inspect,
+            target: Target {
+                local_workspace: Some(id),
+                ..Default::default()
+            },
+            id: String::new(),
+        };
+        let Response::State(another) = client.call(&scoped(2)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(another.workspace, "Second");
+        assert_eq!(another.local_sidebar.unwrap().workspace, 2);
+        assert_ne!(before.workspace_identity, another.workspace_identity);
+        assert!(matches!(client.call(&scoped(99)), Ok(Response::Error(_))));
+        assert_eq!(storage::load().unwrap().workspaces.active, 1);
+        // Cross both the five-second handshake and the ordinary 30-second
+        // record timeout on the same authenticated connection.
+        std::thread::sleep(Duration::from_secs(31));
+        let Response::State(after) = client.call(&inspect).unwrap() else {
+            panic!()
+        };
+        assert_eq!(before.generation, after.generation);
+        assert_eq!(after.workspace, "Grove");
+        let previous = serde_json::to_string(&store).unwrap();
+        store.workspaces.select(2);
+        local::admin(
+            &identity,
+            vec![
+                "settings".into(),
+                previous,
+                serde_json::to_string(&store).unwrap(),
+            ],
+        )
+        .unwrap();
+        let Response::State(after) = client.call(&inspect).unwrap() else {
+            panic!()
+        };
+        assert_eq!(after.workspace, "Second");
+        let Response::State(first) = client.call(&scoped(1)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(first.workspace_identity, before.workspace_identity);
+        // Opposing selections on two desktop sockets must never redirect
+        // each other or change the saved default for unscoped clients.
+        let identities = [before.workspace_identity, after.workspace_identity];
+        let switch = |client: &mut Client, start: usize| {
+            for i in 0..128 {
+                let index = (i + start) % 2;
+                let Response::State(state) = client.call(&scoped(1 + index as u64)).unwrap() else {
+                    panic!()
+                };
+                assert_eq!(state.generation, before.generation);
+                assert_eq!(state.workspace_identity, identities[index]);
+                assert_eq!(state.local_sidebar.unwrap().workspace, 1 + index as u64);
+            }
+        };
+        std::thread::scope(|threads| {
+            threads.spawn(|| switch(&mut local::connect(&identity).unwrap(), 1));
+            switch(&mut client, 0);
+        });
+        let Response::State(default) = client.call(&inspect).unwrap() else {
+            panic!()
+        };
+        assert_eq!(default.workspace_identity, identities[1]);
+        assert_eq!(storage::load().unwrap().workspaces.active, 2);
+        local::admin(&identity, vec!["stop".into()]).unwrap();
+        assert!(server.0.wait().unwrap().success());
+    }
+
+    #[test]
+    #[ignore = "Needs the unified GROVE_QA_EXECUTABLE"]
     fn managed_upgrade_is_generation_bound_and_waits_for_terminals() {
         use std::io::Write;
         use std::process::Stdio;
@@ -78,6 +204,10 @@ mod tests {
             .status()
             .unwrap()
             .success());
+        // Match the registered checkout even when macOS presents its
+        // temporary directory through the /var alias.
+        #[cfg(target_os = "macos")]
+        let repo = fs_err::canonicalize(&repo).unwrap();
         let exe = std::env::var_os("GROVE_QA_EXECUTABLE").unwrap();
         let command = || {
             let mut cmd = Command::new(&exe);
@@ -223,6 +353,16 @@ mod tests {
         let Response::State(state) = first.call(&inspect).unwrap() else {
             panic!()
         };
+        assert!(state.local_sidebar.is_none());
+        let forged = Request {
+            target: super::remote::Target {
+                local_workspace: Some(1),
+                ..Default::default()
+            },
+            op: Op::Inspect,
+            id: String::new(),
+        };
+        assert!(matches!(first.call(&forged), Ok(Response::Error(_))));
         assert_eq!(
             state.generation,
             serde_json::from_str::<serde_json::Value>(&admin(&["status"])).unwrap()["generation"]

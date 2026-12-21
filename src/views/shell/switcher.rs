@@ -1,5 +1,6 @@
 //! Session switcher presentation, filtering and focus routing.
 
+use super::machines::fleet;
 use super::{
     c, icon, motion, rpx, switcher_default_index, switcher_matches, ActivityState, Agent, Input,
     Shell, SwitchTarget, SwitcherRow, SwitcherSection, SWITCHER_MAX_H, SWITCHER_MIN_H,
@@ -14,6 +15,15 @@ use gpui::prelude::{
     Styled,
 };
 use gpui::{div, App, Context, Focusable, FontWeight, MouseButton, Window};
+
+fn session_icon(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "claude",
+        Agent::Codex => "codex",
+        Agent::OpenCode => "opencode",
+        Agent::Terminal => "terminal",
+    }
+}
 
 impl Shell {
     fn preview_workspace(&self, cx: &App) -> u64 {
@@ -75,42 +85,33 @@ impl Shell {
                 continue;
             }
             let status = if let Some(session) = registry.codex(id) {
-                {
-                    let label = session.read(cx).state.session_status();
-                    (label, super::super::status::session_kind(label).color())
-                }
+                session.read(cx).state.session_status()
             } else if registry
                 .session(id)
                 .is_some_and(|session| session.read(cx).spawn_error().is_some())
             {
-                ("Failed", c::RED())
+                "Failed"
             } else if registry
                 .session(id)
                 .is_none_or(|session| session.read(cx).is_pending_attach())
             {
-                ("Starting", c::FG_DIM())
+                "Starting"
             } else if registry
                 .session(id)
                 .is_some_and(|session| session.read(cx).has_exited())
                 || activity.state_of(id) == ActivityState::Exited
             {
-                ("Exited", c::FG_DIM())
+                "Exited"
             } else if meta.agent == Agent::Terminal {
-                ("Running", c::GREEN())
+                "Running"
             } else {
                 match activity.state_of(id) {
-                    ActivityState::Working => ("Working", c::GREEN()),
-                    ActivityState::WaitingForInput => ("Needs you", c::AMBER()),
-                    ActivityState::Done => ("Done", c::FG_DIM()),
-                    ActivityState::Idle => ("Idle", c::FG_DIM()),
-                    ActivityState::Exited => ("Exited", c::FG_DIM()),
+                    ActivityState::Working => "Working",
+                    ActivityState::WaitingForInput => "Needs you",
+                    ActivityState::Done => "Done",
+                    ActivityState::Idle => "Idle",
+                    ActivityState::Exited => "Exited",
                 }
-            };
-            let icon = match meta.agent {
-                Agent::Claude => "claude",
-                Agent::Codex => "codex",
-                Agent::OpenCode => "opencode",
-                Agent::Terminal => "terminal",
             };
             rows.push(SwitcherRow {
                 section: if searching && switcher_matches(&self.switcher_query, &title, None) {
@@ -122,8 +123,55 @@ impl Shell {
                 target: SwitchTarget::Session(id),
                 title,
                 context: Some(context),
-                icon,
-                status: Some(status),
+                icon: session_icon(meta.agent),
+                status: Some(status.into()),
+                current: false,
+            });
+        }
+        for (destination, card) in fleet::local_sessions(scope, cx) {
+            let target = destination.target;
+            let Some(workspace) = target.local_workspace else {
+                continue;
+            };
+            if !workspaces.rows.iter().any(|w| w.id == workspace) {
+                continue;
+            }
+            let mut path = Vec::new();
+            if searching {
+                path.push(workspaces.name(workspace));
+            }
+            path.push(&card.project);
+            if !target.project.is_empty() {
+                let worktree = std::path::Path::new(&target.checkout)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&target.checkout);
+                if !worktree.is_empty() && worktree != card.project {
+                    path.push(worktree);
+                }
+                if !card.branch.is_empty() && card.branch != worktree {
+                    path.push(&card.branch);
+                }
+            }
+            let context = path.join(" / ");
+            if !switcher_matches(&self.switcher_query, &card.title, Some(&context)) {
+                continue;
+            }
+            rows.push(SwitcherRow {
+                section: if searching && switcher_matches(&self.switcher_query, &card.title, None) {
+                    SwitcherSection::MatchingTitles
+                } else {
+                    SwitcherSection::Sessions
+                },
+                workspace,
+                target: SwitchTarget::LocalServer {
+                    generation: target.generation,
+                    session: target.session,
+                },
+                title: card.title,
+                context: Some(context),
+                icon: session_icon(card.agent),
+                status: Some(card.status.into()),
                 current: false,
             });
         }
@@ -161,7 +209,12 @@ impl Shell {
         cx.notify();
     }
 
-    fn activate_switcher_workspace(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+    fn activate_switcher_workspace(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let workspaces = &cx
             .global::<crate::settings::SettingsState>()
             .store
@@ -171,11 +224,7 @@ impl Shell {
         } else if workspaces.active == id {
             return true;
         } else {
-            let ((), saved) =
-                crate::settings::SettingsState::update_and_flush_checked(cx, |store| {
-                    store.workspaces.select(id);
-                });
-            match saved {
+            match fleet::select_workspace(id, window, cx) {
                 Ok(()) => return true,
                 Err(error) => {
                     self.switcher_error = Some(format!("Could not save workspace: {error}"));
@@ -198,31 +247,45 @@ impl Shell {
             .store
             .workspaces
             .active;
-        if let SwitchTarget::Session(id) = target {
-            if !self
+        let mut destination = None;
+        let available = match &target {
+            SwitchTarget::Workspace(_) => true,
+            SwitchTarget::Session(id) => self
                 .sidebar
                 .read(cx)
                 .switcher_session_targets(Some(workspace), cx)
                 .iter()
-                .any(|(_, visible, _)| *visible == id)
-            {
-                self.switcher_error =
-                    Some("Session is no longer available in this workspace.".into());
-                cx.notify();
-                return;
+                .any(|(_, visible, _)| visible == id),
+            SwitchTarget::LocalServer {
+                generation,
+                session,
+            } => {
+                destination = fleet::local_sessions(Some(workspace), cx)
+                    .into_iter()
+                    .find(|(row, _)| {
+                        row.target.generation == *generation && row.target.session == *session
+                    })
+                    .map(|(row, _)| row);
+                destination.is_some()
             }
+        };
+        if !available {
+            self.switcher_error = Some("Session is no longer available in this workspace.".into());
+            cx.notify();
+            return;
         }
-        if !self.activate_switcher_workspace(workspace, cx) {
+        if !self.activate_switcher_workspace(workspace, window, cx) {
             return;
         }
         self.close_switcher(window, cx);
         self.sidebar.update(cx, |sidebar, cx| match target {
             SwitchTarget::Session(id) => sidebar.select_session_id(id, window, cx),
-            SwitchTarget::Workspace(id) if id != active => {
-                sidebar.focus_grid_workspace_after_switch(window, cx);
-            }
-            SwitchTarget::Workspace(_) => {}
+            _ if workspace != active => sidebar.focus_grid_workspace_after_switch(window, cx),
+            _ => {}
         });
+        if let Some(destination) = destination {
+            destination.open(window, cx);
+        }
     }
 
     fn new_session_from_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,9 +334,7 @@ impl Shell {
                             .update(cx, |input, cx| input.set_value("", window, cx));
                         self.switcher_error = None;
                         let preview = self.switcher_rows(cx);
-                        if let Some(index) = preview
-                            .iter()
-                            .position(|row| matches!(row.target, SwitchTarget::Session(_)))
+                        if let Some(index) = preview.iter().position(|row| row.target.is_session())
                         {
                             self.switcher_index = index;
                             self.switcher_scroll.scroll_to_item(index);
@@ -294,7 +355,7 @@ impl Shell {
             }
             "enter" => {
                 if let Some(row) = rows.get(self.switcher_index) {
-                    self.open_switcher_target(row.target, row.workspace, window, cx);
+                    self.open_switcher_target(row.target.clone(), row.workspace, window, cx);
                 }
             }
             _ => return,
@@ -311,7 +372,8 @@ impl Shell {
     ) -> impl IntoElement {
         let selected = index == self.switcher_index;
         let debug_id = format!("session-switcher-row-{index}");
-        let target = row.target;
+        let target_id = format!("{:?}", row.target);
+        let target = row.target.clone();
         let workspace = row.workspace;
         let status = row.status;
         let overlay = div()
@@ -331,7 +393,7 @@ impl Shell {
             .when(selected, |item| item.bg(c::BG_HL()))
             .hover(|item| item.text_color(c::FG()))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_switcher_target(target, workspace, window, cx);
+                this.open_switcher_target(target.clone(), workspace, window, cx);
             }));
         let glyph = icon(
             row.icon,
@@ -379,18 +441,18 @@ impl Shell {
                         .child("Current"),
                 )
             })
-            .when_some(status, |item, (label, _color)| {
+            .when_some(status, |item, label| {
                 item.child(
                     div()
                         .flex_shrink_0()
                         .text_size(rpx(TEXT_SMALL))
-                        .text_color(super::super::status::session_kind(label).color())
+                        .text_color(super::super::status::session_kind(&label).color())
                         .flex()
                         .items_center()
                         .gap(rpx(SPACE_SM))
                         .child(super::super::status::mark(
-                            format!("switcher-status-{target:?}"),
-                            super::super::status::session_kind(label),
+                            format!("switcher-status-{target_id}"),
+                            super::super::status::session_kind(&label),
                             ICON_SM,
                             cx,
                         ))
@@ -401,7 +463,7 @@ impl Shell {
         let selected_fill = c::BG_HL();
         motion::background(
             row,
-            format!("session-switcher-row-selection-{target:?}-{selected}"),
+            format!("session-switcher-row-selection-{target_id}-{selected}"),
             if selected { idle_fill } else { selected_fill },
             if selected { selected_fill } else { idle_fill },
             std::time::Duration::from_millis(MOTION_FAST_MS),
@@ -422,9 +484,7 @@ impl Shell {
             .name(self.preview_workspace(cx))
             .to_owned();
         let searching = !self.switcher_query.trim().is_empty();
-        let has_any_sessions = rows
-            .iter()
-            .any(|row| matches!(row.target, SwitchTarget::Session(_)));
+        let has_any_sessions = rows.iter().any(|row| row.target.is_session());
         let no_matches = rows.is_empty();
         let has_title_matches = rows
             .first()

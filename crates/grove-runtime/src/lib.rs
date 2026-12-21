@@ -92,9 +92,8 @@ impl Runtime {
     }
 
     // Resolve ownership across all workspaces before applying the caller's grant.
-    pub fn owner(&self, workspace: u64, cwd: &str) -> Option<&storage::Project> {
-        let project = self
-            .store
+    fn checkout_project(&self, cwd: &str) -> Option<&storage::Project> {
+        self.store
             .projects
             .iter()
             .find(|p| p.path == cwd)
@@ -106,11 +105,25 @@ impl Runtime {
                 });
                 let owner = matches.next()?;
                 matches.next().is_none().then_some(owner)
-            })?;
-        self.store
-            .workspace_projects(workspace)
-            .any(|(_, p)| p.path == project.path)
+            })
+    }
+
+    pub fn owner(&self, workspace: u64, cwd: &str) -> Option<&storage::Project> {
+        let project = self.checkout_project(cwd)?;
+        (!project.archived && self.store.project_workspace_id(&project.path) == workspace)
             .then_some(project)
+    }
+
+    /// Resolve a session once for the local sidebar. As with a scoped request,
+    /// every root must be visible in the same workspace.
+    pub fn session_workspace(&self, session: &Session) -> Option<u64> {
+        let workspace = match &session.process {
+            Process::Agent(a) if session.projectless() => a.state.saved.projectless_workspace?,
+            _ => self
+                .store
+                .project_workspace_id(&self.checkout_project(&session.cwd)?.path),
+        };
+        self.visible(workspace, session).then_some(workspace)
     }
 
     pub fn visible(&self, workspace: u64, session: &Session) -> bool {

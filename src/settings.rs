@@ -93,6 +93,14 @@ impl SettingsState {
     /// The only way to mutate persisted settings: applies `f`, marks dirty,
     /// and (re)arms the debounced flush.
     pub fn update(cx: &mut gpui::App, f: impl FnOnce(&mut Store)) {
+        Self::update_with_error(cx, f, |_, _| {});
+    }
+
+    pub(crate) fn update_with_error(
+        cx: &mut gpui::App,
+        f: impl FnOnce(&mut Store),
+        on_error: impl FnOnce(String, &mut gpui::App) + 'static,
+    ) {
         let epoch = cx.update_global::<Self, _>(|this, _| this.mark(f));
         let task = cx.spawn(async move |cx| {
             cx.background_executor().timer(PERSIST_DEBOUNCE).await;
@@ -111,23 +119,35 @@ impl SettingsState {
             let Some((store, current, written, lock)) = work else {
                 return;
             };
-            cx.background_spawn(async move {
-                // Serialize with quit and checked writes. Superseded snapshots
-                // never overwrite a newer store, even if their worker starts late.
-                let _guard = lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if current.load(Ordering::Acquire) != epoch {
-                    return;
-                }
-                match crate::remote::local::save(&store) {
-                    Ok(()) => {
-                        written.fetch_max(epoch, Ordering::Release);
+            let error = cx
+                .background_spawn(async move {
+                    // Serialize with quit and checked writes. Superseded snapshots
+                    // never overwrite a newer store, even if their worker starts late.
+                    let _guard = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if current.load(Ordering::Acquire) != epoch {
+                        return None;
                     }
-                    Err(error) => tracing::warn!(%error, "could not persist settings"),
-                }
-            })
-            .await;
+                    match crate::remote::local::save(&store) {
+                        Ok(()) => {
+                            written.fetch_max(epoch, Ordering::Release);
+                            None
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not persist settings");
+                            Some(error.to_string())
+                        }
+                    }
+                })
+                .await;
+            if let Some(error) = error {
+                cx.update(|cx| {
+                    if cx.global::<Self>().epoch.load(Ordering::Acquire) == epoch {
+                        on_error(error, cx);
+                    }
+                });
+            }
         });
         *cx.global::<Self>().flush.borrow_mut() = Some(task);
     }

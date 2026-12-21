@@ -13,6 +13,7 @@ use std::{
 
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_RECORD: usize = 2_097_152;
 
 /// One token per route attempt. A weak reference lets a failed attempt release
 /// its socket even if the supervisor has yet to collect the result.
@@ -393,12 +394,40 @@ impl Link {
     ) -> Result<T> {
         self.socket.deadline(Some(Instant::now() + budget))?;
         let response = self.put(request).and_then(|()| self.get());
-        self.socket.deadline(None)?;
+        // Restoring socket options on a closed peer can itself fail (EINVAL on
+        // macOS). Never replace an authenticated reply or the original I/O error.
+        let _ = self.socket.deadline(None);
         response
     }
     pub fn put(&mut self, record: &impl Serialize) -> Result<()> {
-        let body = serde_json::to_vec(record)?;
-        ensure!(body.len() <= 2_097_152, "Response too large");
+        self.put_bytes(&serde_json::to_vec(record)?)
+    }
+
+    /// Optional local navigation data must never crowd the current workspace
+    /// off the wire. Decide before writing any part of the encrypted record.
+    pub(super) fn put_response(&mut self, mut response: super::Response) -> Result<()> {
+        let body = serde_json::to_vec(&response)?;
+        if body.len() <= MAX_RECORD {
+            return self.put_bytes(&body);
+        }
+        if let super::Response::State(state) = &mut response {
+            if let Some(index) = state.local_sidebar.as_mut() {
+                index.others.clear();
+                index.truncated = true;
+                let body = serde_json::to_vec(&response)?;
+                if body.len() <= MAX_RECORD {
+                    return self.put_bytes(&body);
+                }
+            }
+            return self.put(&super::Response::Error(
+                "Workspace snapshot too large".into(),
+            ));
+        }
+        anyhow::bail!("Response too large")
+    }
+
+    fn put_bytes(&mut self, body: &[u8]) -> Result<()> {
+        ensure!(body.len() <= MAX_RECORD, "Response too large");
         let mut output = [0; 65535];
         for chunk in body.chunks(60000) {
             let n = self.state.write_message(chunk, &mut output)?;
@@ -411,14 +440,46 @@ impl Link {
         Ok(())
     }
     pub fn get<T: DeserializeOwned>(&mut self) -> Result<T> {
+        Self::read_record(&mut self.state, &mut self.socket)
+    }
+
+    pub(super) fn finish_local_handshake(&mut self) -> Result<()> {
+        Ok(self.socket.deadline(None)?)
+    }
+
+    /// Only authenticated local sessions may wait indefinitely *between*
+    /// requests. Never retry a partial header, frame or attachment.
+    pub(super) fn local_request(&mut self, live: &super::AtomicBool) -> Result<super::Request> {
+        let mut first = [0];
+        loop {
+            match self.socket.read_exact(&mut first) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    ) && live.load(super::Ordering::Acquire) =>
+                {
+                    continue
+                }
+                result => result?,
+            }
+            return Self::read_record(
+                &mut self.state,
+                &mut first.as_slice().chain(&mut self.socket),
+            );
+        }
+    }
+
+    fn read_record<T: DeserializeOwned>(
+        state: &mut snow::TransportState,
+        reader: &mut impl Read,
+    ) -> Result<T> {
         let mut body = Vec::new();
         let mut buf = [0; 65535];
         loop {
-            let n = self
-                .state
-                .read_message(&receive(&mut self.socket)?, &mut buf)?;
+            let n = state.read_message(&receive(reader)?, &mut buf)?;
             ensure!(
-                n <= 60000 && body.len() + n <= 2_097_152,
+                n <= 60000 && body.len() + n <= MAX_RECORD,
                 "Invalid record size"
             );
             body.extend_from_slice(&buf[..n]);
@@ -433,6 +494,95 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_local_read_waits_but_a_partial_record_expires() {
+        use crate::remote::{AtomicBool, Op, Request, Target};
+        let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let id = Identity::generate().unwrap();
+        let pin = id.public.clone();
+        let worker = std::thread::spawn(move || {
+            let mut link = Link::local_handshake(server, &id, None).unwrap();
+            link.socket
+                .deadline(Some(Instant::now() + Duration::from_millis(50)))
+                .unwrap();
+            let live = AtomicBool::new(true);
+            assert!(matches!(link.local_request(&live).unwrap().op, Op::Inspect));
+            link.local_request(&live).err().unwrap()
+        });
+        let mut link =
+            Link::local_handshake(client, &Identity::generate().unwrap(), Some(&pin)).unwrap();
+        std::thread::sleep(Duration::from_millis(160));
+        link.put(&Request {
+            target: Target::default(),
+            op: Op::Inspect,
+            id: String::new(),
+        })
+        .unwrap();
+        link.socket.write_all(&[0]).unwrap();
+        let error = worker.join().unwrap();
+        assert!(matches!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn oversized_local_preview_keeps_current_state_and_stream_in_sync() {
+        use crate::remote::{local, Response, SessionCard, State};
+        let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let id = Identity::generate().unwrap();
+        let pin = id.public.clone();
+        let worker = std::thread::spawn(move || {
+            let mut link = Link::local_handshake(server, &id, None).unwrap();
+            let row = local::Row {
+                session: 2,
+                checkout: "/second".into(),
+                project: "/second".into(),
+                card: SessionCard {
+                    title: "x".repeat(MAX_RECORD),
+                    agent: grove_core::agent::Agent::Claude,
+                    identity: grove_core::storage::identity::ProjectIdentity::for_path("/second"),
+                    project: "Second".into(),
+                    branch: String::new(),
+                    status: "Ready".into(),
+                    tasks: None,
+                },
+            };
+            let state = State {
+                workspace: "First".into(),
+                local_sidebar: Some(local::Sidebar {
+                    workspace: 1,
+                    others: [(2, vec![row])].into(),
+                    truncated: false,
+                }),
+                ..Default::default()
+            };
+            link.put_response(Response::State(Box::new(state))).unwrap();
+            link.put_response(Response::State(Box::new(State {
+                text: "x".repeat(MAX_RECORD),
+                ..Default::default()
+            })))
+            .unwrap();
+            link.put_response(Response::Done("next".into())).unwrap();
+        });
+        let mut link =
+            Link::local_handshake(client, &Identity::generate().unwrap(), Some(&pin)).unwrap();
+        let Response::State(state) = link.get::<Response>().unwrap() else {
+            panic!()
+        };
+        assert_eq!(state.workspace, "First");
+        let index = state.local_sidebar.unwrap();
+        assert!(index.truncated && index.others.is_empty());
+        assert!(matches!(
+            link.get::<Response>().unwrap(),
+            Response::Error(_)
+        ));
+        assert!(matches!(link.get::<Response>().unwrap(), Response::Done(s) if s == "next"));
+        worker.join().unwrap();
+    }
 
     #[test]
     fn trickling_frame_cannot_extend_deadline() {

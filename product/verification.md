@@ -8,6 +8,18 @@ Verify typed and pasted code lookup, cancellation, alias persistence, connection
 
 ## Headless runtime verification
 
+On macOS the isolated desktop test exercises both the workspace menu and
+keyboard switcher with saved Codex and Claude conversations. It checks the
+session cards before an IPC reply, switches with the server paused, opens
+the selected transcript and checks the saved workspace. Run it with
+`RUST_MIN_STACK=16777216 GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove --bin grove local_workspace_sidebar -- --ignored --nocapture`.
+It requires the unified executable and Metal. Set `GROVE_WORKSPACE_QA_MANY=1`
+for 40 sessions per workspace or `GROVE_WORKSPACE_QA_COMPACT=1` for the narrow
+light appearance. The test reports time to sidebar data during selection
+and on the first update. Neither measures display latency. The fixtures
+use no live provider account. Repeat the desktop interaction and managed
+crash recovery checks on Linux and Windows.
+
 The Linux desktop check launches a terminal through the GUI, sends a timed
 command through another client, closes the window and checks that the
 command finished while the GUI was absent. It compares the server PID,
