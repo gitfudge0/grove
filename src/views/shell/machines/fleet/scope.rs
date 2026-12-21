@@ -2,6 +2,11 @@
 use super::*;
 use gpui::Focusable;
 
+// A deferred desktop update can leave the local server on an older protocol.
+pub(super) fn show_scope_action(key: &str, access: Access, state: &State) -> bool {
+    access == Access::Development && (key == local::KEY || state.scoped_start)
+}
+
 impl Choice {
     pub(super) fn validate_scope(&self, state: &State) -> Result<()> {
         if self.roots.is_empty() {
@@ -58,7 +63,13 @@ impl Fleet {
             return;
         };
         let client = panel.read(cx);
-        if client.access != Access::Development || !client.online || !client.state.scoped_start {
+        if !client.online || !show_scope_action(&key, client.access, &client.state) {
+            return;
+        }
+        if !client.state.scoped_start {
+            cx.emit(Attention(
+                "To use Across worktrees, reopen Grove and choose Restart and update. This stops running agents and terminals.".into(),
+            ));
             return;
         }
         let state = &client.state;
@@ -130,6 +141,20 @@ impl Fleet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deferred_local_update_keeps_scope_discoverable_without_granting_remote_access() {
+        let mut state = State::default();
+        assert!(show_scope_action(local::KEY, Access::Development, &state));
+        assert!(!show_scope_action("remote", Access::Development, &state));
+        state.scoped_start = true;
+        assert!(show_scope_action("remote", Access::Development, &state));
+        for key in [local::KEY, "remote"] {
+            for access in [Access::View, Access::Agents] {
+                assert!(!show_scope_action(key, access, &state));
+            }
+        }
+    }
+
     #[test]
     fn scoped_home_keeps_primary_and_rejects_lost_access_or_missing_secondary() {
         let mut state = State {

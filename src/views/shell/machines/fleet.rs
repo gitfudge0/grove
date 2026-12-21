@@ -909,8 +909,7 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
                 !scoped && p == &t.project,
             )
         }));
-        if panel.read(cx).access == Access::Development
-            && s.scoped_start
+        if scope::show_scope_action(&k, panel.read(cx).access, s)
             && (!s.projects.is_empty() || scoped)
         {
             projects.push(("Across worktrees…".into(), Pick::Across, scoped));
