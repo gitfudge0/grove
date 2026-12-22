@@ -6,6 +6,7 @@ use super::{
 };
 use crate::views::{
     components::focusable_inline_disclosure,
+    session_pane::TaskProgress,
     tokens::{
         CARD_LINE_SM_H, CONTROL_H, ICON_MD, ICON_SM, MOTION_SLOW_MS, RADIUS_CONTROL, SPACE_2XL,
         SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_SMALL,
@@ -136,6 +137,23 @@ pub(super) fn task_summary(list: &TaskList, phase: TaskPhase) -> TaskSummary {
     }
 }
 
+/// Use the stable checklist title here, even when the provider also supplies
+/// a running activity label. A retained checklist can outlive the run.
+pub(super) fn header_progress(list: &TaskList, phase: TaskPhase) -> TaskProgress {
+    let step = if list.all_done() {
+        Some("All tasks complete".to_owned())
+    } else if matches!(phase, TaskPhase::Running | TaskPhase::Waiting) {
+        list.current().map(|task| task.step.clone())
+    } else {
+        None
+    };
+    TaskProgress {
+        done: list.done(),
+        total: list.total(),
+        step,
+    }
+}
+
 /// One task mark; the running spinner steps through its frames unless motion is reduced.
 fn animated_task_mark(
     id: impl Into<gpui::ElementId>,
@@ -226,13 +244,18 @@ impl CodexView {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(usize, usize)> {
+        self.session_task_header(cx).map(|task| task.counts())
+    }
+
+    pub(in crate::views) fn session_task_header(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<TaskProgress> {
         self.task_view(cx).update(cx, |panel, cx| {
             panel.refresh(cx);
-            panel
-                .cache
-                .list
-                .as_ref()
-                .map(|list| (list.done(), list.total()))
+            let list = panel.cache.list.as_ref()?;
+            let phase = task_phase(panel.session.read(cx).state.status);
+            Some(header_progress(list, phase))
         })
     }
 }

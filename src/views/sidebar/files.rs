@@ -33,7 +33,7 @@ impl Sidebar {
         self.files_owner = self.selection.clone();
         if self.files_active && self.remote_files.is_none() {
             self.checkout_panel.side_chat_owner = None;
-            if self.pane_session(cx).is_some() {
+            if self.has_pane_layout(cx) {
                 self.checkout_panel.panel_motion = None;
             } else {
                 self.checkout_panel.hidden = false;
@@ -90,35 +90,29 @@ impl Sidebar {
         // Construct/retain the native transcript first. It owns its browser and draft.
         let mut body = self.render_content_body(window, cx);
         if self.dashboard_open && fleet::remote(cx) {
-            let Some(files) = self
-                .remote_files
-                .as_ref()
-                .filter(|files| fleet::home_files(cx).is_ok_and(|s| files.matches(&s)))
-            else {
-                self.remote_files = None;
-                self.files_active = false;
+            let Some(files) = self.remote_files.as_ref() else {
                 return body;
             };
-            if files.browser.read(cx).visible {
+            let viewing = files.browser.read(cx).visible;
+            if viewing {
                 body = files.browser.clone().into_any_element();
+                if self.session_frame(window, cx).single {
+                    self.checkout_panel.frame = None;
+                    return body;
+                }
             }
-            return div()
-                .size_full()
-                .min_h_0()
-                .min_w_0()
-                .flex()
-                .child(div().flex_1().min_w_0().min_h_0().child(body))
-                .child(
-                    div()
-                        .w(rpx(EXPLORER_WIDTH))
-                        .max_w(gpui::relative(0.4))
-                        .h_full()
-                        .flex_shrink_0()
-                        .child(files.explorer(window, cx)),
-                )
-                .into_any_element();
+            let explorer = files.explorer(window, cx);
+            return self.render_session_tool(
+                crate::views::session_pane::Tool::Files,
+                explorer,
+                body,
+                window,
+                cx,
+            );
         }
-        let browser = if let Some(Selection::Session(id) | Selection::Home(id)) = self.selection {
+        let browser = if self.dashboard_open {
+            None
+        } else if let Some(Selection::Session(id) | Selection::Home(id)) = self.selection {
             self.codex_views
                 .get(&id)
                 .map(|view| view.read(cx).file_browser.clone())
@@ -211,17 +205,17 @@ impl Sidebar {
                     crate::paths::path_basename(&root.to_string_lossy()),
                 )
             });
-        let in_session = self.pane_session(cx).is_some();
+        let in_pane = self.has_pane_layout(cx);
         let explorer = browser.update(cx, |browser, cx| {
-            browser.explorer(labels.0, labels.1, in_session, window, cx)
+            browser.explorer(labels.0, labels.1, in_pane, window, cx)
         });
-        if in_session {
+        if in_pane {
             if self.session_frame(window, cx).single && browser.read(cx).visible {
                 self.checkout_panel.frame = None;
                 return body;
             }
             return self.render_session_tool(
-                "Files",
+                crate::views::session_pane::Tool::Files,
                 explorer.into_any_element(),
                 body,
                 window,

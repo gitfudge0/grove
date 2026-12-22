@@ -209,6 +209,15 @@ pub fn export(theme: &str) -> Result<Snapshot, String> {
         ("text_body", TEXT_BODY),
         ("text_title", TEXT_TITLE),
         ("icon_sm", ICON_SM),
+        ("icon_lg", ICON_LG),
+        (
+            "pane_rail_face_size",
+            crate::views::components::PANE_RAIL_FACE_SIZE,
+        ),
+        (
+            "pane_rail_divider_w",
+            crate::views::components::PANE_RAIL_DIVIDER_W,
+        ),
         ("control_h", CONTROL_H),
         ("radius_control", RADIUS_CONTROL),
         ("radius_group", RADIUS_GROUP),
@@ -250,6 +259,7 @@ pub fn export(theme: &str) -> Result<Snapshot, String> {
         "list",
         "git-branch",
         "gallery",
+        "message-circle",
     ]
     .into_iter()
     .map(|name| {

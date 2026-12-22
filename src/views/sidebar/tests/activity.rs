@@ -313,12 +313,21 @@ fn transcript_file_links_open_checkout_for_codex_and_claude(cx: &mut gpui::TestA
     });
     // Exercise the browser -> transcript -> sidebar event chain for both
     // providers, with the explorer initially hidden and visible.
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
     for active in [false, true] {
         for id in ids.iter().copied() {
+            // Let the real frame mount the transcript and its header. The
+            // project menu uses GPUI window state scoped to the render pass.
             cx.update(|window, cx| {
                 sidebar.update(cx, |sidebar, cx| {
                     sidebar.navigate_to_session(id, window, cx);
-                    let _ = sidebar.terminal_content(id, false, window, cx);
+                });
+                window.simulate_next_frame(cx);
+                let _ = window.draw(cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                sidebar.update(cx, |sidebar, cx| {
                     let browser = sidebar.codex_views[&id].read(cx).file_browser.clone();
                     sidebar.files_active = active;
                     sidebar.files_owner = sidebar.selection.clone();

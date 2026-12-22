@@ -1,8 +1,8 @@
 //! Responsive panel placement, visibility, and transition geometry.
 
-use super::{motion, rpx, Duration, Instant, Selection, Sidebar, CARD_WIDTH};
+use super::{motion, rpx, Duration, Instant, Sidebar, CARD_WIDTH};
 use crate::views::tokens::{APPBAR_H, MODAL_W_LG, MOTION_BASE_MS, SPACE_20, SPACE_3XL};
-use gpui::prelude::{FluentBuilder, InteractiveElement, IntoElement, ParentElement, Styled};
+use gpui::prelude::{InteractiveElement, IntoElement, ParentElement, Styled};
 use gpui::{div, AnyElement, App, Context, Window};
 
 impl Sidebar {
@@ -14,7 +14,7 @@ impl Sidebar {
         let width = Self::logical_window_width(window);
         // Back on a compact page dismisses only the temporary presentation.
         // The user's split-view preference survives both opening and closing it.
-        if self.pane_session(cx).is_some() && self.session_frame(window, cx).single {
+        if self.has_pane_layout(cx) && self.session_frame(window, cx).single {
             let opening = self.checkout_panel.width_override != Some(width);
             self.checkout_panel.width_override = opening.then_some(width);
             self.checkout_panel.panel_motion = None;
@@ -27,7 +27,7 @@ impl Sidebar {
             cx.notify();
             return;
         }
-        let minimum = if self.pane_session(cx).is_some() {
+        let minimum = if self.has_pane_layout(cx) {
             super::pane::SPLIT_MIN
         } else {
             CARD_WIDTH + MODAL_W_LG
@@ -185,25 +185,11 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body = self.render_checkout_container_body(window, cx);
-        if !self.checkout_panel.toggle_available {
+        // Structured conversations own their restore button and tool rail.
+        if !self.checkout_panel.toggle_available || self.has_pane_layout(cx) {
             return body;
         }
-        let side_chat_available = !self.dashboard_open
-            && match self.selection {
-                Some(Selection::Session(id) | Selection::Home(id)) => self
-                    .runtime
-                    .read(cx)
-                    .registry
-                    .read(cx)
-                    .codex(id)
-                    .is_some_and(|session| !session.read(cx).is_deferred()),
-                _ => false,
-            };
-        let controls = self.side_container_controls(side_chat_available, window, cx);
-        let offset = self
-            .checkout_panel
-            .frame
-            .map_or(0., |f| f.width * self.panel_motion_width().unwrap_or(1.));
+        let controls = self.side_container_controls(window, cx);
         // This container survives Home/session navigation and panel dismissal.
         // Keep the toolbar outside the animated body so reopening stays reachable.
         div()
@@ -217,25 +203,18 @@ impl Sidebar {
                     .id("side-container-controls")
                     .debug_selector(|| "side-container-controls".into())
                     .absolute()
-                    .top(rpx(
-                        if self.pane_session(cx).is_some() && !self.shares_window_header {
-                            0.
-                        } else if self.shares_window_header {
-                            crate::views::tokens::APPBAR_TOP_INSET
-                        } else {
-                            SPACE_3XL
-                        },
-                    ))
-                    .right(rpx(if offset > 0. {
-                        offset
-                    } else if self.shares_window_header {
+                    .top(rpx(if self.shares_window_header {
+                        crate::views::tokens::APPBAR_TOP_INSET
+                    } else {
+                        SPACE_3XL
+                    }))
+                    .right(rpx(if self.shares_window_header {
                         crate::platform::window_chrome::trailing_inset(window)
                     } else {
                         0.
                     }))
                     .h(rpx(APPBAR_H))
-                    .pr(rpx(SPACE_20))
-                    .when(self.pane_session(cx).is_none(), |d| d.pl(rpx(SPACE_20)))
+                    .px(rpx(SPACE_20))
                     .flex()
                     .items_center()
                     .child(controls),

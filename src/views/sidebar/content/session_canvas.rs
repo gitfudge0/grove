@@ -6,9 +6,11 @@ use super::{
     SettingsState, Sidebar, TerminalView, ViewMode, HEADER_BREADCRUMB_MAX_W,
     HEADER_STATUS_LABEL_MIN_W, SESSION_HEADER_H, SESSION_ICON_SLOT,
 };
+use crate::views::session_pane::{self as pane, header};
 use crate::views::tokens::{
-    APPBAR_H, CHROME_CONTROL_H, ICON_LG, ICON_SM, MODAL_W_XL, MOTION_FAST_MS, RADIUS_CONTROL,
-    RADIUS_PANEL, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_BODY, TEXT_MICRO, TEXT_SMALL,
+    APPBAR_H, CHROME_CONTROL_H, ICON_LG, ICON_MD, ICON_SM, MODAL_W_XL, MOTION_FAST_MS,
+    RADIUS_CONTROL, RADIUS_PANEL, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_BODY, TEXT_MICRO,
+    TEXT_SMALL,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -315,11 +317,17 @@ impl Sidebar {
             self.selection,
             Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id
         );
+        let live = native.is_some() && !grid;
+        let header_width = f32::from(bounds.get().size.width)
+            / (f32::from(window.rem_size()) / crate::zoom::REM_BASE);
         let tight = !grid
             && bounds.get().size.width
                 < rpx(crate::views::session_pane::HEADER_PATH_MIN).to_pixels(window.rem_size());
-        let compact_status =
-            bounds.get().size.width <= rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size());
+        let compact_status = if live {
+            header_width < header::STATUS_MIN_WIDTH
+        } else {
+            bounds.get().size.width <= rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size())
+        };
         let toggle_width = CHROME_CONTROL_H + 2. * crate::views::tokens::SIDEBAR_CONTENT_INSET;
         let caption_width = crate::platform::window_chrome::trailing_inset(window);
         self.shares_window_header = !cfg!(target_os = "macos")
@@ -345,18 +353,22 @@ impl Sidebar {
             .child(
                 gpui::canvas(
                     move |rect, window, cx| {
-                        let threshold = rpx(MODAL_W_XL).to_pixels(window.rem_size());
-                        let was_wide = bounds.get().size.width > threshold;
-                        let compact_threshold =
-                            rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size());
-                        let was_compact = bounds.get().size.width <= compact_threshold;
-                        let tight_threshold = rpx(crate::views::session_pane::HEADER_PATH_MIN)
-                            .to_pixels(window.rem_size());
-                        let was_tight = bounds.get().size.width < tight_threshold;
-                        bounds.set(rect);
-                        if was_wide != (rect.size.width > threshold)
-                            || was_compact != (rect.size.width <= compact_threshold)
-                            || was_tight != (rect.size.width < tight_threshold)
+                        let before = bounds.replace(rect).size.width;
+                        let after = rect.size.width;
+                        let wide = rpx(MODAL_W_XL).to_pixels(window.rem_size());
+                        let crossed = |width| {
+                            let threshold = rpx(width).to_pixels(window.rem_size());
+                            (before < threshold) != (after < threshold)
+                        };
+                        if (before > wide) != (after > wide)
+                            || crossed(pane::HEADER_PATH_MIN)
+                            || crossed(header::STATUS_MIN_WIDTH)
+                            || crossed(header::COMPACT_WIDTH)
+                            || crossed(header::METER_MIN_WIDTH)
+                            || (before
+                                <= rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size()))
+                                != (after
+                                    <= rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size()))
                         {
                             cx.notify(header_owner);
                         }
@@ -396,14 +408,15 @@ impl Sidebar {
                     }),
                 )
             });
+        let agent_size = if live { header::PROVIDER_SIZE } else { ICON_LG };
         let agent_icon = div()
             .debug_selector(move || format!("session-header-provider-{}", id.raw()))
-            .w(rpx(SESSION_ICON_SLOT))
+            .w(rpx(if live { agent_size } else { SESSION_ICON_SLOT }))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .child(icon(meta.agent.icon_name(), ICON_LG, c::FG()));
+            .child(icon(meta.agent.icon_name(), agent_size, c::FG()));
         let status_kind = crate::views::status::session_kind(status_label);
         let status = div()
             .id(("header-status", id.raw()))
@@ -414,7 +427,7 @@ impl Sidebar {
             .flex()
             .items_center()
             .gap(rpx(SPACE_SM))
-            .text_size(rpx(TEXT_MICRO))
+            .text_size(rpx(if live { TEXT_SMALL } else { TEXT_MICRO }))
             .text_color(status_kind.color())
             .whitespace_nowrap()
             .child(crate::views::status::mark(
@@ -429,136 +442,216 @@ impl Sidebar {
             format!("canvas-session-status-{}-{}", id.raw(), status_label),
             cx,
         );
-        let task_progress = if grid {
-            native.as_ref().and_then(|native| {
-                self.header_task_progress(id, native.read(cx).state.status, window, cx)
-            })
-        } else if active
-            && self.checkout_panel.toggle_available
-            && (self.checkout_panel.frame.is_none()
-                || self.files_active
-                || self.checkout_panel.side_chat_owner.is_some()
-                || self
-                    .checkout_panel
-                    .pages
-                    .get(&id)
-                    .is_some_and(|s| s.page != crate::views::session_pane::Page::Session))
-        {
-            self.codex_views
-                .get(&id)
-                .and_then(|view| {
-                    view.update(
+        if live {
+            let editing = self
+                .title_edit
+                .as_ref()
+                .is_some_and(|edit| edit.session == id);
+            let can_open = active && self.checkout_panel.toggle_available;
+            let shown = self.checkout_panel.frame.is_some();
+            let nav = self.pane_navigation(cx);
+            let state = self.checkout_panel.pages.entry(id).or_default();
+            let tool = if !shown {
+                state.hidden_tool
+            } else if self.files_active {
+                Some(pane::Tool::Files)
+            } else {
+                self.checkout_panel
+                    .side_chat_owner
+                    .as_ref()
+                    .map(|_| pane::Tool::SideChat)
+            };
+            let info = header::Header {
+                width: header_width,
+                shown,
+                destination: nav.destination(state.page, tool),
+                unseen: state.outputs.unseen(),
+                progress: native_view.as_ref().and_then(|view| {
+                    view.update(cx, crate::views::codex_view::CodexView::session_task_header)
+                }),
+            };
+            let restore = (can_open && !shown).then(|| {
+                info.restore(cx.listener(|this, _, w, cx| this.restore_session_pane(w, cx)))
+                    .track_focus(state.toggle_focus(cx))
+            });
+            let title = self.session_header_title(id, &task, true, None, window, cx);
+            let scope = breadcrumb_project
+                .filter(|_| !editing && !meta.project.is_empty())
+                .map(|(index, project_path)| {
+                    use crate::views::components;
+                    let owner = cx.weak_entity();
+                    let checkout = meta.wt_path.clone();
+                    let project = meta.project.clone();
+                    let symbol = crate::views::components::project_symbol_for_path(
+                        &project_path,
+                        ICON_MD,
                         cx,
-                        crate::views::codex_view::CodexView::session_task_progress,
+                    );
+                    header::project_menu(
+                        ("session-project", id.raw()),
+                        project.clone(),
+                        symbol,
+                        info.compact(),
+                        move |_, _| {
+                            [
+                                ("Project", "folder", &project, &project_path),
+                                ("Checkout", "git-branch", &location, &checkout),
+                            ]
+                            .into_iter()
+                            .map(|(kind, glyph, name, target)| {
+                                let owner = owner.clone();
+                                let path = project_path.clone();
+                                let target = target.clone();
+                                components::project_menu_action(format!("{kind}   {name}"), glyph)
+                                    .on_click(move |_, w, cx| {
+                                        let _ = owner.update(cx, |this, cx| {
+                                            if this.pane_session(cx) == Some(id) {
+                                                this.open_dashboard_for_checkout(
+                                                    index, &path, &target, w, cx,
+                                                );
+                                            }
+                                        });
+                                    })
+                            })
+                            .collect()
+                        },
+                        window,
+                        cx,
+                    )
+                });
+            let identity = info.identity(
+                agent_icon,
+                title,
+                (!editing).then_some(status.into_any_element()),
+                cx.listener(|this, _, w, cx| this.select_session_page(pane::Page::Session, w, cx)),
+            );
+            header = header
+                .h(rpx(pane::HEADER_H))
+                .border_b_1()
+                .border_color(c::BORDER_SOFT())
+                .gap(rpx(SPACE_LG))
+                .child(
+                    identity.debug_selector(move || format!("terminal-header-left-{}", id.raw())),
+                )
+                .when(self.shares_window_header, |h| {
+                    h.child(
+                        crate::views::shell::Shell::window_drag_area("session-window-drag")
+                            .w(rpx(CHROME_CONTROL_H))
+                            .h_full(),
                     )
                 })
-                .map(|progress| {
-                    crate::views::session_pane::task_shortcut(
-                        progress,
-                        tight || (compact_status && progress.1 >= 100),
-                        cx.listener(|this, _, w, cx| {
-                            this.select_session_page(
-                                crate::views::session_pane::Page::Session,
-                                w,
-                                cx,
-                            );
-                        }),
-                    )
-                    .into_any_element()
-                })
-        } else {
-            None
-        };
-        let header_status = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(rpx(SPACE_MD))
-            .child(status)
-            .when_some(task_progress, gpui::ParentElement::child)
-            .into_any_element();
-        let breadcrumbs = (!tight && (home || !meta.project.is_empty())).then(|| {
-            self.session_breadcrumbs(
-                id,
-                if home {
-                    workspace
-                } else {
-                    meta.project.clone()
-                },
-                if home { "~".into() } else { location },
-                breadcrumb_project,
-                &meta.wt_path,
-                window,
-                cx,
-            )
-        });
-        header = header
-            .h(rpx(if grid { SESSION_HEADER_H } else { APPBAR_H }))
-            .child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "terminal-header-left-{}",
-                        id.raw()
-                    )))
-                    .debug_selector(move || format!("terminal-header-left-{}", id.raw()))
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(rpx(SPACE_LG))
-                    .child(
+                .when(scope.is_some() || restore.is_some(), |h| {
+                    h.child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .debug_selector(move || format!("terminal-header-right-{}", id.raw()))
                             .flex()
                             .items_center()
-                            .gap(rpx(SPACE_MD))
-                            .text_size(rpx(TEXT_BODY))
-                            .text_color(c::FG_MUTE())
-                            .when_some(breadcrumbs, gpui::ParentElement::child)
-                            .child(agent_icon)
-                            .child(self.session_header_title(
-                                id,
-                                &task,
-                                native.is_some(),
-                                header_status,
-                                window,
-                                cx,
-                            ))
-                            .when(self.shares_window_header, |identity| {
-                                identity.child(
-                                    crate::views::shell::Shell::window_drag_area(
-                                        "session-window-drag",
-                                    )
-                                    .flex_1()
-                                    .min_w(rpx(CHROME_CONTROL_H))
-                                    .h(rpx(APPBAR_H)),
-                                )
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "terminal-header-right-{}",
-                        id.raw()
-                    )))
-                    .debug_selector(move || format!("terminal-header-right-{}", id.raw()))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(rpx(SPACE_MD))
-                    .when(
-                        !grid
-                            && self.checkout_panel.toggle_available
-                            && (native.is_some()
-                                || self.checkout_panel.hidden
-                                || Self::logical_window_width(window)
-                                    < super::super::checkout_panel::WIDE_VIEWPORT),
-                        |actions| actions.w(rpx(CHROME_CONTROL_H * 3. + SPACE_MD * 2. + SPACE_3XL)),
+                            .gap(rpx(SPACE_LG))
+                            .flex_shrink_0()
+                            .children(scope)
+                            .children(restore),
                     )
-                    .when(grid, |actions| actions.child(close)),
-            );
+                });
+        } else {
+            let task_progress = if grid {
+                native.as_ref().and_then(|native| {
+                    self.header_task_progress(id, native.read(cx).state.status, window, cx)
+                })
+            } else {
+                None
+            };
+            let header_status = div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(rpx(SPACE_MD))
+                .child(status)
+                .when_some(task_progress, gpui::ParentElement::child)
+                .into_any_element();
+            let breadcrumbs = (!tight && (home || !meta.project.is_empty())).then(|| {
+                self.session_breadcrumbs(
+                    id,
+                    if home {
+                        workspace
+                    } else {
+                        meta.project.clone()
+                    },
+                    if home { "~".into() } else { location },
+                    breadcrumb_project,
+                    &meta.wt_path,
+                    window,
+                    cx,
+                )
+            });
+            header = header
+                .h(rpx(if grid { SESSION_HEADER_H } else { APPBAR_H }))
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "terminal-header-left-{}",
+                            id.raw()
+                        )))
+                        .debug_selector(move || format!("terminal-header-left-{}", id.raw()))
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(rpx(SPACE_LG))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(rpx(SPACE_MD))
+                                .text_size(rpx(TEXT_BODY))
+                                .text_color(c::FG_MUTE())
+                                .when_some(breadcrumbs, gpui::ParentElement::child)
+                                .child(agent_icon)
+                                .child(self.session_header_title(
+                                    id,
+                                    &task,
+                                    native.is_some(),
+                                    Some(header_status),
+                                    window,
+                                    cx,
+                                ))
+                                .when(self.shares_window_header, |identity| {
+                                    identity.child(
+                                        crate::views::shell::Shell::window_drag_area(
+                                            "session-window-drag",
+                                        )
+                                        .flex_1()
+                                        .min_w(rpx(CHROME_CONTROL_H))
+                                        .h(rpx(APPBAR_H)),
+                                    )
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "terminal-header-right-{}",
+                            id.raw()
+                        )))
+                        .debug_selector(move || format!("terminal-header-right-{}", id.raw()))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(rpx(SPACE_MD))
+                        .when(
+                            !grid
+                                && self.checkout_panel.toggle_available
+                                && (self.checkout_panel.hidden
+                                    || Self::logical_window_width(window)
+                                        < super::super::checkout_panel::WIDE_VIEWPORT),
+                            |actions| {
+                                actions.w(rpx(CHROME_CONTROL_H * 3. + SPACE_MD * 2. + SPACE_3XL))
+                            },
+                        )
+                        .when(grid, |actions| actions.child(close)),
+                );
+        }
         let header = if grid {
             let selected = matches!(
                 self.selection,

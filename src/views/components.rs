@@ -17,28 +17,50 @@ pub fn content_header() -> Div {
         .gap(rpx(SPACE_LG))
 }
 
-/// A navigation tab's measured face. The enclosing tab owns focus, actions and badges.
-pub(crate) fn pane_tab_face(selected: bool) -> Div {
+/// The enclosing navigation control owns focus, actions and badges.
+fn pane_navigation_face(selected: bool) -> Div {
     div()
         .flex()
         .w_full()
         .min_w_0()
-        .h(rpx(ICON_BTN_W))
-        .px(rpx(SPACE_SM))
         .items_center()
         .justify_center()
-        .gap(rpx(SPACE_SM))
         .rounded(rpx(RADIUS_GROUP))
         .bg(if selected {
             c::BG_HOVER()
         } else {
             c::BG_RAIL()
         })
+}
+
+pub(crate) fn pane_tab_face(selected: bool) -> Div {
+    pane_navigation_face(selected)
+        .h(rpx(ICON_BTN_W))
+        .px(rpx(SPACE_SM))
+        .gap(rpx(SPACE_SM))
         .font_family(crate::fonts::UI_FAMILY)
         .text_size(rpx(TEXT_SMALL))
         .line_height(rpx(TEXT_SMALL))
         .whitespace_nowrap()
         .text_color(if selected { c::FG() } else { c::FG_DIM() })
+}
+
+/// The 40px rail leaves 31px for each face after its hairline and two insets.
+pub(crate) const PANE_RAIL_FACE_SIZE: f32 = 31.;
+pub(crate) const PANE_RAIL_DIVIDER_W: f32 = 18.;
+
+pub(crate) fn pane_rail_face(selected: bool) -> Div {
+    pane_navigation_face(selected)
+        .flex_shrink_0()
+        .h(rpx(PANE_RAIL_FACE_SIZE))
+        .group_hover("neutral-control", |style| style.bg(c::BG_HOVER()))
+}
+
+pub(crate) fn pane_rail_divider() -> Div {
+    div()
+        .w(rpx(PANE_RAIL_DIVIDER_W))
+        .h(gpui::px(1.))
+        .bg(c::BORDER())
 }
 
 /// Decorative leading icon for a title and supporting description.
@@ -921,11 +943,16 @@ pub fn dense_action_with_colors(
         .rounded(rpx(recipe.radius).to_pixels(window.rem_size()))
 }
 
+fn project_glyph(identity: grove_core::storage::identity::ProjectIdentity) -> &'static str {
+    use grove_core::storage::identity::SYMBOLS;
+    SYMBOLS
+        .get(usize::from(identity.symbol))
+        .unwrap_or(&SYMBOLS[0])
+        .0
+}
+
 /// Decorative project identity. The adjacent full name owns the accessible identity.
 pub fn project_symbol(identity: grove_core::storage::identity::ProjectIdentity, size: f32) -> Div {
-    let symbol = grove_core::storage::identity::SYMBOLS
-        .get(usize::from(identity.symbol))
-        .unwrap_or(&grove_core::storage::identity::SYMBOLS[0]);
     div()
         .size(rpx(size))
         .flex_shrink_0()
@@ -933,7 +960,7 @@ pub fn project_symbol(identity: grove_core::storage::identity::ProjectIdentity, 
         .items_center()
         .justify_center()
         .child(crate::icons::icon(
-            symbol.0,
+            project_glyph(identity),
             size,
             c::PROJECT_IDENTITY(identity.color),
         ))
@@ -950,50 +977,28 @@ pub(crate) fn project_menu(
     .full_width_separators()
 }
 
-pub(crate) fn no_project_picker_row() -> Stateful<Div> {
-    div()
-        .id("destination-no-project")
-        .flex_1()
-        .min_w_0()
-        .aria_label("No project")
-        .flex()
-        .items_center()
-        .gap(rpx(SPACE_LG))
-        .child(
-            div()
-                .size(rpx(ICON_SM))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(crate::icons::icon("home", ICON_SM, c::FG_DIM())),
-        )
-        .child("No project")
+/// Keep the visible name on the menu item itself so assistive technology
+/// can announce the highlighted destination when navigating with the keyboard.
+pub(crate) fn project_picker_item(
+    name: impl Into<gpui::SharedString>,
+    identity: grove_core::storage::identity::ProjectIdentity,
+) -> gpui_component::menu::PopupMenuItem {
+    gpui_component::menu::PopupMenuItem::new(name).icon(
+        gpui_component::Icon::default()
+            .path(format!("icons/{}.svg", project_glyph(identity)))
+            .text_color(c::PROJECT_IDENTITY(identity.color)),
+    )
 }
 
-/// The local and host-backed Home menus share the same icon slot and label.
-pub(crate) fn project_picker_row(
-    idx: usize,
-    name: &str,
-    symbol: grove_core::storage::identity::ProjectIdentity,
-) -> Stateful<Div> {
-    div()
-        .id(format!("destination-project-{idx}"))
-        .flex_1()
-        .min_w_0()
-        .aria_label(name.to_owned())
-        .flex()
-        .items_center()
-        .gap(rpx(SPACE_LG))
-        .child(
-            div()
-                .size(rpx(ICON_SM))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(project_symbol(symbol, ICON_SM)),
-        )
-        .child(div().min_w_0().truncate().child(name.to_owned()))
+pub(crate) fn project_menu_action(
+    label: impl Into<gpui::SharedString>,
+    glyph: &str,
+) -> gpui_component::menu::PopupMenuItem {
+    gpui_component::menu::PopupMenuItem::new(label).icon(
+        gpui_component::Icon::default()
+            .path(format!("icons/{glyph}.svg"))
+            .text_color(c::FG_DIM()),
+    )
 }
 
 pub fn project_symbol_for_path(path: &str, size: f32, cx: &App) -> Div {

@@ -145,12 +145,17 @@ export function auditSource(document, snapshot, native) {
     expected.set(id, record);
   }
   function walk(node) {
-    const allowed = ['row', 'column', 'surface', 'text', 'icon', 'dense_action', 'checkout_row', 'tab_face'];
+    const allowed = ['row', 'column', 'surface', 'text', 'icon', 'dense_action', 'checkout_row', 'tab_face', 'rail_face', 'rail_divider'];
     if (!allowed.includes(node.kind)) fail(`${node.id}.source.kind`, allowed, node.kind);
     add(node.id, { kind: node.kind, source: node });
     const originalText = node.text_binding ? document.values?.[node.text_binding] : node.text;
     if (node.kind === 'text') expected.get(node.id).text = { source: originalText, size: snapshot.tokens[node.text_role] * ratio, color: node.color ?? 'foreground', truncate: node.layout.text_policy === 'truncate' };
     if (node.kind === 'icon') expected.get(node.id).icon = node.icon;
+    if (node.kind === 'rail_face') {
+      if (!node.icon || !node.text || node.text_role || !['foreground', 'supporting'].includes(node.color))
+        fail(`${node.id}.source.rail_face`, 'named catalog icon with navigation color', node);
+      add(`${node.id}-icon`, { kind: 'icon', source: node, icon: node.icon, color: node.color, icon_size: snapshot.tokens.icon_lg });
+    }
     if (['dense_action', 'checkout_row', 'tab_face'].includes(node.kind)) {
       const action = node.kind === 'dense_action';
       const tab = node.kind === 'tab_face';
@@ -199,12 +204,29 @@ export function auditSource(document, snapshot, native) {
       numeric(`${id}.source.icon_width`, (spec.icon_size ?? snapshot.tokens.icon_sm) * ratio, actual.bounds?.width);
       numeric(`${id}.source.icon_height`, (spec.icon_size ?? snapshot.tokens.icon_sm) * ratio, actual.bounds?.height);
     }
-    if (spec.kind === 'tab_face') {
+    if (spec.kind === 'tab_face' || spec.kind === 'rail_face') {
       const role = spec.source.color === 'foreground' ? 'hover' : 'rail';
       if (actual.paint?.kind !== 'rounded_rect' || !sameNativeColor(actual.paint?.fill_rgba, snapshot.colors_rgba?.[role]))
         fail(`${id}.source.tab`, role, actual.paint);
       numeric(`${id}.source.radius`, snapshot.tokens.radius_group * ratio, actual.paint?.radius);
-      numeric(`${id}.source.height`, snapshot.tokens.icon_btn_w * ratio, actual.bounds.height);
+      if (spec.kind === 'rail_face') {
+        const size = snapshot.tokens.pane_rail_face_size * ratio;
+        const inset = (size - snapshot.tokens.icon_lg * ratio) / 2;
+        const icon = native.nodes[`${id}-icon`]?.bounds;
+        numeric(`${id}.source.width`, size, actual.bounds?.width);
+        numeric(`${id}.source.height`, size, actual.bounds?.height);
+        numeric(`${id}.source.icon_x`, actual.bounds?.x + inset, icon?.x);
+        numeric(`${id}.source.icon_y`, actual.bounds?.y + inset, icon?.y);
+        if (actual.text) fail(`${id}.source.text`, 'icon only', actual.text);
+      } else numeric(`${id}.source.height`, snapshot.tokens.icon_btn_w * ratio, actual.bounds.height);
+    }
+    if (spec.kind === 'rail_divider') {
+      const width = snapshot.tokens.pane_rail_divider_w * ratio;
+      if (actual.paint?.kind !== 'surface' || actual.paint.radius !== 0 || !sameNativeColor(actual.paint.fill_rgba, snapshot.colors_rgba?.border))
+        fail(`${id}.source.divider`, 'border role with zero radius', actual.paint);
+      numeric(`${id}.source.width`, width, actual.bounds?.width);
+      numeric(`${id}.source.height`, 1, actual.bounds?.height);
+      numeric(`${id}.source.x`, (document.fixture.viewport?.width - width) / 2, actual.bounds?.x);
     }
     if (spec.kind === 'dense_action') {
       const state = spec.source.state;
@@ -229,7 +251,7 @@ export function comparePaint(native, browser) {
   };
   let paints = 0;
   for (const [id, node] of Object.entries(native.nodes ?? {})) {
-    if (!['dense_action', 'tab_face', 'surface', 'text', 'icon'].includes(node.kind)) continue;
+    if (!['dense_action', 'tab_face', 'rail_face', 'rail_divider', 'surface', 'text', 'icon'].includes(node.kind)) continue;
     const expected = node.paint, actual = browser.nodes?.[id]?.paint;
     if (!expected || !actual) { fail(`${id}.paint`, 'native and independently observed browser paint', null); continue; }
     paints++;
@@ -669,11 +691,11 @@ export function measureBrowserDocument({ expectedSvgSources = {}, measuredRefere
   for (const [id, entry] of Object.entries(nodes)) {
     const element = [...document.querySelectorAll('[data-node]')].find(e => e.getAttribute('data-node') === id);
     const target = [...document.querySelectorAll('[data-text]')].find(e => e.getAttribute('data-text') === id);
-    if (['dense_action', 'tab_face', 'surface'].includes(entry.kind) && element instanceof SVGRectElement) {
+    if (['dense_action', 'tab_face', 'rail_face', 'rail_divider', 'surface'].includes(entry.kind) && element instanceof SVGRectElement) {
       const style = getComputedStyle(element); ancestry(element); unitMatrix(element, id);
       const radius = Number.parseFloat(style.rx), radiusY = style.ry === 'auto' ? radius : Number.parseFloat(style.ry);
       if (style.fillOpacity !== '1' || style.stroke !== 'none') errors.push(`${id}: unsupported rect stroke/fill opacity`);
-      entry.paint = { kind: entry.kind === 'surface' ? 'surface' : 'rounded_rect', html_fill: style.fill === 'none' ? null : color(style.fill)?.slice(0, 3), fill_none: style.fill === 'none', paint_elision: element.getAttribute('data-paint-elision'), radius, radius_y: radiusY };
+      entry.paint = { kind: ['surface', 'rail_divider'].includes(entry.kind) ? 'surface' : 'rounded_rect', html_fill: style.fill === 'none' ? null : color(style.fill)?.slice(0, 3), fill_none: style.fill === 'none', paint_elision: element.getAttribute('data-paint-elision'), radius, radius_y: radiusY };
     } else if (entry.text && target) {
       const glyph = target.querySelector('text[data-glyph]') ?? target, style = getComputedStyle(glyph); ancestry(glyph);
       const shaping = Object.fromEntries(['fontStyle', 'fontKerning', 'fontFeatureSettings', 'fontVariantLigatures', 'letterSpacing', 'wordSpacing', 'textTransform', 'textAnchor', 'direction', 'writingMode'].map(k => [k, style[k]]));
@@ -713,7 +735,7 @@ export function measureBrowserDocument({ expectedSvgSources = {}, measuredRefere
       if (primitive.matches('text[data-glyph]') && primitive.closest('g[data-layout-mode="native-measured"]')) continue;
       if (primitive.matches('rect[data-node],rect[data-linebox],rect[data-textbox]')) {
         const style = getComputedStyle(primitive);
-        if (['dense_action', 'tab_face', 'surface'].includes(primitive.getAttribute('data-kind'))) continue;
+        if (['dense_action', 'tab_face', 'rail_face', 'rail_divider', 'surface'].includes(primitive.getAttribute('data-kind'))) continue;
         if (style.fill === 'none' && style.stroke === 'none') continue;
       }
       errors.push(`Unowned painted SVG primitive: ${primitive.localName}`);

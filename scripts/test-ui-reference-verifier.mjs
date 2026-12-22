@@ -134,6 +134,40 @@ test('source audit derives expectations from the authored document and native de
   const { document, snapshot, native } = sourceFixture();
   assert.equal(auditSource(document, snapshot, native).status, 'passed');
 });
+test('rail source audit requires centered icon-only faces and a one-pixel inset divider', () => {
+  const { document, snapshot, native } = sourceFixture();
+  const { rail, supporting } = snapshot.colors_rgba;
+  Object.assign(snapshot.colors_rgba, { foreground: [1, 1, 1, 1], hover: [.15, .15, .15, 1], border: [.3, .3, .3, 1] });
+  Object.assign(snapshot.tokens, { icon_lg: 16, radius_group: 6, pane_rail_face_size: 31, pane_rail_divider_w: 18 });
+  document.fixture.viewport = { width: 39, height: 100 };
+  document.root = { id: 'root', kind: 'surface', children: [
+    { id: 'session', kind: 'rail_face', text: 'Session', icon: 'play', color: 'foreground' },
+    { id: 'divider', kind: 'rail_divider' },
+    { id: 'chat', kind: 'rail_face', text: 'Side chat', icon: 'play', color: 'supporting' },
+  ] };
+  const icon = native.nodes['run-icon'].paint;
+  native.nodes = {
+    root: { kind: 'surface', paint: { kind: 'surface', radius: 0, fill_rgba: rail } },
+    divider: { kind: 'rail_divider', bounds: { x: 10.5, y: 43, width: 18, height: 1 }, paint: { kind: 'surface', radius: 0, fill_rgba: snapshot.colors_rgba.border } },
+  };
+  for (const [id, y, fill_rgba, foreground_rgba] of [['session', 4, snapshot.colors_rgba.hover, snapshot.colors_rgba.foreground], ['chat', 52, rail, supporting]]) {
+    native.nodes[id] = { kind: 'rail_face', bounds: { x: 4, y, width: 31, height: 31 }, paint: { kind: 'rounded_rect', radius: 6, fill_rgba } };
+    native.nodes[`${id}-icon`] = { kind: 'icon', bounds: { x: 11.5, y: y + 7.5, width: 16, height: 16 }, paint: { ...icon, foreground_rgba } };
+  }
+  assert.equal(auditSource(document, snapshot, native).status, 'passed');
+  for (const mutate of [
+    nodes => { nodes['session-icon'].bounds.x += .5; },
+    nodes => { nodes.chat.bounds.width = 30; },
+    nodes => { nodes.chat.paint.fill_rgba = snapshot.colors_rgba.hover; },
+    nodes => { nodes['chat-label'] = { kind: 'text' }; },
+    nodes => { nodes.divider.bounds.height = 2; },
+    nodes => { nodes.divider.paint.fill_rgba = rail; },
+  ]) {
+    const changed = structuredClone(native);
+    mutate(changed.nodes);
+    assert.equal(auditSource(document, snapshot, changed).status, 'failed');
+  }
+});
 test('source audit accepts semantic key reordering without reconstructing Rust document hashes', () => {
   const { document, snapshot, native } = sourceFixture();
   const reverse = value => Array.isArray(value) ? value.map(reverse) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).reverse().map(([k, v]) => [k, reverse(v)])) : value;

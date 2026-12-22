@@ -720,6 +720,28 @@ fn task_summary_reads_per_state() {
 }
 
 #[test]
+fn header_shows_checklist_titles_only_while_the_current_step_is_relevant() {
+    use crate::views::codex_view::task_strip::header_progress;
+    use TaskStatus::{Completed, InProgress, Pending};
+    let list = task_list(&[Completed, InProgress, Pending]);
+    for phase in [TaskPhase::Running, TaskPhase::Waiting] {
+        let header = header_progress(&list, phase);
+        assert_eq!(header.counts(), (1, 3));
+        assert_eq!(header.step.as_deref(), Some("Step 1"));
+    }
+    for phase in [TaskPhase::Stale, TaskPhase::Halted] {
+        assert_eq!(header_progress(&list, phase).step, None);
+    }
+    assert_eq!(
+        header_progress(&task_list(&[Pending]), TaskPhase::Running).step,
+        None
+    );
+    let finished = header_progress(&task_list(&[Completed; 3]), TaskPhase::Stale);
+    assert_eq!(finished.counts(), (3, 3));
+    assert_eq!(finished.step.as_deref(), Some("All tasks complete"));
+}
+
+#[test]
 fn task_cache_tracks_checklist_edits_without_reprojecting_streaming_text() {
     let mut items: codex::TranscriptItems = vec![
         json!({"id":"u1", "type":"userMessage", "content":[{"text":"Go"}]}),

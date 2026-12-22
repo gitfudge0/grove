@@ -773,7 +773,7 @@ impl FileBrowser {
         &mut self,
         project: String,
         worktree: String,
-        in_session: bool,
+        in_pane: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -838,8 +838,7 @@ impl FileBrowser {
             }
         }
         let rows = self.rows(window, cx);
-        // Session tools already own the full-height rail and its header.
-        let tree = if in_session {
+        let tree = if in_pane {
             div().min_w_0().flex().flex_col()
         } else {
             project_field_well(false, false).h_auto()
@@ -850,14 +849,14 @@ impl FileBrowser {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(!in_session, |d| {
+            .when(!in_pane, |d| {
                 d.bg(c::BG()).child(div().h(rpx(APPBAR_H)).flex_shrink_0())
             })
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .when(!in_session, |d| d.p(rpx(SPACE_3XL)))
+                    .when(!in_pane, |d| d.p(rpx(SPACE_3XL)))
                     .flex()
                     .flex_col()
                     .child(

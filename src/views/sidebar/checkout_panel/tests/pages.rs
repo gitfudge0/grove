@@ -114,7 +114,7 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 }
 
 #[gpui::test]
-fn pane_tabs_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppContext) {
+fn pane_rail_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppContext) {
     let repo = checkout();
     let path = repo.path().to_str().unwrap();
     cx.update(|cx| init(path, cx));
@@ -126,6 +126,43 @@ fn pane_tabs_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppConte
     assert_eq!(pane.top(), px(0.));
     assert_eq!(pane.bottom(), px(850.));
     assert_eq!(pane.size.width, px(pane::DEFAULT_WIDTH));
+    let heading = bounds(cx, "session-pane-heading");
+    let rail = bounds(cx, "session-pane-rail");
+    let activity = bounds(cx, "session-header-activity");
+    let title = bounds(cx, "session-header-title-1");
+    let header = bounds(cx, "terminal-header-1");
+    assert_eq!(heading.bottom(), header.bottom());
+    assert_eq!(heading.size.height, px(pane::HEADER_H));
+    assert_eq!(rail.size.width, px(pane::RAIL_W));
+    assert_eq!(rail.right(), pane.right());
+    assert_eq!(rail.top(), heading.bottom());
+    assert_eq!(rail.bottom(), pane.bottom());
+    assert!(activity.top() >= title.bottom());
+    assert!(bounds(cx, "session-header-step").right() <= bounds(cx, "session-project-menu").left());
+    assert!(
+        bounds(cx, "session-header-meter").left() >= bounds(cx, "session-header-status-1").right()
+    );
+    assert!(cx.debug_bounds("side-container-controls").is_none());
+    assert!(cx.debug_bounds("side-chat-toggle").is_none());
+    assert!(cx.debug_bounds("files-toggle").is_none());
+    assert!(bounds(cx, "session-panel-toggle").left() >= pane.left());
+    assert_eq!(bounds(cx, "session-page-session").right(), rail.left());
+    let mut bottom = heading.bottom();
+    for tab in [
+        "session-tab-session",
+        "session-tab-changes",
+        "session-tab-artifacts",
+        "session-tab-files",
+        "session-tab-chat",
+    ] {
+        let rect = bounds(cx, tab);
+        assert!(
+            rect.top() > bottom && rect.left() > rail.left() && rect.right() < rail.right(),
+            "{tab}: {rect:?}"
+        );
+        assert_eq!(rect.size.width, rect.size.height);
+        bottom = rect.bottom();
+    }
     let composer = bounds(cx, "codex-composer");
     let tasks = bounds(cx, "codex-task-list");
     assert!(composer.right() <= pane.left() && pane.left() <= tasks.left());
@@ -137,10 +174,14 @@ fn pane_tabs_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppConte
     assert!(cx.debug_bounds("session-task-progress").is_some());
     for (key, selected) in [
         ("right", "session-page-artifacts"),
-        ("right", "session-page-session"),
-        ("left", "session-page-artifacts"),
+        ("down", "session-page-files"),
+        ("down", "session-page-chat"),
+        ("down", "session-page-session"),
+        ("up", "session-page-chat"),
         ("home", "session-page-session"),
-        ("end", "session-page-artifacts"),
+        ("end", "session-page-chat"),
+        ("left", "session-page-files"),
+        ("up", "session-page-artifacts"),
     ] {
         cx.simulate_keystrokes(key);
         draw(cx);
@@ -186,6 +227,20 @@ fn pane_tabs_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppConte
             "divider {key}"
         );
     }
+    // A coalesced move can cross the drag threshold and leave the hitbox in
+    // one event. Apply the final pointer position even without a second move.
+    let start = bounds(cx, "session-pane-divider").center();
+    let end = start - gpui::point(px(55.), px(0.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    assert_eq!(
+        bounds(cx, "session-pane").size.width,
+        px(pane::DEFAULT_WIDTH + 55.)
+    );
+    cx.simulate_keystrokes("enter");
+    draw(cx);
     let start = bounds(cx, "session-pane-divider").center();
     let end = start - gpui::point(px(70.), px(0.));
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
@@ -217,8 +272,58 @@ fn pane_tabs_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppConte
     cx.update(|_, cx| cx.set_reduce_motion(true));
     draw(cx);
     assert!(bounds(cx, "codex-composer").right() <= px(1280.));
-    click(cx, "session-task-progress");
+    click(cx, "session-panel-toggle");
     assert_eq!(bounds(cx, "session-pane").size.width, dragged);
+}
+
+#[gpui::test]
+fn hidden_header_reacts_to_in_place_task_transitions(cx: &mut gpui::TestAppContext) {
+    let repo = checkout();
+    let path = repo.path().to_str().unwrap();
+    cx.update(|cx| init(path, cx));
+    let (sidebar, cx) = cx.add_window_view(|w, cx| fixture(path, Provider::Claude, w, cx));
+    cx.simulate_resize(size(px(1280.), px(810.)));
+    draw(cx);
+    click(cx, "session-tab-changes");
+    click(cx, "session-panel-toggle");
+    let session = sidebar.read_with(cx, |side, cx| {
+        let id = side.pane_session(cx).unwrap();
+        side.runtime
+            .read(cx)
+            .registry
+            .read(cx)
+            .codex(id)
+            .unwrap()
+            .clone()
+    });
+    let composer = bounds(cx, "codex-composer");
+    for (status, step_visible) in [("pending", false), ("inProgress", true)] {
+        cx.update(|_, cx| {
+            session.update(cx, |s, cx| {
+                s.state.saved.items[1]["plan"][2]["status"] = status.into();
+                cx.notify();
+            });
+        });
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("session-header-step").is_some(),
+            step_visible
+        );
+        assert!(cx.debug_bounds("session-task-progress").is_some());
+        assert!(cx.debug_bounds("session-pane").is_none());
+        assert_eq!(bounds(cx, "codex-composer"), composer);
+    }
+    cx.update(|_, cx| {
+        session.update(cx, |s, cx| {
+            s.state.saved.items[1]["plan"] = serde_json::json!([]);
+            cx.notify();
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("session-header-step").is_none());
+    assert!(cx.debug_bounds("session-task-progress").is_none());
+    click(cx, "session-panel-toggle");
+    assert!(cx.debug_bounds("session-page-changes").is_some());
 }
 
 #[gpui::test]
@@ -231,7 +336,18 @@ fn pane_compact_navigation_keeps_scroll_and_restores_chat(cx: &mut gpui::TestApp
     draw(cx);
     let composer = bounds(cx, "codex-composer");
     assert!(cx.debug_bounds("session-pane").is_none());
-    click(cx, "session-task-progress");
+    assert!(cx.debug_bounds("session-task-progress").is_none());
+    assert!(cx.debug_bounds("session-restore-progress").is_some());
+    click(cx, "session-panel-toggle");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("session-pane").is_none());
+    assert_eq!(bounds(cx, "codex-composer"), composer);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    draw(cx);
     assert!(cx.debug_bounds("codex-composer").is_none());
     assert_eq!(bounds(cx, "session-pane").size, size(px(480.), px(365.)));
     assert!(cx.debug_bounds("session-pane-divider").is_none());
@@ -261,16 +377,33 @@ fn pane_compact_navigation_keeps_scroll_and_restores_chat(cx: &mut gpui::TestApp
     assert!(cx.debug_bounds("session-page-session").is_some());
     click(cx, "session-panel-toggle");
     assert!(cx.debug_bounds("session-pane").is_none());
-    for id in ["files-toggle", "side-chat-toggle"] {
+    for (id, tool) in [
+        ("session-tab-files", "session-page-files"),
+        ("session-tab-chat", "session-page-chat"),
+    ] {
+        click(cx, "session-panel-toggle");
         click(cx, id);
-        assert!(cx.debug_bounds("session-pane-tool").is_some(), "open {id}");
-        click(cx, "session-pane-back");
+        assert!(cx.debug_bounds(tool).is_some(), "open {id}");
+        click(cx, id);
+        assert!(
+            cx.debug_bounds(tool).is_some(),
+            "reselecting {id} stays on the tool"
+        );
+        click(cx, "session-panel-toggle");
         assert!(cx.debug_bounds("session-pane").is_none());
-        assert!(cx.debug_bounds("session-pane-tool").is_none());
+        assert!(cx.debug_bounds("session-task-progress").is_some());
+        click(cx, "session-panel-toggle");
+        assert!(cx.debug_bounds(tool).is_some(), "restore {id}");
+        click(cx, "session-tab-session");
+        click(cx, "session-panel-toggle");
     }
     cx.simulate_resize(size(px(480.), px(400.)));
     draw(cx);
-    click(cx, "session-task-progress");
+    click(cx, "session-panel-toggle");
+    click(cx, "session-tab-chat");
+    assert!(cx.debug_bounds("session-page-chat").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
     assert!(cx.debug_bounds("session-page-session").is_some());
     click(cx, "session-pane-back");
     cx.simulate_resize(size(px(1280.), px(810.)));
@@ -286,15 +419,17 @@ fn tight_header_keeps_tasks_clear_of_the_toolbar(cx: &mut gpui::TestAppContext) 
     let (_, cx) = cx.add_window_view(|w, cx| fixture(path, Provider::Claude, w, cx));
     cx.simulate_resize(size(px(256.), px(460.)));
     draw(cx);
-    let tasks = bounds(cx, "session-task-progress");
-    let tools = bounds(cx, "side-container-controls");
-    assert!(tasks.right() <= tools.left());
+    let tasks = bounds(cx, "session-restore-progress");
+    let tools = bounds(cx, "session-project-menu");
+    assert!(tasks.left() >= tools.right());
+    assert!(tasks.right() <= px(256.));
+    assert!(cx.debug_bounds("session-task-progress").is_none());
     let edit = bounds(cx, "edit-session-title-1");
     assert!(edit.right() <= tools.left(), "{edit:?} overlaps {tools:?}");
     let composer = bounds(cx, "codex-composer");
     let summary = bounds(cx, "codex-model-effort-summary");
     assert!(composer.left() < summary.left() && summary.right() < composer.right());
-    click(cx, "session-task-progress");
+    click(cx, "session-panel-toggle");
     assert!(cx.debug_bounds("session-page-session").is_some());
     assert!(bounds(cx, "session-tab-artifacts").right() <= px(256.));
 }
@@ -334,15 +469,15 @@ fn changes_retry_and_file_browser_restore_the_owning_conversation(cx: &mut gpui:
         assert_ne!(side.checkout_panel.checked_at, failed);
     });
     click(cx, "checkout-files");
-    assert!(cx.debug_bounds("session-tab-changes").is_none());
-    let pane = cx.debug_bounds("session-pane-tool").unwrap();
+    assert!(cx.debug_bounds("session-tab-changes").is_some());
+    let pane = bounds(cx, "session-pane");
     let tree = cx.debug_bounds("file-explorer-card").unwrap();
-    let header = crate::views::tokens::APPBAR_TOTAL_H;
+    let header = pane::HEADER_H;
     assert_eq!(tree.top(), pane.top() + px(header));
     assert_eq!(tree.bottom(), pane.bottom());
-    assert_eq!(tree.right(), pane.right());
+    assert_eq!(tree.right(), pane.right() - px(pane::RAIL_W));
     assert_eq!(tree.left(), pane.left() + px(1.));
-    click(cx, "session-pane-back");
+    click(cx, "session-tab-changes");
     assert!(cx.debug_bounds("session-page-changes").is_some());
     let second = cx.update(|_, cx| {
         sidebar.update(cx, |side, cx| {
@@ -443,6 +578,8 @@ fn local_pane_native_snapshots() {
         grove_core::provider::Snapshot::new(saved)
     });
     let mut cases = vec![
+        // The 1166 × 638 design viewport plus Grove's expanded sidebar.
+        (Provider::Codex, "live-task", 1426., 638., 16., false),
         (Provider::Codex, "codex", 1280., 850., 16., false),
         (Provider::Claude, "claude", 1480., 920., 20., true),
         (Provider::Claude, "compact", 480., 670., 16., false),
@@ -474,6 +611,15 @@ fn local_pane_native_snapshots() {
             .open_window(size(px(width), px(height)), |w, cx| {
                 let sidebar = cx.new(|cx| match &recording {
                     Some(snapshot) => attached_session(path, snapshot.clone(), w, cx),
+                    None if label == "live-task" => {
+                        let mut snapshot = pane::tests::example(provider, path);
+                        snapshot.saved.title = Some("Redesign the Right-Side Pane".into());
+                        let tasks = &mut snapshot.saved.items[1]["plan"];
+                        tasks[2]["status"] = "completed".into();
+                        tasks[3]["status"] = "inProgress".into();
+                        tasks[3]["step"] = "Add a home for session outputs".into();
+                        attached_session(path, snapshot, w, cx)
+                    }
                     None => fixture(path, provider, w, cx),
                 });
                 view = Some(sidebar.clone());
@@ -486,9 +632,21 @@ fn local_pane_native_snapshots() {
             .unwrap();
         let sidebar = view.unwrap();
         for state in [
-            "session", "changes", "failed", "clean", "minimum", "maximum", "files", "chat",
+            "session",
+            "changes",
+            "failed",
+            "clean",
+            "minimum",
+            "maximum",
+            "files",
+            "chat",
             "closed",
+            "home",
+            "home-files",
         ] {
+            if label == "live-task" && !matches!(state, "session" | "changes") {
+                break;
+            }
             if recording.is_some() && state != "session" {
                 break;
             }
@@ -523,7 +681,11 @@ fn local_pane_native_snapshots() {
                                 pane::MAX_WIDTH
                             });
                         }
-                        "files" => {
+                        "home" => {
+                            side.open_dashboard(w, cx);
+                            side.select_session_page(PanePage::Changes, w, cx);
+                        }
+                        "home-files" | "files" => {
                             side.checkout_panel.pane_width = None;
                             side.toggle_files(w, cx);
                         }

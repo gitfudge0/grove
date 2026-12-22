@@ -101,12 +101,14 @@ fn visit(n: &Node, nodes: &BTreeMap<String, super::native::MeasuredNode>, svg: &
     box_node(&n.id, nodes, svg);
     if matches!(
         n.kind,
-        Kind::CheckoutRow | Kind::DenseAction | Kind::TabFace
+        Kind::CheckoutRow | Kind::DenseAction | Kind::TabFace | Kind::RailFace
     ) {
         if n.icon.is_some() {
             box_node(&format!("{}-icon", n.id), nodes, svg);
         }
-        box_node(&format!("{}-label", n.id), nodes, svg);
+        if n.kind != Kind::RailFace {
+            box_node(&format!("{}-label", n.id), nodes, svg);
+        }
     }
     for child in &n.children {
         visit(child, nodes, svg);

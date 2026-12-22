@@ -1149,51 +1149,80 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
         sidebar.update(cx, |sidebar, cx| sidebar.open_dashboard(window, cx));
         let _ = window.draw(cx);
     });
-    for width in [1280., 760.] {
-        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
-        cx.update(|window, cx| {
-            sidebar.update(cx, |sidebar, cx| {
-                cx.set_reduce_motion(true);
-                sidebar.checkout_panel.expanded = true;
-            });
-            let _ = window.draw(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            let _ = w.draw(cx);
         });
-        let controls = cx.debug_bounds("side-container-controls").unwrap();
-        if width == 760. {
-            // Automatic fitting releases the transcript without persisting a close.
-            assert!(cx.debug_bounds("checkout-card").is_none());
-            assert!(!sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.hidden));
-            let toggle = cx.debug_bounds("session-panel-toggle").unwrap();
-            cx.simulate_click(toggle.center(), gpui::Modifiers::default());
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-        }
-        assert!(cx.debug_bounds("checkout-summary").is_none());
-        let panel = cx.debug_bounds("checkout-panel").unwrap();
-        let canvas = cx.debug_bounds("sidebar-canvas").unwrap();
-        assert_eq!(panel.top(), canvas.top());
-        assert_eq!(panel.size.width, gpui::px(CARD_WIDTH));
-        assert!(cx.debug_bounds("side-chat-toggle").is_some());
-        let toggle = cx.debug_bounds("session-panel-toggle").unwrap();
-        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        assert!(sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.hidden));
-        assert!(cx.debug_bounds("checkout-card").is_none());
-        assert_eq!(
-            cx.debug_bounds("side-container-controls").unwrap(),
-            controls
-        );
-        let toggle = cx.debug_bounds("session-panel-toggle").unwrap();
-        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        assert!(!sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.hidden));
-        assert!(cx.debug_bounds("checkout-card").is_some());
+    };
+    let click = |cx: &mut gpui::VisualTestContext, id| {
+        let centre = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        cx.simulate_click(centre, gpui::Modifiers::default());
+        draw(cx);
+    };
+    draw(cx);
+    let header = cx.debug_bounds("dashboard-header").unwrap();
+    let heading = cx.debug_bounds("session-pane-heading").unwrap();
+    assert_eq!(header.size.height, gpui::px(pane::HEADER_H));
+    assert_eq!(header.bottom(), heading.bottom());
+    assert_eq!(
+        header.right(),
+        cx.debug_bounds("session-pane").unwrap().left()
+    );
+    assert_eq!(heading.left(), header.right() + gpui::px(1.));
+    assert!(cx.debug_bounds("session-project-menu").is_some());
+    assert!(cx.debug_bounds("dashboard-header-title").is_some());
+    for old in [
+        "checkout-summary",
+        "side-container-controls",
+        "files-toggle",
+        "side-chat-toggle",
+        "session-tab-session",
+        "session-tab-artifacts",
+        "session-tab-chat",
+        "session-header-step",
+        "session-task-progress",
+    ] {
+        assert!(cx.debug_bounds(old).is_none(), "unexpected {old}");
     }
+    let panel = cx.debug_bounds("session-pane").unwrap();
+    assert_eq!(panel.size.width, gpui::px(pane::DEFAULT_WIDTH));
+    assert_eq!(panel.bottom(), gpui::px(800.));
+    let composer = cx.debug_bounds("codex-composer").unwrap();
+    click(cx, "session-tab-files");
+    assert_eq!(cx.debug_bounds("session-pane").unwrap(), panel);
+    assert_eq!(cx.debug_bounds("codex-composer").unwrap(), composer);
+    assert!(cx.debug_bounds("session-page-files").is_some());
+    click(cx, "session-panel-toggle");
+    assert!(sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.hidden));
+    assert!(cx.debug_bounds("session-pane").is_none());
+    click(cx, "session-panel-toggle");
+    assert!(cx.debug_bounds("session-page-files").is_some());
+    click(cx, "session-tab-changes");
+    assert!(cx.debug_bounds("session-page-changes").is_some());
+    assert_eq!(cx.debug_bounds("codex-composer").unwrap(), composer);
+    cx.simulate_resize(gpui::size(gpui::px(480.), gpui::px(800.)));
+    draw(cx);
+    assert!(cx.debug_bounds("session-pane").is_none());
+    click(cx, "session-panel-toggle");
+    assert!(cx.debug_bounds("dashboard-header").is_none());
+    click(cx, "session-tab-files");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("session-page-changes").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("dashboard-header").is_some());
+    assert!(cx.debug_bounds("session-pane").is_none());
+    assert!(!sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.hidden));
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    draw(cx);
+    assert_eq!(cx.debug_bounds("session-pane").unwrap(), panel);
 }
 
 #[gpui::test]

@@ -121,6 +121,134 @@ fn connected_pages_follow_access_and_preserve_the_conversation(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    cx.update(super::super::tests::init);
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
+    let (panel, cx) = cx.add_window_view(|w, cx| {
+        let runtime = cx.new(crate::runtime::Runtime::new);
+        let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+        let mut p = Machines::new(service, false, w, cx);
+        populate(&mut p, Provider::Codex, w, cx);
+        p.worker = Some(tx);
+        p.set_session_width(1100.);
+        p
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(850.)));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            let _ = w.draw(cx);
+        });
+    };
+    let click = |cx: &mut gpui::VisualTestContext, id| {
+        let rect = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(rect.center(), gpui::Modifiers::default());
+        draw(cx);
+    };
+    draw(cx);
+    click(cx, "session-header-title-1");
+    assert!(cx.debug_bounds("session-project-menu").is_none());
+    assert!(cx.debug_bounds("save-session-title-1").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("session-project-menu").is_some());
+    assert!(cx.debug_bounds("save-session-title-1").is_none());
+    assert!(rx.try_iter().all(|(_, job)| !matches!(
+        job,
+        client::Job::Command(Request {
+            op: Op::Session(_),
+            ..
+        })
+    )));
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    cx.simulate_input("Check  remote   changes");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(rx.try_iter().any(|(_, job)| matches!(job,
+        client::Job::Command(Request { target, op: Op::Session(SessionCommand::Rename(title)), .. })
+        if target.session == 1 && target.generation == "g" && title == "Check remote changes"
+    )));
+    for access in [Access::Agents, Access::View] {
+        cx.update(|w, cx| {
+            panel.update(cx, |p, cx| {
+                p.pending = None;
+                p.access = access;
+                p.sync_conversation(w, cx);
+                cx.notify();
+            });
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("session-tab-changes").is_none());
+        assert!(cx.debug_bounds("session-tab-files").is_none());
+        let agent = access == Access::Agents;
+        for id in [
+            "edit-session-title-1",
+            "session-tab-chat",
+            "session-tab-session",
+            "session-tab-artifacts",
+            "session-pane-rail",
+        ] {
+            assert_eq!(cx.debug_bounds(id).is_some(), agent, "{id}");
+        }
+        if agent {
+            click(cx, "session-tab-session");
+            cx.simulate_keystrokes("down");
+            draw(cx);
+            assert!(cx.debug_bounds("session-page-artifacts").is_some());
+            cx.simulate_keystrokes("down");
+            draw(cx);
+            assert!(cx.debug_bounds("session-page-chat").is_some());
+            click(cx, "session-panel-toggle");
+            assert!(cx.debug_bounds("session-pane").is_none());
+            click(cx, "session-panel-toggle");
+            assert!(cx.debug_bounds("session-page-chat").is_some());
+        } else {
+            // Side chat was selected when the grant changed. Fall back to
+            // the remaining page without requiring an extra pane toggle.
+            assert!(cx.debug_bounds("session-page-chat").is_none());
+            assert!(cx.debug_bounds("session-page-artifacts").is_some());
+            click(cx, "session-header-title-1");
+            assert!(cx.debug_bounds("save-session-title-1").is_none());
+            assert!(cx.debug_bounds("session-task-progress").is_none());
+        }
+    }
+    // The read-only pane has no rail. Its Back control must still be
+    // reachable, and Escape must leave keyboard focus on Restore.
+    cx.simulate_resize(gpui::size(gpui::px(480.), gpui::px(550.)));
+    cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_session_width(480.);
+            cx.notify();
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("session-pane").is_none());
+    click(cx, "session-panel-toggle");
+    assert!(cx.debug_bounds("session-page-artifacts").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("session-pane").is_none());
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("session-page-artifacts").is_some());
+}
+
+#[gpui::test]
 fn connected_hover_is_scoped_to_the_session_page(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     cx.update(super::super::tests::init);

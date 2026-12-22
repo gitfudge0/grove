@@ -21,34 +21,40 @@ fn navigation_wraps_without_exposing_restricted_destinations() {
     for (pages, expected) in [
         (
             Pages::All,
-            &[Page::Session, Page::Changes, Page::Artifacts][..],
+            &["session", "changes", "artifacts", "files", "chat"][..],
         ),
-        (Pages::Agents, &[Page::Session, Page::Artifacts][..]),
-        (Pages::View, &[Page::Artifacts][..]),
+        (Pages::Agents, &["session", "artifacts", "chat"][..]),
+        (Pages::View, &["artifacts"][..]),
     ] {
-        for (i, &page) in expected.iter().enumerate() {
-            assert_eq!(pages.allowed(page), page);
-            assert_eq!(
-                pages.destination(page.id(), "right"),
-                Some(expected[(i + 1) % expected.len()])
-            );
-            assert_eq!(
-                pages.destination(page.id(), "left"),
-                Some(expected[(i + expected.len() - 1) % expected.len()])
-            );
-            assert_eq!(
-                pages.destination(page.id(), "home").as_ref(),
-                expected.first()
-            );
-            assert_eq!(
-                pages.destination(page.id(), "end").as_ref(),
-                expected.last()
-            );
-            assert!(pages.destination(page.id(), "tab").is_none());
+        let nav = Navigation {
+            pages,
+            files: true,
+            chat: true,
+        };
+        assert_eq!(nav.ids(), expected);
+        for (i, &id) in expected.iter().enumerate() {
+            let next = |key| nav.adjacent(id, key).map(Destination::id);
+            for key in ["right", "down"] {
+                assert_eq!(next(key), Some(expected[(i + 1) % expected.len()]));
+            }
+            for key in ["left", "up"] {
+                assert_eq!(
+                    next(key),
+                    Some(expected[(i + expected.len() - 1) % expected.len()])
+                );
+            }
+            assert_eq!(next("home"), expected.first().copied());
+            assert_eq!(next("end"), expected.last().copied());
+            assert_eq!(next("tab"), None);
         }
         if pages != Pages::All {
             assert_ne!(pages.allowed(Page::Changes), Page::Changes);
-            assert!(pages.destination("changes", "right").is_none());
+            assert!(nav.adjacent("changes", "down").is_none());
+            assert!(!nav.allows(Tool::Files));
+            assert_eq!(
+                nav.destination(Page::Changes, Some(Tool::Files)),
+                Destination::Page(pages.allowed(Page::Changes))
+            );
         }
     }
 }

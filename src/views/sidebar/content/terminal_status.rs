@@ -70,7 +70,7 @@ pub(super) fn canvas_state(
         }
     }
 }
-pub(super) fn agent_name(agent: Agent) -> &'static str {
+pub(in crate::views::sidebar) fn agent_name(agent: Agent) -> &'static str {
     match agent {
         Agent::Codex => "Codex",
         Agent::Claude => "Claude Code",

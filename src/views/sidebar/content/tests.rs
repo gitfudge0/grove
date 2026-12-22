@@ -413,7 +413,8 @@ fn native_header_title_edit_fixture(
         sidebar
     });
     draw(cx);
-    assert_spaced_session_breadcrumb(cx);
+    assert!(cx.debug_bounds("session-header-project-1").is_none());
+    assert!(cx.debug_bounds("session-project-menu").is_some());
     for selector in [
         "terminal-header-1",
         "terminal-header-left-1",
@@ -429,8 +430,16 @@ fn native_header_title_edit_fixture(
     let edit = cx.debug_bounds("edit-session-title-1").unwrap();
     let title_before = cx.debug_bounds("session-header-title-1").unwrap();
     let status = cx.debug_bounds("session-header-status-1").unwrap();
-    assert!((f32::from(status.left() - title_before.right()) - SPACE_SM).abs() < 1.);
-    assert!(status.right() <= edit.left());
+    assert_eq!(status.left(), title_before.left());
+    assert!(status.top() >= title_before.bottom());
+    assert!(title_before.right() <= edit.left());
+    cx.simulate_click(title_before.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(sidebar.read_with(cx, |side, _| side.title_edit.is_some()));
+    assert!(cx.debug_bounds("session-project-menu").is_none());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(sidebar.read_with(cx, |side, _| side.title_edit.is_none()));
     cx.simulate_mouse_move(edit.center(), None, gpui::Modifiers::default());
     draw(cx);
     assert_eq!(
@@ -477,10 +486,34 @@ fn native_header_title_edit_fixture(
     draw(cx);
     cx.update(|window, cx| {
         sidebar.update(cx, |sidebar, cx| {
-            sidebar.finish_title_edit(id, false, window, cx);
+            sidebar.finish_title_edit(
+                id,
+                crate::views::session_pane::title::Action::Cancel,
+                window,
+                cx,
+            );
         });
     });
     draw(cx);
+    // The menu is reachable with the keyboard and both original links
+    // preserve their exact project / worktree target.
+    for (keys, destination) in [
+        ("down enter", "/grove-native-chrome-fixture"),
+        ("down down enter", "/grove-native-chrome-feature"),
+    ] {
+        let menu = cx.debug_bounds("session-project-menu").unwrap();
+        cx.simulate_click(menu.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("session-project-destinations").is_some());
+        cx.simulate_keystrokes(keys);
+        draw(cx);
+        assert_eq!(
+            sidebar.read_with(cx, super::super::Sidebar::dashboard_destination_for_test),
+            Some((0, destination.into()))
+        );
+        cx.update(|_, cx| sidebar.update(cx, |side, cx| side.select(Selection::Session(id), cx)));
+        draw(cx);
+    }
     cx.update(|_, cx| {
         sidebar.update(cx, |sidebar, cx| {
             sidebar.mode = ViewMode::Grid;
@@ -652,6 +685,7 @@ fn title_first_header_fixture(
     cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(500.)));
     draw(cx);
     for segment in [
+        "session-project-menu",
         "session-header-project-1",
         "session-header-project-separator-1",
         "session-header-worktree-1",
@@ -683,9 +717,9 @@ fn title_first_header_fixture(
     let title = bounds(cx, "session-header-title-1");
     assert!(
         title.size.width > gpui::px(0.)
-            && title.right() <= bounds(cx, "session-header-status-1").left()
+            && title.bottom() <= bounds(cx, "session-header-status-1").top()
     );
-    assert!(bounds(cx, "terminal-header-right-1").right() <= bounds(cx, "session-pane").left());
+    assert!(bounds(cx, "edit-session-title-1").right() <= bounds(cx, "session-pane").left());
     cx.simulate_resize(gpui::size(gpui::px(475.), gpui::px(500.)));
     draw(cx);
     draw(cx);
@@ -700,7 +734,7 @@ fn title_first_header_fixture(
     draw(cx);
     let title = bounds(cx, "session-header-title-1");
     let status = bounds(cx, "session-header-status-1");
-    assert!(title.size.width > gpui::px(0.) && title.right() <= status.left());
+    assert!(title.size.width > gpui::px(0.) && title.bottom() <= status.top());
     assert!(bounds(cx, "session-header-status-1").size.width < full_status);
     let edit = bounds(cx, "edit-session-title-1");
     assert!(edit.right() <= bounds(cx, "terminal-header-1").right());
@@ -713,15 +747,15 @@ fn title_first_header_fixture(
     });
     cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(500.)));
     draw(cx);
-    let worktree_wide = bounds(cx, "session-header-worktree-2").size.width;
+    let worktree_wide = bounds(cx, "session-project-menu").size.width;
     assert_eq!(
         bounds(cx, "session-header-title-2").size.width,
         natural_title
     );
-    cx.simulate_resize(gpui::size(gpui::px(560.), gpui::px(500.)));
+    cx.simulate_resize(gpui::size(gpui::px(434.), gpui::px(500.)));
     draw(cx);
     draw(cx);
-    let worktree = bounds(cx, "session-header-worktree-2");
+    let worktree = bounds(cx, "session-project-menu");
     assert!(worktree.size.width < worktree_wide);
     assert_eq!(
         bounds(cx, "session-header-title-2").size.width,

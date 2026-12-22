@@ -1,6 +1,7 @@
 //! Dashboard destination state; the composer remains the shared native editor.
 
 mod destination_tray;
+mod header;
 
 mod launch_scope;
 pub(crate) use launch_scope::dashboard_launch_args;

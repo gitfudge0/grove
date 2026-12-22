@@ -53,6 +53,35 @@ impl Machines {
         )
     }
 
+    pub(super) fn pane_navigation(&self) -> pane::Navigation {
+        pane::Navigation {
+            pages: self.pane_pages(),
+            files: self.access == Access::Development && !self.target.project.is_empty(),
+            chat: self.access >= Access::Agents && self.state.side_chat.is_some(),
+        }
+    }
+
+    pub(super) fn current_tool(&self) -> Option<pane::Tool> {
+        if self.files_open {
+            Some(pane::Tool::Files)
+        } else if self.side_chat_open {
+            Some(pane::Tool::SideChat)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn restore_session_pane(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self.active_conversation() else {
+            return;
+        };
+        let tool = active.pane.hidden_tool;
+        self.pane_action(&pane::Action::Select(self.pane_page()), w, cx);
+        if let Some(tool) = tool {
+            self.pane_action(&pane::Action::Open(tool), w, cx);
+        }
+    }
+
     pub(super) fn pane_action(
         &mut self,
         action: &pane::Action,
@@ -61,29 +90,65 @@ impl Machines {
     ) {
         match *action {
             pane::Action::Resize(width) => self.pane_width = Some(width),
+            pane::Action::Open(tool) => {
+                if self.active_conversation().is_none()
+                    || self.current_tool() == Some(tool)
+                    || !self.pane_navigation().allows(tool)
+                {
+                    return;
+                }
+                let command = match tool {
+                    pane::Tool::Files => Ui::Files,
+                    pane::Tool::SideChat => Ui::SideChat,
+                };
+                if let Err(error) = self.action(command, w, cx) {
+                    self.conversation_error(error.to_string(), cx);
+                }
+            }
             pane::Action::Back if self.files_open || self.side_chat_open => {
                 self.files_open = false;
                 self.remote_files = None;
                 self.side_chat_open = false;
-                self.focus.focus(w, cx);
+                if let Some(active) = self.active_conversation() {
+                    active.pane.toggle_focus(cx).focus(w, cx);
+                } else {
+                    self.focus.focus(w, cx);
+                }
             }
-            pane::Action::Back => {
+            pane::Action::Hide | pane::Action::Back => {
+                let tool = self.current_tool();
+                if let Some(conversation) = self
+                    .conversations
+                    .get_mut(&(self.target.generation.clone(), self.target.session))
+                {
+                    conversation.pane.hidden_tool = tool;
+                    conversation.pane.toggle_focus(cx).focus(w, cx);
+                } else {
+                    self.focus.focus(w, cx);
+                }
+                self.files_open = false;
+                self.remote_files = None;
+                self.side_chat_open = false;
                 if !self.narrow_conversation() {
                     self.checkout_open = false;
                 }
                 self.checkout_width_override = false;
-                self.focus.focus(w, cx);
                 self.sync_artifacts();
             }
             pane::Action::Select(page) => {
                 if self.pane_pages().allowed(page) != page || self.active_conversation().is_none() {
                     return;
                 }
+                let entering = self.narrow_conversation() && !self.checkout_visible();
                 if let Some(conversation) = self
                     .conversations
                     .get_mut(&(self.target.generation.clone(), self.target.session))
                 {
                     conversation.pane.page = page;
+                    conversation.pane.hidden_tool = None;
+                    if entering {
+                        conversation.pane.toggle_focus(cx).focus(w, cx);
+                    }
                 }
                 if !self.checkout_visible() {
                     if let Err(error) = self.action(Ui::Checkout, w, cx) {
@@ -198,6 +263,11 @@ const CONNECTION_INSET: f32 = 28.;
 
 impl Render for Machines {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A reconnect can revoke a tool while it is open. Do this before
+        // checkout_visible so the remaining page and its header stay reachable.
+        if self.side_chat_open && !self.pane_navigation().allows(pane::Tool::SideChat) {
+            self.side_chat_open = false;
+        }
         if !self.files_open {
             self.remote_files = None;
         } else if let Some(files) = &self.remote_files {
@@ -372,7 +442,8 @@ impl Render for Machines {
             .max_w(rpx(crate::views::codex_view::CHAT_MAX_W))
             .mx_auto();
         let tools = show_checkout && !self.target.project.is_empty();
-        let legacy_checkout = tools && (!native || self.files_open);
+        let legacy_checkout = tools && !native;
+        let legacy_files = tools && native && self.files_open;
         let stack_checkout = legacy_checkout
             && (self.narrow_conversation()
                 || w.viewport_size().width < rpx(MODAL_W_XL).to_pixels(w.rem_size()));
@@ -386,7 +457,7 @@ impl Render for Machines {
         } else {
             pane::stack().py(rpx(SPACE_LG))
         };
-        if tools && (show_changes || legacy_checkout) {
+        if tools && (show_changes || legacy_checkout || legacy_files) {
             checkout = checkout.child(self.checkout_sections(shared_rows, w, cx));
         } else if show_changes {
             checkout = checkout.child(pane::artifacts::empty(
@@ -1227,7 +1298,7 @@ impl Render for Machines {
                 .py(rpx(SPACE_LG))
                 .child(b!("window-maximize", "New window", Ui::Window));
         } else if native {
-            header = self.conversation_header(cx);
+            header = self.conversation_header(w, cx);
         } else if session {
             let branch = self
                 .state
@@ -1307,28 +1378,32 @@ impl Render for Machines {
             header = header.child(note(self.status.clone()).min_w_0().max_w_full());
         }
         let mut checkout = Some(checkout);
+        let pane = |tool| pane::Pane {
+            state: pane_state.as_ref(),
+            nav: self.pane_navigation(),
+            tool,
+            frame,
+        };
         let right = if side_chat {
-            Some(pane::tool(
-                "Side chat",
-                frame,
+            Some(pane(Some(pane::Tool::SideChat)).render(
                 self.side_chat_panel(w, cx),
                 cx.listener(Self::pane_action),
                 w,
                 cx,
             ))
         } else if let Some(tree) = explorer {
-            Some(pane::tool(
-                "Files",
-                frame,
-                tree,
-                cx.listener(Self::pane_action),
-                w,
-                cx,
-            ))
-        } else if let Some(state) = pane_state
-            .as_ref()
-            .filter(|_| tabs && (!frame.single || !viewing))
-        {
+            Some(pane(Some(pane::Tool::Files)).render(tree, cx.listener(Self::pane_action), w, cx))
+        } else if legacy_files && (!frame.single || !viewing) {
+            checkout.take().map(|files| {
+                let content = div()
+                    .id("machine-checkout")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(files)
+                    .into_any_element();
+                pane(Some(pane::Tool::Files)).render(content, cx.listener(Self::pane_action), w, cx)
+            })
+        } else if tabs && (!frame.single || !viewing) {
             let content = match pane_page {
                 PanePage::Session => overview,
                 PanePage::Changes => checkout.take().map(IntoElement::into_any_element),
@@ -1341,17 +1416,7 @@ impl Render for Machines {
                     .into_any_element()
                 })),
             };
-            content.map(|content| {
-                pane::render(
-                    state,
-                    self.pane_pages(),
-                    frame,
-                    content,
-                    cx.listener(Self::pane_action),
-                    w,
-                    cx,
-                )
-            })
+            content.map(|content| pane(None).render(content, cx.listener(Self::pane_action), w, cx))
         } else {
             None
         };

@@ -4,6 +4,7 @@ use super::{
     c, icon, motion, rpx, DestinationEvent, DestinationTray, PopupMenu, PopupMenuItem, ScopePicker,
     ScopePickerEvent, SettingsState, WorktreeDiscovery, NO_PROJECT,
 };
+use crate::views::components;
 use crate::views::tokens::{
     COMPOSER_CONTEXT_WIDTH_FRACTION, ICON_SM, MODAL_W_MD, MODAL_W_SM, RADIUS_PANEL, SPACE_2XL,
     SPACE_LG, SPACE_SM,
@@ -160,21 +161,20 @@ impl DestinationTray {
         let selected_path = self.path.clone();
         let focus = window.focused(cx);
         let popup = PopupMenu::build(window, cx, move |mut menu, window, cx| {
-            menu = crate::views::components::dropdown_menu(menu, window);
+            menu = components::dropdown_menu(menu, window);
             menu = menu.scrollable(false);
             if project {
-                menu = crate::views::components::project_menu(menu, window)
-                    .check_side(gpui_component::Side::Right);
+                menu =
+                    components::project_menu(menu, window).check_side(gpui_component::Side::Right);
                 let home_owner = owner.clone();
                 menu = menu
                     .item(
-                        PopupMenuItem::element(|_, _| {
-                            crate::views::components::no_project_picker_row()
-                        })
-                        .checked(!scoped && selected_project == NO_PROJECT)
-                        .on_click(move |_, _, cx| {
-                            let _ = home_owner.update(cx, |_, cx| cx.emit(DestinationEvent::Home));
-                        }),
+                        components::project_menu_action("No project", "home")
+                            .checked(!scoped && selected_project == NO_PROJECT)
+                            .on_click(move |_, _, cx| {
+                                let _ =
+                                    home_owner.update(cx, |_, cx| cx.emit(DestinationEvent::Home));
+                            }),
                     )
                     .separator();
                 for (idx, name, path) in projects {
@@ -185,92 +185,41 @@ impl DestinationTray {
                         .current();
                     let owner = owner.clone();
                     menu = menu.item(
-                        PopupMenuItem::element(move |_, _| {
-                            crate::views::components::project_picker_row(idx, &name, symbol)
-                        })
-                        .checked(!scoped && idx == selected_project)
-                        .on_click(move |_, _, cx| {
-                            let _ = owner.update(cx, |_, cx| {
-                                cx.emit(DestinationEvent::Project(idx, path.clone()));
-                            });
-                        }),
+                        components::project_picker_item(name, symbol)
+                            .checked(!scoped && idx == selected_project)
+                            .on_click(move |_, _, cx| {
+                                let _ = owner.update(cx, |_, cx| {
+                                    cx.emit(DestinationEvent::Project(idx, path.clone()));
+                                });
+                            }),
                     );
                 }
                 let scope_owner = owner.clone();
                 menu = menu.separator().item(
-                    PopupMenuItem::element(|_, _| {
-                        div()
-                            .id("destination-across-worktrees")
-                            .flex_1()
-                            .min_w_0()
-                            .debug_selector(|| "destination-across-worktrees".into())
-                            .aria_label("Across worktrees")
-                            .flex()
-                            .items_center()
-                            .gap(rpx(SPACE_LG))
-                            .child(
-                                div()
-                                    .size(rpx(ICON_SM))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon("across-worktrees", ICON_SM, c::FG_DIM())),
-                            )
-                            .child("Across worktrees…")
-                    })
-                    .checked(scoped)
-                    .on_click(move |_, _, cx| {
-                        let _ = scope_owner
-                            .update(cx, |_, cx| cx.emit(DestinationEvent::AcrossWorktrees));
-                    }),
+                    components::project_menu_action("Across worktrees…", "across-worktrees")
+                        .checked(scoped)
+                        .on_click(move |_, _, cx| {
+                            let _ = scope_owner
+                                .update(cx, |_, cx| cx.emit(DestinationEvent::AcrossWorktrees));
+                        }),
                 );
                 let create_owner = owner.clone();
                 menu = menu.separator().item(
-                    PopupMenuItem::element(|_, _| {
-                        div()
-                            .id("destination-new-project")
-                            .aria_label("Add project")
-                            .flex()
-                            .items_center()
-                            .gap(rpx(SPACE_LG))
-                            .child(
-                                div()
-                                    .size(rpx(ICON_SM))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon("plus", ICON_SM, c::FG_DIM())),
-                            )
-                            .child("Add project")
-                    })
-                    .on_click(move |_, _, cx| {
-                        let _ =
-                            create_owner.update(cx, |_, cx| cx.emit(DestinationEvent::NewProject));
-                    }),
+                    components::project_menu_action("Add project", "plus").on_click(
+                        move |_, _, cx| {
+                            let _ = create_owner
+                                .update(cx, |_, cx| cx.emit(DestinationEvent::NewProject));
+                        },
+                    ),
                 );
                 let manage_owner = owner.clone();
                 menu = menu.item(
-                    PopupMenuItem::element(|_, _| {
-                        div()
-                            .id("destination-manage-projects")
-                            .aria_label("Manage projects")
-                            .flex()
-                            .items_center()
-                            .gap(rpx(SPACE_LG))
-                            .child(
-                                div()
-                                    .size(rpx(ICON_SM))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon("folder", ICON_SM, c::FG_DIM())),
-                            )
-                            .child("Manage projects")
-                    })
-                    .on_click(move |_, _, cx| {
-                        let _ = manage_owner
-                            .update(cx, |_, cx| cx.emit(DestinationEvent::ManageProjects));
-                    }),
+                    components::project_menu_action("Manage projects", "folder").on_click(
+                        move |_, _, cx| {
+                            let _ = manage_owner
+                                .update(cx, |_, cx| cx.emit(DestinationEvent::ManageProjects));
+                        },
+                    ),
                 );
             } else {
                 menu = menu.check_side(gpui_component::Side::Right);
@@ -437,7 +386,7 @@ impl Render for DestinationTray {
                             .size_full(),
                     )
                     .child(
-                        crate::views::components::dense_disclosure_action(
+                        components::dense_disclosure_action(
                             if is_project {
                                 "dashboard-project"
                             } else {
@@ -469,9 +418,7 @@ impl Render for DestinationTray {
                                     .iter()
                                     .find(|p| p.0 == self.project)
                                     .map_or("", |p| p.2.as_str());
-                                button.child(crate::views::components::project_symbol_for_path(
-                                    path, ICON_SM, cx,
-                                ))
+                                button.child(components::project_symbol_for_path(path, ICON_SM, cx))
                             },
                         )
                         .child(

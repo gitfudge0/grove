@@ -3,7 +3,12 @@
 use super::*;
 use crate::{
     entities::codex_session::CodexSession,
-    views::{codex_view::CodexView, components, session_pane::usage, status},
+    views::{
+        codex_view::CodexView,
+        components,
+        session_pane::{title, usage},
+        status,
+    },
 };
 use grove_core::provider::SavedSession;
 
@@ -24,6 +29,8 @@ pub(super) struct Conversation {
     pub(super) disclosure: crate::views::sidebar::AgentDisclosure,
     pub(super) side_chat: side_chat::SideChat,
     pub(super) pane: crate::views::session_pane::PaneState,
+    title_editor: Option<title::Editor>,
+    title_focus: gpui::FocusHandle,
     _pane_events: gpui::Subscription,
     _drafts: Vec<gpui::Subscription>,
 }
@@ -128,6 +135,8 @@ impl Conversation {
             disclosure: Default::default(),
             side_chat,
             pane: crate::views::session_pane::PaneState::default(),
+            title_editor: None,
+            title_focus: cx.focus_handle(),
             _pane_events: pane_events,
             _drafts: Vec::new(),
         }
@@ -472,8 +481,70 @@ impl Machines {
             )
             .child(panel)
     }
-    pub(super) fn conversation_header(&self, cx: &mut Context<Self>) -> gpui::Div {
-        use crate::views::session_pane::{self as pane, Page as PanePage};
+    fn editable_conversation(&self, target: &Target) -> Option<&Conversation> {
+        if !self.supports_parity() || !self.matches_session(target) {
+            return None;
+        }
+        self.active_conversation().filter(|c| !c.readonly)
+    }
+
+    fn edit_title(&mut self, target: &Target, w: &mut Window, cx: &mut Context<Self>) {
+        if self.editable_conversation(target).is_none() {
+            return;
+        }
+        let id = (target.generation.clone(), target.session);
+        let text = &self.state.session_cards[&target.session].title;
+        let target = target.clone();
+        let editor = title::Editor::new(text, w, cx, move |this, action, w, cx| {
+            this.finish_title_edit(&target, action, w, cx);
+        });
+        if let Some(c) = self.conversations.get_mut(&id) {
+            c.title_editor = Some(editor);
+            cx.notify();
+        }
+    }
+
+    fn finish_title_edit(
+        &mut self,
+        target: &Target,
+        action: title::Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self
+            .editable_conversation(target)
+            .and_then(|c| c.title_editor.as_ref())
+        else {
+            return;
+        };
+        let command = match action {
+            title::Action::Save => {
+                let Some(title) = editor.value(cx) else {
+                    return;
+                };
+                Some(SessionCommand::Rename(title))
+            }
+            title::Action::Regenerate => Some(SessionCommand::RegenerateTitle),
+            title::Action::Cancel => None,
+        };
+        if let Some(command) = command {
+            if let Err(error) = self.send(Op::Session(command)) {
+                self.conversation_error(error.to_string(), cx);
+                return;
+            }
+        }
+        if let Some(c) = self
+            .conversations
+            .get_mut(&(target.generation.clone(), target.session))
+        {
+            c.title_editor = None;
+            c.title_focus.focus(w, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn conversation_header(&self, w: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::views::session_pane::{self as pane, header, Page as PanePage};
         let width = self.session_width.map_or(f32::INFINITY, |available| {
             let frame = pane::Frame::new(self.pane_width, available);
             if self.has_right_pane() && !frame.single {
@@ -482,16 +553,7 @@ impl Machines {
                 available
             }
         });
-        let tight = width < pane::HEADER_PATH_MIN;
-        let progress = (self.access >= Access::Agents
-            && (!self.checkout_visible() || self.pane_page() != PanePage::Session))
-            .then(|| {
-                self.active_conversation()
-                    .and_then(|c| c.view.update(cx, CodexView::session_task_progress))
-            })
-            .flatten();
         let launch = self.active_launch();
-        let loading = self.loading_conversation();
         let card = launch
             .map(|(card, _)| card)
             .unwrap_or_else(|| &self.state.session_cards[&self.target.session]);
@@ -513,176 +575,213 @@ impl Machines {
         } else {
             status::session_kind(label)
         };
+        let active = self.active_conversation();
+        let shown = self.has_right_pane();
+        let mut progress = active
+            .filter(|_| self.access >= Access::Agents)
+            .and_then(|c| c.view.update(cx, CodexView::session_task_header));
+        if !self.online {
+            // The last received count is useful offline. Avoid presenting an
+            // unconfirmed step as the other computer's current activity.
+            if let Some(task) = progress.as_mut().filter(|p| p.done < p.total) {
+                task.step = None;
+            }
+        }
+        let nav = self.pane_navigation();
+        let tool = if shown {
+            self.current_tool()
+        } else {
+            active.and_then(|c| c.pane.hidden_tool)
+        };
+        let info = header::Header {
+            width,
+            destination: nav.destination(self.pane_page(), tool),
+            shown,
+            unseen: active.is_some_and(|c| c.pane.outputs.unseen()),
+            progress,
+        };
+        let status = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(rpx(SPACE_SM))
+            .text_size(rpx(TEXT_SMALL))
+            .text_color(kind.color())
+            .id("remote-header-status-label")
+            .role(gpui::Role::Status)
+            .child(status::mark("remote-header-status", kind, ICON_SM, cx))
+            .aria_label(label.to_owned())
+            .when(width >= header::STATUS_MIN_WIDTH, |d| {
+                d.child(label.to_owned())
+            })
+            .when(
+                self.access == Access::View && width >= header::COMPACT_WIDTH,
+                |d| {
+                    d.child(
+                        div()
+                            .ml(rpx(SPACE_SM))
+                            .text_color(c::FG_DIM())
+                            .child("Shared session"),
+                    )
+                },
+            );
+        let editable = self.editable_conversation(&self.target);
+        let editing = editable.and_then(|c| c.title_editor.as_ref());
+        let id = self.target.session;
+        let title = if let Some(editor) = editing {
+            let regenerate = self.pending.is_none()
+                && active.is_some_and(|c| {
+                    let state = &c.session.read(cx).state;
+                    !state.title_generation_pending
+                        && state
+                            .saved
+                            .items
+                            .iter()
+                            .any(|item| item["type"] == "userMessage")
+                });
+            editor.render(id, regenerate, w, cx).into_any_element()
+        } else {
+            let text = card.title.split_whitespace().collect::<Vec<_>>().join(" ");
+            let label = title::label(id, &text, text.clone(), true, w);
+            if let Some(c) = editable {
+                let target = self.target.clone();
+                let owner = cx.weak_entity();
+                title::editable(id, label, &c.title_focus, None, move |w, cx| {
+                    let _ = owner.update(cx, |this, cx| this.edit_title(&target, w, cx));
+                })
+            } else {
+                label.into_any_element()
+            }
+        };
+        let identity = info.identity(
+            icon(card.agent.icon_name(), header::PROVIDER_SIZE, c::FG()).flex_shrink_0(),
+            title,
+            editing.is_none().then_some(status.into_any_element()),
+            cx.listener(|this, _, w, cx| {
+                this.pane_action(&pane::Action::Select(PanePage::Session), w, cx);
+            }),
+        );
+        let scope = (editing.is_none() && !self.target.project.is_empty()).then(|| {
+            use gpui_component::menu::PopupMenuItem;
+            let project = card.project.clone();
+            let branch = card.branch.clone();
+            let computer = self.state.computer.clone();
+            let key = self.key.clone();
+            let target = self.target.clone();
+            let can_choose =
+                self.matches_session(&target) && self.state.projects.contains(&target.project);
+            let available = |path: &str| {
+                can_choose
+                    && self
+                        .state
+                        .checkouts
+                        .get(&target.project)
+                        .is_some_and(|rows| rows.iter().any(|(p, _)| p == path))
+            };
+            let project_available = available(&target.project);
+            let checkout_available = available(&target.checkout);
+            header::project_menu(
+                ("connected-project", self.target.session),
+                project.clone(),
+                components::project_symbol(card.identity, ICON_MD),
+                info.compact(),
+                move |_, _| {
+                    let mut entries = vec![PopupMenuItem::label(computer.clone())];
+                    for (label, glyph, value, path, enabled) in [
+                        (
+                            "Project",
+                            "folder",
+                            &project,
+                            &target.project,
+                            project_available,
+                        ),
+                        (
+                            "Checkout",
+                            "git-branch",
+                            &branch,
+                            &target.checkout,
+                            checkout_available,
+                        ),
+                    ] {
+                        if value.is_empty() {
+                            continue;
+                        }
+                        let row = format!("{label}   {value}");
+                        entries.push(if enabled {
+                            let destination = fleet::RemoteTarget {
+                                key: key.clone(),
+                                target: target.clone(),
+                            };
+                            let path = path.clone();
+                            components::project_menu_action(row, glyph)
+                                .on_click(move |_, _, cx| destination.open_home(&path, cx))
+                        } else {
+                            PopupMenuItem::label(row)
+                        });
+                    }
+                    entries
+                },
+                w,
+                cx,
+            )
+        });
         div()
             .flex()
             .flex_shrink_0()
             .items_center()
-            .h(rpx(APPBAR_H))
-            .pl(rpx(SPACE_3XL))
-            .pr(rpx(SPACE_20))
-            .gap(rpx(SPACE_MD))
+            .min_w_0()
+            .h(rpx(pane::HEADER_H))
+            .px(rpx(SPACE_3XL))
+            .gap(rpx(SPACE_LG))
+            .border_b_1()
+            .border_color(c::BORDER_SOFT())
             .when_some(self.header_insets, |d, (left, right)| {
                 d.mt(rpx(APPBAR_TOP_INSET))
                     .pl(rpx(SPACE_3XL + left))
-                    .pr(rpx(SPACE_20 + right))
+                    .pr(rpx(SPACE_3XL + right))
             })
-            .text_size(rpx(TEXT_SMALL))
-            .text_color(c::FG_MUTE())
-            .min_w_0()
-            .when(!tight, |d| {
-                d.child(
-                    div()
-                        .min_w_0()
-                        .max_w(gpui::relative(0.17))
-                        .truncate()
-                        .child(card.project.clone()),
-                )
-            })
-            .when(!tight && !self.target.project.is_empty(), |row| {
-                row.child("/").child(
-                    div()
-                        .min_w_0()
-                        .max_w(gpui::relative(0.17))
-                        .truncate()
-                        .child(card.branch.clone()),
-                )
-            })
-            .when(!tight && self.remote_files.is_some(), |d| {
-                d.child(icon("laptop", ICON_SM, c::MAGENTA())).child(
-                    div()
-                        .min_w_0()
-                        .max_w(gpui::relative(0.17))
-                        .truncate()
-                        .text_color(c::FG_DIM())
-                        .child(self.state.computer.clone()),
-                )
-            })
-            .child(icon(card.agent.icon_name(), ICON_LG, c::FG()))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(rpx(TEXT_BODY))
-                    .text_color(c::FG())
-                    .child(card.title.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(rpx(SPACE_SM))
-                    .text_size(rpx(TEXT_MICRO))
-                    .text_color(kind.color())
-                    .id("remote-header-status-label")
-                    .role(gpui::Role::Status)
-                    .child(status::mark("remote-header-status", kind, ICON_SM, cx))
-                    .aria_label(label.to_owned())
-                    .when(width >= MODAL_W_SM, |d| d.child(label.to_owned())),
-            )
-            .when_some(progress, |row, progress| {
-                row.child(pane::task_shortcut(
-                    progress,
-                    tight || (width < MODAL_W_SM && progress.1 >= 100),
-                    cx.listener(|this, _, w, cx| {
-                        this.pane_action(&pane::Action::Select(PanePage::Session), w, cx);
-                    }),
-                ))
-            })
+            .child(identity)
             .child(
                 Shell::window_drag_area("remote-session-drag")
-                    .flex_1()
-                    .h(rpx(APPBAR_H)),
+                    .w(rpx(CHROME_CONTROL_H))
+                    .h_full(),
             )
-            .child({
-                let mut controls = div()
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .gap(rpx(SPACE_LG));
-                for (id, label, glyph, active, action) in [
-                    (
-                        "remote-side-chat",
-                        "side chat",
-                        "message-circle",
-                        self.side_chat_open,
-                        Ui::SideChat,
-                    ),
-                    (
-                        "remote-checkout",
-                        "right panel",
-                        "panel-right",
-                        self.checkout_visible(),
-                        Ui::Checkout,
-                    ),
-                    (
-                        "remote-files",
-                        "files",
-                        "folder",
-                        self.files_open,
-                        Ui::Files,
-                    ),
-                ] {
-                    let available = if matches!(action, Ui::SideChat) {
-                        self.access >= Access::Agents && (loading || self.state.side_chat.is_some())
-                    } else {
-                        (self.access == Access::Development && !self.target.project.is_empty())
-                            || (matches!(action, Ui::Checkout)
-                                && (loading || self.state.artifact_support))
-                    };
-                    if launch.is_some() || !available {
-                        continue;
-                    }
-                    let title = match (label, active) {
-                        ("side chat", true) => "Hide side chat",
-                        ("side chat", false) => "Show side chat",
-                        ("files", true) => "Hide files",
-                        ("files", false) => "Show files",
-                        (_, true) => "Hide right panel",
-                        (_, false) => "Show right panel",
-                    };
-                    if loading {
-                        controls = controls.child(
-                            components::disabled_header_control(id, title).child(icon(
-                                glyph,
-                                ICON_LG,
-                                c::FG_DIM(),
-                            )),
-                        );
-                        continue;
-                    }
-                    let click = action.clone();
-                    controls = controls.child(
-                        components::header_control_with_label_tooltip(id, title)
-                            .tab_index(0)
-                            .aria_expanded(active)
-                            .focus_visible(|s| s.bg(c::BG_HOVER()))
-                            .when(active, |s| s.bg(c::BG_HOVER()))
-                            .child(icon(glyph, ICON_LG, c::FG_DIM()))
-                            .on_click(cx.listener(move |p, _, w, cx| {
-                                p.toggle_remote_panel(click.clone(), w, cx)
-                            }))
-                            .on_key_down(cx.listener(
-                                move |p, event: &gpui::KeyDownEvent, w, cx| {
-                                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                        && !event.is_held
-                                    {
-                                        p.toggle_remote_panel(action.clone(), w, cx);
-                                        w.prevent_default();
-                                        cx.stop_propagation();
-                                    }
-                                },
-                            )),
-                    );
-                }
-                controls
-            })
-    }
-    fn toggle_remote_panel(&mut self, action: Ui, w: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.action(action, w, cx) {
-            self.conversation_error(error.to_string(), cx);
-        }
-        cx.notify();
+            .when(
+                editing.is_none() && (self.files_open || scope.is_none()) && !info.compact(),
+                |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(rpx(SPACE_SM))
+                            .min_w_0()
+                            .max_w(gpui::relative(0.22))
+                            .child(icon("laptop", ICON_SM, c::FG_DIM()).flex_shrink_0())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(rpx(TEXT_SMALL))
+                                    .text_color(c::FG_DIM())
+                                    .child(self.state.computer.clone()),
+                            ),
+                    )
+                },
+            )
+            .children(scope)
+            .when_some(
+                active.filter(|_| {
+                    !shown && (self.state.artifact_support || self.access >= Access::Agents)
+                }),
+                |row, session| {
+                    row.child(
+                        info.restore(
+                            cx.listener(|this, _, w, cx| this.restore_session_pane(w, cx)),
+                        )
+                        .track_focus(session.pane.toggle_focus(cx)),
+                    )
+                },
+            )
     }
     pub(crate) fn conversation_view(&self) -> Option<Entity<CodexView>> {
         self.active_conversation().map(|c| c.view.clone())

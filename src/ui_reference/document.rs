@@ -43,6 +43,9 @@ pub enum Kind {
     CheckoutRow,
     /// Presentation only. Interactive tabs own selection and focus at runtime.
     TabFace,
+    /// The static text names the control. Only its glyph is drawn.
+    RailFace,
+    RailDivider,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -147,7 +150,7 @@ fn validate_node(
     }
     let text_bearing = matches!(
         n.kind,
-        Kind::Text | Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace
+        Kind::Text | Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace | Kind::RailFace
     );
     if if text_bearing {
         !(n.text.is_some() ^ n.text_binding.is_some())
@@ -155,7 +158,7 @@ fn validate_node(
         n.text.is_some() || n.text_binding.is_some()
     } {
         return Err(format!(
-            "{}: text is required only on text/action/checkout_row/tab_face",
+            "{}: text is required only on text/action/checkout_row/tab_face/rail_face",
             n.id
         ));
     }
@@ -225,7 +228,12 @@ fn validate_node(
     }
     if matches!(
         n.kind,
-        Kind::Text | Kind::Icon | Kind::DenseAction | Kind::TabFace
+        Kind::Text
+            | Kind::Icon
+            | Kind::DenseAction
+            | Kind::TabFace
+            | Kind::RailFace
+            | Kind::RailDivider
     ) && !n.children.is_empty()
     {
         return Err(format!("{}: leaf node cannot contain children", n.id));
@@ -254,11 +262,20 @@ fn validate_node(
                 && n.layout.width == Width::Auto
                 && n.layout.text_policy == TextPolicy::SingleLine
         }
-        Kind::TabFace => {
+        Kind::TabFace | Kind::RailFace => {
             n.icon.is_some()
                 && n.text.is_some()
-                && n.text_role.as_deref() == Some("text_small")
+                && n.text_role.as_deref() == (n.kind == Kind::TabFace).then_some("text_small")
                 && matches!(n.color.as_deref(), Some("foreground" | "supporting"))
+                && n.layout.gap == "space_sm"
+                && n.layout.padding == "space_sm"
+                && n.layout.width == Width::Fill
+                && n.layout.text_policy == TextPolicy::SingleLine
+        }
+        Kind::RailDivider => {
+            n.icon.is_none()
+                && n.text_role.is_none()
+                && n.color.is_none()
                 && n.layout.gap == "space_sm"
                 && n.layout.padding == "space_sm"
                 && n.layout.width == Width::Fill
@@ -289,6 +306,13 @@ fn validate_node(
             n.id
         ));
     }
+    if n.children
+        .iter()
+        .any(|c| matches!(c.kind, Kind::RailFace | Kind::RailDivider))
+        && (depth != 0 || !valid_rail(n))
+    {
+        return Err(format!("{}: rail requires an inset surface, one selected face and at most one interior divider", n.id));
+    }
     for child in &n.children {
         if child.kind == Kind::TabFace && n.kind != Kind::Row {
             return Err(format!("{}: tab face requires a row", child.id));
@@ -296,6 +320,23 @@ fn validate_node(
         validate_node(child, depth + 1, ids, actions, values, s)?;
     }
     Ok(())
+}
+
+fn valid_rail(surface: &Node) -> bool {
+    let mut selected = 0;
+    let mut dividers = 0;
+    for (index, child) in surface.children.iter().enumerate() {
+        match child.kind {
+            Kind::RailFace => selected += usize::from(child.color.as_deref() == Some("foreground")),
+            Kind::RailDivider if index > 0 && index + 1 < surface.children.len() => dividers += 1,
+            _ => return false,
+        }
+    }
+    surface.kind == Kind::Surface
+        && surface.layout.gap == "space_sm"
+        && surface.layout.padding == "space_sm"
+        && selected == 1
+        && dividers <= 1
 }
 
 pub fn validate(doc: &Document, snapshot: &Snapshot) -> Result<(), String> {
@@ -313,6 +354,18 @@ pub fn validate(doc: &Document, snapshot: &Snapshot) -> Result<(), String> {
         return Err(format!("stale design-system contract; re-render and review reference; changed owners: {changed}"));
     }
     let f = &doc.fixture;
+    let rail = doc
+        .root
+        .children
+        .first()
+        .is_some_and(|c| c.kind == Kind::RailFace);
+    let supported_width = if rail {
+        f.viewport.width
+            == (snapshot.tokens["pane_rail_face_size"] + 2. * snapshot.tokens["space_sm"]) * f.rem
+                / snapshot.rem_base
+    } else {
+        (240. ..=1600.).contains(&f.viewport.width)
+    };
     if f.theme != snapshot.theme
         || ![16., 20., 24.].contains(&f.rem)
         || f.scale != 2.
@@ -320,7 +373,7 @@ pub fn validate(doc: &Document, snapshot: &Snapshot) -> Result<(), String> {
         || f.motion != "reduced"
         || !f.viewport.width.is_finite()
         || !f.viewport.height.is_finite()
-        || !(240. ..=1600.).contains(&f.viewport.width)
+        || !supported_width
         || !(80. ..=1200.).contains(&f.viewport.height)
     {
         return Err(
@@ -341,6 +394,9 @@ pub fn validate(doc: &Document, snapshot: &Snapshot) -> Result<(), String> {
     }
     if doc.root.kind == Kind::TabFace {
         return Err("tab face requires a row".into());
+    }
+    if matches!(doc.root.kind, Kind::RailFace | Kind::RailDivider) {
+        return Err("rail controls require a surface".into());
     }
     let mut ids = BTreeSet::new();
     validate_node(&doc.root, 0, &mut ids, &actions, &doc.values, snapshot)?;
@@ -386,7 +442,7 @@ pub fn validate(doc: &Document, snapshot: &Snapshot) -> Result<(), String> {
     doc.root.walk(&mut |n| {
         if matches!(
             n.kind,
-            Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace
+            Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace | Kind::RailFace
         ) {
             for suffix in ["label", "icon"] {
                 let id = format!("{}-{suffix}", n.id);
@@ -549,6 +605,8 @@ pub fn validate_measurement(
             Kind::DenseAction => "dense_action",
             Kind::CheckoutRow => "checkout_row",
             Kind::TabFace => "tab_face",
+            Kind::RailFace => "rail_face",
+            Kind::RailDivider => "rail_divider",
         };
         let is_text = n.kind == Kind::Text;
         let fill = if n.kind == Kind::DenseAction {
@@ -560,7 +618,7 @@ pub fn validate_measurement(
                     State::Rest => "rail",
                 }],
             )
-        } else if n.kind == Kind::TabFace {
+        } else if matches!(n.kind, Kind::TabFace | Kind::RailFace) {
             Some(
                 s.colors_rgba[if n.color.as_deref() == Some("foreground") {
                     "hover"
@@ -570,6 +628,8 @@ pub fn validate_measurement(
             )
         } else if n.kind == Kind::Surface {
             Some(s.colors_rgba["rail"])
+        } else if n.kind == Kind::RailDivider {
+            Some(s.colors_rgba["border"])
         } else {
             None
         };
@@ -598,9 +658,9 @@ pub fn validate_measurement(
                     None
                 },
                 truncate: false,
-                radius: if n.kind == Kind::TabFace {
+                radius: if matches!(n.kind, Kind::TabFace | Kind::RailFace) {
                     Some(s.tokens["radius_group"] * ratio)
-                } else if n.kind == Kind::Surface {
+                } else if matches!(n.kind, Kind::Surface | Kind::RailDivider) {
                     Some(0.)
                 } else {
                     (n.kind == Kind::DenseAction)
@@ -611,9 +671,9 @@ pub fn validate_measurement(
         );
         if matches!(
             n.kind,
-            Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace
+            Kind::DenseAction | Kind::CheckoutRow | Kind::TabFace | Kind::RailFace
         ) {
-            let color = s.colors_rgba[if n.kind == Kind::TabFace {
+            let color = s.colors_rgba[if matches!(n.kind, Kind::TabFace | Kind::RailFace) {
                 n.color.as_deref().unwrap()
             } else if n.kind == Kind::CheckoutRow {
                 "foreground"
@@ -624,25 +684,27 @@ pub fn validate_measurement(
                     _ => "supporting",
                 }
             }];
-            expected.insert(
-                format!("{}-label", n.id),
-                Expected {
-                    kind: "text",
-                    text: n.source(&doc.values).map(str::to_owned),
-                    size: Some(if n.kind == Kind::TabFace {
-                        s.tokens["text_small"] * ratio
-                    } else if n.kind == Kind::CheckoutRow {
-                        s.checkout_row["text_size"].as_f64().unwrap() as f32 * ratio
-                    } else {
-                        s.dense_action["text_size"].as_f64().unwrap() as f32 * ratio
-                    }),
-                    color: Some(color),
-                    icon: None,
-                    truncate: n.kind == Kind::CheckoutRow,
-                    radius: None,
-                    fill: None,
-                },
-            );
+            if n.kind != Kind::RailFace {
+                expected.insert(
+                    format!("{}-label", n.id),
+                    Expected {
+                        kind: "text",
+                        text: n.source(&doc.values).map(str::to_owned),
+                        size: Some(if n.kind == Kind::TabFace {
+                            s.tokens["text_small"] * ratio
+                        } else if n.kind == Kind::CheckoutRow {
+                            s.checkout_row["text_size"].as_f64().unwrap() as f32 * ratio
+                        } else {
+                            s.dense_action["text_size"].as_f64().unwrap() as f32 * ratio
+                        }),
+                        color: Some(color),
+                        icon: None,
+                        truncate: n.kind == Kind::CheckoutRow,
+                        radius: None,
+                        fill: None,
+                    },
+                );
+            }
             if let Some(icon) = &n.icon {
                 expected.insert(
                     format!("{}-icon", n.id),
@@ -752,6 +814,26 @@ pub fn validate_measurement(
             }
             if e.kind == "tab_face" && n.bounds.height != s.tokens["icon_btn_w"] * ratio {
                 return Err(format!("{id}: wrong native tab height"));
+            }
+            if e.kind == "rail_face" {
+                let glyph = &nodes[&format!("{id}-icon")].bounds;
+                let size = s.tokens["pane_rail_face_size"] * ratio;
+                if n.bounds.height != size
+                    || n.bounds.width != size
+                    || glyph.width != s.tokens["icon_lg"] * ratio
+                    || glyph.height != glyph.width
+                    || glyph.x - n.bounds.x != (size - glyph.width) / 2.
+                    || glyph.y - n.bounds.y != (size - glyph.height) / 2.
+                {
+                    return Err(format!("{id}: wrong native rail face or glyph geometry"));
+                }
+            }
+            if e.kind == "rail_divider"
+                && (n.bounds.height != 1.
+                    || n.bounds.width != s.tokens["pane_rail_divider_w"] * ratio
+                    || n.bounds.x != (doc.fixture.viewport.width - n.bounds.width) / 2.)
+            {
+                return Err(format!("{id}: wrong native rail divider geometry"));
             }
             if e.kind == "dense_action"
                 && n.bounds.height != s.dense_action["height"].as_f64().unwrap() as f32 * ratio

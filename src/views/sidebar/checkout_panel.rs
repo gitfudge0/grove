@@ -92,6 +92,7 @@ pub(super) struct CheckoutPanel {
     remote_changes: Option<remote_home::Changes>,
     artifacts: artifacts::ConversationArtifacts,
     pub(super) pages: HashMap<SessionId, pane::PaneState>,
+    pub(super) home_pane: pane::PaneState,
     pane_width: Option<f32>,
     pub(super) frame: Option<pane::Frame>,
     pub(super) change_tools: super::change_tools::ChangeTools,
@@ -156,7 +157,6 @@ pub(super) struct CheckoutPanel {
     pub(super) toggle_available: bool,
     pub(super) toggle_focus: Option<FocusHandle>,
     pub(super) side_chat_owner: Option<Selection>,
-    pub(super) side_chat_focus: Option<FocusHandle>,
     pub(super) panel_motion: Option<(Instant, f32, f32, u64)>,
     panel_motion_revision: u64,
     // Preserve the outgoing panel's width while its empty shell collapses.
@@ -764,6 +764,9 @@ impl Sidebar {
             remote_home.then(|| fleet::home_checkout(cx).ok()).flatten(),
         );
         if computer_changed || self.checkout_panel.root_owner != owner {
+            if self.has_pane_layout(cx) {
+                self.checkout_panel.width_override = None;
+            }
             self.checkout_panel.root_owner = owner;
             self.branch_entry = None;
             self.branch_peek = None;
@@ -788,6 +791,17 @@ impl Sidebar {
             self.checkout_panel.popup = None;
             self.checkout_panel.popup_subscription = None;
             self.checkout_panel.generation = self.checkout_panel.generation.wrapping_add(1);
+        }
+        // Discard a disconnected file source before deciding which pane and
+        // restore control to draw. The checkout itself may not have changed.
+        if remote_home
+            && self.files_active
+            && !self.remote_files.as_ref().is_some_and(|files| {
+                fleet::home_files(cx).is_ok_and(|source| files.matches(&source))
+            })
+        {
+            self.files_active = false;
+            self.remote_files = None;
         }
         if remote_home && self.checkout_panel.hidden {
             self.checkout_panel.remote_changes = None;
@@ -856,8 +870,7 @@ impl Sidebar {
         }
         self.checkout_panel.toggle_available = !self.is_zen();
         let frame = self.session_frame(window, cx);
-        let pane_state =
-            session_id.map(|id| self.checkout_panel.pages.entry(id).or_default().clone());
+        let pane_state = self.active_pane_state(cx).cloned();
         if let Some(state) = &pane_state {
             let shown = if frame.single {
                 self.checkout_panel.width_override.is_some()
@@ -875,23 +888,26 @@ impl Sidebar {
                     }
                 }
             }
-            self.restore_session_description(cx);
-            self.restore_session_review(cx);
-            let visible = shown
-                && !self.files_active
-                && self.checkout_panel.side_chat_owner.is_none()
-                && state.page == PanePage::Artifacts;
-            let outputs = self.render_conversation_artifacts(&state.outputs, visible, window, cx);
-            if visible {
-                let page = outputs.unwrap_or_else(|| {
-                    pane::artifacts::empty(
-                        "gallery",
-                        "No artifacts yet",
-                        "Saved outputs will appear here.",
-                    )
-                    .into_any_element()
-                });
-                return self.render_session_page(state, frame, page, window, cx);
+            if session_id.is_some() {
+                self.restore_session_description(cx);
+                self.restore_session_review(cx);
+                let visible = shown
+                    && !self.files_active
+                    && self.checkout_panel.side_chat_owner.is_none()
+                    && state.page == PanePage::Artifacts;
+                let outputs =
+                    self.render_conversation_artifacts(&state.outputs, visible, window, cx);
+                if visible {
+                    let page = outputs.unwrap_or_else(|| {
+                        pane::artifacts::empty(
+                            "gallery",
+                            "No artifacts yet",
+                            "Saved outputs will appear here.",
+                        )
+                        .into_any_element()
+                    });
+                    return self.render_session_page(state, frame, page, window, cx);
+                }
             }
         }
         if self.files_active && self.files_owner == self.selection && !self.is_zen() {
@@ -904,10 +920,10 @@ impl Sidebar {
         {
             let chat = self.render_side_chat(window, cx);
             let body = self.render_content_body(window, cx);
-            return self.render_session_tool("Side chat", chat, body, window, cx);
+            return self.render_session_tool(pane::Tool::SideChat, chat, body, window, cx);
         }
         let compact_page =
-            session_id.is_some() && frame.single && self.checkout_panel.width_override.is_some();
+            pane_state.is_some() && frame.single && self.checkout_panel.width_override.is_some();
         if self.checkout_panel.hidden && !compact_page && !self.is_zen() {
             self.branch_peek = None;
             self.branch_peek_task = None;
@@ -920,7 +936,7 @@ impl Sidebar {
                         started.elapsed() < Duration::from_millis(MOTION_BASE_MS)
                     })
             {
-                if session_id.map_or_else(
+                if pane_state.as_ref().map_or_else(
                     || Self::logical_window_width(window) >= CHECKOUT_SIDE_VIEWPORT,
                     |_| !frame.single,
                 ) {
@@ -947,7 +963,7 @@ impl Sidebar {
         let available = Self::logical_window_width(window) - self.rail_width(window, cx);
         if !self.is_zen()
             && available
-                < if session_id.is_some() {
+                < if pane_state.is_some() {
                     pane::SPLIT_MIN
                 } else {
                     CARD_WIDTH + MODAL_W_LG
@@ -1681,7 +1697,7 @@ impl Sidebar {
                 ))
                 .children(plan);
         }
-        if pane_state.is_some() && tools_path.is_some() {
+        if pane_state.is_some() && tools_path.is_some() && !remote_home {
             if let Some(error) = &self.checkout_panel.state_error {
                 has_changes = true;
                 changes_section = changes_section.child(
@@ -1787,7 +1803,11 @@ impl Sidebar {
                 .child(agents);
         }
         if let Some(state) = pane_state.as_ref() {
-            if no_project && !has_changes {
+            if self.dashboard_open {
+                card = card
+                    .child(checkout_divider("home-contributions-divider"))
+                    .child(self.render_contributions(window, cx));
+            } else if no_project && !has_changes {
                 card = card.child(pane::artifacts::empty(
                     "git-branch",
                     "No checkout",
@@ -1876,13 +1896,7 @@ impl Sidebar {
         }
         if !self.is_zen() || self.checkout_panel.expanded {
             panel = panel.child(card);
-            if self.dashboard_open {
-                panel = panel.child(
-                    div()
-                        .mt(rpx(SPACE_2XL))
-                        .child(self.render_contributions(window, cx)),
-                );
-            } else if let Some(context) = self.render_context_panel(window, cx) {
+            if let Some(context) = self.render_context_panel(window, cx) {
                 panel = panel.child(div().mt(rpx(SPACE_2XL)).child(context));
             }
         } else {

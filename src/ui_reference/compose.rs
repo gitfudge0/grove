@@ -15,7 +15,15 @@ pub fn measure(id: &str, kind: &str, fill: bool, child: AnyElement) -> AnyElemen
         .flex()
         .when(fill, |element| element.w_full().min_w_0())
         .when(!fill, gpui::Styled::flex_shrink_0);
-    let element = element.when(kind == "tab_face", |tab| tab.flex_1().min_w_0());
+    let element = element
+        .when(kind == "tab_face", |tab| tab.flex_1().min_w_0())
+        .when(
+            matches!(kind, "rail_face" | "rail_divider"),
+            gpui::Styled::flex_shrink_0,
+        )
+        .when(kind == "rail_divider", |rule| {
+            rule.justify_center().py(rpx(SPACE_SM))
+        });
     #[cfg(test)]
     let element = super::native::instrument_node(element, id, kind);
     #[cfg(not(test))]
@@ -28,11 +36,14 @@ pub fn measure(id: &str, kind: &str, fill: bool, child: AnyElement) -> AnyElemen
         .into_any_element()
 }
 pub fn catalog_icon(id: &str, name: &str, color: Hsla) -> impl IntoElement {
+    sized_icon(id, name, ICON_SM, color)
+}
+fn sized_icon(id: &str, name: &str, size: f32, color: Hsla) -> impl IntoElement {
     #[cfg(test)]
     super::native::observe_icon(id, name, color);
     #[cfg(not(test))]
     let _ = id;
-    crate::icons::icon(name, ICON_SM, color)
+    crate::icons::icon(name, size, color)
 }
 pub fn surface(id: &str, child: gpui::Div) -> gpui::Div {
     let fill = c::BG_RAIL();
@@ -105,25 +116,30 @@ pub fn action(
     let button = super::native::instrument_action(button, id, label, icon, window);
     button
 }
-/// The reference fixes the visible label and glyph of each destination. The
+/// The reference fixes the accessible name and glyph of each destination. The
 /// application supplies the current selection, allowed pages and input handlers.
 pub struct TabGroup {
     pub selected: &'static str,
-    pub visible: &'static [&'static str],
+    pub visible: Vec<&'static str>,
     pub control: std::rc::Rc<dyn Fn(&'static str, &'static str, AnyElement) -> AnyElement>,
 }
 
-pub fn tab_face(
+impl TabGroup {
+    pub fn show_divider(&self, before: &[&str], after: &[&str]) -> bool {
+        [before, after]
+            .iter()
+            .all(|section| section.iter().any(|id| self.visible.contains(id)))
+    }
+}
+
+fn navigation_icon(
     id: &'static str,
-    label: &'static str,
     glyph: &'static str,
-    fixture_selected: bool,
-    group: Option<&TabGroup>,
+    selected: bool,
+    size: f32,
     window: &Window,
 ) -> AnyElement {
-    let selected = group.map_or(fixture_selected, |g| g.selected == id);
-    let foreground = if selected { c::FG() } else { c::FG_DIM() };
-    let face = components::pane_tab_face(selected);
+    let _ = window;
     #[cfg(test)]
     super::native::observe_fill(
         id,
@@ -135,8 +151,51 @@ pub fn tab_face(
         rpx(RADIUS_GROUP).to_pixels(window.rem_size()).into(),
         "rounded_rect",
     );
-    #[cfg(not(test))]
-    let _ = window;
+    let icon_id = format!("{id}-icon");
+    let foreground = if selected { c::FG() } else { c::FG_DIM() };
+    measure(
+        &icon_id,
+        "icon",
+        false,
+        sized_icon(&icon_id, glyph, size, foreground).into_any_element(),
+    )
+}
+
+pub fn rail_divider(id: &str) -> gpui::Div {
+    let _ = id;
+    #[cfg(test)]
+    super::native::observe_fill(id, c::BORDER(), 0., "surface");
+    components::pane_rail_divider()
+}
+
+pub fn rail_face(
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    fixture_selected: bool,
+    group: Option<&TabGroup>,
+    window: &Window,
+) -> AnyElement {
+    let selected = group.map_or(fixture_selected, |g| g.selected == id);
+    let face = components::pane_rail_face(selected)
+        .child(navigation_icon(id, glyph, selected, ICON_LG, window))
+        .into_any_element();
+    match group {
+        Some(group) => (group.control)(id, label, face),
+        None => face,
+    }
+}
+
+pub fn tab_face(
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    fixture_selected: bool,
+    group: Option<&TabGroup>,
+    window: &Window,
+) -> AnyElement {
+    let selected = group.map_or(fixture_selected, |g| g.selected == id);
+    let face = components::pane_tab_face(selected);
     let label_id = format!("{id}-label");
     let content = gpui::StyledText::new(label);
     let text = div()
@@ -146,14 +205,8 @@ pub fn tab_face(
     let text = super::native::instrument_text(text, &label_id, label, content.layout().clone());
     #[cfg(test)]
     let face = super::native::instrument_checkout(face, &label_id);
-    let icon_id = format!("{id}-icon");
     let face = face
-        .child(measure(
-            &icon_id,
-            "icon",
-            false,
-            catalog_icon(&icon_id, glyph, foreground).into_any_element(),
-        ))
+        .child(navigation_icon(id, glyph, selected, ICON_SM, window))
         .child(
             text.child(content)
                 .id(SharedString::from(format!("ui-reference-{label_id}")))

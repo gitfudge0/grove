@@ -1290,8 +1290,12 @@ mod tests {
                     .debug_bounds("codex-composer-context")
                     .unwrap_or_else(|| cx.debug_bounds("codex-composer").unwrap());
                 let side = cx.debug_bounds("side-chat-card").unwrap();
-                let back = cx.debug_bounds("session-pane-back").unwrap();
-                assert!(main.right() <= side.left() && back.bottom() <= side.top());
+                let heading = cx.debug_bounds("session-pane-heading").unwrap();
+                let rail = cx.debug_bounds("session-pane-rail").unwrap();
+                assert!(cx.debug_bounds("session-pane-back").is_none());
+                assert!(cx.debug_bounds("session-panel-toggle").is_some());
+                assert!(main.right() <= side.left() && heading.bottom() <= side.top());
+                assert!(side.right() <= rail.left());
                 assert!(
                     (side.bottom() - gpui::px(height)).abs() <= gpui::px(1.),
                     "{provider:?} at {width}/{rem}: {main:?} vs {side:?}"
@@ -1366,6 +1370,15 @@ mod tests {
                     let _ = window.draw(cx);
                 });
                 assert!(cx.debug_bounds("side-chat-panel").is_none());
+                assert!(cx.debug_bounds("session-page-session").is_some());
+                assert!(cx.debug_bounds("codex-composer-rail").is_none());
+                let back = cx.debug_bounds("session-pane-back").unwrap();
+                cx.simulate_click(back.center(), gpui::Modifiers::default());
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    let _ = window.draw(cx);
+                });
                 let rail = cx.debug_bounds("codex-composer-rail").unwrap();
                 assert!(rail.bottom() <= gpui::px(height + 1.));
                 sidebar.read_with(cx, |sidebar, cx| {

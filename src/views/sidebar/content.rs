@@ -4,7 +4,8 @@ mod session_canvas;
 mod start_panel;
 
 mod terminal_status;
-use terminal_status::{agent_name, canvas_state, session_signature, CanvasState};
+pub(super) use terminal_status::agent_name;
+use terminal_status::{canvas_state, session_signature, CanvasState};
 
 #[cfg(test)]
 use super::display_task_title;
@@ -503,21 +504,14 @@ impl Sidebar {
     }
     pub(super) fn side_container_controls(
         &mut self,
-        side_chat_available: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let panel_toggle = if self.checkout_panel.toggle_available {
-            let hidden = (self.checkout_panel.side_chat_owner.is_some()
-                && self.checkout_panel.side_chat_owner == self.selection)
-                || (self.files_active && self.files_owner == self.selection)
+            let hidden = (self.files_active && self.files_owner == self.selection)
                 || self.checkout_panel.hidden
-                || if self.pane_session(cx).is_some() {
-                    self.checkout_panel.frame.is_none()
-                } else {
-                    Self::logical_window_width(window) < super::checkout_panel::WIDE_VIEWPORT
-                        && !self.checkout_panel.expanded
-                };
+                || (Self::logical_window_width(window) < super::checkout_panel::WIDE_VIEWPORT
+                    && !self.checkout_panel.expanded);
             let label = if hidden {
                 "Show right panel"
             } else {
@@ -557,48 +551,7 @@ impl Sidebar {
         } else {
             None
         };
-        let side_chat_toggle = if self.checkout_panel.toggle_available && side_chat_available {
-            let active = self.checkout_panel.side_chat_owner.is_some()
-                && self.checkout_panel.side_chat_owner == self.selection;
-            let focus = self
-                .checkout_panel
-                .side_chat_focus
-                .get_or_insert_with(|| cx.focus_handle())
-                .clone();
-            let mouse_focus = focus.clone();
-            Some(
-                header_control_with_label_tooltip(
-                    "side-chat-toggle",
-                    if active {
-                        "Hide side chat"
-                    } else {
-                        "Show side chat"
-                    },
-                )
-                .debug_selector(|| "side-chat-toggle".into())
-                .track_focus(&focus)
-                .tab_index(0)
-                .aria_expanded(active)
-                .focus_visible(|style| style.bg(c::BG_HOVER()))
-                .when(active, |style| style.bg(c::BG_HOVER()))
-                .child(icon("message-circle", ICON_LG, c::FG_DIM()))
-                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                    mouse_focus.focus(window, cx);
-                })
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_side_chat(window, cx)))
-                .on_key_down(cx.listener(
-                    |this, event: &gpui::KeyDownEvent, window, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                            && !event.is_held
-                        {
-                            this.toggle_side_chat(window, cx);
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    },
-                )),
-            )
-        } else if self.checkout_panel.toggle_available {
+        let side_chat_toggle = if self.checkout_panel.toggle_available {
             Some(
                 crate::views::components::disabled_header_control(
                     "side-chat-toggle",
@@ -667,9 +620,29 @@ impl Sidebar {
             return self.render_session_history(window, cx);
         }
         if self.dashboard_open {
-            self.shares_window_header =
-                !cfg!(target_os = "macos") && !self.files_active && self.history.is_none();
-            return self.render_dashboard(window, cx);
+            self.shares_window_header = !cfg!(target_os = "macos")
+                && self.checkout_panel.frame.is_none()
+                && !self.files_active
+                && self.history.is_none()
+                && Self::logical_window_width(window)
+                    - self.rail_width(window, cx)
+                    - crate::platform::window_chrome::trailing_inset(window)
+                    >= MODAL_W_MD;
+            return div()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.dashboard_header(window, cx))
+                .child(
+                    div()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_dashboard(window, cx)),
+                )
+                .into_any_element();
         }
         let canvas_destination =
             if self.destination == super::global_navigation::Destination::History {

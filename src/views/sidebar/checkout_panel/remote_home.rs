@@ -194,7 +194,7 @@ impl Sidebar {
             "git-pull-request",
             Browse::PullRequest,
         );
-        let files = checkout_row("remote-home-files", "Browse files", "folder", window, cx)
+        let files = checkout_row("remote-home-files", "Files", "folder", window, cx)
             .on_click(cx.listener(|this, _, w, cx| this.toggle_files(w, cx)));
         body = body
             .child(checkout_divider("remote-home-pr-divider"))
@@ -224,7 +224,7 @@ impl Sidebar {
             .child(git)
             .child(checkout_divider("remote-home-files-divider"))
             .child(checkout_section_heading("remote-home-tools", "Checkout"))
-            .child(files)
+            .when(fleet::home_files(cx).is_ok(), |body| body.child(files))
             .child(
                 checkout_row("checkout-terminal", "Open Terminal", "terminal", window, cx)
                     .on_click(move |_, w, cx| terminal.launch_from_home(None, w, cx)),

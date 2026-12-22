@@ -129,8 +129,10 @@ impl RemoteFiles {
         } else {
             name(&t.checkout)
         };
+        // The pane owns the header on both Home and conversations. The session
+        // ID determines where the viewer returns, not the tree's layout.
         let explorer = self.browser.update(cx, |browser, cx| {
-            browser.explorer(project, tree, self.source.in_session(), w, cx)
+            browser.explorer(project, tree, true, w, cx)
         });
         div()
             .w_full()
@@ -139,5 +141,43 @@ impl RemoteFiles {
             .flex_shrink_0()
             .child(explorer)
             .into_any_element()
+    }
+}
+
+#[gpui::test]
+fn connected_files_fill_the_pane_with_or_without_a_session(cx: &mut gpui::TestAppContext) {
+    struct Explorer(RemoteFiles);
+    impl gpui::Render for Explorer {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+            self.0.explorer(w, cx)
+        }
+    }
+
+    cx.update(crate::views::shell::tests::init);
+    for session in [0, 1] {
+        let (worker, _requests) = mpsc::sync_channel(8);
+        let (_, window) = cx.add_window_view(|w, cx| {
+            let source = FilesSource {
+                owner: cx.entity_id(),
+                epoch: 1,
+                connection: 1,
+                target: Target {
+                    project: "/grove".into(),
+                    checkout: "/grove".into(),
+                    session,
+                    ..Default::default()
+                },
+                worker,
+            };
+            Explorer(RemoteFiles::new(source, w, cx, |_, _, _| {}))
+        });
+        window.simulate_resize(gpui::size(gpui::px(296.), gpui::px(640.)));
+        window.run_until_parked();
+        window.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(
+            window.debug_bounds("file-explorer-card").unwrap(),
+            window.debug_bounds("file-explorer").unwrap(),
+            "extra card or header for session {session}"
+        );
     }
 }

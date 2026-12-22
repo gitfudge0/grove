@@ -17,7 +17,10 @@ session identity and focus routing remain in typed bindings owned by the view.
 ## Supported scope
 
 The initial vocabulary is row, column, surface, text, icon, dense action and a
-checkout-style row with fixed icon/action slots. Tab faces support one icon and one single-line label. Their grouping, selection and keyboard behavior belong to the native navigation owner and require separate input checks. Validation enforces allowed
+checkout-style row with fixed icon/action slots. Tab faces support one icon and
+one single-line label. The session rail uses icon-only faces with static accessible
+names and an optional divider. Selection, keyboard input and availability belong
+to the navigation owner and require separate input checks. Validation enforces allowed
 property combinations and explicit state/layout semantics. Single-line text
 and supported truncation are bounded cases; wrapping, unsupported glyphs,
 unknown properties/variants and unmeasured contexts are rejected. Application
@@ -118,6 +121,8 @@ with `rpx` applied once.
 | Icon | Catalog asset through `icons::icon`, native `ICON_SM` size and foreground role; checkout leading icons use the supporting role. |
 | Dense action | Shared complete dense-action recipe; `rest`, `disabled`, `loading` map to native flags. Optional icon occupies the native recipe slot; loading uses the recipe's Working ring. |
 | Tab face | A full-width tab label with a catalog icon and `text_small` type. Foreground selects the neutral active fill. Supporting uses the rail surface. The live owner supplies available pages and actions. |
+| `rail_face` | A square `pane_rail_face` centers an `ICON_LG` catalog glyph. Its static `text` supplies the accessible name through the live control binding. Omit `text_role`. Use `foreground` on one selected face and `supporting` on the others. |
+| `rail_divider` | One optional centered border-colored hairline between groups. The generated binding hides it when either group has no visible controls. |
 | Checkout row | Shared frame, fixed leading slot, `.flex_1().min_w_0().truncate()` label and one trailing dense action; recipe owns padding, gap, text and height. |
 | Text policy | `single_line` for ordinary text/containers/icons/actions; `truncate` only for the checkout recipe. Its native truncation owns clipping and visible ellipsis. |
 
@@ -126,6 +131,14 @@ identities; they do not add outer padding to controls. Arbitrary fixed widths,
 heights, grow/shrink factors, alignment, min/max overrides, clipping rules and
 wrapping have no authoring mapping. Unknown fields and unsupported combinations
 fail rather than relying on browser defaults or an approximate GPUI substitute.
+
+The [session rail fixture](../ui-references/fixtures/session-pane.json) uses a
+root `surface` containing only rail faces and their divider. Use `space_sm` for
+gap and padding, and `fill` for width. Its viewport spans the exported face size
+plus two insets. The owning pane supplies the outer border, scrolling, selection
+mark and unread indicator. Verify the live control names, selection, focus,
+Up/Down and Home/End navigation with and without Files or Side chat. The
+reference fixture exercises the static presentation only.
 
 ## Check candidates without changing the baseline
 

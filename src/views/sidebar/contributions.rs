@@ -1,6 +1,6 @@
 //! Home-only account contribution summary below Checkout.
 use super::*;
-use crate::views::components::{form_action, project_field_well, tooltip};
+use crate::views::components::{form_action, tooltip};
 use gpui_component::Disableable;
 use grove_core::contributions::{self, Activity};
 
@@ -73,7 +73,7 @@ impl Sidebar {
             || icon("refresh", ICON_SM, c::FG_DIM()).into_any_element(),
             |f| super::action_feedback::mark("contribution-refresh-mark", f, ICON_SM, cx),
         );
-        let mut card = project_field_well(false, false)
+        let mut card = div()
             .id("home-contributions")
             .debug_selector(|| "home-contributions".into())
             .h_auto()
@@ -81,7 +81,8 @@ impl Sidebar {
             .min_w_0()
             .flex()
             .flex_col()
-            .p(rpx(SPACE_2XL))
+            .px(rpx(SPACE_2XL))
+            .py(rpx(SPACE_LG))
             .gap(rpx(SPACE_MD))
             .child(
                 div()
@@ -90,7 +91,7 @@ impl Sidebar {
                     .gap(rpx(SPACE_SM))
                     .items_start()
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(rpx(SPACE_XS))
-                        .child(div().debug_selector(|| "contribution-title".into()).text_size(rpx(TEXT_BODY)).child("Commit activity"))
+                        .child(div().debug_selector(|| "contribution-title".into()).text_size(rpx(TEXT_SMALL)).font_weight(gpui::FontWeight::SEMIBOLD).child("Commit activity"))
                         .when_some(self.contributions.result.as_ref().and_then(|r| r.as_ref().ok()), |header, activity| {
                             header.child(div().id("contribution-account-scope").debug_selector(|| "contribution-account".into())
                                 .text_size(rpx(TEXT_MICRO)).text_color(c::FG_DIM()).truncate()

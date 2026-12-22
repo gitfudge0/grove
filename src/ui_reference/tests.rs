@@ -74,14 +74,85 @@ fn session_tabs_use_the_approved_static_composition_with_runtime_selection() {
     )))
     .tab_group
     .is_none());
+    let selectors = generate::selector_map(&doc);
+    let controls: Vec<_> = doc
+        .root
+        .children
+        .iter()
+        .filter(|node| node.kind == document::Kind::RailFace)
+        .map(|node| {
+            assert!(selectors.contains_key(&format!("{}-icon", node.id)));
+            assert!(!selectors.contains_key(&format!("{}-label", node.id)));
+            (
+                node.id.as_str(),
+                node.text.as_deref().unwrap(),
+                node.icon.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        controls,
+        [
+            ("session", "Session", "list"),
+            ("changes", "Changes", "git-branch"),
+            ("artifacts", "Artifacts", "gallery"),
+            ("files", "Files", "folder"),
+            ("chat", "Side chat", "message-circle"),
+        ]
+    );
+    assert_eq!(doc.root.children[3].kind, document::Kind::RailDivider);
     let mut invalid = doc.clone();
     invalid.root.kind = document::Kind::Column;
     assert!(document::validate(&invalid, &snapshot).is_err());
     let mut invalid = doc.clone();
+    invalid.root.children.swap(0, 3);
+    assert!(document::validate(&invalid, &snapshot).is_err());
+    let mut invalid = doc.clone();
+    invalid.root.children[0].text_role = Some("text_small".into());
+    assert!(document::validate(&invalid, &snapshot).is_err());
+    let mut invalid = doc.clone();
+    invalid.root.children[0].color = Some("foreground".into());
+    assert!(document::validate(&invalid, &snapshot).is_err());
+    let mut invalid = doc.clone();
+    invalid.fixture.viewport.width += 1.;
+    assert!(document::validate(&invalid, &snapshot).is_err());
+    let mut invalid = doc.clone();
     invalid.root.children[1].icon = None;
     assert!(document::validate(&invalid, &snapshot).is_err());
-    doc.root.children[0].layout.width = document::Width::Auto;
-    assert!(document::validate(&doc, &snapshot).is_err());
+    let mut invalid = doc.clone();
+    invalid.root.children[0].layout.width = document::Width::Auto;
+    assert!(document::validate(&invalid, &snapshot).is_err());
+
+    // Horizontal, labeled tab faces remain a separate supported composition.
+    doc.fixture.viewport.width = 336.;
+    doc.root.kind = document::Kind::Row;
+    doc.root.children.truncate(3);
+    for child in &mut doc.root.children {
+        child.kind = document::Kind::TabFace;
+        child.text_role = Some("text_small".into());
+    }
+    let row = generate::generate(&doc, &snapshot).unwrap();
+    assert!(row.contains("native::tab_face("));
+    assert!(generate::selector_map(&doc).contains_key("session-label"));
+}
+
+#[test]
+fn rail_rule_requires_a_visible_destination_on_both_sides() {
+    let mut group = super::compose::TabGroup {
+        selected: "session",
+        visible: vec!["session", "chat"],
+        control: std::rc::Rc::new(|_, _, face| face),
+    };
+    let show = |g: &super::compose::TabGroup| {
+        g.show_divider(&["session", "changes", "artifacts"], &["files", "chat"])
+    };
+    assert!(show(&group));
+    group.visible = vec!["changes", "files"];
+    assert!(show(&group));
+    group.visible = vec!["session", "changes", "artifacts"];
+    assert!(!show(&group));
+    group.visible = vec!["files", "chat"];
+    assert!(!show(&group));
 }
 
 fn output() -> PathBuf {

@@ -113,7 +113,9 @@ impl Machines {
         };
         if self.files_open {
             return card
-                .child(checkout_section_heading("remote-files-header", "Files"))
+                .when(self.active_conversation().is_none(), |d| {
+                    d.child(checkout_section_heading("remote-files-header", "Files"))
+                })
                 .child(files());
         }
         card = card

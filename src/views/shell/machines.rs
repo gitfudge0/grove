@@ -1828,6 +1828,7 @@ impl Machines {
                 self.result = None;
                 self.checkout_page = None;
                 self.files_open = false;
+                self.remote_files = None;
                 self.side_chat_open = !self.side_chat_open;
             }
             Ui::Files => {
@@ -1873,6 +1874,7 @@ impl Machines {
                 self.checkout_page = None;
                 self.result = None;
                 self.files_open = false;
+                self.remote_files = None;
                 self.side_chat_open = false;
                 if self.narrow_conversation() {
                     self.checkout_width_override = show;

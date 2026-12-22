@@ -145,7 +145,7 @@ fn paint(
         p["background_rgba"] = serde_json::json!(bg);
         p["html_background"] = serde_json::json!(composite(bg, bg));
         p["html_fill"] = serde_json::json!(composite(fg, bg));
-        if matches!(n.kind, Kind::DenseAction | Kind::TabFace) {
+        if matches!(n.kind, Kind::DenseAction | Kind::TabFace | Kind::RailFace) {
             child_bg = opaque(composite(fg, bg));
         }
     }
