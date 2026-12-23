@@ -1298,7 +1298,7 @@ impl Render for Machines {
                 .py(rpx(SPACE_LG))
                 .child(b!("window-maximize", "New window", Ui::Window));
         } else if native {
-            header = self.conversation_header(w, cx);
+            header = self.conversation_header(frame, w, cx);
         } else if session {
             let branch = self
                 .state
@@ -1393,6 +1393,7 @@ impl Render for Machines {
             None
         };
         let pane = |tool| pane::Pane {
+            has_project_header: native && !self.target.project.is_empty(),
             state: pane_state.as_ref(),
             nav: self.pane_navigation(),
             tool,

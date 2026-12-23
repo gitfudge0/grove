@@ -231,6 +231,7 @@ impl PaneState {
 pub(crate) struct Frame {
     pub(crate) width: f32,
     pub(crate) single: bool,
+    pub(crate) conversation_width: f32,
     limit: f32,
 }
 
@@ -238,12 +239,14 @@ impl Frame {
     pub(crate) fn new(preferred: Option<f32>, available: f32) -> Self {
         let single = available < SPLIT_MIN;
         let limit = (available - CONVERSATION_MIN).clamp(MIN_WIDTH, MAX_WIDTH);
+        let width = if single {
+            available.max(0.)
+        } else {
+            preferred.unwrap_or(DEFAULT_WIDTH).clamp(MIN_WIDTH, limit)
+        };
         Self {
-            width: if single {
-                available.max(0.)
-            } else {
-                preferred.unwrap_or(DEFAULT_WIDTH).clamp(MIN_WIDTH, limit)
-            },
+            width,
+            conversation_width: if single { available } else { available - width },
             single,
             limit,
         }
@@ -540,6 +543,7 @@ pub(crate) struct Pane<'a> {
     pub(crate) tool: Option<Tool>,
     pub(crate) footer: Option<AnyElement>,
     pub(crate) frame: Frame,
+    pub(crate) has_project_header: bool,
 }
 
 impl Pane<'_> {
@@ -556,6 +560,7 @@ impl Pane<'_> {
             tool,
             footer,
             frame,
+            has_project_header,
         } = self;
         let dispatch: Dispatch = Rc::new(dispatch);
         let close = dispatch.clone();
@@ -570,7 +575,10 @@ impl Pane<'_> {
             .w_full()
             .min_w_0()
             .flex_shrink_0()
-            .h(rpx(HEADER_H))
+            .h(rpx(header::height(
+                frame.conversation_width,
+                !frame.single && has_project_header,
+            )))
             .pl(rpx(if back_only { SPACE_MD } else { HEADING_INSET }))
             .pr(rpx(SPACE_MD))
             .gap(rpx(SPACE_MD))

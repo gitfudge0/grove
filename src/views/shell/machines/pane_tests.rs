@@ -67,6 +67,80 @@ fn populate(p: &mut Machines, provider: Provider, w: &mut Window, cx: &mut Conte
     cx.notify();
 }
 
+fn set_scope(p: &mut Machines, extra: &[&str], w: &mut Window, cx: &mut Context<Machines>) {
+    let project = &p.target.project;
+    p.target.checkout = if extra.is_empty() {
+        project.clone()
+    } else {
+        format!("{project}/sip-451")
+    };
+    let card = p.state.session_cards.get_mut(&1).unwrap();
+    card.title = "Rebase and review my open PRs".into();
+    card.project = "sip-server".into();
+    card.branch = if extra.is_empty() { "—" } else { "sip-451" }.into();
+    let roots = extra
+        .iter()
+        .map(|name| format!("{project}/{name}"))
+        .collect();
+    p.state.session_roots.insert(1, roots);
+    p.state.sessions[0].2.clone_from(&p.target.checkout);
+    p.sync_conversation(w, cx);
+    cx.notify();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn connected_header_collapses_only_long_or_crowded_pairs() {
+    use gpui::AppContext as _;
+    // This threshold depends on real glyph advances, including at the compact width.
+    let mut app = gpui::TestAppContext::build_with_text_system(
+        gpui::TestDispatcher::new(0),
+        None,
+        crate::platform::test_text_system(),
+    );
+    app.update(|cx| {
+        super::super::tests::init(cx);
+        crate::fonts::register(cx).unwrap();
+        c::sync_component_theme(cx);
+    });
+    let cx = &mut app;
+    let (panel, cx) = cx.add_window_view(|w, cx| {
+        let runtime = cx.new(crate::runtime::Runtime::new);
+        let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+        let mut p = Machines::new(service, false, w, cx);
+        populate(&mut p, Provider::Claude, w, cx);
+        p.checkout_open = false;
+        p
+    });
+    for (width, extra, count) in [
+        (960., "sip-468", false),
+        (320., "sip-468", true),
+        (960., "sip-468-retry-failed-webhooks-with-audit-logs", true),
+        (960., "sip-468", false),
+    ] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(650.)));
+        cx.update(|w, cx| {
+            panel.update(cx, |p, cx| {
+                p.set_session_width(width);
+                set_scope(p, &[extra], w, cx);
+            });
+            w.simulate_next_frame(cx);
+            let _ = w.draw(cx);
+        });
+        pane::tests::assert_provider_alignment(cx);
+        assert_eq!(
+            cx.debug_bounds("ui-reference-session-worktree-count")
+                .is_some(),
+            count,
+            "{width} {extra}"
+        );
+        let tree = cx.debug_bounds("session-location-worktree").unwrap();
+        let toggle = cx.debug_bounds("session-panel-toggle").unwrap();
+        assert!(tree.right() <= toggle.left());
+    }
+    app.quit();
+}
+
 // The normal workspace mounts Machines inside a Sidebar, which owns account data.
 fn attach_sidebar(
     p: &mut Machines,
@@ -172,7 +246,32 @@ fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
     };
     draw(cx);
     pane::tests::assert_provider_alignment(cx);
+    let project = cx.debug_bounds("session-location-project").unwrap();
+    let tree = cx.debug_bounds("session-location-worktree").unwrap();
+    assert!(project.right() < tree.left());
+    assert!(project.left() > cx.debug_bounds("edit-session-title-1").unwrap().right());
+    click(cx, "session-location-worktree");
+    assert!(cx.debug_bounds("session-project-menu").is_none());
+    assert!(cx.debug_bounds("save-session-title-1").is_none());
+    cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.state.session_roots.insert(
+                1,
+                vec![
+                    p.target.checkout.clone(),
+                    "/Grove/auth".into(),
+                    "/Grove/other".into(),
+                ],
+            );
+            cx.notify();
+        })
+    });
+    draw(cx);
+    click(cx, "ui-reference-session-worktree-count");
+    assert!(cx.debug_bounds("session-project-menu").is_none());
+    assert!(cx.debug_bounds("save-session-title-1").is_none());
     click(cx, "session-header-title-1");
+    assert!(cx.debug_bounds("session-location").is_none());
     assert!(cx.debug_bounds("session-project-menu").is_none());
     assert!(cx.debug_bounds("save-session-title-1").is_some());
     cx.simulate_keystrokes("escape");
@@ -402,6 +501,9 @@ fn connected_pane_native_snapshots() {
             "maximum",
             "chat",
             "closed",
+            "two-worktrees",
+            "four-worktrees",
+            "project-only",
         ] {
             cx.update_window(window.into(), |_, w, cx| {
                 panel.update(cx, |p, cx| match state {
@@ -421,6 +523,11 @@ fn connected_pane_native_snapshots() {
                         p.pane_action(&pane::Action::Back, w, cx);
                         p.pane_action(&pane::Action::Back, w, cx);
                     }
+                    "two-worktrees" => set_scope(p, &["sip-468"], w, cx),
+                    "four-worktrees" => {
+                        set_scope(p, &["sip-468", "auth-retry", "release-fixes"], w, cx)
+                    }
+                    "project-only" => set_scope(p, &[], w, cx),
                     _ => unreachable!(),
                 });
             })

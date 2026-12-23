@@ -544,16 +544,60 @@ impl Machines {
         cx.notify();
     }
 
-    pub(super) fn conversation_header(&self, w: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn header_location(&self, card: &SessionCard) -> crate::views::session_pane::header::Location {
+        let target = &self.target;
+        let state = &self.state;
+        let (name, identity) = state.project_details.get(&target.project).map_or(
+            (card.project.as_str(), card.identity),
+            |(name, identity)| (name.as_str(), *identity),
+        );
+        let additional = match &self.pending {
+            Some(Op::Start { roots, .. }) if self.active_launch().is_some() => roots.as_slice(),
+            _ => state
+                .session_roots
+                .get(&target.session)
+                .map_or(&[][..], Vec::as_slice),
+        };
+        // The host can be on another platform. Resolve only its advertised
+        // inventory, never local projects or the controller's filesystem.
+        let roots = std::iter::once(&target.checkout)
+            .chain(additional)
+            .filter_map(|path| {
+                let project = if path == &target.checkout {
+                    &target.project
+                } else {
+                    state
+                        .checkouts
+                        .iter()
+                        .find(|(_, trees)| trees.iter().any(|(p, _)| p == path))
+                        .map_or(&target.project, |(p, _)| p)
+                };
+                let main = path == project;
+                if main && additional.is_empty() && matches!(card.branch.as_str(), "" | "—" | "-")
+                {
+                    return None;
+                }
+                let owner = state
+                    .project_details
+                    .get(project)
+                    .map_or(name, |(n, _)| n.as_str());
+                Some((owner, path.as_str(), main))
+            });
+        crate::views::session_pane::header::Location::new(identity, name, roots)
+    }
+
+    pub(super) fn conversation_header(
+        &self,
+        frame: crate::views::session_pane::Frame,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         use crate::views::session_pane::{self as pane, header, Page as PanePage};
-        let width = self.session_width.map_or(f32::INFINITY, |available| {
-            let frame = pane::Frame::new(self.pane_width, available);
-            if self.has_right_pane() && !frame.single {
-                available - frame.width
-            } else {
-                available
-            }
-        });
+        let width = if self.has_right_pane() || frame.single {
+            frame.conversation_width
+        } else {
+            frame.conversation_width + frame.width
+        };
         let launch = self.active_launch();
         let card = launch
             .map(|(card, _)| card)
@@ -654,8 +698,11 @@ impl Machines {
                 label.into_any_element()
             }
         };
+        let location = (editing.is_none() && !self.target.project.is_empty())
+            .then(|| self.header_location(card).render(&info, w, cx));
         let identity = info.identity(
             card.agent,
+            location,
             title,
             editing.is_none().then_some(status.into_any_element()),
             cx.listener(|this, _, w, cx| {
@@ -667,8 +714,12 @@ impl Machines {
             .flex_shrink_0()
             .items_center()
             .min_w_0()
-            .h(rpx(pane::HEADER_H))
-            .px(rpx(SPACE_3XL))
+            .h(rpx(header::height(width, !self.target.project.is_empty())))
+            .px(rpx(if width < header::STATUS_MIN_WIDTH {
+                SPACE_LG
+            } else {
+                SPACE_3XL
+            }))
             .gap(rpx(SPACE_LG))
             .border_b_1()
             .border_color(c::BORDER_SOFT())

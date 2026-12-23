@@ -413,7 +413,8 @@ fn native_header_title_edit_fixture(
         sidebar
     });
     draw(cx);
-    assert!(cx.debug_bounds("session-header-project-1").is_none());
+    assert!(cx.debug_bounds("session-location-project").is_some());
+    assert!(cx.debug_bounds("session-location-worktree").is_none());
     crate::views::session_pane::tests::assert_provider_alignment(cx);
     for selector in ["terminal-header-1", "terminal-header-left-1"] {
         assert!(
@@ -424,6 +425,11 @@ fn native_header_title_edit_fixture(
     // Header editing uses the real native input but a captured provider action channel.
     let id = crate::entities::session_registry::SessionId::from_raw(1);
     let edit = cx.debug_bounds("edit-session-title-1").unwrap();
+    let project = cx.debug_bounds("session-location-project").unwrap();
+    cx.simulate_click(project.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(sidebar.read_with(cx, |side, _| side.title_edit.is_none()
+        && !side.dashboard_open));
     let title_before = cx.debug_bounds("session-header-title-1").unwrap();
     let status = cx.debug_bounds("session-header-status-1").unwrap();
     assert_eq!(status.left(), title_before.left());
@@ -432,6 +438,7 @@ fn native_header_title_edit_fixture(
     cx.simulate_click(title_before.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(sidebar.read_with(cx, |side, _| side.title_edit.is_some()));
+    assert!(cx.debug_bounds("session-location").is_none());
     assert!(cx.debug_bounds("session-project-menu").is_none());
     cx.simulate_keystrokes("escape");
     draw(cx);
@@ -664,6 +671,7 @@ fn title_first_header_fixture(
     draw(cx);
     for segment in [
         "session-project-menu",
+        "session-location",
         "session-header-project-1",
         "session-header-project-separator-1",
         "session-header-worktree-1",
@@ -675,7 +683,7 @@ fn title_first_header_fixture(
         );
     }
     let header = bounds(cx, "terminal-header-1");
-    let logo = bounds(cx, "session-header-provider");
+    let logo = bounds(cx, "session-header-provider-mark");
     let toggle_space = if cfg!(target_os = "macos") {
         0.
     } else {
@@ -730,6 +738,9 @@ fn title_first_header_fixture(
         bounds(cx, "session-header-title-2").size.width,
         natural_title
     );
+    let location = bounds(cx, "session-location");
+    assert!(location.left() >= bounds(cx, "edit-session-title-2").right());
+    assert!(bounds(cx, "session-location-worktree").size.width > gpui::px(24.));
     cx.simulate_resize(gpui::size(gpui::px(434.), gpui::px(500.)));
     draw(cx);
     draw(cx);
@@ -738,6 +749,9 @@ fn title_first_header_fixture(
         bounds(cx, "session-header-title-2").size.width,
         natural_title
     );
+    let location = bounds(cx, "session-location");
+    assert_eq!(location.left(), bounds(cx, "session-header-title-2").left());
+    assert!(location.top() >= bounds(cx, "session-header-title-2").bottom());
     assert!(
         bounds(cx, "edit-session-title-2").right() <= bounds(cx, "session-panel-toggle").left()
     );

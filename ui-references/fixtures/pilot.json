@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "design_system": "grove",
-  "contract_hash": "1211d7532835d0c78193ddfed09fcb832821e4a6466d2c58c7ba48ae1ec15ec6",
+  "contract_hash": "f733d1a3d0595e46c33ab4a6b3dd8b2e7401e5e3ef6dd442219d610c2678198b",
   "owners": {
     "build.rs": "9f9dda772aae4e28f890e784a5e2a2a780a2507560753913e7da35aaf92c8223",
     "native-engine": "8c0f8c300052566809a4c00586c7433de35f1b7c985ed8f342f19c35947a315e",
-    "product/design.md": "3f6d93e9ee22ab143351b0e97b7a4568c0fc570ce408fce6c42ef84e42e4d1a9",
+    "product/design.md": "8d0a156ec43dd902efe53671ca2aaba5938f6e5181b20fbf2fbdeb85537678ad",
     "reference/compose": "f75aaf5446ae2869b50138183415a2858a425a69b03589c70fbb747ade351626",
     "reference/contract": "348f75327a797c1227b94b6ba72aa36b606826b4af22de17147ea6d6f1c6f24d",
-    "reference/generate": "1e9ba0877d48a0ef52e36182d437cd327630df2e0ec212be9ca7466509d0e918",
+    "reference/generate": "d00c82fe10d5358060c46c56eec69b834ca5e49d95e0f85744469050bdd38348",
     "reference/generated-recipe": "a6dac5a47404adc4533634807868380c39aab1ff1a30446406dd546286e37be3",
     "reference/html": "35d2b8b17383fc51100bbfde2d1719271463bec14731ef8d25f6505d41d95f7c",
     "reference/native": "6829711200a3ea416168d03344f717d89285353ae0ccaafc0f396a849f68430b",

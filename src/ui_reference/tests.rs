@@ -897,3 +897,26 @@ fn same_background_paint_elision_requires_raw_native_proof() {
     paint["background_rgba"][3] = serde_json::json!(0.5);
     assert!(!html::elides_opaque_equal_background(&paint));
 }
+
+#[test]
+fn session_worktree_count_uses_the_static_supporting_label() {
+    use crate::views::session_pane::header::count_label;
+    let snapshot = contract::export("grove-dark").unwrap();
+    let mut doc: Document = serde_json::from_str(include_str!(
+        "../../ui-references/fixtures/session-worktree-count.json"
+    ))
+    .unwrap();
+    doc.contract_hash = snapshot.contract_hash.clone();
+    doc.owners = contract::effective_owners(&snapshot);
+    let generated = generate::generate(&doc, &snapshot).unwrap();
+    assert_eq!(
+        generated.lines().skip(3).collect::<Vec<_>>(),
+        include_str!("../views/session_pane/header/count_label.rs")
+            .lines()
+            .skip(3)
+            .collect::<Vec<_>>()
+    );
+    assert!(doc.actions.is_empty());
+    let label = count_label::Bindings::fixture(std::rc::Rc::new(|_, _, _| unreachable!()));
+    assert_eq!(label.count.as_ref(), "4 worktrees");
+}

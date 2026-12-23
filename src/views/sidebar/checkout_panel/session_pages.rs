@@ -211,6 +211,12 @@ impl Sidebar {
             .into_any_element()
     }
 
+    fn has_project_header(&self, cx: &App) -> bool {
+        self.pane_session(cx)
+            .and_then(|id| self.runtime.read(cx).registry.read(cx).meta(id))
+            .is_some_and(|meta| !meta.project.is_empty())
+    }
+
     pub(super) fn render_session_page(
         &mut self,
         state: &pane::PaneState,
@@ -220,6 +226,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let panel = pane::Pane {
+            has_project_header: self.has_project_header(cx),
             state: Some(state),
             nav: self.pane_navigation(cx),
             tool: None,
@@ -253,6 +260,7 @@ impl Sidebar {
                 .and_then(|id| self.checkout_panel.pages.get(&id))
         };
         let panel = pane::Pane {
+            has_project_header: self.has_project_header(cx),
             state,
             nav: self.pane_navigation(cx),
             tool: Some(tool),

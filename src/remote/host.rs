@@ -262,6 +262,23 @@ impl Host {
                 if can_finish(grant.access, session.is_some()) {
                     s.finishable_sessions.push(m.id.raw());
                 }
+                // Mirror the standalone server's session scope. Only advertise
+                // additional roots already present in this grant's inventory.
+                let roots: Vec<_> = m
+                    .context_roots
+                    .iter()
+                    .filter(|r| {
+                        r.wt_path != m.wt_path
+                            && s.checkouts
+                                .values()
+                                .flatten()
+                                .any(|(path, _)| path == &r.wt_path)
+                    })
+                    .map(|r| r.wt_path.clone())
+                    .collect();
+                if !roots.is_empty() {
+                    s.session_roots.insert(m.id.raw(), roots);
+                }
                 s.session_cards.insert(
                     m.id.raw(),
                     SessionCard {

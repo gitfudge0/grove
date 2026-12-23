@@ -2,6 +2,43 @@
 //! session touches, what ties its checkouts together, and anything out of line.
 use super::*;
 
+/// The conversation names the checkouts themselves. Unlike a sidebar summary,
+/// two checkouts on the same branch must still count as two.
+pub(super) fn header_location(
+    meta: &SessionMeta,
+    snapshot: &TreeSnapshot,
+    store: &grove_core::storage::Store,
+) -> crate::views::session_pane::header::Location {
+    let primary = snapshot
+        .projects
+        .iter()
+        .find(|p| p.name == meta.project)
+        .and_then(|p| store.projects.get(p.idx));
+    let path = primary.map_or(meta.wt_path.as_str(), |p| p.path.as_str());
+    let roots = std::iter::once((&meta.project, &meta.wt_path))
+        .chain(meta.context_roots.iter().map(|r| (&r.project, &r.wt_path)))
+        .filter_map(|(name, root)| {
+            let project = snapshot.projects.iter().find(|p| p.name == *name);
+            let tree = project.and_then(|p| p.worktrees.iter().find(|t| t.path == *root));
+            // Non-Git folders may have a synthetic root in the tree cache.
+            let main = tree.is_some_and(|t| t.is_main)
+                || project
+                    .and_then(|p| store.projects.get(p.idx))
+                    .is_some_and(|p| p.path == *root);
+            let known = project.is_some_and(|p| p.is_git) || tree.is_some_and(|t| !t.is_main);
+            (known || !meta.context_roots.is_empty()).then_some((
+                name.as_str(),
+                root.as_str(),
+                main,
+            ))
+        });
+    crate::views::session_pane::header::Location::new(
+        store.project_appearance(path).current(),
+        &meta.project,
+        roots,
+    )
+}
+
 /// Repository names shown before collapsing to "primary + N".
 const MAX_SCOPE_PROJECTS: usize = 3;
 

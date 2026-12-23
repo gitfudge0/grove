@@ -348,6 +348,7 @@ impl Sidebar {
                             || crossed(pane::HEADER_PATH_MIN)
                             || crossed(header::STATUS_MIN_WIDTH)
                             || crossed(header::COMPACT_WIDTH)
+                            || crossed(header::INLINE_MIN)
                             || crossed(header::METER_MIN_WIDTH)
                             || (before
                                 <= rpx(HEADER_STATUS_LABEL_MIN_W).to_pixels(window.rem_size()))
@@ -450,14 +451,20 @@ impl Sidebar {
                     .track_focus(state.toggle_focus(cx))
             });
             let title = self.session_header_title(id, &task, true, None, window, cx);
+            let location = (!editing && !meta.project.is_empty()).then(|| {
+                let store = &cx.global::<SettingsState>().store;
+                super::super::session_scope::header_location(&meta, &self.snapshot, store)
+                    .render(&info, window, cx)
+            });
             let identity = info.identity(
                 meta.agent,
+                location,
                 title,
                 (!editing).then_some(status.into_any_element()),
                 cx.listener(|this, _, w, cx| this.select_session_page(pane::Page::Session, w, cx)),
             );
             header = header
-                .h(rpx(pane::HEADER_H))
+                .h(rpx(header::height(header_width, !meta.project.is_empty())))
                 .border_b_1()
                 .border_color(c::BORDER_SOFT())
                 .gap(rpx(SPACE_LG))

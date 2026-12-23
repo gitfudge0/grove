@@ -3,13 +3,26 @@ use super::{components, icon, rpx, Destination, Page, TaskProgress};
 use crate::{theme as c, views::tokens::*};
 use gpui::{div, prelude::*, AnyElement, App, ClickEvent, Div, Window};
 
+pub(crate) mod count_label;
+mod location;
+pub(crate) use location::Location;
+const _: &str = count_label::LAYOUT_HASH;
+
 pub(crate) const COMPACT_WIDTH: f32 = 446.;
 pub(crate) const METER_MIN_WIDTH: f32 = 531.;
 pub(crate) const STATUS_MIN_WIDTH: f32 = 331.;
 const TITLE_HEIGHT: f32 = 22.;
 const TASK_LINE_HEIGHT: f32 = 18.;
 const LINE_GAP: f32 = 1.;
-const PROVIDER_TILE: f32 = TITLE_HEIGHT + LINE_GAP + TASK_LINE_HEIGHT;
+pub(crate) const INLINE_MIN: f32 = 555.;
+
+pub(crate) fn height(width: f32, has_project: bool) -> f32 {
+    if has_project && width < INLINE_MIN {
+        super::HEADER_H + LINE_GAP + TASK_LINE_HEIGHT
+    } else {
+        super::HEADER_H
+    }
+}
 const SEGMENT_LIMIT: usize = 10;
 const SEGMENT_WIDTH: f32 = 6.;
 
@@ -29,11 +42,14 @@ impl Header {
     pub(crate) fn identity(
         &self,
         provider: grove_core::agent::Agent,
+        mut location: Option<gpui::Stateful<Div>>,
         title: AnyElement,
         status: Option<AnyElement>,
         show_tasks: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Div {
         let session = self.destination == Destination::Page(Page::Session);
+        let stacked = location.is_some() && self.width < INLINE_MIN;
+        let inline = if stacked { None } else { location.take() };
         let lines = div()
             .debug_selector(|| "session-header-lines".into())
             .flex()
@@ -51,8 +67,10 @@ impl Header {
                     .when(status.is_some(), |d| d.h(rpx(TITLE_HEIGHT)))
                     .text_size(rpx(TEXT_TITLE))
                     .text_color(c::FG())
-                    .child(title),
+                    .child(title)
+                    .children(inline),
             )
+            .children(location)
             .when_some(status, |column, status| {
                 column.child(
                     div()
@@ -102,23 +120,14 @@ impl Header {
             .items_center()
             .flex_1()
             .min_w_0()
-            .gap(rpx(SPACE_LG))
+            .gap(rpx(SPACE_2XL))
             .child(
-                div()
-                    .debug_selector(|| "session-header-provider".into())
-                    .size(rpx(PROVIDER_TILE))
+                icon(provider.icon_name(), ICON_20, c::FG())
+                    .debug_selector(|| "session-header-provider-mark".into())
                     .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(rpx(RADIUS_GROUP))
-                    .bg(c::BG_RAIL())
-                    .border_1()
-                    .border_color(c::BORDER_SOFT())
-                    .child(
-                        icon(provider.icon_name(), ICON_20, c::FG())
-                            .debug_selector(|| "session-header-provider-mark".into()),
-                    ),
+                    .when(stacked, |mark| {
+                        mark.self_start().mt(rpx((TITLE_HEIGHT - ICON_20) / 2.))
+                    }),
             )
             .child(lines)
     }
