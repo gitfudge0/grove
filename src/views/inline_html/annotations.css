@@ -590,53 +590,6 @@
   flex: 1;
   min-width: 90px;
 }
-#annotations .reading {
-  background: var(--bg);
-  max-width: 690px;
-  margin: auto;
-  padding: 24px 24px 28px;
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-}
-#annotations .reading .destination {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-#annotations .reading .destination > .sym {
-  width: 16px;
-  height: 16px;
-}
-#annotations .reading .destination .title {
-  font-size: 15px;
-}
-#annotations .reading .message {
-  white-space: pre-wrap;
-  font-size: 14px;
-  line-height: 1.57;
-}
-#annotations .reading .batch {
-  border-block: 1px solid var(--line);
-}
-#annotations .reading .thread {
-  padding: 12px 0;
-}
-#annotations .reading .note {
-  padding-left: 30px;
-}
-#annotations .reading .target-name {
-  display: block;
-  white-space: pre-wrap;
-}
-#annotations .reading .well textarea {
-  min-height: 40px;
-}
-#annotations .reading .summary {
-  display: grid;
-  gap: 6px;
-}
 #annotations .location-map {
   display: block;
   margin: 0;
@@ -660,10 +613,6 @@
 #annotations .jump .location-map {
   width: 51px;
   max-height: 62px;
-}
-#annotations .reading .jump .location-map {
-  width: 90px;
-  max-height: 98px;
 }
 #annotations .scopeTree {
   display: grid;
@@ -768,7 +717,6 @@
 }
 #annotations #picker,
 #annotations #side,
-#annotations #review,
 #annotations #quick {
   position: absolute;
   pointer-events: auto;
@@ -799,14 +747,6 @@
   top: 0;
   bottom: 0;
   width: var(--panel);
-}
-#annotations #review {
-  inset: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-#annotations .reading {
-  gap: 14px;
 }
 #annotations .jump {
   padding: 0;
@@ -847,8 +787,5 @@
   }
   #annotations #picker {
     padding: 5px;
-  }
-  #annotations .reading {
-    padding: 14px;
   }
 }

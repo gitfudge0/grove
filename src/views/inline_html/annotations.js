@@ -38,7 +38,7 @@
   const overlay = document.createElement("div");
   overlay.id = "annotations";
   overlay.innerHTML =
-    '<div id="picker"></div><div id="ink"></div><div id="pins"></div><div id="hoverBox" hidden><span></span></div><div id="rubber" hidden></div><div id="quick" hidden></div><aside id="side" aria-label="Draft comments"></aside><div id="review"></div><span id="speak" class="sr" role="status"></span>';
+    '<div id="picker"></div><div id="ink"></div><div id="pins"></div><div id="hoverBox" hidden><span></span></div><div id="rubber" hidden></div><div id="quick" hidden></div><aside id="side" aria-label="Draft comments"></aside><span id="speak" class="sr" role="status"></span>';
   root.append(style, overlay);
   document.documentElement.append(host);
   const $ = (id) => root.getElementById(id),
@@ -55,7 +55,6 @@
     unfinished = [],
     deleted = null,
     status = "",
-    summary = "",
     locked = false,
     seq = 0,
     noteID = 0,
@@ -607,7 +606,7 @@
       "</div>"
     );
   }
-  function thread(t, full = false) {
+  function thread(t) {
     const a = t.anchor;
     const number = '<span class="tick" aria-hidden="true">' + t.no + "</span>";
     const title =
@@ -616,21 +615,6 @@
       '</span><span class="target-name">' +
       esc(a.kind === "area" ? a.place : a.name) +
       "</span>" +
-      (full && a.kind === "area"
-        ? '<span class="line tmeta">' +
-          esc(
-            "Position (" +
-              a.x +
-              ", " +
-              a.y +
-              ") in " +
-              a.sw +
-              " × " +
-              a.sh +
-              " px"
-          ) +
-          "</span>"
-        : "") +
       "</span>" +
       locationMap(a);
     const titleRow =
@@ -645,26 +629,23 @@
       title +
       "</button>";
     const stale =
-      a.kind !== "whole" && !anchorRects(a).length && !full
+      a.kind !== "whole" && !anchorRects(a).length
         ? '<div class="minor">Target is hidden in this view. Your original reference is saved.</div>'
         : "";
     return (
       '<div class="thread' +
-      (active === t.no && !full ? " focus" : "") +
+      (active === t.no ? " focus" : "") +
       '" id="' +
-      (full ? "check-" : "thread-") +
+      "thread-" +
       t.no +
       '"><div class="thread-top">' +
       titleRow +
-      (full ? small("jump-" + t.no, "eye", "Show target " + t.no) : "") +
       "</div>" +
       stale +
       t.notes.map((n) => noteRow(t, n)).join("") +
-      (!full
-        ? '<div class="addmore">' +
-          btn("add-" + t.no, "plus", "Add another") +
-          "</div>"
-        : "") +
+      '<div class="addmore">' +
+      btn("add-" + t.no, "plus", "Add another") +
+      "</div>" +
       "</div>"
     );
   }
@@ -681,7 +662,6 @@
   }
   function openEditor(anchor, noteId = 0, resume = null) {
     if (!anchor) return;
-    const wasReview = view === "review";
     if (editing) preserveEdit();
     cancelPick();
     panel = true;
@@ -702,9 +682,7 @@
       original: note?.text || "",
       value: note?.text || "",
       source: anchor,
-      fromReview: wasReview,
     };
-    if (wasReview) editing.fromReview = true;
     active = t?.no || null;
     render();
     focusAt($("noteInput"), true);
@@ -897,10 +875,6 @@
     active = updated.no;
     status = n ? "Changes saved" : "Comment saved";
     speak(status + " on " + e.anchor.name + ". " + countText() + ".");
-    if (e.fromReview) {
-      openReview(updated.no);
-      return;
-    }
     render();
     scrollItem(active);
     focusAt(one("add-" + active), true);
@@ -911,10 +885,6 @@
       t = findThread(e.anchor);
     if (keep) preserveEdit();
     else editing = null;
-    if (e.fromReview && !unfinished.length) {
-      openReview(t?.no);
-      return;
-    }
     showThreads(t?.no, false);
     const btnTarget =
       keep && unfinished.length
@@ -948,7 +918,6 @@
     }
     unfinished = unfinished.filter((d) => d.noteId !== Number(nid));
     status = "";
-    if (view === "review" && !total()) view = "comment";
     render();
     focusAt(one("undo"), true);
     speak("Comment deleted. Undo available.");
@@ -991,8 +960,7 @@
               .join("\n")
           );
         })
-        .join("\n\n") +
-      (summary.trim() ? "\n\nOverall note\n" + summary.trim() : "")
+        .join("\n\n")
     );
   }
 
@@ -1000,10 +968,6 @@
     if (locked) return;
     const [act, a, b] = cmd.split("-");
     switch (act) {
-      case "return":
-        showThreads(null, false);
-        focusAt(one("review"));
-        break;
       case "whole":
         openEditor(general);
         break;
@@ -1073,9 +1037,6 @@
       case "review":
         openReview();
         break;
-      case "send":
-        send();
-        break;
     }
   }
   overlay.addEventListener("input", (ev) => {
@@ -1084,7 +1045,6 @@
       editing.value = el.value;
       one("save").disabled = !el.value.trim();
     }
-    if (el.id === "summary") summary = el.value;
     notifyHost();
   });
   overlay.addEventListener("click", (ev) => {
@@ -1097,47 +1057,23 @@
     }
   });
 
-  function openReview(no) {
-    if (!total() || unfinished.length || editing) return;
+  // Stage the review once. Only the native review action can send it.
+  function openReview() {
+    if (locked || !total() || editing || unfinished.length) return;
     cancelPick();
-    view = "review";
-    render();
-    focusAt(
-      no ? $("check-" + no)?.querySelector(".jump") : one("return"),
-      true
-    );
-  }
-  function renderReview() {
-    $("review").innerHTML =
-      '<div class="reading"><div class="title">Review feedback</div><div class="minor">To the original session · ' +
-      countText() +
-      '</div><div class="batch">' +
-      threads.map((t) => thread(t, true)).join("") +
-      "</div>" +
-      '<label class="well"><span>Overall note · Optional</span><textarea id="summary" rows="2" maxlength="2400" placeholder="Anything else for the agent?">' +
-      esc(summary) +
-      "</textarea></label>" +
-      '<div class="minor">Confirm your message in Grove before sending. Your conversation draft stays in place.</div><div role="alert" class="receipt err" id="error"></div>' +
-      '<div class="actions">' +
-      btn("return", "arrow-left", "Back", "secondary") +
-      btn("send", "send", "Review in Grove", "primary") +
-      "</div></div>";
-  }
-  function send() {
-    if (locked || !total() || editing || unfinished.length || view !== "review")
-      return;
     const packet = JSON.stringify({
       action: "feedback",
       response: message(),
       answers: { annotations: "1" },
     });
     if (new TextEncoder().encode(packet).length > 65536) {
-      $("error").textContent = "Shorten this review before sending.";
+      status = "Shorten this review before sending.";
+      render();
+      speak(status);
       return;
     }
     pending = packet;
     locked = true;
-    preview();
   }
   function preview() {
     preserveEdit();
@@ -1156,12 +1092,12 @@
     preview,
     resume() {
       locked = false;
-      openReview();
+      showThreads(null, false);
+      focusAt(one("review"));
     },
     clear() {
       locked = false;
       threads = [];
-      summary = "";
       status = "";
       deleted = null;
       unfinished = [];
@@ -1175,8 +1111,8 @@
     const incomplete = unfinished.slice();
     if (editing?.value.trim() && editing.value !== editing.original)
       incomplete.push(editing);
-    if (!incomplete.length && !threads.length && !summary) return "";
-    return JSON.stringify({ threads, incomplete, summary }, (key, value) =>
+    if (!incomplete.length && !threads.length) return "";
+    return JSON.stringify({ threads, incomplete }, (key, value) =>
       ["el", "range", "parts", "source", "map", "key", "textContent"].includes(
         key
       )
@@ -1276,7 +1212,6 @@
       });
       threads = groups;
       unfinished = edits;
-      summary = String(saved.summary || "");
       if (threads.length || unfinished.length) view = "comment";
     } catch {
       status = "Could not restore previous comments";
@@ -1285,7 +1220,6 @@
 
   function render() {
     const comment = view === "comment",
-      review = view === "review",
       wide = innerWidth > 635;
     notifyHost();
     const width = comment && panel && wide ? "clamp(268px,31vw,330px)" : "0px";
@@ -1306,12 +1240,9 @@
     if (layout.textContent !== rule) layout.textContent = rule;
     side.hidden = !comment || !panel;
     side.classList.toggle("editor", !!editing);
-    $("review").hidden = !review;
     $("picker").hidden = !comment;
     if (!side.hidden) renderSide();
     else side.replaceChildren();
-    if (review) renderReview();
-    else $("review").replaceChildren();
     $("picker").innerHTML = comment
       ? '<div class="tools"><div class="modes">' +
         btn(
@@ -1439,7 +1370,7 @@
     window.addEventListener(
       type,
       (e) => {
-        if (e.target === host || locked || view === "review") return;
+        if (e.target === host || locked) return;
         fn(e);
       },
       true
@@ -1532,18 +1463,12 @@
     (e) => {
       if (e.isComposing || locked) return;
       const el = root.activeElement || e.target;
-      if (view === "review" && e.target !== host && e.key === "Tab") {
-        block(e);
-        focusAt(one("return"));
-        return;
-      }
       if (e.key === "Escape" && (view !== "preview" || selectedRange)) {
         block(e);
         if (selectedRange || boxStart) {
           cancelPick();
           if (mode === "area") pickMode(mode);
         } else if (editing) dismissEditor(true);
-        else if (view === "review") dispatch("return");
         else if (mode === "area") pickMode("select");
         else preview();
         return;

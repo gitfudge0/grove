@@ -557,6 +557,8 @@ struct AnnotationState {
     active: bool,
     count: u32,
     reviewing: bool,
+    batch: String,
+    overall: String,
 }
 
 fn attach_annotations(source: &mut String) {
@@ -943,7 +945,14 @@ impl HtmlArtifact {
         let Some(input) = &self.report_input else {
             return;
         };
-        let text = input.read(cx).value().trim().to_owned();
+        let mut text = input.read(cx).value().trim().to_owned();
+        if self.annotations.reviewing {
+            text = if text.is_empty() {
+                self.annotations.batch.clone()
+            } else {
+                format!("{}\n\nOverall note\n{text}", self.annotations.batch)
+            };
+        }
         if text.is_empty() {
             return;
         }
@@ -1156,7 +1165,12 @@ impl HtmlArtifact {
                     && !payload.response.trim().is_empty()
                 {
                     self.annotations.reviewing = annotations;
-                    self.report_response = Some(payload.response);
+                    if annotations {
+                        self.annotations.batch = payload.response;
+                        self.report_response = Some(self.annotations.overall.clone());
+                    } else {
+                        self.report_response = Some(payload.response);
+                    }
                     cx.notify();
                 } else if annotations && !self.annotations.reviewing {
                     self.annotation_script("window.__groveAnnotations?.resume?.()");

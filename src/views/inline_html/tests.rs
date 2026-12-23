@@ -1476,6 +1476,26 @@ pub(in crate::views) fn remote_document_action(
                 .ok()
                 .unwrap();
             viewer.update(cx, |viewer, cx| {
+                if viewer.accepts_feedback(cx) {
+                    if action == "annotation" {
+                        if !viewer.annotations.reviewing {
+                            viewer.stage_feedback(
+                                DocumentResponse {
+                                    action: "feedback".into(),
+                                    answers: [("annotations".into(), "1".into())].into(),
+                                    response: "Please clarify".into(),
+                                },
+                                cx,
+                            );
+                            viewer.report_response.take();
+                            viewer.report_input = Some(
+                                cx.new(|cx| gpui_component::input::InputState::new(window, cx)),
+                            );
+                        }
+                        viewer.submit_feedback(cx);
+                    }
+                    return (!viewer.report_sending, viewer.workflow_status.clone());
+                }
                 viewer.remote_response(
                     DocumentResponse {
                         action: action.into(),
@@ -1653,7 +1673,8 @@ fn annotation_review_stays_with_its_publication_until_accepted(cx: &mut gpui::Te
         assert!(a.report_response.is_none());
         a.stage_feedback(message("feedback", "Review me", "annotations"), cx);
         a.stage_feedback(message("feedback", "Replace", "annotations"), cx);
-        assert_eq!(a.report_response.take().as_deref(), Some("Review me"));
+        assert_eq!(a.annotations.batch, "Review me");
+        assert_eq!(a.report_response.take().as_deref(), Some(""));
         assert!(a.annotations.reviewing);
         assert!(!a.report_sending);
     });
@@ -1683,7 +1704,7 @@ fn annotation_review_stays_with_its_publication_until_accepted(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn connected_annotation_requires_native_confirmation(cx: &mut gpui::TestAppContext) {
+fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui::TestAppContext) {
     use crate::remote::artifacts::plan::{Command, Plan};
     cx.update(gpui_component::init);
     let calls = Rc::new(Cell::new(0));
@@ -1704,7 +1725,7 @@ fn connected_annotation_requires_native_confirmation(cx: &mut gpui::TestAppConte
                 draft: Default::default(),
                 dispatch: Rc::new(move |command, handoff, _| {
                     assert!(handoff.is_some());
-                    assert!(matches!(command,Command::Annotation(ref s) if s=="Edited review"));
+                    assert!(matches!(command,Command::Annotation(ref s) if s=="Suggested review\n\nOverall note\nEdited review"));
                     received.set(received.get() + 1);
                     Ok(())
                 }),
@@ -1740,14 +1761,22 @@ fn connected_annotation_requires_native_confirmation(cx: &mut gpui::TestAppConte
                     .read(cx)
                     .value()
                     .as_str(),
-                "Suggested review"
+                ""
             );
             viewer.report_input = Some(cx.new(|cx| {
                 gpui_component::input::InputState::new(window, cx).default_value("Edited review")
             }));
-            viewer.submit_feedback(cx);
-            viewer.submit_feedback(cx);
+            cx.notify();
         });
-        assert_eq!(calls.get(), 1);
+        window.draw(cx).clear(cx);
     });
+    let send = cx
+        .debug_bounds("review-send")
+        .expect("single native review action");
+    assert!(cx.debug_bounds("review-back").is_some());
+    cx.simulate_click(send.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(calls.get(), 1);
+    viewer.update(cx, |viewer, cx| viewer.submit_feedback(cx));
+    assert_eq!(calls.get(), 1);
 }

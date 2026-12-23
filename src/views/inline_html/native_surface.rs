@@ -355,12 +355,21 @@ impl Render for HtmlArtifact {
                     self.report_input = Some(cx.new(|cx| {
                         gpui_component::input::InputState::new(window, cx)
                             .auto_grow(2, 6)
-                            .placeholder("Comment on this artifact")
+                            .placeholder(if self.annotations.reviewing {
+                                "Overall note (optional)"
+                            } else {
+                                "Comment on this artifact"
+                            })
                             .default_value(draft)
                     }));
                 }
             }
             if let Some(input) = self.report_input.as_ref() {
+                if self.annotations.reviewing {
+                    return self
+                        .annotation_review(input, title, window, cx)
+                        .into_any_element();
+                }
                 feedback_editor =
                     Some(
                         div()
@@ -391,11 +400,7 @@ impl Render for HtmlArtifact {
                             .child(
                                 recovery_action(
                                     "report-send",
-                                    if self.annotations.reviewing {
-                                        "Send to session"
-                                    } else {
-                                        "Send feedback"
-                                    },
+                                    "Send feedback",
                                     "check",
                                     window,
                                     cx,
@@ -418,12 +423,6 @@ impl Render for HtmlArtifact {
                                 .disabled(self.report_sending)
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
-                                        if this.annotations.reviewing {
-                                            this.annotations.reviewing = false;
-                                            this.annotation_script(
-                                                "window.__groveAnnotations?.resume?.()",
-                                            );
-                                        }
                                         this.report_input = None;
                                         this.workflow_status.clear();
                                         cx.notify();
@@ -858,5 +857,145 @@ impl gpui::Element for NativeElement {
                 },
             )
         });
+    }
+}
+
+impl HtmlArtifact {
+    fn return_to_comments(&mut self, cx: &mut Context<Self>) {
+        if self.report_sending {
+            return;
+        }
+        if let Some(input) = self.report_input.take() {
+            self.annotations.overall = input.read(cx).value().to_string();
+        }
+        self.annotations.reviewing = false;
+        self.workflow_status.clear();
+        self.annotation_script("window.__groveAnnotations?.resume?.()");
+        cx.notify();
+    }
+
+    // Keep the only submit action outside the untrusted web view. The user
+    // reviews the same frozen text that will be dispatched by this window.
+    fn annotation_review(
+        &self,
+        input: &gpui::Entity<gpui_component::input::InputState>,
+        title: String,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        use crate::views::components::{form_action, project_field_well};
+        const REVIEW_WIDTH: f32 = 690.;
+        let mut groups = self.annotations.batch.split("\n\n");
+        let count = groups.next().unwrap_or_default().to_owned();
+        let rows = groups.map(|group| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(rpx(SPACE_SM))
+                .py(rpx(SPACE_LG))
+                .border_b_1()
+                .border_color(c::BORDER())
+                .children(group.lines().map(|line| {
+                    let meta = line.starts_with("Target: ");
+                    div()
+                        .text_size(rpx(if meta { TEXT_MICRO } else { TEXT_SMALL }))
+                        .text_color(if meta { c::FG_DIM() } else { c::FG() })
+                        .child(line.to_owned())
+                }))
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(c::BG())
+            .text_color(c::FG())
+            .track_focus(&self.expanded_focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.return_to_comments(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .p(rpx(SPACE_LG))
+                    .border_b_1()
+                    .border_color(c::BORDER())
+                    .child(div().truncate().child(format!("Review feedback · {title}"))),
+            )
+            .child(
+                div()
+                    .id("annotation-review")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .mx_auto()
+                            .max_w(rpx(REVIEW_WIDTH))
+                            .p(rpx(SPACE_2XL))
+                            .child(
+                                div()
+                                    .text_color(c::FG_DIM())
+                                    .text_size(rpx(TEXT_SMALL))
+                                    .child(count),
+                            )
+                            .children(rows)
+                            .child(
+                                project_field_well(
+                                    input.focus_handle(cx).is_focused(window),
+                                    false,
+                                )
+                                .mt(rpx(SPACE_LG))
+                                .h_auto()
+                                .py(rpx(SPACE_SM))
+                                .child(
+                                    gpui_component::input::Input::new(input)
+                                        .file_drop_overlay(
+                                            crate::views::components::file_drop_overlay(),
+                                        )
+                                        .aria_label("Overall note")
+                                        .disabled(self.report_sending)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .focus_bordered(false)
+                                        .p_0(),
+                                ),
+                            ),
+                    ),
+            )
+            .when(!self.workflow_status.is_empty(), |view| {
+                view.child(
+                    div()
+                        .px(rpx(SPACE_LG))
+                        .text_size(rpx(TEXT_SMALL))
+                        .child(self.workflow_status.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .justify_between()
+                    .gap(rpx(SPACE_SM))
+                    .p(rpx(SPACE_LG))
+                    .border_t_1()
+                    .border_color(c::BORDER())
+                    .child(
+                        form_action("review-back", "Back to comments", false, window, cx)
+                            .icon(gpui_component::Icon::default().path("icons/arrow-left.svg"))
+                            .debug_selector(|| "review-back".into())
+                            .disabled(self.report_sending)
+                            .on_click(cx.listener(|this, _, _, cx| this.return_to_comments(cx))),
+                    )
+                    .child(
+                        form_action("report-send", "Send to session", true, window, cx)
+                            .icon(gpui_component::Icon::default().path("icons/arrow-up.svg"))
+                            .debug_selector(|| "review-send".into())
+                            .disabled(self.report_sending)
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_feedback(cx))),
+                    ),
+            )
     }
 }

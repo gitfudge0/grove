@@ -228,6 +228,8 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
 
     cx.update(super::super::tests::init);
     for (provider, action, narrow) in [
+        (Provider::Codex, "annotation", true),
+        (Provider::Claude, "annotation", false),
         (Provider::Codex, "approve", true),
         (Provider::Claude, "change-decisions", false),
         (Provider::Claude, "feedback", true),
@@ -267,7 +269,7 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
             let row = Row {
                 anchor: None,
                 delivery_links: vec![],
-                is_plan: action != "regenerate",
+                is_plan: !matches!(action, "regenerate" | "annotation"),
                 id: "a".into(),
                 group: "group".into(),
                 title: "Proposal".into(),
@@ -295,8 +297,9 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
                         request(),
                         Response::Artifacts(Reply::Chunk {
                             plan: Some(Plan {
-                                annotation_token: None,
-                                token: Some("current".into()),
+                                annotation_token: (action == "annotation")
+                                    .then(|| "annotation".into()),
+                                token: (action != "annotation").then(|| "current".into()),
                                 revision: "r1".into(),
                                 change: (action == "regenerate").then(|| Change {
                                     markdown: "Review".into(),
