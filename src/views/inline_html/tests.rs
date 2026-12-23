@@ -1725,7 +1725,7 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
                 draft: Default::default(),
                 dispatch: Rc::new(move |command, handoff, _| {
                     assert!(handoff.is_some());
-                    assert!(matches!(command,Command::Annotation(ref s) if s=="Suggested review\n\nOverall note\nEdited review"));
+                    assert!(matches!(command,Command::Annotation(ref s) if s.contains("Region at (243, 301)") && s.contains("offset 35") && s.ends_with("\n\nOverall note\nEdited review")));
                     received.set(received.get() + 1);
                     Ok(())
                 }),
@@ -1741,8 +1741,12 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
             viewer.stage_feedback(
                 DocumentResponse {
                     action: action.into(),
-                    response: "Suggested review".into(),
-                    answers: [("annotations".into(), "1".into())].into(),
+                    response: REVIEW_EXAMPLE.into(),
+                    answers: [
+                        ("annotations".into(), "1".into()),
+                        ("groups".into(), "1".into()),
+                    ]
+                    .into(),
                 },
                 cx,
             );
@@ -1770,6 +1774,11 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
         });
         window.draw(cx).clear(cx);
     });
+    let details = cx.debug_bounds("review-details").expect("target details");
+    cx.simulate_click(details.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    viewer.update(cx, |viewer, _| assert!(viewer.annotations.details));
+    assert_eq!(calls.get(), 0);
     let send = cx
         .debug_bounds("review-send")
         .expect("single native review action");
@@ -1779,4 +1788,130 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
     assert_eq!(calls.get(), 1);
     viewer.update(cx, |viewer, cx| viewer.submit_feedback(cx));
     assert_eq!(calls.get(), 1);
+}
+
+const REVIEW_EXAMPLE: &str = r##"[
+{"no":1,"kind":"component","label":"The bakery was still dark when we left town. Someone had written the morning tide times on the window in white chalk…","section":"Before breakfast","target":"#section-1 > p:nth-child(2)","notes":["Keep this opening, but shorten the second sentence."]},
+{"no":2,"kind":"text","label":"“At the end of a narrow street, the pavement gave way to a wooden staircase.”","section":"Before breakfast","target":"#section-1 > p:nth-child(3) · offset 35","notes":["Can we say where the staircase leads?"]},
+{"no":3,"kind":"area","label":"Area · div","section":"At the water’s edge","target":"div:nth-child(4) · scroll 0, 298","area":{"viewport":[1278,757],"selection":[243,301,249,210],"boxes":[[20,80,175,23],[20,115,182,23],[258,30,440,45],[258,101,730,64],[258,221,290,30],[258,270,730,100],[258,399,730,91],[258,579,300,35],[258,630,730,124]]},"notes":["Give this section more breathing room."]}
+]"##;
+
+#[test]
+fn typed_review_preserves_anchors_and_rejects_invalid_viewports() {
+    let groups = annotation_review::decode(REVIEW_EXAMPLE).unwrap();
+    let text = annotation_review::message(&groups);
+    for expected in [
+        "3 comments on 3 targets",
+        "offset 35",
+        "Region at (243, 301) · 249 × 210 px in 1278 × 757 px",
+        "scroll 0, 298",
+        "Give this section more breathing room.",
+    ] {
+        assert!(text.contains(expected));
+    }
+    assert!(!text.contains("boxes"));
+    assert!(annotation_review::decode(&REVIEW_EXAMPLE.replace("[1278,757]", "[0,757]")).is_none());
+}
+
+#[test]
+#[ignore = "requires macOS Metal renderer; writes review captures to the temp directory"]
+#[cfg(target_os = "macos")]
+fn annotation_review_native_snapshots() {
+    use crate::remote::artifacts::plan::Plan;
+    use gpui::AppContext as _;
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        crate::platform::test_text_system(),
+        std::sync::Arc::new(crate::assets::Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::fonts::register(cx).unwrap();
+        c::sync_component_theme(cx);
+        cx.set_reduce_motion(true);
+    });
+    let previous_theme = grove_core::theme::current().name.clone();
+    let previous_font = cx.update(|cx| gpui_component::Theme::global_mut(cx).font_size);
+    for appearance in ["dark", "light"] {
+        cx.update(|cx| {
+            assert!(grove_core::theme::set_by_name(&format!(
+                "grove-{appearance}"
+            )));
+            c::sync_component_theme(cx);
+        });
+        for (width, zoom) in [(800., 1.), (400., 1.), (400., 1.25)] {
+            cx.update(|cx| {
+                gpui_component::Theme::global_mut(cx).font_size =
+                    gpui::px(crate::zoom::REM_BASE * zoom);
+            });
+            let window = cx
+                .open_window(gpui::size(gpui::px(width), gpui::px(824.)), |window, cx| {
+                    let fixture = cx.new(|cx| {
+                        let scroll = ScrollHandle::new();
+                        let owner = cx.new(|_| HtmlSession::new(PathBuf::new(), scroll.clone()));
+                        let mut view = HtmlArtifact::new(
+                            String::new(),
+                            String::new(),
+                            None,
+                            owner.downgrade(),
+                            Rc::default(),
+                            scroll,
+                            cx,
+                        );
+                        view.remote_title = Some("A morning at low tide".into());
+                        view.remote_plan = Some((
+                            RemotePlan {
+                                annotation_draft: Default::default(),
+                                draft: Default::default(),
+                                metadata: Plan {
+                                    annotation_token: Some("review".into()),
+                                    token: None,
+                                    revision: "1".into(),
+                                    change: None,
+                                },
+                                dispatch: Rc::new(|_, _, _| unreachable!()),
+                            },
+                            window.window_handle(),
+                        ));
+                        view.stage_feedback(
+                            DocumentResponse {
+                                action: "feedback".into(),
+                                answers: [
+                                    ("annotations".into(), "1".into()),
+                                    ("groups".into(), "1".into()),
+                                ]
+                                .into(),
+                                response: REVIEW_EXAMPLE.into(),
+                            },
+                            cx,
+                        );
+                        view
+                    });
+                    cx.new(|cx| {
+                        gpui_component::Root::new(fixture, window, cx)
+                            .bordered(false)
+                            .bg(c::BG())
+                    })
+                })
+                .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                let _ = window.draw(cx);
+            })
+            .unwrap();
+            let path = format!("/tmp/grove-review-groups-{appearance}-{width:.0}-{zoom:.2}.png");
+            cx.capture_screenshot(window.into())
+                .unwrap()
+                .save(&path)
+                .unwrap();
+            eprintln!("Review fixture: {path}");
+            cx.update_window(window.into(), |_, window, _| window.remove_window())
+                .unwrap();
+        }
+    }
+    cx.update(|cx| {
+        assert!(grove_core::theme::set_by_name(&previous_theme));
+        c::sync_component_theme(cx);
+        gpui_component::Theme::global_mut(cx).font_size = previous_font;
+    });
 }

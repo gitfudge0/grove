@@ -4,6 +4,7 @@
 mod session;
 #[cfg(test)]
 use session::{browser_link_label, output_html_link};
+mod annotation_review;
 mod native_surface;
 pub(super) use native_surface::attachment;
 #[cfg(all(test, target_os = "macos"))]
@@ -558,6 +559,8 @@ struct AnnotationState {
     count: u32,
     reviewing: bool,
     batch: String,
+    groups: Vec<annotation_review::Group>,
+    details: bool,
     overall: String,
 }
 
@@ -1166,7 +1169,22 @@ impl HtmlArtifact {
                 {
                     self.annotations.reviewing = annotations;
                     if annotations {
-                        self.annotations.batch = payload.response;
+                        self.annotations.details = false;
+                        self.annotations.groups.clear();
+                        if flagged("groups") {
+                            let Some(groups) = annotation_review::decode(&payload.response) else {
+                                self.annotations.reviewing = false;
+                                self.workflow_status =
+                                    "Could not read comments. Review them again.".into();
+                                self.annotation_script("window.__groveAnnotations?.resume?.()");
+                                cx.notify();
+                                return;
+                            };
+                            self.annotations.batch = annotation_review::message(&groups);
+                            self.annotations.groups = groups;
+                        } else {
+                            self.annotations.batch = payload.response;
+                        }
                         self.report_response = Some(self.annotations.overall.clone());
                     } else {
                         self.report_response = Some(payload.response);

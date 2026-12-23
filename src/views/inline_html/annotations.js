@@ -545,27 +545,10 @@
       '" stroke="var(--edge)" stroke-width="3%" fill="var(--marker)"/></svg>'
     );
   }
-  function scopeLine(a, full = false) {
+  function scopeLine(a) {
     if (a.kind === "whole") return "General feedback";
     if (a.kind === "text") return "Text · " + a.place;
-    if (a.kind === "area") {
-      return full
-        ? "Region at (" +
-            a.x +
-            ", " +
-            a.y +
-            ") · " +
-            a.w +
-            " × " +
-            a.h +
-            " px in " +
-            a.sw +
-            " × " +
-            a.sh +
-            " px" +
-            (a.nearby.length ? " · " + a.nearby.join(", ") : "")
-        : "Area · " + a.w + " × " + a.h + " px";
-    }
+    if (a.kind === "area") return "Area · " + a.w + " × " + a.h + " px";
     return "Component · " + a.place;
   }
   function reviewButton() {
@@ -611,7 +594,7 @@
     const number = '<span class="tick" aria-hidden="true">' + t.no + "</span>";
     const title =
       '<span class="flex"><span class="line tmeta">' +
-      esc(scopeLine(a, false)) +
+      esc(scopeLine(a)) +
       '</span><span class="target-name">' +
       esc(a.kind === "area" ? a.place : a.name) +
       "</span>" +
@@ -935,33 +918,53 @@
     focusAt(one("edit-" + t.no + "-" + n.id), true);
     speak("Comment restored.");
   }
-  function message() {
-    const heading = countText();
-    return (
-      heading +
-      "\n\n" +
-      threads
-        .map((t) => {
-          const a = t.anchor,
-            context =
-              scopeLine(a, true) +
-              (a.path ? "\nTarget: " + a.path : "") +
-              (a.kind === "text" ? " · offset " + a.start : "") +
-              (a.kind === "area" ? " · scroll " + a.scroll : "");
-          return (
-            t.no +
-            ". " +
-            a.name +
-            "\n" +
-            context +
-            "\n" +
-            t.notes
-              .map((n) => "• " + n.text.trim().replace(/\n/g, "\n  "))
-              .join("\n")
-          );
-        })
-        .join("\n\n")
-    );
+  // The native review and the outgoing message use the same ordered notes.
+  function reviewGroups() {
+    return threads.map(({ no, anchor: a, notes }) => {
+      const section = a.el?.closest("section,article,main");
+      const title = section?.querySelector("h1,h2,h3,[role=heading]");
+      const heading =
+        title &&
+        Array.from(title.childNodes)
+          .filter(
+            (node) => !node.matches?.("button, [hidden], [aria-hidden=true]")
+          )
+          .map((node) =>
+            node.nodeType === Node.TEXT_NODE ? node.data : node.innerText
+          )
+          .join("")
+          .trim()
+          .slice(0, 96);
+      let label = a.name;
+      if (
+        a.kind === "component" &&
+        a.el &&
+        (label === a.el.localName || label === a.el.id)
+      ) {
+        const excerpt = a.el.innerText?.trim().replace(/\s+/g, " ");
+        if (excerpt)
+          label = excerpt.length > 128 ? excerpt.slice(0, 127) + "…" : excerpt;
+      }
+      return {
+        no,
+        kind: a.kind,
+        label,
+        section: heading && heading !== label ? heading : "",
+        target:
+          (a.path || "") +
+          (a.kind === "text" ? " · offset " + a.start : "") +
+          (a.kind === "area" ? " · scroll " + a.scroll : ""),
+        area:
+          a.kind === "area"
+            ? {
+                viewport: [a.sw, a.sh],
+                selection: [a.x, a.y, a.w, a.h],
+                boxes: a.map || [],
+              }
+            : null,
+        notes: notes.map((n) => n.text.trim()),
+      };
+    });
   }
 
   function dispatch(cmd) {
@@ -1063,8 +1066,8 @@
     cancelPick();
     const packet = JSON.stringify({
       action: "feedback",
-      response: message(),
-      answers: { annotations: "1" },
+      response: JSON.stringify(reviewGroups()),
+      answers: { annotations: "1", groups: "1" },
     });
     if (new TextEncoder().encode(packet).length > 65536) {
       status = "Shorten this review before sending.";
@@ -1113,9 +1116,7 @@
       incomplete.push(editing);
     if (!incomplete.length && !threads.length) return "";
     return JSON.stringify({ threads, incomplete }, (key, value) =>
-      ["el", "range", "parts", "source", "map", "key", "textContent"].includes(
-        key
-      )
+      ["el", "range", "parts", "source", "key", "textContent"].includes(key)
         ? undefined
         : value
     );
@@ -1173,11 +1174,18 @@
     if (a.kind === "area") {
       for (const key of ["x", "y", "w", "h", "sw", "sh"])
         if (!Number.isFinite(a[key])) throw Error("Invalid bounds");
+      const valid =
+        Array.isArray(a.map) &&
+        a.map.length <= 36 &&
+        a.map.every(
+          (b) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite)
+        );
+      inactive.map = valid ? a.map : [];
       if (el)
         return {
           ...a,
           el,
-          map: mapLayout(),
+          map: valid ? a.map : mapLayout(),
           key: ["a", keyFor(el), a.x, a.y, a.w, a.h, a.scroll].join("/"),
         };
     }

@@ -1,0 +1,424 @@
+//! The typed review is both the visible confirmation and the source of the session message.
+use super::*;
+use gpui::{relative, Div, Focusable, FontWeight};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Component,
+    Text,
+    Area,
+    Whole,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Group {
+    no: u32,
+    kind: Kind,
+    label: String,
+    section: String,
+    target: String,
+    area: Option<Area>,
+    notes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Area {
+    viewport: [u32; 2],
+    selection: [u32; 4],
+    boxes: Vec<[i32; 4]>,
+}
+
+pub(super) fn decode(text: &str) -> Option<Vec<Group>> {
+    let groups: Vec<Group> = serde_json::from_str(text).ok()?;
+    if groups.is_empty() {
+        return None;
+    }
+    for g in &groups {
+        if g.notes.is_empty()
+            || g.notes.iter().any(|s| s.trim().is_empty())
+            || matches!(g.kind, Kind::Area) != g.area.is_some()
+        {
+            return None;
+        }
+        if let Some(area) = &g.area {
+            let [w, h] = area.viewport;
+            let [x, y, width, height] = area.selection;
+            if area.boxes.len() > 36
+                || width == 0
+                || height == 0
+                || x >= w
+                || y >= h
+                || width > w
+                || height > h
+            {
+                return None;
+            }
+        }
+    }
+    Some(groups)
+}
+
+impl Group {
+    fn heading(&self) -> &'static str {
+        match self.kind {
+            Kind::Component => "Component",
+            Kind::Text => "Selected text",
+            Kind::Area => "Area",
+            Kind::Whole => "Whole artifact",
+        }
+    }
+}
+
+fn count(groups: &[Group]) -> String {
+    let n: usize = groups.iter().map(|g| g.notes.len()).sum();
+    let t = groups.len();
+    format!(
+        "{n} comment{} on {t} target{}",
+        if n == 1 { "" } else { "s" },
+        if t == 1 { "" } else { "s" }
+    )
+}
+
+pub(super) fn message(groups: &[Group]) -> String {
+    use std::fmt::Write;
+    let mut text = count(groups);
+    for g in groups {
+        let _ = write!(text, "\n\n{}. {} · {}", g.no, g.heading(), g.label);
+        if !g.section.is_empty() {
+            let _ = write!(text, "\nSection: {}", g.section);
+        }
+        if let Some(Area {
+            viewport: [sw, sh],
+            selection: [x, y, w, h],
+            ..
+        }) = &g.area
+        {
+            let _ = write!(
+                text,
+                "\nRegion at ({x}, {y}) · {w} × {h} px in {sw} × {sh} px"
+            );
+        }
+        if !g.target.is_empty() {
+            let _ = write!(text, "\nTarget: {}", g.target);
+        }
+        for note in &g.notes {
+            let _ = write!(text, "\n• {}", note.replace('\n', "\n  "));
+        }
+    }
+    text
+}
+
+const MAP_WIDTH: f32 = 146.;
+const MAP_HEIGHT: f32 = 104.;
+const REVIEW_WIDTH: f32 = 720.;
+
+impl Area {
+    // Match the editor's SVG viewport. Clip boxes crossing the screen edge.
+    fn thumbnail(&self) -> Div {
+        let [sw, sh] = self.viewport.map(|x| x as f32);
+        let scale = (MAP_WIDTH / sw).min(MAP_HEIGHT / sh);
+        let rect = |[x, y, w, h]: [f32; 4]| {
+            let left = (x / sw).clamp(0., 1.);
+            let top = (y / sh).clamp(0., 1.);
+            div()
+                .absolute()
+                .left(relative(left))
+                .top(relative(top))
+                .w(relative(((x + w) / sw - left).clamp(0., 1. - left)))
+                .h(relative(((y + h) / sh - top).clamp(0., 1. - top)))
+        };
+        div()
+            .relative()
+            .flex_shrink_0()
+            .w(rpx(sw * scale))
+            .h(rpx(sh * scale))
+            .bg(c::BG_RAIL())
+            .rounded(rpx(RADIUS_CONTROL))
+            .border_1()
+            .border_color(c::BORDER())
+            .overflow_hidden()
+            .children(self.boxes.iter().map(|b| {
+                rect(b.map(|v| v as f32))
+                    .bg(c::FG_MUTE().opacity(0.32))
+                    .rounded(rpx(RADIUS_CONTROL))
+            }))
+            .child(
+                rect(self.selection.map(|v| v as f32))
+                    .border_2()
+                    .border_color(c::BLUE())
+                    .bg(c::BLUE().opacity(0.23)),
+            )
+    }
+}
+
+impl Group {
+    fn row(&self, details: bool) -> Div {
+        let badge = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(rpx(CONTROL_H))
+            .flex_shrink_0()
+            .rounded(rpx(RADIUS_FULL))
+            .bg(c::FG())
+            .text_color(c::BG())
+            .text_size(rpx(TEXT_SMALL))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(self.no.to_string());
+        let mut body = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(rpx(SPACE_LG))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(rpx(SPACE_LG))
+                    .h(rpx(CONTROL_H))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(rpx(TEXT_BODY))
+                            .child(self.heading()),
+                    )
+                    .when(!self.section.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .truncate()
+                                .text_size(rpx(TEXT_SMALL))
+                                .text_color(c::FG_DIM())
+                                .child(self.section.clone()),
+                        )
+                    }),
+            );
+        if let Some(a) = &self.area {
+            let [x, y, w, h] = a.selection;
+            let [sw, sh] = a.viewport;
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(rpx(SPACE_2XL))
+                    .child(a.thumbnail())
+                    .child(
+                        div()
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG_DIM())
+                            .child(div().child(format!("{w} × {h} px")))
+                            .child(div().child(format!("In {sw} × {sh} viewport")))
+                            .when(details, |d| d.child(format!("At ({x}, {y})"))),
+                    ),
+            );
+        } else if !matches!(self.kind, Kind::Whole) {
+            body = body.child(
+                div()
+                    .border_l_2()
+                    .border_color(c::BORDER_STRONG())
+                    .pl(rpx(SPACE_LG))
+                    .text_color(c::FG_DIM())
+                    .text_size(rpx(TEXT_BODY))
+                    .child(self.label.clone()),
+            );
+        }
+        if details && !self.target.is_empty() {
+            body = body.child(
+                div()
+                    .text_color(c::FG_DIM())
+                    .text_size(rpx(TEXT_MICRO))
+                    .child(self.target.clone()),
+            );
+        }
+        body = body.children(self.notes.iter().map(|note| {
+            div()
+                .rounded(rpx(RADIUS_GROUP))
+                .bg(c::BG_RAIL())
+                .px(rpx(SPACE_2XL))
+                .py(rpx(SPACE_LG))
+                .text_size(rpx(TEXT_BODY))
+                .child(note.clone())
+        }));
+        div()
+            .flex()
+            .items_start()
+            .gap(rpx(SPACE_2XL))
+            .py(rpx(SPACE_3XL))
+            .border_b_1()
+            .border_color(c::BORDER())
+            .child(badge)
+            .child(body)
+    }
+}
+impl HtmlArtifact {
+    fn return_to_comments(&mut self, cx: &mut Context<Self>) {
+        if self.report_sending {
+            return;
+        }
+        if let Some(input) = self.report_input.take() {
+            self.annotations.overall = input.read(cx).value().to_string();
+        }
+        self.annotations.reviewing = false;
+        self.workflow_status.clear();
+        self.annotation_script("window.__groveAnnotations?.resume?.()");
+        cx.notify();
+    }
+
+    // Keep the only submit action outside the untrusted web view. The user
+    // reviews the same frozen text that will be dispatched by this window.
+    pub(super) fn annotation_review(
+        &self,
+        input: &gpui::Entity<gpui_component::input::InputState>,
+        title: String,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        use crate::views::components::{form_action, project_field_well};
+        let groups = &self.annotations.groups;
+        let details = self.annotations.details;
+        let rows = groups.iter().map(|group| group.row(details));
+        let summary = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap(rpx(SPACE_SM))
+            .child(
+                div()
+                    .text_size(rpx(TEXT_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(count(groups)),
+            )
+            .child(
+                crate::views::components::dense_disclosure_action(
+                    "review-details",
+                    "Target details",
+                    window,
+                    cx,
+                )
+                .icon(gpui_component::Icon::default().path(if details {
+                    "icons/chev-down.svg"
+                } else {
+                    "icons/chev-right.svg"
+                }))
+                .debug_selector(|| "review-details".into())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.annotations.details = !this.annotations.details;
+                    cx.notify();
+                })),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(c::BG())
+            .text_color(c::FG())
+            .track_focus(&self.expanded_focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.return_to_comments(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .p(rpx(SPACE_LG))
+                    .border_b_1()
+                    .border_color(c::BORDER())
+                    .flex()
+                    .items_center()
+                    .gap(rpx(SPACE_LG))
+                    .px(rpx(SPACE_3XL))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(rpx(TEXT_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Review feedback"),
+                    )
+                    .child(
+                        div()
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG_DIM())
+                            .truncate()
+                            .child(title),
+                    ),
+            )
+            .child(
+                div()
+                    .id("annotation-review")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .mx_auto()
+                            .max_w(rpx(REVIEW_WIDTH))
+                            .p(rpx(SPACE_20))
+                            .when(!groups.is_empty(), |body| body.child(summary))
+                            .when(groups.is_empty(), |body| {
+                                body.child(self.annotations.batch.clone())
+                            })
+                            .children(rows)
+                            .child(
+                                project_field_well(
+                                    input.focus_handle(cx).is_focused(window),
+                                    false,
+                                )
+                                .mt(rpx(SPACE_3XL))
+                                .h_auto()
+                                .py(rpx(SPACE_SM))
+                                .child(
+                                    gpui_component::input::Input::new(input)
+                                        .file_drop_overlay(
+                                            crate::views::components::file_drop_overlay(),
+                                        )
+                                        .aria_label("Overall note")
+                                        .disabled(self.report_sending)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .focus_bordered(false)
+                                        .p_0(),
+                                ),
+                            ),
+                    ),
+            )
+            .when(!self.workflow_status.is_empty(), |view| {
+                view.child(
+                    div()
+                        .px(rpx(SPACE_LG))
+                        .text_size(rpx(TEXT_SMALL))
+                        .child(self.workflow_status.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .justify_between()
+                    .gap(rpx(SPACE_SM))
+                    .p(rpx(SPACE_LG))
+                    .border_t_1()
+                    .border_color(c::BORDER())
+                    .child(
+                        form_action("review-back", "Back to comments", false, window, cx)
+                            .icon(gpui_component::Icon::default().path("icons/arrow-left.svg"))
+                            .debug_selector(|| "review-back".into())
+                            .disabled(self.report_sending)
+                            .on_click(cx.listener(|this, _, _, cx| this.return_to_comments(cx))),
+                    )
+                    .child(
+                        form_action("report-send", "Send to session", true, window, cx)
+                            .icon(gpui_component::Icon::default().path("icons/arrow-up.svg"))
+                            .debug_selector(|| "review-send".into())
+                            .disabled(self.report_sending)
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_feedback(cx))),
+                    ),
+            )
+    }
+}
