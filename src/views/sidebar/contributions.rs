@@ -1,4 +1,4 @@
-//! Home-only account contribution summary below Checkout.
+//! Account activity stays at the foot of the Changes pane.
 use super::*;
 use crate::views::components::{form_action, tooltip};
 use gpui_component::Disableable;
@@ -8,6 +8,8 @@ const REFRESH_INTERVAL: Duration = Duration::from_mins(5);
 const CELL_SIZE: f32 = 9.;
 const LEGEND_SIZE: f32 = 8.;
 const REFRESH_ACTION_W: f32 = 28.;
+/// Leave room to scroll checkout actions even on short windows.
+const MAX_HEIGHT_FRACTION: f32 = 0.5;
 const FEEDBACK_OWNER: &str = "github-account";
 const FEEDBACK_ACTION: &str = "contributions";
 
@@ -20,6 +22,27 @@ pub(super) struct Contributions {
 }
 
 impl Sidebar {
+    #[cfg(test)]
+    pub(in crate::views) fn seed_contributions(&mut self) {
+        let days: Vec<_> = contributions::window("2026-12-23".parse().unwrap())
+            .into_iter()
+            .enumerate()
+            .map(|(i, date)| contributions::Day {
+                date,
+                commits: (i * 7 % 17) as u64,
+            })
+            .collect();
+        self.contributions.result = Some(Ok(Activity {
+            login: "grove-qa".into(),
+            commits: days.iter().map(|day| day.commits).sum(),
+            pull_requests: 169,
+            repositories: 25,
+            longest_streak: 16,
+            days,
+        }));
+        self.contributions.checked_at = Some(Instant::now());
+    }
+
     fn load_contributions(&mut self, cx: &mut Context<Self>) {
         if self.contributions.loading {
             return;
@@ -49,7 +72,7 @@ impl Sidebar {
         }));
     }
 
-    pub(super) fn render_contributions(
+    pub(in crate::views) fn render_contributions(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -74,8 +97,8 @@ impl Sidebar {
             |f| super::action_feedback::mark("contribution-refresh-mark", f, ICON_SM, cx),
         );
         let mut card = div()
-            .id("home-contributions")
-            .debug_selector(|| "home-contributions".into())
+            .id("commit-activity")
+            .debug_selector(|| "commit-activity".into())
             .h_auto()
             .w_full()
             .min_w_0()
@@ -91,7 +114,7 @@ impl Sidebar {
                     .gap(rpx(SPACE_SM))
                     .items_start()
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(rpx(SPACE_XS))
-                        .child(div().debug_selector(|| "contribution-title".into()).text_size(rpx(TEXT_SMALL)).font_weight(gpui::FontWeight::SEMIBOLD).child("Commit activity"))
+                        .child(CheckoutSection::CommitActivity.title("contribution-title"))
                         .when_some(self.contributions.result.as_ref().and_then(|r| r.as_ref().ok()), |header, activity| {
                             header.child(div().id("contribution-account-scope").debug_selector(|| "contribution-account".into())
                                 .text_size(rpx(TEXT_MICRO)).text_color(c::FG_DIM()).truncate()
@@ -245,7 +268,18 @@ impl Sidebar {
                 );
             }
         }
-        card.into_any_element()
+        div()
+            .id("commit-activity-footer")
+            .debug_selector(|| "commit-activity-footer".into())
+            .w_full()
+            .max_h(gpui::relative(MAX_HEIGHT_FRACTION))
+            .min_h_0()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(c::BORDER_SOFT())
+            .overflow_y_scroll()
+            .child(card)
+            .into_any_element()
     }
 }
 
@@ -271,9 +305,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn contribution_panel_is_home_only_and_survives_empty_account_data(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn changes_activity_survives_unavailable_and_empty_account_data(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         cx.update(|cx| {
             gpui_component::init(cx);
@@ -284,8 +316,18 @@ mod tests {
         });
         let (sidebar, cx) = cx.add_window_view(|window, cx| {
             let runtime = cx.new(crate::runtime::Runtime::new);
+            let saved = grove_core::provider::SavedSession::empty(
+                "qa".into(),
+                grove_core::provider::Provider::Codex,
+                String::new(),
+                String::new(),
+            );
+            let session =
+                cx.new(|cx| crate::entities::codex_session::CodexSession::draft_pending(saved, cx));
+            let id = runtime.update(cx, |r, cx| r.adopt_dashboard_session(session, cx));
             let mut sidebar = Sidebar::new(runtime, window, cx);
-            sidebar.dashboard_open = true;
+            sidebar.dashboard_open = false;
+            sidebar.selection = Some(Selection::Session(id));
             sidebar.initial_selection_pending = false;
             sidebar.contributions.result = Some(Err(
                 "Sign in with gh auth login to see account activity".into(),
@@ -297,17 +339,23 @@ mod tests {
             cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1000.)));
             cx.update(|window, cx| {
                 sidebar.update(cx, |sidebar, cx| {
-                    // Inspect the explicitly reopened panel; automatic fitting
-                    // at this width is covered by the panel visibility tests.
-                    sidebar.checkout_panel.hidden = true;
-                    sidebar.toggle_session_panel(window, cx);
+                    sidebar.select_session_page(
+                        crate::views::session_pane::Page::Changes,
+                        window,
+                        cx,
+                    );
                 });
             });
             cx.run_until_parked();
             cx.update(|window, cx| {
                 let _ = window.draw(cx);
             });
-            assert!(cx.debug_bounds("home-contributions").is_some());
+            let footer = cx.debug_bounds("commit-activity-footer").unwrap();
+            assert_eq!(
+                footer.bottom(),
+                cx.debug_bounds("session-pane").unwrap().bottom()
+            );
+            assert!(cx.debug_bounds("contribution-account").is_none());
         }
         cx.update(|window, cx| {
             sidebar.update(cx, |sidebar, _| {
@@ -377,9 +425,11 @@ mod tests {
             );
         }
         cx.update(|window, cx| {
-            sidebar.update(cx, |sidebar, _| sidebar.dashboard_open = false);
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.select_session_page(crate::views::session_pane::Page::Session, window, cx);
+            });
             let _ = window.draw(cx);
         });
-        assert!(cx.debug_bounds("home-contributions").is_none());
+        assert!(cx.debug_bounds("commit-activity-footer").is_none());
     }
 }

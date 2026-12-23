@@ -150,6 +150,7 @@ impl Sidebar {
     ) -> Option<AnyElement> {
         let mut section = div().flex().flex_col().min_w_0();
         let mut visible = false;
+        let mut pr_title = None;
         let fresh = self.checkout_panel.pr_error.is_none()
             && self.checkout_panel.state_error.is_none()
             && self.checkout_panel.pr_checked_at.is_some();
@@ -157,25 +158,35 @@ impl Sidebar {
             Some(Ok(Some(pr))) => {
                 let url = pr.url.clone();
                 visible = true;
-                section = section.child(
-                    checkout_row(
+                let title = format!(
+                    "#{} · {}",
+                    pr.number,
+                    if pr.state == "MERGED" {
+                        "Merged".to_owned()
+                    } else {
+                        pr.title()
+                    }
+                );
+                let single = self.checkout_panel.frame.is_some();
+                let link = if single {
+                    super::checkout_section_link(
                         "checkout-pr",
-                        format!(
-                            "#{} · {}",
-                            pr.number,
-                            if pr.state == "MERGED" {
-                                "Merged".to_owned()
-                            } else {
-                                pr.title()
-                            }
-                        ),
+                        format!("Open pull request {title}"),
+                        format!("PR {title}"),
                         "git-pull-request",
                         window,
                         cx,
                     )
-                    .tooltip("Open pull request in browser")
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
-                );
+                } else {
+                    checkout_row("checkout-pr", title.clone(), "git-pull-request", window, cx)
+                }
+                .tooltip(format!("Open pull request {title} in browser"))
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)));
+                if single {
+                    pr_title = Some(link.into_any_element());
+                } else {
+                    section = section.child(link);
+                }
                 if pr.state == "OPEN" {
                     let expanded = self.checkout_panel.pr_expanded;
                     let summary = if expanded {
@@ -551,7 +562,7 @@ impl Sidebar {
                     .flex_col()
                     .min_w_0()
                     .child(checkout_divider("checkout-pr-divider"))
-                    .child(self.render_change_tools_heading(path, false, window, cx))
+                    .child(self.render_change_tools_heading(path, false, pr_title, window, cx))
                     .child(section)
                     .into_any_element(),
             )

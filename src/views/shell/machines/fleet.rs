@@ -977,85 +977,6 @@ fn destinations(k: &str, panel: &Machines, choice: &Choice) -> Vec<Picker> {
     specs
 }
 
-/// The header and destination tray must reflect the same computer and grant.
-/// Build the potentially large lists only when the header menu is opened.
-pub(crate) fn home_header(
-    compact: bool,
-    w: &mut Window,
-    cx: &mut App,
-) -> Option<(grove_core::agent::Agent, String, Option<gpui::AnyElement>)> {
-    use crate::views::session_pane::header;
-    let hub = fleet(cx)?;
-    let f = hub.read(cx);
-    let key = f.selected.clone()?;
-    let panel = f.clients.get(&key)?.read(cx);
-    let choice = f.choices.get(&key)?;
-    let agent = choice.selected_agent();
-    let computer = f.name(&key, cx);
-    let root = choice.target.project.clone();
-    let scoped = !choice.roots.is_empty();
-    let state = &panel.state;
-    let (name, mark) = if scoped {
-        (
-            scope_label(choice.roots.len()),
-            icon("across-worktrees", ICON_MD, c::FG_DIM()).into_any_element(),
-        )
-    } else if root.is_empty() {
-        if choice.projectless() {
-            (
-                "No project".to_owned(),
-                icon("home", ICON_MD, c::FG_DIM()).into_any_element(),
-            )
-        } else {
-            return Some((agent, computer, None));
-        }
-    } else {
-        let (name, identity) = project_details(state, &root);
-        (
-            name,
-            components::project_symbol(identity, ICON_MD).into_any_element(),
-        )
-    };
-    let owner = hub.downgrade();
-    let menu = header::project_menu(
-        gpui::SharedString::from(format!("home-project-{key}-{root}")),
-        name,
-        mark,
-        compact,
-        move |_, cx| {
-            let Some(hub) = owner.upgrade() else {
-                return Vec::new();
-            };
-            let f = hub.read(cx);
-            if f.selected.as_ref() != Some(&key) {
-                return Vec::new();
-            }
-            let (Some(panel), Some(choice)) = (f.clients.get(&key), f.choices.get(&key)) else {
-                return Vec::new();
-            };
-            let mut rows = Vec::new();
-            for spec in destinations(&key, panel.read(cx), choice) {
-                if spec.items.is_empty() {
-                    continue;
-                }
-                if !rows.is_empty() {
-                    rows.push(PopupMenuItem::separator());
-                }
-                rows.push(PopupMenuItem::label(if spec.id == "remote-project" {
-                    "Project"
-                } else {
-                    "Checkout"
-                }));
-                rows.extend(spec.rows(&hub, &f.selected));
-            }
-            rows
-        },
-        w,
-        cx,
-    );
-    Some((agent, computer, Some(menu)))
-}
-
 pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     let Some(hub) = fleet(cx) else { return vec![] };
     let f = hub.read(cx);
@@ -1195,31 +1116,6 @@ pub(crate) struct RemoteTarget {
 }
 
 impl RemoteTarget {
-    /// A conversation can be on a different computer from the last Home draft.
-    /// Recheck the pinned session and its checkout inventory at activation time.
-    pub(super) fn open_home(&self, path: &str, cx: &mut App) {
-        let Some(hub) = fleet(cx) else { return };
-        hub.update(cx, |this, cx| {
-            let Some(panel) = this.clients.get(&self.key) else {
-                return;
-            };
-            let p = panel.read(cx);
-            if p.key != self.key
-                || !p.matches_session(&self.target)
-                || !p.state.projects.contains(&self.target.project)
-                || !p
-                    .state
-                    .checkouts
-                    .get(&self.target.project)
-                    .is_some_and(|rows| rows.iter().any(|(checkout, _)| checkout == path))
-            {
-                return;
-            }
-            this.choose_checkout(&self.key, &self.target.project, path, cx);
-            cx.emit(Navigate::Home);
-        });
-    }
-
     pub fn finish(&self, cx: &mut App) {
         let Some(hub) = fleet(cx) else { return };
         let Some(panel) = hub.read(cx).clients.get(&self.key).cloned() else {
@@ -1399,6 +1295,117 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn connected_home_leads_with_available_tools_and_rechecks_access(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::views::shell::tests::init);
+        let (shell, cx) = cx.add_window_view(Shell::new);
+        cx.simulate_resize(gpui::size(gpui::px(1340.), gpui::px(900.)));
+        let (tx, _rx) = mpsc::sync_channel(8);
+        let (hub, panel) = cx.update(|w, cx| {
+            let hub = fleet(cx).unwrap();
+            let service = hub.read(cx).service.clone();
+            let panel = cx.new(|cx| Machines::new(service, false, w, cx));
+            let target = Target {
+                generation: "host".into(),
+                project: "/repo".into(),
+                checkout: "/repo".into(),
+                ..Default::default()
+            };
+            panel.update(cx, |p, _| {
+                p.key = "qa".into();
+                p.managed = true;
+                p.online = true;
+                p.access = Access::Development;
+                p.worker = Some(tx);
+                p.state.generation.clone_from(&target.generation);
+                p.state.parity = true;
+                p.state.history_support = true;
+                p.state.projects.push(target.project.clone());
+                p.state.checkouts.insert(
+                    target.project.clone(),
+                    vec![(target.checkout.clone(), "main".into())],
+                );
+                p.state.project_scripts.insert(
+                    target.project.clone(),
+                    vec![("install".into(), "Install".into())],
+                );
+            });
+            shell
+                .read(cx)
+                .sidebar
+                .clone()
+                .update(cx, |side, _| side.seed_contributions());
+            hub.update(cx, |f, cx| {
+                f.clients.insert("qa".into(), panel.clone());
+                f.choices.insert(
+                    "qa".into(),
+                    Choice {
+                        target,
+                        ..Choice::default()
+                    },
+                );
+                f.selected = Some("qa".into());
+                cx.emit(Navigate::Home);
+                cx.notify();
+            });
+            (hub, panel)
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                let _ = w.draw(cx);
+            });
+        };
+        draw(cx);
+        let pane = cx.debug_bounds("session-pane").unwrap();
+        let mut bottom = cx.debug_bounds("session-pane-heading").unwrap().bottom();
+        assert!(cx.debug_bounds("remote-home-files").is_none());
+        for id in [
+            "checkout-terminal",
+            "remote-home-scripts-heading",
+            "remote-script-action",
+            "checkout-branch-history",
+            "checkout-changes-heading",
+            "remote-home-pr",
+            "remote-home-git",
+        ] {
+            let row = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(row.top() >= bottom, "{id} is out of order");
+            bottom = row.bottom();
+        }
+        assert_eq!(
+            cx.debug_bounds("commit-activity-footer").unwrap().bottom(),
+            pane.bottom()
+        );
+        assert!(cx.debug_bounds("session-tab-files").is_some());
+        assert!(cx.debug_bounds("dashboard-header").is_none());
+        assert!(cx.debug_bounds("session-tab-session").is_none());
+        cx.update(|_, cx| {
+            panel.update(cx, |p, _| p.access = Access::Agents);
+            hub.update(cx, |_, cx| cx.notify());
+        });
+        draw(cx);
+        for id in [
+            "remote-home-files",
+            "checkout-terminal",
+            "remote-script-action",
+            "session-tab-files",
+            "checkout-branch-history",
+        ] {
+            assert!(
+                cx.debug_bounds(id).is_none(),
+                "stale {id} after access changed"
+            );
+        }
+        assert!(cx.debug_bounds("dashboard-page").is_some());
+        assert!(cx.debug_bounds("commit-activity-footer").is_some());
+    }
 
     #[gpui::test]
     fn session_changes_survive_turns_but_not_checkout_switches(cx: &mut gpui::TestAppContext) {

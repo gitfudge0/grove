@@ -1138,6 +1138,7 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
         let mut sidebar = Sidebar::new(runtime, window, cx);
         sidebar.selection = Some(Selection::Session(id));
         sidebar.initial_selection_pending = false;
+        sidebar.seed_contributions();
         sidebar
     });
     cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
@@ -1166,18 +1167,34 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
         draw(cx);
     };
     draw(cx);
-    let header = cx.debug_bounds("dashboard-header").unwrap();
+    assert!(cx.debug_bounds("checkout-files").is_none());
+    assert!(cx.debug_bounds("checkout-tools").is_none());
+    let finder = cx.debug_bounds("checkout-finder").unwrap();
+    let terminal = cx.debug_bounds("checkout-terminal").unwrap();
+    let scripts = cx.debug_bounds("checkout-scripts-heading").unwrap();
+    let local = cx.debug_bounds("checkout-changes-heading").unwrap();
+    assert_eq!(finder.left(), terminal.left());
+    assert_eq!(finder.size, terminal.size);
+    assert!(terminal.bottom() <= finder.top() && finder.bottom() <= scripts.top());
+    assert!(scripts.bottom() <= local.top());
+    let page = cx.debug_bounds("dashboard-page").unwrap();
     let heading = cx.debug_bounds("session-pane-heading").unwrap();
-    assert_eq!(header.size.height, gpui::px(pane::HEADER_H));
-    assert_eq!(header.bottom(), heading.bottom());
+    assert_eq!(page.top(), heading.top());
     assert_eq!(
-        header.right(),
+        page.right(),
         cx.debug_bounds("session-pane").unwrap().left()
     );
-    assert_eq!(heading.left(), header.right() + gpui::px(1.));
-    assert!(cx.debug_bounds("session-project-menu").is_some());
-    assert!(cx.debug_bounds("dashboard-header-title").is_some());
+    assert_eq!(heading.left(), page.right() + gpui::px(1.));
+    assert!(cx.debug_bounds("session-pane-rail").is_some());
+    assert!(cx.debug_bounds("session-page-changes").is_some());
+    assert_eq!(
+        cx.debug_bounds("commit-activity-footer").unwrap().bottom(),
+        page.bottom()
+    );
     for old in [
+        "dashboard-header",
+        "dashboard-header-title",
+        "session-project-menu",
         "checkout-summary",
         "side-container-controls",
         "files-toggle",
@@ -1194,7 +1211,14 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
     assert_eq!(panel.size.width, gpui::px(pane::DEFAULT_WIDTH));
     assert_eq!(panel.bottom(), gpui::px(800.));
     let composer = cx.debug_bounds("codex-composer").unwrap();
+    assert!((composer.center().x - page.center().x).abs() <= gpui::px(1.));
+    for id in ["dashboard-project-selector", "dashboard-worktree-selector"] {
+        let control = cx.debug_bounds(id).unwrap();
+        assert!(control.top() >= composer.bottom());
+        assert!(control.bottom() <= page.bottom());
+    }
     click(cx, "session-tab-files");
+    assert!(cx.debug_bounds("commit-activity-footer").is_none());
     assert_eq!(cx.debug_bounds("session-pane").unwrap(), panel);
     assert_eq!(cx.debug_bounds("codex-composer").unwrap(), composer);
     assert!(cx.debug_bounds("session-page-files").is_some());
@@ -1217,7 +1241,9 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
     assert!(cx.debug_bounds("session-page-changes").is_some());
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert!(cx.debug_bounds("dashboard-header").is_some());
+    assert!(cx.debug_bounds("dashboard-header").is_none());
+    assert!(cx.debug_bounds("dashboard-project-selector").is_some());
+    assert!(cx.debug_bounds("session-panel-toggle").is_some());
     assert!(cx.debug_bounds("session-pane").is_none());
     assert!(!sidebar.read_with(cx, |sidebar, _| sidebar.checkout_panel.hidden));
     cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
@@ -1382,6 +1408,28 @@ fn checkout_rows_pr_disclosure_and_filtered_changes_keep_layout(cx: &mut gpui::T
         let git_heading = cx.debug_bounds("checkout-git-heading").unwrap();
         let pr_heading = cx.debug_bounds("checkout-pr-heading").unwrap();
         let scripts_heading = cx.debug_bounds("checkout-scripts-heading").unwrap();
+        for (glyph, text) in [
+            (
+                "checkout-changes-heading-icon",
+                "checkout-changes-heading-label",
+            ),
+            ("checkout-pr-heading-icon", "checkout-pr-heading-label"),
+            ("checkout-git-heading-icon", "checkout-git-heading-label"),
+            ("checkout-tools-icon", "checkout-tools-label"),
+            (
+                "checkout-scripts-heading-icon",
+                "checkout-scripts-heading-label",
+            ),
+        ] {
+            let icon = cx.debug_bounds(glyph).unwrap();
+            let label = cx.debug_bounds(text).unwrap();
+            assert!(icon.right() < label.left());
+            assert!((icon.center().y - label.center().y).abs() <= gpui::px(1.));
+            assert_eq!(
+                label.left(),
+                cx.debug_bounds("checkout-finder-label").unwrap().left()
+            );
+        }
         assert!(changes_heading.bottom() <= changes.top());
         assert!(changes.bottom() <= pr_heading.top());
         assert!(git_heading.bottom() <= commit.top());

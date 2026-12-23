@@ -1,7 +1,6 @@
 //! Dashboard destination state; the composer remains the shared native editor.
 
 mod destination_tray;
-mod header;
 
 mod launch_scope;
 pub(crate) use launch_scope::dashboard_launch_args;
@@ -1011,42 +1010,30 @@ impl Sidebar {
                             .min_h_full()
                             .flex()
                             .flex_col()
-                            .when_some(
-                                self.checkout_panel.narrow_content.take(),
-                                gpui::ParentElement::child,
-                            )
+                            .items_center()
+                            .justify_center()
+                            .children(self.content_error.as_ref().map(|error| {
+                                div()
+                                    .text_size(rpx(TEXT_SMALL))
+                                    .text_color(c::FORM_ERROR())
+                                    .p(rpx(SPACE_2XL))
+                                    .child(error.clone())
+                            }))
                             .child(
                                 div()
                                     .w_full()
-                                    .flex_grow(1.)
-                                    .flex_shrink_0()
                                     .flex()
-                                    .flex_col()
-                                    .items_center()
                                     .justify_center()
-                                    .children(self.content_error.as_ref().map(|error| {
-                                        div()
-                                            .text_size(rpx(TEXT_SMALL))
-                                            .text_color(c::FORM_ERROR())
-                                            .p(rpx(SPACE_2XL))
-                                            .child(error.clone())
-                                    }))
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .flex()
-                                            .justify_center()
-                                            .px(rpx(SPACE_20))
-                                            .pb(rpx(SPACE_3XL))
-                                            .child(summary),
-                                    )
-                                    .child(
-                                        div()
-                                            .debug_selector(|| "dashboard-composer-unit".into())
-                                            .w_full()
-                                            .flex_shrink_0()
-                                            .child(dashboard_composer),
-                                    ),
+                                    .px(rpx(SPACE_20))
+                                    .pb(rpx(SPACE_3XL))
+                                    .child(summary),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "dashboard-composer-unit".into())
+                                    .w_full()
+                                    .flex_shrink_0()
+                                    .child(dashboard_composer),
                             ),
                     ),
             )

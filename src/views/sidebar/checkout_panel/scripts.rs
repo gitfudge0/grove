@@ -1,8 +1,8 @@
 //! Checkout Scripts section and its row interactions.
 
 use super::{
-    c, checkout_action, icon, project_field_well, rpx, script_tooltip_content, Action, Disableable,
-    Sidebar, CARD_WIDTH, CHECKOUT_LABEL_INSET,
+    c, checkout_action, icon, project_field_well, rpx, script_tooltip_content, Action,
+    CheckoutSection, Disableable, Sidebar, CARD_WIDTH, CHECKOUT_LABEL_INSET,
 };
 use crate::views::tokens::{
     CHROME_CONTROL_H, CONTROL_H, ICON_LG, ICON_MD, ICON_SM, RADIUS_CONTROL, SPACE_2XL, SPACE_LG,
@@ -52,26 +52,10 @@ impl Sidebar {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                CheckoutSection::Scripts
+                    .heading("checkout-scripts-heading")
                     .gap(rpx(SPACE_SM))
-                    .px(rpx(SPACE_2XL))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .text_size(rpx(TEXT_SMALL))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(c::FG())
-                            .child(
-                                div()
-                                    .debug_selector(|| "checkout-scripts-heading".into())
-                                    .child("Scripts"),
-                            ),
-                    )
+                    .child(div().flex_1())
                     .child(script_control_tooltip(
                         "checkout-script-add-tooltip",
                         "Add script",

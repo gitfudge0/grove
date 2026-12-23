@@ -35,7 +35,8 @@ impl Render for DescriptionReaderFixture {
             {
                 sidebar.render_description(window, cx)
             } else {
-                let controls = sidebar.render_change_tools_heading(FIXTURE_PATH, false, window, cx);
+                let controls =
+                    sidebar.render_change_tools_heading(FIXTURE_PATH, false, None, window, cx);
                 div()
                     .flex()
                     .size_full()
@@ -794,10 +795,10 @@ impl Render for DescriptionControlsFixture {
         );
         let controls = self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_change_tools_sources(FIXTURE_PATH, self.local, self.pr.then(controls_pr));
-            let local = sidebar.render_change_tools_heading(FIXTURE_PATH, true, window, cx);
-            let pr = self
-                .pr
-                .then(|| sidebar.render_change_tools_heading(FIXTURE_PATH, false, window, cx));
+            let local = sidebar.render_change_tools_heading(FIXTURE_PATH, true, None, window, cx);
+            let pr = self.pr.then(|| {
+                sidebar.render_change_tools_heading(FIXTURE_PATH, false, None, window, cx)
+            });
             div()
                 .flex()
                 .flex_col()

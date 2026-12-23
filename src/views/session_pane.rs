@@ -1,5 +1,5 @@
 //! Conversation-scoped navigation. The host owns access, data, tools and mutations.
-//! A pane has one top bar and one scroll owner, independent of the transcript.
+//! The top bar, rail and optional footer stay outside the selected page’s scroll area.
 use super::{components, motion, rpx, tokens::*};
 use crate::{icons::icon, theme as c, ui_reference::compose::TabGroup};
 use gpui::{div, prelude::*, AnyElement, App, Context, Div, FocusHandle, ScrollHandle, Window};
@@ -124,6 +124,16 @@ impl Destination {
             Self::Page(Page::Artifacts) => "Artifacts",
             Self::Tool(Tool::Files) => "Files",
             Self::Tool(Tool::SideChat) => "Side chat",
+        }
+    }
+
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Page(Page::Session) => "list",
+            Self::Page(Page::Changes) => "git-branch",
+            Self::Page(Page::Artifacts) => "gallery",
+            Self::Tool(Tool::Files) => "folder",
+            Self::Tool(Tool::SideChat) => "message-circle",
         }
     }
 
@@ -473,6 +483,20 @@ fn header_button(id: &'static str, label: impl Into<gpui::SharedString>) -> gpui
         )
 }
 
+pub(in crate::views) fn toggle_button(
+    expanded: bool,
+    label: impl Into<gpui::SharedString>,
+) -> gpui::Stateful<Div> {
+    let label = label.into();
+    header_button("session-panel-toggle", label.clone())
+        .debug_selector(|| "session-panel-toggle".into())
+        .aria_expanded(expanded)
+        .size(rpx(ICON_BTN_W))
+        .focus_visible(|s| s.bg(c::BG_HOVER()).border_1().border_color(c::SEL_RING()))
+        .tooltip(move |w, cx| components::tooltip(label.clone(), w).build(w, cx))
+        .child(icon("panel-right", ICON_LG, c::FG_DIM()))
+}
+
 fn back(
     label: &'static str,
     dispatch: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
@@ -514,6 +538,7 @@ pub(crate) struct Pane<'a> {
     pub(crate) state: Option<&'a PaneState>,
     pub(crate) nav: Navigation,
     pub(crate) tool: Option<Tool>,
+    pub(crate) footer: Option<AnyElement>,
     pub(crate) frame: Frame,
 }
 
@@ -529,6 +554,7 @@ impl Pane<'_> {
             state,
             nav,
             tool,
+            footer,
             frame,
         } = self;
         let dispatch: Dispatch = Rc::new(dispatch);
@@ -567,6 +593,11 @@ impl Pane<'_> {
                 )
             })
             .child(
+                icon(target.glyph(), ICON_LG, c::FG_DIM())
+                    .flex_shrink_0()
+                    .debug_selector(|| "session-pane-icon".into()),
+            )
+            .child(
                 div()
                     .debug_selector(|| "session-pane-view-name".into())
                     .flex_1()
@@ -579,18 +610,10 @@ impl Pane<'_> {
             )
             .when(!back_only, |d| {
                 d.child(
-                    header_button("session-panel-toggle", "Hide right pane")
-                        .debug_selector(|| "session-panel-toggle".into())
+                    toggle_button(true, "Hide right pane")
                         .when_some(state, |button, state| {
                             button.track_focus(state.toggle_focus(cx))
                         })
-                        .aria_expanded(true)
-                        .size(rpx(ICON_BTN_W))
-                        .focus_visible(|s| {
-                            s.bg(c::BG_HOVER()).border_1().border_color(c::SEL_RING())
-                        })
-                        .tooltip(|w, cx| components::tooltip("Hide right pane", w).build(w, cx))
-                        .child(icon("panel-right", ICON_LG, c::FG_DIM()))
                         .on_click(move |_, w, cx| close(&Action::Hide, w, cx)),
                 )
             });
@@ -609,6 +632,15 @@ impl Pane<'_> {
                     .track_scroll(&state.scroll[page as usize])
             })
             .child(content);
+        let column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .child(body)
+            .children(footer);
         let rail = state.filter(|_| nav.ids().len() > 1).map(|state| {
             let bindings = tab_bindings(state, nav, target, dispatch.clone(), cx);
             div()
@@ -664,7 +696,7 @@ impl Pane<'_> {
                     .w_full()
                     .min_h_0()
                     .child(motion::fast(
-                        body,
+                        column,
                         ("session-page-entrance", target.index()),
                         cx,
                     ))

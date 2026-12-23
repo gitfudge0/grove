@@ -94,6 +94,7 @@ impl Sidebar {
         &mut self,
         path: &str,
         local: bool,
+        link: Option<AnyElement>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -116,31 +117,27 @@ impl Sidebar {
         } else {
             "checkout-pr-tools"
         };
-        let title = if local {
-            "Local changes"
+        let mut heading = if let Some(link) = link {
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .w_full()
+                .pr(rpx(SPACE_2XL))
+                .debug_selector(move || {
+                    if local {
+                        "checkout-changes-heading".into()
+                    } else {
+                        "checkout-pr-heading".into()
+                    }
+                })
+                .child(link)
+        } else if local {
+            CheckoutSection::LocalChanges.heading("checkout-changes-heading")
         } else {
-            "Pull request"
-        };
-        let mut heading = div()
-            .px(rpx(SPACE_2XL))
-            .h(rpx(CONTROL_H))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .debug_selector(move || {
-                        if local {
-                            "checkout-changes-heading".into()
-                        } else {
-                            "checkout-pr-heading".into()
-                        }
-                    })
-                    .text_size(rpx(TEXT_SMALL))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(c::FG())
-                    .child(title),
-            );
+            CheckoutSection::PullRequest.heading("checkout-pr-heading")
+        }
+        .justify_between();
         if !states.is_empty() {
             heading = heading.child(
                 components::header_control(

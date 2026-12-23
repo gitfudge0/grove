@@ -1378,10 +1378,25 @@ impl Render for Machines {
             header = header.child(note(self.status.clone()).min_w_0().max_w_full());
         }
         let mut checkout = Some(checkout);
+        let footer = if show_changes && (!frame.single || !viewing) {
+            let panel = cx.entity();
+            self.checkout_sidebar.as_ref().and_then(|sidebar| {
+                sidebar
+                    .update(cx, |sidebar, cx| {
+                        (sidebar.connected.as_ref() == Some(&panel))
+                            .then(|| sidebar.render_contributions(w, cx))
+                    })
+                    .ok()
+                    .flatten()
+            })
+        } else {
+            None
+        };
         let pane = |tool| pane::Pane {
             state: pane_state.as_ref(),
             nav: self.pane_navigation(),
             tool,
+            footer,
             frame,
         };
         let right = if side_chat {

@@ -67,6 +67,25 @@ fn populate(p: &mut Machines, provider: Provider, w: &mut Window, cx: &mut Conte
     cx.notify();
 }
 
+// The normal workspace mounts Machines inside a Sidebar, which owns account data.
+fn attach_sidebar(
+    p: &mut Machines,
+    runtime: Entity<Runtime>,
+    w: &mut Window,
+    cx: &mut Context<Machines>,
+) -> Entity<crate::views::sidebar::Sidebar> {
+    use gpui::AppContext as _;
+    let panel = cx.entity();
+    let owner = cx.new(|cx| {
+        let mut sidebar = crate::views::sidebar::Sidebar::new(runtime, w, cx);
+        sidebar.connected = Some(panel);
+        sidebar.seed_contributions();
+        sidebar
+    });
+    p.checkout_sidebar = Some(owner.downgrade());
+    owner
+}
+
 #[gpui::test]
 fn connected_pages_follow_access_and_preserve_the_conversation(cx: &mut gpui::TestAppContext) {
     cx.update(super::super::tests::init);
@@ -152,12 +171,13 @@ fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
         draw(cx);
     };
     draw(cx);
+    pane::tests::assert_provider_alignment(cx);
     click(cx, "session-header-title-1");
     assert!(cx.debug_bounds("session-project-menu").is_none());
     assert!(cx.debug_bounds("save-session-title-1").is_some());
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert!(cx.debug_bounds("session-project-menu").is_some());
+    pane::tests::assert_provider_alignment(cx);
     assert!(cx.debug_bounds("save-session-title-1").is_none());
     assert!(rx.try_iter().all(|(_, job)| !matches!(
         job,
@@ -252,13 +272,15 @@ fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
 fn connected_hover_is_scoped_to_the_session_page(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     cx.update(super::super::tests::init);
+    let mut sidebar = None;
     let (panel, cx) = cx.add_window_view(|w, cx| {
         let runtime = cx.new(crate::runtime::Runtime::new);
-        let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+        let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime.clone(), cx));
         let mut view = Machines::new(service, false, w, cx);
         populate(&mut view, Provider::Claude, w, cx);
         view.set_session_width(1100.);
         view.fixture_child(cx);
+        sidebar = Some(attach_sidebar(&mut view, runtime, w, cx));
         view
     });
     cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(850.)));
@@ -277,10 +299,39 @@ fn connected_hover_is_scoped_to_the_session_page(cx: &mut gpui::TestAppContext) 
         .advance_clock(std::time::Duration::from_millis(400));
     draw(cx);
     assert!(panel.read_with(cx, |p, _| p.fixture_child_hovered()));
+    assert!(cx.debug_bounds("commit-activity-footer").is_none());
     let tab = cx.debug_bounds("session-tab-changes").unwrap();
     cx.simulate_click(tab.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("session-page-changes").is_some());
+    for id in [
+        "remote-git-header",
+        "remote-tools-header",
+        "remote-pr-header",
+        "remote-files-open",
+    ] {
+        assert!(
+            cx.debug_bounds(id).is_none(),
+            "redundant connected control {id}"
+        );
+    }
+    assert!(cx.debug_bounds("session-tab-files").is_some());
+    assert!(cx.debug_bounds("remote-status").is_some());
+    let terminal = cx.debug_bounds("remote-terminal-open").unwrap();
+    let worktrees = cx.debug_bounds("remote-trees").unwrap();
+    assert!(terminal.bottom() <= worktrees.top());
+    assert_eq!(terminal.left(), worktrees.left());
+    assert_eq!(terminal.right(), worktrees.right());
+    let footer = cx.debug_bounds("commit-activity-footer").unwrap();
+    assert_eq!(
+        footer.bottom(),
+        cx.debug_bounds("session-pane").unwrap().bottom()
+    );
+    assert_eq!(
+        footer.top(),
+        cx.debug_bounds("session-page-changes").unwrap().bottom()
+    );
+    assert!(cx.debug_bounds("contribution-account").is_some());
     assert!(!panel.read_with(cx, |p, _| p.fixture_child_hovered()));
 }
 
@@ -322,13 +373,15 @@ fn connected_pane_native_snapshots() {
             gpui_component::Theme::global_mut(cx).font_size = px(rem);
         });
         let mut panel = None;
+        let mut sidebar = None;
         let window = cx
             .open_window(size(px(width), px(850.)), |w, cx| {
                 let runtime = cx.new(crate::runtime::Runtime::new);
-                let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+                let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime.clone(), cx));
                 let view = cx.new(|cx| Machines::new(service, false, w, cx));
                 view.update(cx, |p, cx| {
                     populate(p, provider, w, cx);
+                    sidebar = Some(attach_sidebar(p, runtime, w, cx));
                     p.set_session_width(width * crate::zoom::REM_BASE / rem);
                     p.checkout_width_override = true;
                 });

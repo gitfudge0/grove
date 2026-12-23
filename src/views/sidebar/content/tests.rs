@@ -414,12 +414,8 @@ fn native_header_title_edit_fixture(
     });
     draw(cx);
     assert!(cx.debug_bounds("session-header-project-1").is_none());
-    assert!(cx.debug_bounds("session-project-menu").is_some());
-    for selector in [
-        "terminal-header-1",
-        "terminal-header-left-1",
-        "terminal-header-right-1",
-    ] {
+    crate::views::session_pane::tests::assert_provider_alignment(cx);
+    for selector in ["terminal-header-1", "terminal-header-left-1"] {
         assert!(
             cx.debug_bounds(selector).is_some(),
             "missing shared native session control: {selector}"
@@ -495,25 +491,7 @@ fn native_header_title_edit_fixture(
         });
     });
     draw(cx);
-    // The menu is reachable with the keyboard and both original links
-    // preserve their exact project / worktree target.
-    for (keys, destination) in [
-        ("down enter", "/grove-native-chrome-fixture"),
-        ("down down enter", "/grove-native-chrome-feature"),
-    ] {
-        let menu = cx.debug_bounds("session-project-menu").unwrap();
-        cx.simulate_click(menu.center(), gpui::Modifiers::default());
-        draw(cx);
-        assert!(cx.debug_bounds("session-project-destinations").is_some());
-        cx.simulate_keystrokes(keys);
-        draw(cx);
-        assert_eq!(
-            sidebar.read_with(cx, super::super::Sidebar::dashboard_destination_for_test),
-            Some((0, destination.into()))
-        );
-        cx.update(|_, cx| sidebar.update(cx, |side, cx| side.select(Selection::Session(id), cx)));
-        draw(cx);
-    }
+    crate::views::session_pane::tests::assert_provider_alignment(cx);
     cx.update(|_, cx| {
         sidebar.update(cx, |sidebar, cx| {
             sidebar.mode = ViewMode::Grid;
@@ -697,7 +675,7 @@ fn title_first_header_fixture(
         );
     }
     let header = bounds(cx, "terminal-header-1");
-    let logo = bounds(cx, "session-header-provider-1");
+    let logo = bounds(cx, "session-header-provider");
     let toggle_space = if cfg!(target_os = "macos") {
         0.
     } else {
@@ -747,7 +725,7 @@ fn title_first_header_fixture(
     });
     cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(500.)));
     draw(cx);
-    let worktree_wide = bounds(cx, "session-project-menu").size.width;
+    crate::views::session_pane::tests::assert_provider_alignment(cx);
     assert_eq!(
         bounds(cx, "session-header-title-2").size.width,
         natural_title
@@ -755,16 +733,23 @@ fn title_first_header_fixture(
     cx.simulate_resize(gpui::size(gpui::px(434.), gpui::px(500.)));
     draw(cx);
     draw(cx);
-    let worktree = bounds(cx, "session-project-menu");
-    assert!(worktree.size.width < worktree_wide);
+    crate::views::session_pane::tests::assert_provider_alignment(cx);
     assert_eq!(
         bounds(cx, "session-header-title-2").size.width,
         natural_title
     );
-    assert!(worktree.size.width >= gpui::px(ICON_SM));
+    assert!(
+        bounds(cx, "edit-session-title-2").right() <= bounds(cx, "session-panel-toggle").left()
+    );
 
     cx.update(|window, cx| {
         window.set_rem_size(gpui::px(20.));
+        cx.notify(sidebar.entity_id());
+    });
+    draw(cx);
+    crate::views::session_pane::tests::assert_provider_alignment(cx);
+
+    cx.update(|_, cx| {
         sidebar.update(cx, |sidebar, cx| {
             sidebar.mode = ViewMode::Grid;
             cx.notify();

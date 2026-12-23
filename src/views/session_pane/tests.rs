@@ -1,5 +1,21 @@
 use super::*;
 
+pub(crate) fn assert_provider_alignment(cx: &mut gpui::VisualTestContext) {
+    assert!(cx.debug_bounds("session-project-menu").is_none());
+    let tile = cx.debug_bounds("session-header-provider").unwrap();
+    let mark = cx.debug_bounds("session-header-provider-mark").unwrap();
+    let lines = cx.debug_bounds("session-header-lines").unwrap();
+    let activity = cx.debug_bounds("session-header-activity").unwrap();
+    let tolerance = gpui::px(1.);
+    assert!((tile.top() - lines.top()).abs() <= tolerance);
+    assert!((tile.bottom() - activity.bottom()).abs() <= tolerance);
+    assert!((tile.size.width - tile.size.height).abs() <= tolerance);
+    assert!((mark.center().x - tile.center().x).abs() <= tolerance);
+    assert!((mark.center().y - tile.center().y).abs() <= tolerance);
+    assert!(tile.right() < lines.left());
+    assert_eq!(activity.left(), lines.left());
+}
+
 #[test]
 fn pane_size_is_bounded_without_overwriting_the_preference() {
     let desired = Some(MAX_WIDTH);

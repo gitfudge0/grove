@@ -472,7 +472,8 @@ impl Machines {
                 "remote-context-divider",
             ))
             .child(
-                crate::views::sidebar::checkout_section_heading("remote-context-header", "Context")
+                crate::views::sidebar::CheckoutSection::Context
+                    .heading("remote-context-header")
                     .gap(rpx(SPACE_MD))
                     .px(rpx(SPACE_3XL))
                     .text_color(c::FG())
@@ -654,77 +655,13 @@ impl Machines {
             }
         };
         let identity = info.identity(
-            icon(card.agent.icon_name(), header::PROVIDER_SIZE, c::FG()).flex_shrink_0(),
+            card.agent,
             title,
             editing.is_none().then_some(status.into_any_element()),
             cx.listener(|this, _, w, cx| {
                 this.pane_action(&pane::Action::Select(PanePage::Session), w, cx);
             }),
         );
-        let scope = (editing.is_none() && !self.target.project.is_empty()).then(|| {
-            use gpui_component::menu::PopupMenuItem;
-            let project = card.project.clone();
-            let branch = card.branch.clone();
-            let computer = self.state.computer.clone();
-            let key = self.key.clone();
-            let target = self.target.clone();
-            let can_choose =
-                self.matches_session(&target) && self.state.projects.contains(&target.project);
-            let available = |path: &str| {
-                can_choose
-                    && self
-                        .state
-                        .checkouts
-                        .get(&target.project)
-                        .is_some_and(|rows| rows.iter().any(|(p, _)| p == path))
-            };
-            let project_available = available(&target.project);
-            let checkout_available = available(&target.checkout);
-            header::project_menu(
-                ("connected-project", self.target.session),
-                project.clone(),
-                components::project_symbol(card.identity, ICON_MD),
-                info.compact(),
-                move |_, _| {
-                    let mut entries = vec![PopupMenuItem::label(computer.clone())];
-                    for (label, glyph, value, path, enabled) in [
-                        (
-                            "Project",
-                            "folder",
-                            &project,
-                            &target.project,
-                            project_available,
-                        ),
-                        (
-                            "Checkout",
-                            "git-branch",
-                            &branch,
-                            &target.checkout,
-                            checkout_available,
-                        ),
-                    ] {
-                        if value.is_empty() {
-                            continue;
-                        }
-                        let row = format!("{label}   {value}");
-                        entries.push(if enabled {
-                            let destination = fleet::RemoteTarget {
-                                key: key.clone(),
-                                target: target.clone(),
-                            };
-                            let path = path.clone();
-                            components::project_menu_action(row, glyph)
-                                .on_click(move |_, _, cx| destination.open_home(&path, cx))
-                        } else {
-                            PopupMenuItem::label(row)
-                        });
-                    }
-                    entries
-                },
-                w,
-                cx,
-            )
-        });
         div()
             .flex()
             .flex_shrink_0()
@@ -747,7 +684,9 @@ impl Machines {
                     .h_full(),
             )
             .when(
-                editing.is_none() && (self.files_open || scope.is_none()) && !info.compact(),
+                editing.is_none()
+                    && (self.files_open || self.target.project.is_empty())
+                    && !info.compact(),
                 |d| {
                     d.child(
                         div()
@@ -768,7 +707,6 @@ impl Machines {
                     )
                 },
             )
-            .children(scope)
             .when_some(
                 active.filter(|_| {
                     !shown && (self.state.artifact_support || self.access >= Access::Agents)

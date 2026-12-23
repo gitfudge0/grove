@@ -223,6 +223,8 @@ impl Sidebar {
             state: Some(state),
             nav: self.pane_navigation(cx),
             tool: None,
+            footer: (state.page == PanePage::Changes)
+                .then(|| self.render_contributions(window, cx)),
             frame,
         }
         .render(content, cx.listener(Self::pane_action), window, cx);
@@ -254,6 +256,7 @@ impl Sidebar {
             state,
             nav: self.pane_navigation(cx),
             tool: Some(tool),
+            footer: None,
             frame,
         }
         .render(content, cx.listener(Self::pane_action), window, cx);

@@ -20,7 +20,7 @@ impl Render for RetainedFixture {
             if s.reviews.open.is_some() {
                 s.render_review(window, cx)
             } else {
-                s.render_change_tools_heading(&self.path, false, window, cx)
+                s.render_change_tools_heading(&self.path, false, None, window, cx)
             }
         })
     }

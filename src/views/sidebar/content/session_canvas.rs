@@ -8,9 +8,8 @@ use super::{
 };
 use crate::views::session_pane::{self as pane, header};
 use crate::views::tokens::{
-    APPBAR_H, CHROME_CONTROL_H, ICON_LG, ICON_MD, ICON_SM, MODAL_W_XL, MOTION_FAST_MS,
-    RADIUS_CONTROL, RADIUS_PANEL, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_BODY, TEXT_MICRO,
-    TEXT_SMALL,
+    APPBAR_H, CHROME_CONTROL_H, ICON_LG, ICON_SM, MODAL_W_XL, MOTION_FAST_MS, RADIUS_CONTROL,
+    RADIUS_PANEL, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_BODY, TEXT_MICRO, TEXT_SMALL,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -298,21 +297,6 @@ impl Sidebar {
                     .focus(|button| button.opacity(1.0))
             },
         );
-        let breadcrumb_project = (!home)
-            .then(|| {
-                self.snapshot
-                    .projects
-                    .iter()
-                    .find(|project| project.sessions.contains(&id))
-                    .and_then(|project| {
-                        cx.global::<SettingsState>()
-                            .store
-                            .projects
-                            .get(project.idx)
-                            .map(|stored| (project.idx, stored.path.clone()))
-                    })
-            })
-            .flatten();
         let active = matches!(
             self.selection,
             Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id
@@ -408,15 +392,6 @@ impl Sidebar {
                     }),
                 )
             });
-        let agent_size = if live { header::PROVIDER_SIZE } else { ICON_LG };
-        let agent_icon = div()
-            .debug_selector(move || format!("session-header-provider-{}", id.raw()))
-            .w(rpx(if live { agent_size } else { SESSION_ICON_SLOT }))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(meta.agent.icon_name(), agent_size, c::FG()));
         let status_kind = crate::views::status::session_kind(status_label);
         let status = div()
             .id(("header-status", id.raw()))
@@ -475,52 +450,8 @@ impl Sidebar {
                     .track_focus(state.toggle_focus(cx))
             });
             let title = self.session_header_title(id, &task, true, None, window, cx);
-            let scope = breadcrumb_project
-                .filter(|_| !editing && !meta.project.is_empty())
-                .map(|(index, project_path)| {
-                    use crate::views::components;
-                    let owner = cx.weak_entity();
-                    let checkout = meta.wt_path.clone();
-                    let project = meta.project.clone();
-                    let symbol = crate::views::components::project_symbol_for_path(
-                        &project_path,
-                        ICON_MD,
-                        cx,
-                    );
-                    header::project_menu(
-                        ("session-project", id.raw()),
-                        project.clone(),
-                        symbol,
-                        info.compact(),
-                        move |_, _| {
-                            [
-                                ("Project", "folder", &project, &project_path),
-                                ("Checkout", "git-branch", &location, &checkout),
-                            ]
-                            .into_iter()
-                            .map(|(kind, glyph, name, target)| {
-                                let owner = owner.clone();
-                                let path = project_path.clone();
-                                let target = target.clone();
-                                components::project_menu_action(format!("{kind}   {name}"), glyph)
-                                    .on_click(move |_, w, cx| {
-                                        let _ = owner.update(cx, |this, cx| {
-                                            if this.pane_session(cx) == Some(id) {
-                                                this.open_dashboard_for_checkout(
-                                                    index, &path, &target, w, cx,
-                                                );
-                                            }
-                                        });
-                                    })
-                            })
-                            .collect()
-                        },
-                        window,
-                        cx,
-                    )
-                });
             let identity = info.identity(
-                agent_icon,
+                meta.agent,
                 title,
                 (!editing).then_some(status.into_any_element()),
                 cx.listener(|this, _, w, cx| this.select_session_page(pane::Page::Session, w, cx)),
@@ -540,19 +471,16 @@ impl Sidebar {
                             .h_full(),
                     )
                 })
-                .when(scope.is_some() || restore.is_some(), |h| {
-                    h.child(
-                        div()
-                            .debug_selector(move || format!("terminal-header-right-{}", id.raw()))
-                            .flex()
-                            .items_center()
-                            .gap(rpx(SPACE_LG))
-                            .flex_shrink_0()
-                            .children(scope)
-                            .children(restore),
-                    )
-                });
+                .children(restore);
         } else {
+            let agent_icon = div()
+                .debug_selector(move || format!("session-header-provider-{}", id.raw()))
+                .w(rpx(SESSION_ICON_SLOT))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(meta.agent.icon_name(), ICON_LG, c::FG()));
             let task_progress = if grid {
                 native.as_ref().and_then(|native| {
                     self.header_task_progress(id, native.read(cx).state.status, window, cx)
@@ -569,6 +497,21 @@ impl Sidebar {
                 .when_some(task_progress, gpui::ParentElement::child)
                 .into_any_element();
             let breadcrumbs = (!tight && (home || !meta.project.is_empty())).then(|| {
+                let breadcrumb_project = (!home)
+                    .then(|| {
+                        self.snapshot
+                            .projects
+                            .iter()
+                            .find(|project| project.sessions.contains(&id))
+                            .and_then(|project| {
+                                cx.global::<SettingsState>()
+                                    .store
+                                    .projects
+                                    .get(project.idx)
+                                    .map(|stored| (project.idx, stored.path.clone()))
+                            })
+                    })
+                    .flatten();
                 self.session_breadcrumbs(
                     id,
                     if home {

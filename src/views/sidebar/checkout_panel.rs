@@ -45,6 +45,8 @@ const STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const REMOTE_REFRESH_INTERVAL: Duration = Duration::from_mins(1);
 /// Minimum count-column width; wider values expand the shared columns together.
 const STAT_COL_W: f32 = 48.;
+const COMPACT_STAT_COL_W: f32 = 36.;
+const SECTION_MENU_SPACE: f32 = CHROME_CONTROL_H + SPACE_SM;
 /// Top-level action and supporting copy starts after the leading icon slot.
 const CHECKOUT_LABEL_INSET: f32 = SPACE_2XL + ICON_LG + SPACE_SM;
 
@@ -299,7 +301,7 @@ impl Sidebar {
         enabled: bool,
         window: &Window,
         cx: &Context<Self>,
-    ) -> gpui::Div {
+    ) -> (Option<AnyElement>, gpui::Div) {
         let mut changes_section = div().flex().flex_col().min_w_0();
         let totals = match (summary, &source) {
             (Some(summary), _) => Some(summary.groups.iter().fold((0u32, 0u32), |(a, r), g| {
@@ -313,7 +315,14 @@ impl Sidebar {
             }
             (None, DiffTarget::Remote(_)) => None,
         };
-        let stat_widths = change_stat_widths(totals, summary, window);
+        let inline =
+            self.checkout_panel.frame.is_some() || matches!(&source, DiffTarget::Remote(_));
+        let menu_space = if matches!(&source, DiffTarget::Local(_)) {
+            SECTION_MENU_SPACE
+        } else {
+            SPACE_SM
+        };
+        let stat_widths = change_stat_widths(totals, summary, inline, window);
         let in_session = self.checkout_panel.frame.is_some() || self.connected.is_some();
         let row_height = if in_session { ROW_H } else { CARD_LINE_SM_H };
         let changes_label = match summary {
@@ -323,16 +332,46 @@ impl Sidebar {
             Some(summary) => format!("{} files", summary.files),
             None => "Changes".to_owned(),
         };
-        let mut changes_row = checkout_loading_row(
-            "checkout-changes",
-            changes_label,
-            "unified",
-            false,
-            window,
-            cx,
-        )
+        // The section title also opens the complete diff. Category rows stay independent.
+        let mut changes_row = if inline {
+            let heading = match self.checkout_panel.frame {
+                Some(frame) if frame.width < pane::MIN_WIDTH => "Edits",
+                Some(frame) if frame.width < pane::DEFAULT_WIDTH => "Local edits",
+                _ => "Local changes",
+            }
+            .to_owned();
+            checkout_section_link(
+                "checkout-changes",
+                format!("View {changes_label}"),
+                heading,
+                "diff",
+                window,
+                cx,
+            )
+        } else {
+            checkout_loading_row(
+                "checkout-changes",
+                changes_label,
+                "unified",
+                false,
+                window,
+                cx,
+            )
+        }
         .disabled(!enabled);
         if let Some((added, removed)) = totals {
+            if inline {
+                if let Some(summary) = summary {
+                    changes_row = changes_row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(rpx(TEXT_MICRO))
+                            .debug_selector(|| "checkout-file-count".into())
+                            .text_color(c::FG())
+                            .child(summary.files.to_string()),
+                    );
+                }
+            }
             changes_row = changes_row.child(change_stat_counts(added, removed, stat_widths));
         }
         #[cfg(all(test, target_os = "linux"))]
@@ -343,11 +382,15 @@ impl Sidebar {
                 .inset_0()
         });
         let target = source.clone();
-        changes_section = changes_section.child(changes_row.on_click(cx.listener(
-            move |this, _, window, cx| {
-                target.open(this, None, window, cx);
-            },
-        )));
+        let changes_row = changes_row.on_click(cx.listener(move |this, _, window, cx| {
+            target.open(this, None, window, cx);
+        }));
+        let leading = if inline {
+            Some(changes_row.into_any_element())
+        } else {
+            changes_section = changes_section.child(changes_row);
+            None
+        };
         if let Some(summary) = summary {
             for &(group, added, removed) in &summary.groups {
                 let children: Vec<_> = summary
@@ -358,7 +401,11 @@ impl Sidebar {
                 let expanded = self.checkout_panel.expanded_categories.contains(&group);
                 let target = source.clone();
                 let classifier = summary.classifier.clone();
-                let mut row = div().flex().items_center().px(rpx(SPACE_2XL));
+                let mut row = div()
+                    .flex()
+                    .items_center()
+                    .px(rpx(SPACE_2XL))
+                    .when(inline, |row| row.pr(rpx(SPACE_2XL + menu_space - SPACE_XS)));
                 if !children.is_empty() {
                     row = row.child(
                         checkout_action(
@@ -478,6 +525,7 @@ impl Sidebar {
                             .w_full()
                             .h(rpx(row_height))
                             .px(rpx(SPACE_2XL))
+                            .when(inline, |row| row.pr(rpx(SPACE_2XL + menu_space)))
                             .child(
                                 div()
                                     .flex_1()
@@ -505,7 +553,7 @@ impl Sidebar {
                 }
             }
         }
-        changes_section
+        (leading, changes_section)
     }
 }
 
@@ -1011,6 +1059,7 @@ impl Sidebar {
         let mut has_tools = false;
         let mut git_section = div().flex().flex_col().min_w_0();
         let mut has_changes = false;
+        let mut changes_title = None;
         let mut has_git = false;
         let mut branch_section = None;
         let mut scripts_section: Option<AnyElement> = None;
@@ -1083,46 +1132,62 @@ impl Sidebar {
                 let project = cx.global::<SettingsState>().store.script_project(&path);
                 let target = path.clone();
                 has_tools = true;
-                if pane_state.is_some() {
-                    tools = tools.child(
-                        checkout_row("checkout-files", "Files", "folder", window, cx).on_click(
-                            cx.listener(|this, _, window, cx| this.toggle_files(window, cx)),
-                        ),
-                    );
-                }
-                tools = tools.child(
-                    checkout_row("checkout-finder", "Open in Finder", "folder", window, cx)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(Action::Reveal(target.clone()), window, cx);
-                        })),
-                );
+                // Files belongs to the rail. Finder reveals this checkout outside Grove.
+                let tool = |id, label, short, glyph| {
+                    checkout_row(
+                        id,
+                        if pane_state.is_some() { short } else { label },
+                        glyph,
+                        window,
+                        cx,
+                    )
+                };
+                let finder = tool(
+                    "checkout-finder",
+                    "Open in Finder",
+                    "Finder",
+                    "external-link",
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Action::Reveal(target.clone()), window, cx);
+                }));
                 let terminal_path = path.clone();
-                let terminal_focus = self.checkout_panel.trigger_focus["terminal"].clone();
-                tools = tools.child(
-                    checkout_row("checkout-terminal", "Open Terminal", "terminal", window, cx)
-                        .with_focus_handle(terminal_focus)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_worktree_terminal(&terminal_path, cx);
-                        })),
-                );
-                if pane_state.is_some() && self.settings_panel.is_some() {
-                    if let Some(project) = cx.global::<SettingsState>().store.projects.get(idx) {
-                        let project_path = project.path.clone();
-                        tools = tools.child(
-                            checkout_row("checkout-worktrees", "Worktrees", "folder", window, cx)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Some(settings) = &this.settings_panel {
-                                        settings.update(cx, |settings, cx| {
-                                            settings.open_project_worktrees(
-                                                Some(&project_path),
-                                                window,
-                                                cx,
-                                            );
-                                        });
-                                    }
-                                })),
-                        );
+                let terminal = tool("checkout-terminal", "Open Terminal", "Terminal", "terminal")
+                    .with_focus_handle(self.checkout_panel.trigger_focus["terminal"].clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_worktree_terminal(&terminal_path, cx);
+                    }));
+                if pane_state.is_some() {
+                    tools = tools.child(terminal).child(finder);
+                    if self.settings_panel.is_some() {
+                        if let Some(project) = cx.global::<SettingsState>().store.projects.get(idx)
+                        {
+                            let project_path = project.path.clone();
+                            tools = tools.child(
+                                tool(
+                                    "checkout-worktrees",
+                                    "Worktrees",
+                                    "Worktrees",
+                                    "across-worktrees",
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        if let Some(settings) = &this.settings_panel {
+                                            settings.update(cx, |settings, cx| {
+                                                settings.open_project_worktrees(
+                                                    Some(&project_path),
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
+                                        }
+                                    },
+                                )),
+                            );
+                        }
                     }
+                } else {
+                    tools = tools.child(finder).child(terminal);
                 }
                 scripts_section = Some(
                     self.render_checkout_scripts(&project, &path, window, cx)
@@ -1165,6 +1230,37 @@ impl Sidebar {
                             .w_full()
                             .min_w_0()
                             .child(div().flex_1().min_w_0().child(history))
+                            .when(pane_state.is_some(), |row| {
+                                row.child(
+                                    checkout_action(
+                                        "checkout-refresh-status",
+                                        "Refresh status",
+                                        false,
+                                        window,
+                                        cx,
+                                    )
+                                    .w(rpx(CHROME_CONTROL_H))
+                                    .h(rpx(CHROME_CONTROL_H))
+                                    .icon_only()
+                                    .icon(
+                                        gpui_component::Icon::default()
+                                            .path("icons/refresh.svg")
+                                            .size(rpx(ICON_SM)),
+                                    )
+                                    .tooltip("Refresh status")
+                                    .disabled(
+                                        self.checkout_panel.loading
+                                            || self.checkout_panel.operation.busy,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.checkout_panel.checked_at = None;
+                                        this.checkout_panel.pr_checked_at = None;
+                                        this.checkout_panel.main_checked_at = None;
+                                        cx.notify();
+                                    }))
+                                    .debug_selector(|| "checkout-refresh-status".into()),
+                                )
+                            })
                             .child(
                                 checkout_action(
                                     "checkout-recovery-menu",
@@ -1404,7 +1500,7 @@ impl Sidebar {
                                 .is_some_and(|summary| summary.files > 0))
                     {
                         has_changes = true;
-                        changes_section = self.change_rows(
+                        (changes_title, changes_section) = self.change_rows(
                             DiffTarget::Local(path.clone()),
                             self.checkout_panel.summary.as_ref().filter(|s| s.files > 0),
                             state.is_some() && self.checkout_panel.state_error.is_none(),
@@ -1637,18 +1733,7 @@ impl Sidebar {
                         .flex()
                         .flex_col()
                         .min_w_0()
-                        .child(
-                            div()
-                                .px(rpx(SPACE_2XL))
-                                .text_size(rpx(TEXT_SMALL))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(c::FG_DIM())
-                                .child(
-                                    div()
-                                        .debug_selector(|| "checkout-scripts-heading".into())
-                                        .child("Scripts"),
-                                ),
-                        )
+                        .child(CheckoutSection::Scripts.heading("checkout-scripts-heading"))
                         .child(
                             div()
                                 .pl(rpx(CHECKOUT_LABEL_INSET))
@@ -1676,8 +1761,23 @@ impl Sidebar {
                 pr_section = self.render_checkout_pr(path, None, window, cx);
             }
         }
-        if let Some(branch) = branch_section.take_if(|_| pane_state.is_some()) {
-            card = card.child(branch);
+        // On Home the checkout is the starting point for new work. In a
+        // conversation the Changes page leads with the branch and its diff.
+        let mut scripts_section = scripts_section.map(|scripts| {
+            pane::stack()
+                .child(checkout_divider("checkout-scripts-divider"))
+                .child(scripts)
+        });
+        let mut tools = has_tools.then_some(tools);
+        if self.dashboard_open {
+            card = card.children(tools.take()).children(scripts_section.take());
+            if let Some(branch) = branch_section.take() {
+                card = card
+                    .child(checkout_divider("checkout-branch-divider"))
+                    .child(branch);
+            }
+        } else if pane_state.is_some() {
+            card = card.children(branch_section.take());
         }
         let plan = (!self.dashboard_open && pane_state.is_none())
             .then(|| self.render_checkout_plan(window, cx))
@@ -1691,10 +1791,7 @@ impl Sidebar {
         if plan.is_some() {
             card = card
                 .child(checkout_divider("checkout-session-divider"))
-                .child(checkout_section_heading(
-                    "checkout-session-heading",
-                    "Session",
-                ))
+                .child(CheckoutSection::Session.heading("checkout-session-heading"))
                 .children(plan);
         }
         if pane_state.is_some() && tools_path.is_some() && !remote_home {
@@ -1721,17 +1818,28 @@ impl Sidebar {
                 );
             } else if !has_changes {
                 has_changes = true;
-                changes_section = changes_section.child(
+                changes_title = Some(
                     div()
-                        .px(rpx(SPACE_3XL))
-                        .py(rpx(SPACE_SM))
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(if self.checkout_panel.state.is_some() {
-                            "No local changes"
-                        } else {
-                            "Loading changes…"
-                        }),
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .justify_between()
+                        .pl(rpx(SPACE_2XL))
+                        .pr(rpx(SPACE_SM))
+                        .h(rpx(ROW_H))
+                        .child(CheckoutSection::LocalChanges.title("checkout-empty-title"))
+                        .child(
+                            div()
+                                .text_size(rpx(TEXT_SMALL))
+                                .text_color(c::FG_DIM())
+                                .child(if self.checkout_panel.state.is_some() {
+                                    "Clean"
+                                } else {
+                                    "Loading…"
+                                }),
+                        )
+                        .into_any_element(),
                 );
             }
         }
@@ -1739,9 +1847,10 @@ impl Sidebar {
             card = card
                 .child(checkout_divider("checkout-changes-divider"))
                 .child(if let Some(path) = &tools_path {
-                    self.render_change_tools_heading(path, true, window, cx)
+                    self.render_change_tools_heading(path, true, changes_title, window, cx)
                 } else {
-                    checkout_section_heading("checkout-changes-heading", "Local changes")
+                    CheckoutSection::LocalChanges
+                        .heading("checkout-changes-heading")
                         .into_any_element()
                 })
                 .child(changes_section);
@@ -1752,62 +1861,28 @@ impl Sidebar {
         if has_git {
             card = card
                 .child(checkout_divider("checkout-divider"))
-                .child(
-                    checkout_git_heading().when(pane_state.is_some(), |heading| {
-                        heading.justify_between().child(
-                            checkout_action(
-                                "checkout-refresh-status",
-                                "Refresh status",
-                                false,
-                                window,
-                                cx,
-                            )
-                            .w(rpx(CHROME_CONTROL_H))
-                            .h(rpx(CHROME_CONTROL_H))
-                            .icon_only()
-                            .icon(
-                                gpui_component::Icon::default()
-                                    .path("icons/refresh.svg")
-                                    .size(rpx(ICON_SM)),
-                            )
-                            .tooltip("Refresh status")
-                            .disabled(
-                                self.checkout_panel.loading || self.checkout_panel.operation.busy,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.checkout_panel.checked_at = None;
-                                this.checkout_panel.pr_checked_at = None;
-                                this.checkout_panel.main_checked_at = None;
-                                cx.notify();
-                            })),
-                        )
-                    }),
-                )
+                .when(pane_state.is_none(), |card| {
+                    card.child(checkout_git_heading())
+                })
                 .children(branch_section)
                 .child(git_section);
         }
-        if has_tools {
+        if let Some(tools) = tools {
             card = card
                 .child(checkout_divider("checkout-tools-divider"))
-                .child(checkout_section_heading("checkout-tools", "Checkout"))
+                .when(pane_state.is_none(), |card| {
+                    card.child(CheckoutSection::Checkout.heading("checkout-tools"))
+                })
                 .child(tools);
         }
-        if let Some(scripts) = scripts_section {
-            card = card
-                .child(checkout_divider("checkout-scripts-divider"))
-                .child(scripts);
-        }
+        card = card.children(scripts_section);
         if let Some(agents) = agents {
             card = card
                 .child(checkout_divider("checkout-agents-divider"))
                 .child(agents);
         }
         if let Some(state) = pane_state.as_ref() {
-            if self.dashboard_open {
-                card = card
-                    .child(checkout_divider("home-contributions-divider"))
-                    .child(self.render_contributions(window, cx));
-            } else if no_project && !has_changes {
+            if !self.dashboard_open && no_project && !has_changes {
                 card = card.child(pane::artifacts::empty(
                     "git-branch",
                     "No checkout",
@@ -1962,22 +2037,63 @@ fn checkout_gate(id: String, reason: &'static str, cx: &App) -> gpui::Stateful<g
 }
 
 fn checkout_git_heading() -> gpui::Div {
-    checkout_section_heading("checkout-git-heading", "Git")
+    CheckoutSection::Git.heading("checkout-git-heading")
 }
 
-pub(in crate::views) fn checkout_section_heading(
-    id: &'static str,
-    label: &'static str,
-) -> gpui::Div {
-    div()
-        .px(rpx(SPACE_2XL))
-        .h(rpx(CONTROL_H))
-        .flex()
-        .items_center()
-        .text_size(rpx(TEXT_SMALL))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(c::FG())
-        .child(div().debug_selector(move || id.into()).child(label))
+/// Keep local and connected headings in the same icon and text columns as checkout rows.
+pub(in crate::views) enum CheckoutSection {
+    LocalChanges,
+    PullRequest,
+    Git,
+    Checkout,
+    Scripts,
+    CommitActivity,
+    Files,
+    Session,
+    Context,
+}
+
+impl CheckoutSection {
+    pub(super) fn title(self, id: &'static str) -> gpui::Div {
+        let (label, glyph) = match self {
+            Self::LocalChanges => ("Local changes", "diff"),
+            Self::PullRequest => ("Pull request", "git-pull-request"),
+            Self::Git => ("Git", "git"),
+            Self::Checkout => ("Checkout", "folder"),
+            Self::Scripts => ("Scripts", "play"),
+            Self::CommitActivity => ("Commit activity", "history"),
+            Self::Files => ("Files", "folder"),
+            Self::Session => ("Session", "list"),
+            Self::Context => ("Context", "chart-pie"),
+        };
+        div()
+            .debug_selector(move || id.into())
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(rpx(SPACE_SM))
+            .text_size(rpx(TEXT_SMALL))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(c::FG())
+            .child(div().w(rpx(ICON_LG)).flex_shrink_0().child(
+                icon(glyph, ICON_MD, c::FG_DIM()).debug_selector(move || format!("{id}-icon")),
+            ))
+            .child(
+                div()
+                    .debug_selector(move || format!("{id}-label"))
+                    .truncate()
+                    .child(label),
+            )
+    }
+
+    pub(in crate::views) fn heading(self, id: &'static str) -> gpui::Div {
+        div()
+            .px(rpx(SPACE_2XL))
+            .h(rpx(CONTROL_H))
+            .flex()
+            .items_center()
+            .child(self.title(id))
+    }
 }
 
 pub(in crate::views) fn checkout_divider(id: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -1988,6 +2104,45 @@ pub(in crate::views) fn checkout_divider(id: &'static str) -> gpui::Stateful<gpu
         .border_t_1()
         .border_color(c::BORDER_SOFT())
         .my(rpx(SPACE_LG))
+}
+
+fn checkout_section_link(
+    id: &'static str,
+    accessible: String,
+    title: String,
+    glyph: &'static str,
+    window: &Window,
+    cx: &App,
+) -> gpui_component::button::Button {
+    checkout_action(id, accessible, false, window, cx)
+        .debug_selector(move || id.into())
+        .icon_only()
+        .flex_1()
+        .min_w_0()
+        .h(rpx(ROW_H))
+        .pl(rpx(SPACE_2XL))
+        .pr(rpx(SPACE_SM))
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .flex_1()
+                .items_center()
+                .gap(rpx(SPACE_SM))
+                .child(div().w(rpx(ICON_LG)).flex_shrink_0().child(
+                    icon(glyph, ICON_MD, c::FG_DIM()).debug_selector(move || format!("{id}-icon")),
+                ))
+                .child(
+                    div()
+                        .debug_selector(move || format!("{id}-label"))
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rpx(TEXT_SMALL))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(c::FG())
+                        .child(title),
+                ),
+        )
 }
 
 pub(in crate::views) fn checkout_row(
@@ -2113,9 +2268,15 @@ fn checkout_feedback_row(
 fn change_stat_widths(
     totals: Option<(u32, u32)>,
     summary: Option<&ChangeSummary>,
+    inline: bool,
     window: &Window,
 ) -> [gpui::Pixels; 2] {
-    let mut widths = [rpx(STAT_COL_W).to_pixels(window.rem_size()); 2];
+    let min_width = if inline {
+        COMPACT_STAT_COL_W
+    } else {
+        STAT_COL_W
+    };
+    let mut widths = [rpx(min_width).to_pixels(window.rem_size()); 2];
     let font_size = rpx(TEXT_SMALL).to_pixels(window.rem_size());
     for (added, removed) in totals
         .into_iter()

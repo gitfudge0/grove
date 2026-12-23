@@ -89,6 +89,7 @@ fn attached_session(
     view.snapshot = runtime.update(cx, |r, cx| r.snapshot(cx));
     view.checkout_panel.hidden = false;
     view.checkout_panel.expanded = true;
+    view.seed_contributions();
     view
 }
 
@@ -113,6 +114,13 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
     draw(cx);
 }
 
+fn assert_pane_title(cx: &mut VisualTestContext) {
+    let icon = bounds(cx, "session-pane-icon");
+    let title = bounds(cx, "session-pane-view-name");
+    assert!(icon.right() < title.left());
+    assert!((icon.center().y - title.center().y).abs() <= px(1.));
+}
+
 #[gpui::test]
 fn pane_rail_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppContext) {
     let repo = checkout();
@@ -132,13 +140,15 @@ fn pane_rail_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppConte
     let title = bounds(cx, "session-header-title-1");
     let header = bounds(cx, "terminal-header-1");
     assert_eq!(heading.bottom(), header.bottom());
+    assert_pane_title(cx);
     assert_eq!(heading.size.height, px(pane::HEADER_H));
     assert_eq!(rail.size.width, px(pane::RAIL_W));
     assert_eq!(rail.right(), pane.right());
     assert_eq!(rail.top(), heading.bottom());
     assert_eq!(rail.bottom(), pane.bottom());
     assert!(activity.top() >= title.bottom());
-    assert!(bounds(cx, "session-header-step").right() <= bounds(cx, "session-project-menu").left());
+    pane::tests::assert_provider_alignment(cx);
+    assert!(bounds(cx, "session-header-step").right() <= pane.left());
     assert!(
         bounds(cx, "session-header-meter").left() >= bounds(cx, "session-header-status-1").right()
     );
@@ -169,6 +179,7 @@ fn pane_rail_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppConte
     assert!(cx.debug_bounds("session-task-progress").is_none());
     click(cx, "session-tab-changes");
     assert!(cx.debug_bounds("session-page-changes").is_some());
+    assert_pane_title(cx);
     assert!(cx.debug_bounds("codex-task-list").is_none());
     assert_eq!(bounds(cx, "codex-composer"), composer);
     assert!(cx.debug_bounds("session-task-progress").is_some());
@@ -189,6 +200,7 @@ fn pane_rail_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppConte
             cx.debug_bounds(selected).is_some(),
             "{key} should activate {selected}"
         );
+        assert_pane_title(cx);
         assert_eq!(bounds(cx, "codex-composer"), composer);
     }
     // Only the active tab is a tab stop. One forward step exits the tab group.
@@ -326,6 +338,125 @@ fn hidden_header_reacts_to_in_place_task_transitions(cx: &mut gpui::TestAppConte
     assert!(cx.debug_bounds("session-page-changes").is_some());
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui::test]
+fn changes_uses_one_row_for_each_summary_and_one_files_target(cx: &mut gpui::TestAppContext) {
+    let repo = checkout();
+    let path = repo.path().to_str().unwrap();
+    fs_err::write(repo.path().join("README.md"), "A change").unwrap();
+    let git = checkout_git::inspect(repo.path()).unwrap();
+    let summary = diff::summarize(&diff::changed_files(path));
+    cx.update(|cx| init(path, cx));
+    let (sidebar, cx) = cx.add_window_view(|w, cx| fixture(path, Provider::Codex, w, cx));
+    cx.simulate_resize(size(px(1400.), px(1150.)));
+    draw(cx);
+    click(cx, "session-tab-changes");
+    for width in [pane::MIN_WIDTH, pane::DEFAULT_WIDTH, pane::MAX_WIDTH] {
+        cx.update(|_, cx| {
+            sidebar.update(cx, |side, cx| {
+                side.checkout_panel.pane_width = Some(width);
+                side.configure_checkout_group_capture(path, &git, &summary, "changes");
+                cx.notify();
+            })
+        });
+        draw(cx);
+        for (title, action, menu) in [
+            (
+                "checkout-changes-heading",
+                "checkout-changes",
+                "checkout-local-tools",
+            ),
+            ("checkout-pr-heading", "checkout-pr", "checkout-pr-tools"),
+        ] {
+            let title = bounds(cx, title);
+            let link = bounds(cx, action);
+            let menu = bounds(cx, menu);
+            assert_eq!(title.center().y, link.center().y);
+            assert_eq!(link.center().y, menu.center().y);
+            assert!(link.right() <= menu.left());
+        }
+        assert!(cx.debug_bounds("checkout-files").is_none());
+        assert!(cx.debug_bounds("checkout-tools").is_none());
+        assert!(cx.debug_bounds("checkout-git-heading").is_none());
+        assert!(cx.debug_bounds("session-tab-files").is_some());
+        let terminal = bounds(cx, "checkout-terminal");
+        let finder = bounds(cx, "checkout-finder");
+        let trees = bounds(cx, "checkout-worktrees");
+        assert!(
+            terminal.bottom() <= finder.top() && finder.bottom() <= trees.top(),
+            "{terminal:?} {finder:?} {trees:?}"
+        );
+        for row in [finder, trees] {
+            assert_eq!(terminal.left(), row.left());
+            assert_eq!(terminal.size, row.size);
+        }
+        assert_eq!(
+            bounds(cx, "checkout-refresh-status").center().y,
+            bounds(cx, "checkout-branch-history").center().y
+        );
+    }
+    click(cx, "checkout-pr-details");
+    assert!(cx.debug_bounds("checkout-pr-expanded").is_some());
+    click(cx, "checkout-pr-details");
+    click(cx, "checkout-changes");
+    sidebar.read_with(cx, |s, _| assert!(s.diff_viewer.is_some()));
+}
+
+#[gpui::test]
+fn changes_activity_stays_at_the_bottom_while_checkout_scrolls(cx: &mut gpui::TestAppContext) {
+    let repo = checkout();
+    let path = repo.path().to_str().unwrap();
+    cx.update(|cx| init(path, cx));
+    let (_, cx) = cx.add_window_view(|w, cx| fixture(path, Provider::Claude, w, cx));
+    cx.simulate_resize(size(px(1280.), px(1000.)));
+    draw(cx);
+    assert!(cx.debug_bounds("commit-activity-footer").is_none());
+    click(cx, "session-tab-changes");
+    let footer = bounds(cx, "commit-activity-footer");
+    assert_eq!(footer.bottom(), bounds(cx, "session-pane").bottom());
+    assert_eq!(footer.top(), bounds(cx, "session-page-changes").bottom());
+    assert_eq!(footer.right(), bounds(cx, "session-pane-rail").left());
+    assert!(bounds(cx, "commit-activity").bottom() <= footer.bottom());
+    assert!(
+        bounds(cx, "contribution-title-icon").right()
+            < bounds(cx, "contribution-title-label").left()
+    );
+    cx.simulate_resize(size(px(1280.), px(365.)));
+    draw(cx);
+    let short = bounds(cx, "commit-activity-footer");
+    let page = bounds(cx, "session-page-changes");
+    let card = bounds(cx, "checkout-card");
+    let chart = bounds(cx, "commit-activity");
+    assert_eq!(short.bottom(), bounds(cx, "session-pane").bottom());
+    assert_eq!(page.bottom(), short.top());
+    assert!(page.size.height + px(1.) >= short.size.height);
+    assert!(chart.bottom() > short.bottom());
+    let scroll = |cx: &mut VisualTestContext, position| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(cx);
+    };
+    scroll(cx, page.center());
+    let moved = bounds(cx, "checkout-card");
+    assert!(moved.top() < card.top());
+    assert!(moved.bottom() <= short.top() + px(1.));
+    assert_eq!(bounds(cx, "commit-activity-footer"), short);
+    assert_eq!(bounds(cx, "commit-activity"), chart);
+    scroll(cx, short.center());
+    assert_eq!(bounds(cx, "checkout-card"), moved);
+    assert!(bounds(cx, "commit-activity").bottom() <= short.bottom() + px(1.));
+    click(cx, "session-tab-artifacts");
+    assert!(cx.debug_bounds("commit-activity-footer").is_none());
+    click(cx, "session-tab-changes");
+    assert_eq!(bounds(cx, "commit-activity-footer"), short);
+    assert_eq!(bounds(cx, "checkout-card"), moved);
+}
+
 #[gpui::test]
 fn pane_compact_navigation_keeps_scroll_and_restores_chat(cx: &mut gpui::TestAppContext) {
     let repo = checkout();
@@ -420,8 +551,9 @@ fn tight_header_keeps_tasks_clear_of_the_toolbar(cx: &mut gpui::TestAppContext) 
     cx.simulate_resize(size(px(256.), px(460.)));
     draw(cx);
     let tasks = bounds(cx, "session-restore-progress");
-    let tools = bounds(cx, "session-project-menu");
-    assert!(tasks.left() >= tools.right());
+    pane::tests::assert_provider_alignment(cx);
+    let tools = bounds(cx, "session-panel-toggle");
+    assert!(tasks.left() >= tools.left() && tasks.right() <= tools.right());
     assert!(tasks.right() <= px(256.));
     assert!(cx.debug_bounds("session-task-progress").is_none());
     let edit = bounds(cx, "edit-session-title-1");
@@ -447,7 +579,8 @@ fn changes_retry_and_file_browser_restore_the_owning_conversation(cx: &mut gpui:
         (id, side.codex_views[&id].clone())
     });
     click(cx, "session-tab-changes");
-    assert!(cx.debug_bounds("checkout-files").is_some());
+    assert!(cx.debug_bounds("checkout-files").is_none());
+    assert!(cx.debug_bounds("session-tab-files").is_some());
     assert!(cx.debug_bounds("checkout-worktrees").is_some());
     let failed = cx.update(|_, cx| {
         sidebar.update(cx, |side, cx| {
@@ -468,7 +601,7 @@ fn changes_retry_and_file_browser_restore_the_owning_conversation(cx: &mut gpui:
     sidebar.read_with(cx, |side, _| {
         assert_ne!(side.checkout_panel.checked_at, failed);
     });
-    click(cx, "checkout-files");
+    click(cx, "session-tab-files");
     assert!(cx.debug_bounds("session-tab-changes").is_some());
     let pane = bounds(cx, "session-pane");
     let tree = cx.debug_bounds("file-explorer-card").unwrap();
@@ -578,6 +711,8 @@ fn local_pane_native_snapshots() {
         grove_core::provider::Snapshot::new(saved)
     });
     let mut cases = vec![
+        // Tall enough to compare the complete Home and session checkout ordering.
+        (Provider::Codex, "desktop", 1820., 1040., 16., false),
         // The 1166 × 638 design viewport plus Grove's expanded sidebar.
         (Provider::Codex, "live-task", 1426., 638., 16., false),
         (Provider::Codex, "codex", 1280., 850., 16., false),
@@ -634,6 +769,8 @@ fn local_pane_native_snapshots() {
         for state in [
             "session",
             "changes",
+            "changes-minimum",
+            "pr-open",
             "failed",
             "clean",
             "minimum",
@@ -641,11 +778,18 @@ fn local_pane_native_snapshots() {
             "files",
             "chat",
             "closed",
+            "home-closed",
             "home",
+            "home-pr-open",
             "home-files",
         ] {
             if label == "live-task" && !matches!(state, "session" | "changes") {
                 break;
+            }
+            if matches!(state, "pr-open" | "home-pr-open" | "changes-minimum")
+                && !matches!(label, "desktop" | "claude")
+            {
+                continue;
             }
             if recording.is_some() && state != "session" {
                 break;
@@ -654,8 +798,11 @@ fn local_pane_native_snapshots() {
                 sidebar.update(cx, |side, cx| {
                     match state {
                         "session" => side.select_session_page(PanePage::Session, w, cx),
-                        "changes" | "failed" | "clean" => {
+                        "changes" | "failed" | "clean" | "home" | "pr-open" | "home-pr-open"
+                        | "changes-minimum" => {
                             side.select_session_page(PanePage::Changes, w, cx);
+                            side.checkout_panel.pane_width =
+                                (state == "changes-minimum").then_some(pane::MIN_WIDTH);
                             side.checkout_panel.select_path(Some(path.to_owned()));
                             side.configure_checkout_group_capture(path, &git, &summary, state);
                             let panel = &mut side.checkout_panel;
@@ -668,6 +815,7 @@ fn local_pane_native_snapshots() {
                             panel.pr_identity = Some(current.target_identity());
                             let pr = serde_json::from_value(pull_request.clone()).unwrap();
                             panel.pr_state = Some(Ok(Some(pr)));
+                            panel.pr_expanded = matches!(state, "pr-open" | "home-pr-open");
                             if state == "failed" {
                                 panel.state_error = Some("Git did not respond".into());
                                 panel.summary = None;
@@ -681,10 +829,7 @@ fn local_pane_native_snapshots() {
                                 pane::MAX_WIDTH
                             });
                         }
-                        "home" => {
-                            side.open_dashboard(w, cx);
-                            side.select_session_page(PanePage::Changes, w, cx);
-                        }
+                        "home-closed" => side.open_dashboard_at(Some((0, path)), w, cx),
                         "home-files" | "files" => {
                             side.checkout_panel.pane_width = None;
                             side.toggle_files(w, cx);

@@ -479,7 +479,8 @@ mod tests {
         draw(cx);
         let finder = cx.debug_bounds("checkout-finder").unwrap();
         let open = cx.debug_bounds("checkout-terminal").unwrap();
-        assert_eq!(open.top() - finder.bottom(), gpui::px(SPACE_XS));
+        assert!(cx.debug_bounds("checkout-files").is_none());
+        assert!(open.bottom() <= finder.top());
         assert_eq!(finder.left(), open.left());
         assert_eq!(finder.size.height, open.size.height);
         let height_before = cx.debug_bounds("dashboard-page").unwrap().size.height;

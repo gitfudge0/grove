@@ -4,8 +4,7 @@ mod session_canvas;
 mod start_panel;
 
 mod terminal_status;
-pub(super) use terminal_status::agent_name;
-use terminal_status::{canvas_state, session_signature, CanvasState};
+use terminal_status::{agent_name, canvas_state, session_signature, CanvasState};
 
 #[cfg(test)]
 use super::display_task_title;
@@ -620,27 +619,26 @@ impl Sidebar {
             return self.render_session_history(window, cx);
         }
         if self.dashboard_open {
-            self.shares_window_header = !cfg!(target_os = "macos")
-                && self.checkout_panel.frame.is_none()
-                && !self.files_active
-                && self.history.is_none()
-                && Self::logical_window_width(window)
-                    - self.rail_width(window, cx)
-                    - crate::platform::window_chrome::trailing_inset(window)
-                    >= MODAL_W_MD;
+            use crate::views::session_pane as pane;
+            let dashboard = self.render_dashboard(window, cx);
+            if self.checkout_panel.frame.is_some() || !self.checkout_panel.toggle_available {
+                return dashboard;
+            }
+            let state = &self.checkout_panel.home_pane;
+            let target = self
+                .pane_navigation(cx)
+                .destination(pane::Page::Changes, state.hidden_tool);
             return div()
+                .relative()
                 .size_full()
-                .min_w_0()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(self.dashboard_header(window, cx))
+                .child(dashboard)
                 .child(
-                    div()
-                        .w_full()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.render_dashboard(window, cx)),
+                    pane::toggle_button(false, format!("Show right pane, {}", target.label()))
+                        .absolute()
+                        .right(rpx(SPACE_MD))
+                        .top(rpx((pane::HEADER_H - ICON_BTN_W) / 2.))
+                        .track_focus(state.toggle_focus(cx))
+                        .on_click(cx.listener(|this, _, w, cx| this.restore_session_pane(w, cx))),
                 )
                 .into_any_element();
         }

@@ -1,7 +1,7 @@
 //! Destination-owned Checkout actions. The shared sidebar controls only dispatch
 //! controller operations, including when the host path exists on both machines.
 use super::*;
-use crate::views::sidebar::{checkout_divider, checkout_row, checkout_section_heading};
+use crate::views::sidebar::{checkout_divider, checkout_row, CheckoutSection};
 use gpui_component::Disableable as _;
 
 impl Machines {
@@ -114,31 +114,65 @@ impl Machines {
         if self.files_open {
             return card
                 .when(self.active_conversation().is_none(), |d| {
-                    d.child(checkout_section_heading("remote-files-header", "Files"))
+                    d.child(CheckoutSection::Files.heading("remote-files-header"))
                 })
                 .child(files());
         }
-        card = card
-            .child(if let Some(trigger) = shared_branch {
-                trigger
-            } else {
-                item(
-                    "remote-branch",
-                    branch,
-                    "git-branch",
-                    if parity {
-                        open(Browse::History)
-                    } else {
-                        repo(Repo::Status)
-                    },
+        let refresh =
+            crate::views::sidebar::checkout_action("remote-status", "Refresh status", false, w, cx)
+                .w(rpx(CHROME_CONTROL_H))
+                .h(rpx(CHROME_CONTROL_H))
+                .px_0()
+                .icon_only()
+                .icon(
+                    gpui_component::Icon::default()
+                        .path("icons/refresh.svg")
+                        .size(rpx(ICON_SM)),
                 )
-                .into_any_element()
-            })
+                .tooltip("Refresh status")
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, w, cx| {
+                    if let Err(error) = this.action(Ui::Call(Op::Repository(Repo::Status)), w, cx) {
+                        this.status = error.to_string();
+                    }
+                    cx.notify();
+                }))
+                .debug_selector(|| "remote-status".into());
+        card = card
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .pr(rpx(SPACE_2XL))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(if let Some(trigger) = shared_branch {
+                                trigger
+                            } else {
+                                item(
+                                    "remote-branch",
+                                    branch,
+                                    "git-branch",
+                                    if parity {
+                                        open(Browse::History)
+                                    } else {
+                                        repo(Repo::Status)
+                                    },
+                                )
+                                .into_any_element()
+                            }),
+                    )
+                    .child(refresh),
+            )
             .child(checkout_divider("remote-local-divider"))
-            .child(checkout_section_heading(
-                "remote-local-header",
-                "Local changes",
-            ))
+            .when(
+                shared_changes.is_none()
+                    && !(self.separate && self.state.history_support && self.online),
+                |card| card.child(CheckoutSection::LocalChanges.heading("remote-local-header")),
+            )
             .child(shared_changes.unwrap_or_else(|| {
                 if self.separate && self.state.history_support && self.online {
                     return checkout_row("remote-local", "View changes", "unified", w, cx)
@@ -166,7 +200,6 @@ impl Machines {
         if parity {
             card = card
                 .child(checkout_divider("remote-pr-divider"))
-                .child(checkout_section_heading("remote-pr-header", "Pull request"))
                 .child(item(
                     "remote-pr",
                     "View pull request".into(),
@@ -174,38 +207,7 @@ impl Machines {
                     open(Browse::PullRequest),
                 ));
         }
-        card = card.child(checkout_divider("remote-git-divider")).child(
-            checkout_section_heading("remote-git-header", "Git")
-                .justify_between()
-                .child(
-                    crate::views::sidebar::checkout_action(
-                        "remote-status",
-                        "Refresh status",
-                        false,
-                        w,
-                        cx,
-                    )
-                    .w(rpx(CHROME_CONTROL_H))
-                    .h(rpx(CHROME_CONTROL_H))
-                    .px_0()
-                    .icon_only()
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path("icons/refresh.svg")
-                            .size(rpx(ICON_SM)),
-                    )
-                    .tooltip("Refresh status")
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        if let Err(error) =
-                            this.action(Ui::Call(Op::Repository(Repo::Status)), w, cx)
-                        {
-                            this.status = error.to_string();
-                        }
-                        cx.notify();
-                    })),
-                ),
-        );
+        card = card.child(checkout_divider("remote-git-divider"));
         if ready {
             card = card.child(item(
                 "remote-commit",
@@ -308,33 +310,29 @@ impl Machines {
                 }
             }
         }
-        card = card
-            .child(checkout_divider("remote-tools-divider"))
-            .child(checkout_section_heading("remote-tools-header", "Checkout"))
-            .child(item(
+        card = card.child(checkout_divider("remote-tools-divider"));
+        if self.active_conversation().is_none() || !self.pane_navigation().files {
+            card = card.child(item(
                 "remote-files-open",
                 "Files".into(),
                 "folder",
-                if parity && self.active_conversation().is_some() {
-                    Ui::Files
-                } else {
-                    Ui::CheckoutTool(Files)
-                },
+                Ui::CheckoutTool(Files),
             ));
-        if tool == Some(Files) {
-            card = card.child(files());
+            if tool == Some(Files) {
+                card = card.child(files());
+            }
         }
         card = card
             .child(item(
                 "remote-terminal-open",
-                "Open terminal".into(),
+                "Terminal".into(),
                 "terminal",
                 Ui::Call(Op::Launch("Terminal".into())),
             ))
             .child(item(
                 "remote-trees",
                 "Worktrees".into(),
-                "folder",
+                "across-worktrees",
                 Ui::CheckoutTool(Worktrees),
             ));
         if matches!(tool, Some(Worktrees | Create)) {
@@ -408,7 +406,7 @@ impl Machines {
         if !self.state.scripts.is_empty() {
             card = card
                 .child(checkout_divider("remote-scripts-divider"))
-                .child(checkout_section_heading("remote-scripts-header", "Scripts"));
+                .child(CheckoutSection::Scripts.heading("remote-scripts-header"));
             for (i, (id, name)) in self.state.scripts.iter().enumerate() {
                 let id = id.clone();
                 card = card.child(
