@@ -442,6 +442,17 @@ fn wrapped_question_receipt(cx: &mut App) -> QuestionReceipt {
     }
 }
 
+fn export_question() -> codex::QuestionRequest {
+    codex::QuestionRequest::from_codex(
+        json!("format"),
+        &json!({"questions":[
+            {"id":"file","question":"Which format should the export use?", "isOther":true,
+             "options":[{"label":"CSV for spreadsheets"},{"label":"JSON for scripts"}]}
+        ]}),
+    )
+    .unwrap()
+}
+
 fn question_review_snapshot(provider: codex::Provider) -> codex::Snapshot {
     let mut state = snapshot();
     state.saved.provider = provider;

@@ -1562,6 +1562,28 @@ fn mixed_agent_controls_share_scroll_budget_and_emit_typed_responses(
                 session.state.status = Status::Waiting;
                 session.state.approvals.push(approval.clone());
                 session.state.elicitations.push(request.clone());
+                cx.notify();
+            });
+        });
+    });
+    draw(cx);
+    cx.simulate_resize(gpui::size(gpui::px(600.0), gpui::px(480.0)));
+    draw(cx);
+    // A new question must not inherit the approval list's scroll offset.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.agent_controls_scroll.scroll_to_bottom();
+            cx.notify();
+        });
+    });
+    draw(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.agent_controls_scroll.offset().y
+            < gpui::px(0.))
+    );
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.session.update(cx, |session, cx| {
                 session.state.questions.push(
                     codex::QuestionRequest::from_codex(
                         json!("ask-mixed"),
@@ -1574,8 +1596,11 @@ fn mixed_agent_controls_share_scroll_budget_and_emit_typed_responses(
         });
     });
     draw(cx);
-    cx.simulate_resize(gpui::size(gpui::px(600.0), gpui::px(480.0)));
-    draw(cx);
+    let tray = cx.debug_bounds("agent-controls").unwrap();
+    assert_eq!(
+        tray.top(),
+        cx.debug_bounds("agent-questions").unwrap().top()
+    );
     assert!(cx.debug_bounds("codex-composer").unwrap().bottom() <= gpui::px(480.0));
     assert!(cx.debug_bounds("codex-messages").unwrap().size.height > gpui::px(SPACE_20));
     assert!(

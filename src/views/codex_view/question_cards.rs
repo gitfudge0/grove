@@ -22,6 +22,8 @@ use std::fmt::Write as _;
 
 const QUESTION_NARROW_WIDTH: f32 = 430.;
 const QUESTION_PROMPT_SIZE: f32 = 19.;
+/// Leave a scrollable answer area between a long prompt and the fixed actions.
+const QUESTION_PROMPT_MAX_SHARE: f32 = 0.4;
 const ANSWER_PAIR_LABEL_MIN_W: f32 = 60.;
 const ANSWER_PAIR_LABEL_MAX_W: f32 = 72.;
 pub(super) const QUESTION_ACTION_HEIGHT: f32 = 28.;
@@ -99,12 +101,19 @@ impl CodexView {
         if restore_focus {
             self.input.focus_handle(cx).focus(window, cx);
         }
+        // The shared tray may still be scrolled into an earlier approval.
+        // Reset only on arrival, so later output cannot interrupt reading.
+        if self.question_drafts.is_empty() && !state.questions.is_empty() {
+            self.agent_controls_scroll
+                .set_offset(gpui::Point::default());
+        }
         for request in &state.questions {
             let key = question_key(state, request);
             if let Some(draft) = self.question_drafts.get_mut(&key) {
                 if state.error.is_some() && draft.submitting {
                     draft.submitting = false;
                     draft.reviewing = false;
+                    draft.collapsed = false;
                     draft.editing_review = true;
                     draft.pending_receipt = None;
                 }
@@ -165,7 +174,12 @@ impl CodexView {
             self.question_drafts.insert(
                 key,
                 QuestionGroupDraft {
-                    activity_anchor: request_anchor::RequestAnchor::new(&self.scroll, cx),
+                    collapsed: false,
+                    body_scroll: gpui::ScrollHandle::new(),
+                    activity_anchor: request_anchor::RequestAnchor::new(
+                        &self.agent_controls_scroll,
+                        cx,
+                    ),
                     request_instance: request.instance(),
                     reviewing: false,
                     page: 0,
@@ -244,12 +258,16 @@ impl CodexView {
             draft.custom = false;
         }
         if let Some(index) = choice {
+            group.body_scroll.scroll_to_item(index);
             draft.choice_focus[index].focus(window, cx);
             if !draft.selected.insert(index) && multiple {
                 draft.selected.remove(&index);
             }
         } else {
             draft.custom = !multiple || !was_custom;
+            if draft.custom {
+                group.body_scroll.scroll_to_bottom();
+            }
             if let Some(focus) = draft.choice_focus.last() {
                 focus.focus(window, cx);
             }
@@ -343,6 +361,7 @@ impl CodexView {
             return;
         }
         group.page = index;
+        group.body_scroll.set_offset(gpui::Point::default());
         group.activity_anchor.scroll.scroll_to(window, cx);
         group.row_focus[index].focus(window, cx);
         cx.notify();
@@ -362,8 +381,6 @@ impl CodexView {
         &mut self,
         anchor: usize,
         state: &codex::Snapshot,
-        question_width: f32,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let mut blocks = Vec::new();
@@ -506,27 +523,81 @@ impl CodexView {
                     .into_any_element(),
             );
         }
+        if self.transcript_only() {
+            return blocks;
+        }
         for (index, request) in state.questions.iter().enumerate() {
+            let key = question_key(state, request);
             if self
                 .question_drafts
-                .get(&question_key(state, request))
-                .is_some_and(|group| group.anchor == anchor)
+                .get(&key)
+                .is_none_or(|group| group.anchor != anchor)
             {
-                blocks.push(
-                    div()
-                        .id(("inline-questions", index))
-                        .debug_selector(|| "agent-questions".into())
-                        .flex_shrink_0()
-                        // Measure wrapped questions at the same width used to paint them.
-                        .w(rpx(question_width))
-                        .max_w_full()
-                        .min_w_0()
-                        .child(self.question_group(state, index, question_width, window, cx))
-                        .into_any_element(),
-                );
+                continue;
             }
+            let keyboard_key = key.clone();
+            let label = request
+                .title
+                .as_ref()
+                .or_else(|| request.questions.first().map(|q| &q.text))
+                .map_or_else(
+                    || "View question".to_owned(),
+                    |title| format!("View question · {title}"),
+                );
+            let link = focusable_inline_disclosure(("question-source", index), label.clone())
+                .debug_selector(move || format!("question-source-{index}"))
+                .w_auto()
+                .max_w_full()
+                .h_auto()
+                .min_h(rpx(CONTROL_H))
+                .justify_start()
+                .gap(rpx(SPACE_SM))
+                .text_size(rpx(TEXT_SMALL))
+                .text_color(c::FG_DIM())
+                .focus_visible(|style| style.bg(c::BG_HOVER()))
+                .child(crate::icons::icon(
+                    StatusKind::Answer.icon_name(),
+                    ICON_SM,
+                    StatusKind::Answer.color(),
+                ))
+                .child(div().min_w_0().truncate().child(label))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.disclose_question(&key, false, window, cx);
+                }))
+                .on_key_down(cx.listener(move |this, event, window, cx| {
+                    if action_key(event) {
+                        this.disclose_question(&keyboard_key, false, window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }));
+            blocks.push(
+                div()
+                    .w_full()
+                    .max_w(rpx(CHAT_MAX_W))
+                    .flex_shrink_0()
+                    .flex()
+                    .child(link)
+                    .into_any_element(),
+            );
         }
         blocks
+    }
+
+    fn disclose_question(
+        &mut self,
+        key: &str,
+        collapsed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group) = self.question_drafts.get_mut(key) else {
+            return;
+        };
+        group.collapsed = collapsed;
+        group.activity_anchor.focus.focus(window, cx);
+        group.activity_anchor.scroll.scroll_to(window, cx);
+        cx.notify();
     }
 
     fn toggle_question_receipt(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -536,11 +607,12 @@ impl CodexView {
         }
     }
 
-    fn question_group(
-        &mut self,
+    pub(super) fn question_group(
+        &self,
         state: &codex::Snapshot,
         request_index: usize,
         question_width: f32,
+        height: gpui::Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -567,88 +639,172 @@ impl CodexView {
         };
         let cancel_key = key.clone();
         let cancel_id = request.id.clone();
+        let collapsed = draft.collapsed;
+        let click_key = key.clone();
+        let keyboard_key = key.clone();
+        let provider = state
+            .interaction_agent(&request.id)
+            .unwrap_or(state.saved.provider.label());
+        let prompt = request
+            .questions
+            .get(page)
+            .map_or("", |question| question.text.as_str());
+        let label = if reviewing {
+            "Review response"
+        } else {
+            "Answer needed"
+        };
         let mut group = div()
             .id(("agent-question-group", request_index))
-            .track_focus(&draft.activity_anchor.focus)
+            .debug_selector(move || {
+                if request_index == 0 {
+                    "agent-questions".into()
+                } else {
+                    format!("agent-questions-{request_index}")
+                }
+            })
+            .max_h(height)
             .tab_group()
             .anchor_scroll(Some(draft.activity_anchor.scroll.clone()))
-            .focus_visible(|style| style.bg(c::BG_HOVER()))
             .role(gpui::Role::Group)
-            .aria_label(format!(
-                "Questions from {}",
-                state
-                    .interaction_agent(&request.id)
-                    .unwrap_or(state.saved.provider.label())
-            ))
+            .aria_label(format!("Questions from {provider}"))
             .flex_shrink_0()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
-            .rounded(rpx(RADIUS_GROUP))
+            .rounded_t(rpx(crate::views::tokens::RADIUS_PANEL))
             .border_1()
+            .border_b_0()
             .border_color(c::BORDER())
             .bg(c::BG_RAIL())
             .child(
                 div()
                     .px(rpx(inset))
                     .py(rpx(SPACE_LG))
-                    .border_b_1()
-                    .border_color(c::BORDER_SOFT())
+                    .flex_shrink_0()
+                    .when(!collapsed, |header| {
+                        header.border_b_1().border_color(c::BORDER_SOFT())
+                    })
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .gap(rpx(SPACE_LG))
                     .child(
-                        status::label(
-                            format!("question-status-{request_index}"),
-                            StatusKind::Answer,
-                            if reviewing {
-                                "Review response"
-                            } else {
-                                "Answer needed"
+                        focusable_inline_disclosure(
+                            ("question-disclosure", request_index),
+                            format!("{label} from {provider}. {prompt}"),
+                        )
+                        .track_focus(&draft.activity_anchor.focus)
+                        .debug_selector(move || format!("question-disclosure-{request_index}"))
+                        .aria_expanded(!collapsed)
+                        .flex_1()
+                        .min_w_0()
+                        .h_auto()
+                        .min_h(rpx(CONTROL_H))
+                        .justify_start()
+                        .gap(rpx(SPACE_SM))
+                        .focus_visible(|style| style.bg(c::BG_HOVER()))
+                        .child(crate::icons::icon(
+                            if collapsed { "chev-right" } else { "chev-down" },
+                            ICON_SM,
+                            c::FG_DIM(),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(rpx(SPACE_SM))
+                                .when(
+                                    question_width <= QUESTION_NARROW_WIDTH && collapsed,
+                                    |line| line.flex_col().items_start(),
+                                )
+                                .when(!collapsed, gpui::Styled::flex_wrap)
+                                .child(
+                                    status::label(
+                                        format!("question-status-{request_index}"),
+                                        StatusKind::Answer,
+                                        label,
+                                        ICON_LG,
+                                        cx,
+                                    )
+                                    .flex_shrink_0()
+                                    .max_w_full()
+                                    .text_size(rpx(crate::views::tokens::TEXT_BODY))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .max_w_full()
+                                        .truncate()
+                                        .text_size(rpx(TEXT_SMALL))
+                                        .text_color(if collapsed { c::FG() } else { c::FG_DIM() })
+                                        .child(if collapsed {
+                                            prompt.to_owned()
+                                        } else {
+                                            provider.to_owned()
+                                        }),
+                                ),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.disclose_question(&click_key, !collapsed, window, cx);
+                        }))
+                        .on_key_down(cx.listener(
+                            move |this, event, window, cx| {
+                                if action_key(event) {
+                                    this.disclose_question(&keyboard_key, !collapsed, window, cx);
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }
                             },
-                            ICON_LG,
-                            cx,
-                        )
-                        .text_size(rpx(crate::views::tokens::TEXT_BODY))
-                        .font_weight(gpui::FontWeight::SEMIBOLD),
+                        )),
                     )
-                    .child(
-                        div()
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .child(
-                                state
-                                    .interaction_agent(&request.id)
-                                    .unwrap_or(state.saved.provider.label())
-                                    .to_owned(),
-                            ),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        transcript_action(
-                            gpui::SharedString::from(format!("questions-cancel-{request_index}")),
-                            "Cancel questions",
-                            false,
-                            window,
-                            cx,
+                    .when(!collapsed, |header| {
+                        header.child(
+                            transcript_action(
+                                gpui::SharedString::from(format!(
+                                    "questions-cancel-{request_index}"
+                                )),
+                                if question_width <= QUESTION_NARROW_WIDTH {
+                                    "Cancel"
+                                } else {
+                                    "Cancel questions"
+                                },
+                                false,
+                                window,
+                                cx,
+                            )
+                            .icon(
+                                gpui_component::Icon::default()
+                                    .path("icons/close.svg")
+                                    .size(rpx(ICON_SM)),
+                            )
+                            .h(rpx(QUESTION_ACTION_HEIGHT))
+                            .disabled(submitting)
+                            .debug_selector(move || format!("questions-cancel-{request_index}"))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.answer_questions(&cancel_key, cancel_id.clone(), true, cx);
+                                },
+                            )),
                         )
-                        .icon(
-                            gpui_component::Icon::default()
-                                .path("icons/close.svg")
-                                .size(rpx(ICON_SM)),
-                        )
-                        .h(rpx(QUESTION_ACTION_HEIGHT))
-                        .disabled(submitting)
-                        .debug_selector(move || format!("questions-cancel-{request_index}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.answer_questions(&cancel_key, cancel_id.clone(), true, cx);
-                        })),
-                    ),
+                    }),
             );
-        if let Some(title) = &request.title {
-            group = group.child(
+        if collapsed {
+            return group;
+        }
+        let mut body = div()
+            .id(("question-body", request_index))
+            .debug_selector(move || format!("question-body-{request_index}"))
+            .min_h(rpx(CONTROL_H))
+            .overflow_y_scroll()
+            .track_scroll(&draft.body_scroll)
+            .flex()
+            .flex_col();
+        if let Some(title) = request.title.as_ref().filter(|_| reviewing) {
+            body = body.child(
                 div()
                     .px(rpx(inset))
                     .pt(rpx(SPACE_LG))
@@ -670,8 +826,9 @@ impl CodexView {
                     }
                 }
                 let edit_key = key.clone();
-                group = group.child(
+                body = body.child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
                         .gap(rpx(SPACE_LG))
@@ -725,7 +882,9 @@ impl CodexView {
             if question_index != page {
                 continue;
             }
-            let mut field = div()
+            let field = div()
+                .min_h(rpx(CONTROL_H))
+                .max_h(height * QUESTION_PROMPT_MAX_SHARE)
                 .id(gpui::SharedString::from(format!(
                     "question-{request_index}-{question_index}"
                 )))
@@ -738,7 +897,14 @@ impl CodexView {
                 .gap(rpx(SPACE_SM))
                 .px(rpx(inset))
                 .pt(rpx(SPACE_3XL))
-                .pb(rpx(SPACE_3XL + crate::views::tokens::SPACE_XS))
+                .pb(rpx(SPACE_SM))
+                .when_some(request.title.as_ref(), |field, title| {
+                    field.child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title.clone()),
+                    )
+                })
                 .when(count > 1, |field| {
                     field.child(
                         div()
@@ -792,6 +958,8 @@ impl CodexView {
                         )
                     },
                 );
+            group = group.child(field.flex_shrink_0().overflow_y_scroll());
+            body = body.px(rpx(inset)).gap(rpx(SPACE_SM)).pb(rpx(SPACE_LG));
             if let codex::QuestionKind::Number(number) = &question.kind {
                 let mut hint = format!("{}–{}", number.min, number.max);
                 if let Some(unit) = &number.unit {
@@ -800,7 +968,7 @@ impl CodexView {
                 if let Some(step) = number.step {
                     let _ = write!(hint, " · increment {step}");
                 }
-                field = field.child(
+                body = body.child(
                     div()
                         .text_size(rpx(TEXT_SMALL))
                         .text_color(c::FG_DIM())
@@ -813,7 +981,7 @@ impl CodexView {
                 let multiple = question.multiple;
                 let choice_count = question.options.len();
                 let option_count = choice_count + usize::from(question.allow_custom);
-                field = field.child(
+                body = body.child(
                     question_choice(
                         gpui::SharedString::from(format!(
                             "question-option-{request_index}-{question_index}-{option_index}"
@@ -829,6 +997,7 @@ impl CodexView {
                         multiple,
                         question_draft.selected.contains(&option_index),
                     )
+                    .flex_shrink_0()
                     .py(rpx(crate::views::tokens::SPACE_XS))
                     .when(!question_draft.selected.contains(&option_index), |row| {
                         row.bg(gpui::transparent_black())
@@ -886,7 +1055,7 @@ impl CodexView {
                 let keyboard_key = key.clone();
                 let multiple = question.multiple;
                 let choice_count = question.options.len();
-                field = field.child(
+                body = body.child(
                     question_choice(
                         gpui::SharedString::from(format!(
                             "question-other-{request_index}-{question_index}"
@@ -901,6 +1070,7 @@ impl CodexView {
                         multiple,
                         question_draft.custom,
                     )
+                    .flex_shrink_0()
                     .py(rpx(crate::views::tokens::SPACE_XS))
                     .when(!question_draft.custom, |row| {
                         row.bg(gpui::transparent_black())
@@ -982,16 +1152,15 @@ impl CodexView {
                         ),
                     field_error.map(String::as_str),
                 );
-                field = field.child(custom_input);
+                body = body.child(div().flex_shrink_0().child(custom_input));
             }
-            group = group.child(field);
         }
         if let Some(error) = request.questions.get(page).and_then(|question| {
             question_has_answer(question, &answers)
                 .then(|| answer_checks[page].as_ref().err())
                 .flatten()
         }) {
-            group = group.child(
+            body = body.child(
                 div()
                     .id(gpui::SharedString::from(format!(
                         "questions-validation-{request_index}"
@@ -1010,6 +1179,7 @@ impl CodexView {
                     )),
             );
         }
+        group = group.child(body);
         let show_review = reviewing || (ready && draft.editing_review) || page + 1 >= count;
         let forward_page = if !show_review {
             Some(page + 1)
@@ -1031,6 +1201,7 @@ impl CodexView {
                 .py(rpx(SPACE_LG))
                 .border_t_1()
                 .border_color(c::BORDER_SOFT())
+                .flex_shrink_0()
                 .flex()
                 .flex_wrap()
                 .justify_between()
@@ -1128,6 +1299,7 @@ impl CodexView {
                             move |this, _, window, cx| {
                                 if let Some(group) = this.question_drafts.get_mut(&submit_key) {
                                     if !group.reviewing {
+                                        group.body_scroll.set_offset(gpui::Point::default());
                                         group.reviewing = true;
                                         group.editing_review = false;
                                         group.activity_anchor.focus.focus(window, cx);

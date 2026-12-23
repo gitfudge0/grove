@@ -65,8 +65,10 @@ impl CodexView {
             (session_notice, None)
         };
         let controls_attached = notice_above.is_some();
-        let status_attached =
-            controls_attached || !state.approvals.is_empty() || !state.elicitations.is_empty();
+        let has_questions = !state.questions.is_empty();
+        let has_controls =
+            has_questions || !state.approvals.is_empty() || !state.elicitations.is_empty();
+        let status_attached = controls_attached || has_controls;
         let session_review = if state.plan_ready() {
             None
         } else {
@@ -79,31 +81,43 @@ impl CodexView {
                 .approvals
                 .iter()
                 .all(|request| grove_core::controls::approval_command(request).is_some());
-        let controls_viewport_share =
-            if command_approvals && state.approvals.len() == 1 && state.elicitations.is_empty() {
-                SINGLE_COMMAND_APPROVAL_VIEWPORT_SHARE
-            } else {
-                APPROVAL_TRAY_VIEWPORT_SHARE
-            };
-        let agent_controls = if !state.approvals.is_empty() || !state.elicitations.is_empty() {
+        let controls_viewport_share = if !has_questions
+            && command_approvals
+            && state.approvals.len() == 1
+            && state.elicitations.is_empty()
+        {
+            SINGLE_COMMAND_APPROVAL_VIEWPORT_SHARE
+        } else {
+            APPROVAL_TRAY_VIEWPORT_SHARE
+        };
+        let mut agent_controls = if has_controls {
+            let height = rpx(QUESTION_PANEL_MAX_H)
+                .to_pixels(window.rem_size())
+                .min(window.viewport_size().height * controls_viewport_share);
+            let inset = composer_tray_inset(window);
+            let pane_width = f32::from(self.transcript_bounds.get().size.width)
+                / (f32::from(window.rem_size()) / crate::zoom::REM_BASE);
+            let gutter = if has_minimap { CHROME_CONTROL_H } else { 0. };
+            let width =
+                (pane_width - gutter - 2. * content_inset).clamp(0., CHAT_MAX_W) - 2. * inset;
+            let questions = (0..state.questions.len())
+                .map(|index| self.question_group(state, index, width, height, window, cx))
+                .collect::<Vec<_>>();
             Some(
                 div()
                     .id("agent-controls")
                     .debug_selector(|| "agent-controls".into())
                     .min_w_0()
                     .min_h_0()
-                    .max_h(
-                        rpx(QUESTION_PANEL_MAX_H)
-                            .to_pixels(window.rem_size())
-                            .min(window.viewport_size().height * controls_viewport_share),
-                    )
+                    .max_h(height)
                     .overflow_y_scroll()
                     .track_scroll(&self.agent_controls_scroll)
                     .anchor_scroll(Some(self.agent_controls_anchor.clone()))
                     .flex()
                     .flex_col()
                     .gap(rpx(SPACE_LG))
-                    .mx(rpx(composer_tray_inset(window)))
+                    .mx(rpx(inset))
+                    .children(questions)
                     .when(command_approvals, |tray| {
                         tray.child(self.approval_panel(state, window, cx))
                     })
@@ -153,6 +167,13 @@ impl CodexView {
                         )
                     }),
             )
+        } else {
+            None
+        };
+        // Keep pending questions flush with the writing surface even when
+        // queued messages or suggestions appear above it.
+        let question_tray = if has_questions {
+            agent_controls.take()
         } else {
             None
         };
@@ -877,6 +898,7 @@ impl CodexView {
                             .when_some(home_choices, gpui::ParentElement::child)
                             .when_some(transfer,gpui::ParentElement::child)
                             .children(self.render_reference_preview(composer_attached, window, cx))
+                            .when_some(question_tray, gpui::ParentElement::child)
                             .child(
                         super::super::components::composer_surface()
                             .relative()

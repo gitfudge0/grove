@@ -984,6 +984,13 @@ fn question_receipt_native_snapshots() {
     });
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
         for (width, rem) in [(1024.0, 16.0), (520.0, 16.0), (520.0, 24.0)] {
+            let original = grove_core::theme::current();
+            if provider == codex::Provider::Claude {
+                cx.update(|cx| {
+                    assert!(grove_core::theme::set_by_name("grove-light"));
+                    c::sync_component_theme(cx);
+                });
+            }
             cx.update(|cx| gpui_component::Theme::global_mut(cx).font_size = gpui::px(rem));
             let mut state = snapshot();
             state.saved.provider = provider;
@@ -1047,6 +1054,51 @@ fn question_receipt_native_snapshots() {
                 .save(&path)
                 .unwrap();
             eprintln!("Native question receipt fixture: {path}");
+            for stage in ["expanded", "collapsed", "review"] {
+                cx.update_window(window.into(), |_, window, cx| {
+                    retained.as_ref().unwrap().update(cx, |view, cx| {
+                        if stage == "expanded" {
+                            view.question_receipts.clear();
+                            view.session.update(cx, |session, cx| {
+                                session.state.status = Status::Waiting;
+                                session.state.questions.push(export_question());
+                                session.state.saved.items.push(json!({
+                                    "id":"update", "type":"agentMessage",
+                                    "text":"When a filter matches no events, the page shows “No matching activity” and keeps the download button disabled."
+                                }));
+                                cx.notify();
+                            });
+                        } else {
+                            let group = view.question_drafts.values_mut().next().unwrap();
+                            group.collapsed = stage == "collapsed";
+                            group.reviewing = stage == "review";
+                            group.questions[0].selected.insert(0);
+                        }
+                        cx.notify();
+                    });
+                    window.refresh();
+                }).unwrap();
+                for _ in 0..4 {
+                    cx.advance_clock(std::time::Duration::from_millis(16));
+                    cx.run_until_parked();
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.simulate_next_frame(cx);
+                        let _ = window.draw(cx);
+                    })
+                    .unwrap();
+                }
+                let path =
+                    format!("/tmp/grove-pinned-{provider:?}-{width:.0}-{rem:.0}-{stage}.png");
+                cx.capture_screenshot(window.into())
+                    .unwrap()
+                    .save(&path)
+                    .unwrap();
+                eprintln!("Native question panel fixture: {path}");
+            }
+            cx.update(|cx| {
+                grove_core::theme::set(original);
+                c::sync_component_theme(cx);
+            });
             cx.update_window(window.into(), |_, window, _| window.remove_window())
                 .unwrap();
         }

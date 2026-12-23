@@ -429,6 +429,8 @@ struct QuestionReceiptAnswer {
 }
 
 struct QuestionGroupDraft {
+    collapsed: bool,
+    body_scroll: gpui::ScrollHandle,
     activity_anchor: request_anchor::RequestAnchor,
     request_instance: u64,
     reviewing: bool,

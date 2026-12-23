@@ -172,16 +172,6 @@ impl CodexView {
         } else {
             SPACE_20
         };
-        let question_width = if pane_width > 0. {
-            let minimap_width = if minimap_entries.is_empty() {
-                0.
-            } else {
-                CHROME_CONTROL_H
-            };
-            (pane_width - minimap_width - 2. * content_inset).clamp(0., CHAT_MAX_W)
-        } else {
-            CHAT_MAX_W
-        };
         let mut messages = div()
             .id("codex-messages")
             .debug_selector(|| "codex-messages".into())
@@ -257,7 +247,7 @@ impl CodexView {
                 if jump_target == Some(index) {
                     jump_child = Some(message_child);
                 }
-                let blocks = self.question_blocks_at(index, state, question_width, window, cx);
+                let blocks = self.question_blocks_at(index, state, cx);
                 message_child += blocks.len();
                 messages = messages.children(blocks);
             }
@@ -760,13 +750,7 @@ impl CodexView {
                     .into_any_element(),
             );
         }
-        messages = messages.children(self.question_blocks_at(
-            state.saved.items.len(),
-            state,
-            question_width,
-            window,
-            cx,
-        ));
+        messages = messages.children(self.question_blocks_at(state.saved.items.len(), state, cx));
         // Question edits and composer reflow can change the scroll range without
         // changing the transcript items. Pin against the new layout so the
         // footer or receipt stays reachable when the reader was at the bottom.

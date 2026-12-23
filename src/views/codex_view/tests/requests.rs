@@ -293,6 +293,118 @@ fn codex_and_claude_question_receipts_contain_wrapped_answers(cx: &mut gpui::Tes
     cx.update(|_, cx| gpui_component::Theme::global_mut(cx).font_size = previous_rem);
 }
 
+#[gpui::test]
+fn pending_questions_stay_pinned_through_streaming_scrolling_and_collapse(
+    cx: &mut gpui::TestAppContext,
+) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, actions, _) = fixture(cx);
+        cx.simulate_resize(gpui::size(gpui::px(740.), gpui::px(780.)));
+        let request = export_question();
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            view.update(cx, |view, cx| {
+                view.input
+                    .update(cx, |input, cx| input.set_value("Keep my draft", window, cx));
+                view.input.focus_handle(cx).focus(window, cx);
+                view.session.update(cx, |session, cx| {
+                    session.state.saved.provider = provider;
+                    session.state.questions.push(request.clone());
+                    cx.notify();
+                });
+            });
+        });
+        draw(cx);
+        draw(cx);
+        cx.update(|window, cx| assert!(view.read(cx).input.focus_handle(cx).is_focused(window)));
+        let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+            let bounds = cx.debug_bounds(selector).unwrap();
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            draw(cx);
+        };
+        click("question-option-0-0-1", cx);
+        let panel = cx.debug_bounds("agent-questions").unwrap();
+        let composer = cx.debug_bounds("codex-composer").unwrap();
+        assert_eq!(panel.bottom(), composer.top());
+        assert!(panel.left() > composer.left() && panel.right() < composer.right());
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, cx| {
+                    for i in 0..24 {
+                        session.state.saved.items.push(json!({
+                            "type":"agentMessage", "id":format!("update-{i}"),
+                            "phase":"final_answer", "groveCompleted":true,
+                            "text":format!("Checked export filter {i}.\n\nThe filtered results match the download.")
+                        }));
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        });
+        for _ in 0..4 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.update(gpui::Window::simulate_next_frame);
+            draw(cx);
+        }
+        let scroll = |dy: f32, cx: &mut gpui::VisualTestContext| {
+            let position = cx.debug_bounds("codex-messages").unwrap().center();
+            cx.simulate_event(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            });
+            draw(cx);
+        };
+        scroll(-10000., cx);
+        assert_eq!(cx.debug_bounds("agent-questions").unwrap(), panel);
+        assert_eq!(cx.debug_bounds("codex-composer").unwrap(), composer);
+        view.read_with(cx, |view, _| {
+            assert!(
+                view.scroll.offset().y < -panel.size.height,
+                "{provider:?} offset {:?} extent {:?} panel {:?}",
+                view.scroll.offset(),
+                view.scroll.max_offset(),
+                panel
+            );
+        });
+        click("question-disclosure-0", cx);
+        assert!(cx.debug_bounds("question-row-0-0").is_none());
+        let folded = cx.debug_bounds("agent-questions").unwrap();
+        assert!(folded.size.height < panel.size.height);
+        assert_eq!(folded.bottom(), composer.top());
+        cx.simulate_keystrokes("space");
+        draw(cx);
+        assert_eq!(cx.debug_bounds("agent-questions").unwrap(), panel);
+        click("question-disclosure-0", cx);
+        scroll(10000., cx);
+        let source = cx.debug_bounds("question-source-0").unwrap();
+        assert!(cx
+            .debug_bounds("codex-messages")
+            .unwrap()
+            .contains(&source.center()));
+        click("question-source-0", cx);
+        assert!(cx.debug_bounds("question-row-0-0").is_some());
+        assert_eq!(
+            cx.debug_bounds("agent-questions").unwrap().bottom(),
+            cx.debug_bounds("codex-composer").unwrap().top()
+        );
+        view.read_with(cx, |view, cx| {
+            let key = question_key(&view.session.read(cx).state, &request);
+            assert!(view.question_drafts[&key].questions[0]
+                .selected
+                .contains(&1));
+            assert_eq!(view.input.read(cx).value().as_ref(), "Keep my draft");
+        });
+        assert!(!actions
+            .try_iter()
+            .any(|action| matches!(action, Action::Interaction { .. })));
+    }
+}
+
 fn wrapped_question_request() -> codex::QuestionRequest {
     let prompt = "These repositories are used only by the product question step. ".repeat(5);
     let options = json!([
@@ -310,9 +422,11 @@ fn wrapped_question_request() -> codex::QuestionRequest {
 }
 
 #[gpui::test]
-fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui::TestAppContext) {
+fn wrapped_question_actions_fit_the_pinned_panel_in_draft_and_review(
+    cx: &mut gpui::TestAppContext,
+) {
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
-        for width in [1100., 520.] {
+        for width in [1100., 520., 360.] {
             let (view, cx, _, _) = fixture(cx);
             let request = wrapped_question_request();
             cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(670.)));
@@ -343,7 +457,13 @@ fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui
                 let card = cx.debug_bounds("agent-questions").unwrap();
                 let transcript = cx.debug_bounds("codex-messages").unwrap();
                 assert!(card.left() >= transcript.left() && card.right() <= transcript.right());
+                let body = cx.debug_bounds("question-body-0").unwrap();
+                assert!(
+                    body.size.height >= gpui::px(crate::views::tokens::CONTROL_H),
+                    "answers must remain reachable: {body:?}"
+                );
                 let submit = cx.debug_bounds("questions-submit-0").unwrap();
+                assert!(body.bottom() <= submit.top());
                 let cancel = cx.debug_bounds("questions-cancel-0").unwrap();
                 assert!(card.contains(&cancel.center()));
                 assert!(
@@ -355,8 +475,8 @@ fn wrapped_question_actions_fit_the_transcript_in_draft_and_review(cx: &mut gpui
                     "{provider:?} review={reviewing}: submit {submit:?} exceeds card {card:?}"
                 );
                 assert!(
-                    submit.top() >= transcript.top() && submit.bottom() <= transcript.bottom(),
-                    "{provider:?} review={reviewing}: submit {submit:?} exceeds transcript {transcript:?}"
+                    submit.top() >= transcript.bottom() && card.bottom() <= cx.debug_bounds("codex-composer").unwrap().top(),
+                    "{provider:?} review={reviewing}: submit {submit:?} must stay between transcript {transcript:?} and composer"
                 );
                 assert!(view.read_with(cx, |view, cx| {
                     let key = question_key(&view.session.read(cx).state, &request);
@@ -405,6 +525,20 @@ fn long_question_actions_and_receipts_stay_above_the_composer(cx: &mut gpui::Tes
         let key = view.read_with(cx, |view, cx| {
             question_key(&view.session.read(cx).state, &request)
         });
+        let prompt = cx.debug_bounds("question-row-0-0").unwrap();
+        let footer = cx.debug_bounds("questions-forward-0").unwrap();
+        let body = cx.debug_bounds("question-body-0").unwrap();
+        cx.simulate_event(gpui::ScrollEvent {
+            position: body.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-10000.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(cx);
+        assert_eq!(cx.debug_bounds("question-row-0-0").unwrap(), prompt);
+        assert_eq!(cx.debug_bounds("questions-forward-0").unwrap(), footer);
+        assert!(body.contains(&cx.debug_bounds("question-other-0-0").unwrap().center()));
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 for i in 0..request.questions.len() {
@@ -425,8 +559,12 @@ fn long_question_actions_and_receipts_stay_above_the_composer(cx: &mut gpui::Tes
             let transcript = cx.debug_bounds("codex-messages").unwrap();
             let composer = cx.debug_bounds("codex-composer-input").unwrap();
             assert!(
-                content.bottom() <= transcript.bottom() && transcript.bottom() <= composer.top(),
-                "{provider:?}: {selector} {content:?} must end inside {transcript:?} above {composer:?}"
+                if selector == "question-receipt-toggle-0" {
+                    content.bottom() <= transcript.bottom()
+                } else {
+                    content.top() >= transcript.bottom() && content.bottom() <= composer.top()
+                },
+                "{provider:?}: {selector} {content:?} out of place relative to {transcript:?} and {composer:?}"
             );
             content
         };
@@ -820,10 +958,12 @@ fn grouped_questions_preserve_drafts_and_submit_all_answers(cx: &mut gpui::TestA
         messages.size.height > gpui::px(SPACE_20),
         "questions must leave visible transcript space"
     );
-    assert!(
-        cx.debug_bounds("agent-controls").is_none(),
-        "questions belong in the transcript"
-    );
+    assert!(cx
+        .debug_bounds("agent-controls")
+        .unwrap()
+        .contains(&questions.center()));
+    assert!(messages.bottom() <= questions.top());
+    assert_eq!(questions.bottom(), composer.top());
     assert!(questions.size.width <= messages.size.width);
     cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
     draw(cx);
