@@ -1324,7 +1324,11 @@ fn plan_handoff_returns_to_conversation_but_saving_a_draft_does_not(cx: &mut gpu
     }
 }
 
-fn verify_report_feedback_owner(provider: codex::Provider, cx: &mut gpui::TestAppContext) {
+fn verify_report_feedback_owner(
+    provider: codex::Provider,
+    mode: &str,
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx, actions, updates) = fixture(cx);
     let mut response = snapshot();
     response.saved.provider = provider;
@@ -1334,7 +1338,7 @@ fn verify_report_feedback_owner(provider: codex::Provider, cx: &mut gpui::TestAp
         "publication_id":"1".repeat(64),"visual_id":"1".repeat(64),
         "revision_id":"1".repeat(64),"source_digest":"2".repeat(64),"title":"Delivery report",
         "item_id":"tool","turn_id":"report-turn",
-        "presentation":{"mode":"document","width":1000,"height":840}
+        "presentation":{"mode":mode,"width":1000,"height":840}
     }))
     .unwrap();
     response.saved.visuals.push(reference.clone());
@@ -1385,9 +1389,18 @@ fn verify_report_feedback_owner(provider: codex::Provider, cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn codex_report_feedback_requires_owned_publication(cx: &mut gpui::TestAppContext) {
-    verify_report_feedback_owner(codex::Provider::Codex, cx);
+    verify_report_feedback_owner(codex::Provider::Codex, "document", cx);
 }
 #[gpui::test]
 fn claude_report_feedback_requires_owned_publication(cx: &mut gpui::TestAppContext) {
-    verify_report_feedback_owner(codex::Provider::Claude, cx);
+    verify_report_feedback_owner(codex::Provider::Claude, "document", cx);
+}
+
+#[gpui::test]
+fn codex_dashboard_feedback_requires_owned_publication(cx: &mut gpui::TestAppContext) {
+    verify_report_feedback_owner(codex::Provider::Codex, "dashboard", cx);
+}
+#[gpui::test]
+fn claude_canvas_feedback_requires_owned_publication(cx: &mut gpui::TestAppContext) {
+    verify_report_feedback_owner(codex::Provider::Claude, "canvas", cx);
 }

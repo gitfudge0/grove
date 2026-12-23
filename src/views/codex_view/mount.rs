@@ -296,7 +296,6 @@ impl CodexView {
                     && !feedback.text.trim().is_empty()
                     && !this.transcript_only()
                     && reference.scope == grove_core::visuals::digest(saved.key.as_bytes())
-                    && reference.presentation.mode == grove_core::visuals::Presentation::Document
                     && saved.visuals.contains(reference);
                 let result = if valid {
                     let message = format!(

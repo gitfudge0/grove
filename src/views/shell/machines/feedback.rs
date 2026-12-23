@@ -100,7 +100,9 @@ fn operation_label(op: &Op, attachments: bool) -> Option<&'static str> {
         Op::Artifacts(Artifact::List { .. }) => "Loading artifacts…",
         Op::Artifacts(Artifact::Read { .. }) => "Opening artifact…",
         Op::Plan(_, command) => match command {
-            Plan::Change(ChangeAction::Feedback(_)) | Plan::Feedback { .. } => "Sending feedback…",
+            Plan::Annotation(_)
+            | Plan::Change(ChangeAction::Feedback(_))
+            | Plan::Feedback { .. } => "Sending feedback…",
             Plan::Change(ChangeAction::Regenerate) => "Requesting regeneration…",
             Plan::Change(ChangeAction::Publish(_)) => "Updating pull request…",
             Plan::Approve => "Sending plan approval…",

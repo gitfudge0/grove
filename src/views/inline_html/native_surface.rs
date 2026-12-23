@@ -20,7 +20,7 @@ use gpui::{
 
 pub(super) fn recovery_action(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<gpui::SharedString>,
     glyph: &'static str,
     window: &Window,
     cx: &App,
@@ -308,8 +308,11 @@ impl Render for HtmlArtifact {
             })
             .child(
                 document_action("html-preview", "Preview", "unified", window, cx)
-                    .selected(!self.source)
+                    .selected(!self.source && !self.annotations.active)
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if this.annotations.active && !this.annotations.reviewing {
+                            this.annotation_script("window.__groveAnnotations?.preview?.()");
+                        }
                         this.source = false;
                         cx.notify();
                     })),
@@ -322,23 +325,37 @@ impl Render for HtmlArtifact {
                         cx.notify();
                     })),
             );
-        let editable_report = expanded
-            && !self.workflow
-            && self.publication.as_ref().is_some_and(|r| {
-                r.presentation.mode == grove_core::visuals::Presentation::Document
-            })
-            && self
-                .session
-                .upgrade()
-                .is_some_and(|session| !session.read(cx).report_readonly);
         let mut feedback_editor = None;
-        if editable_report {
+        let editable = expanded && self.accepts_feedback(cx);
+        if editable {
+            let label = match self.annotations.count {
+                0 => "Comment".to_owned(),
+                count => format!("Comment · {count}"),
+            };
+            header = header.child(
+                recovery_action("html-annotate", label, "message-circle", window, cx)
+                    .debug_selector(|| "html-annotate".into())
+                    .selected(!self.source && self.annotations.active)
+                    .disabled(
+                        self.last_status != Some(LoadStatus::Ready) || self.annotations.reviewing,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.annotations.reviewing || !this.accepts_feedback(cx) {
+                            return;
+                        }
+                        if !this.source || !this.annotations.active {
+                            this.annotation_script("window.__groveAnnotations?.toggle?.()");
+                        }
+                        this.source = false;
+                        cx.notify();
+                    })),
+            );
             if let Some(draft) = self.report_response.take() {
                 if self.report_input.is_none() {
                     self.report_input = Some(cx.new(|cx| {
                         gpui_component::input::InputState::new(window, cx)
                             .auto_grow(2, 6)
-                            .placeholder("Comment on this report")
+                            .placeholder("Comment on this artifact")
                             .default_value(draft)
                     }));
                 }
@@ -364,7 +381,7 @@ impl Render for HtmlArtifact {
                                         .file_drop_overlay(
                                             crate::views::components::file_drop_overlay(),
                                         )
-                                        .aria_label("Comment on this report")
+                                        .aria_label("Comment on this artifact")
                                         .appearance(false)
                                         .bordered(false)
                                         .focus_bordered(false)
@@ -374,7 +391,11 @@ impl Render for HtmlArtifact {
                             .child(
                                 recovery_action(
                                     "report-send",
-                                    "Send feedback",
+                                    if self.annotations.reviewing {
+                                        "Send to session"
+                                    } else {
+                                        "Send feedback"
+                                    },
                                     "check",
                                     window,
                                     cx,
@@ -382,22 +403,7 @@ impl Render for HtmlArtifact {
                                 .disabled(self.report_sending)
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
-                                        let Some((reference, input)) = this
-                                            .publication
-                                            .clone()
-                                            .zip(this.report_input.as_ref())
-                                        else {
-                                            return;
-                                        };
-                                        let text = input.read(cx).value().trim().to_owned();
-                                        if text.is_empty() || this.report_sending {
-                                            return;
-                                        }
-                                        this.report_sending = true;
-                                        let _ = this.session.update(cx, |_, cx| {
-                                            cx.emit(super::ReportFeedback { reference, text });
-                                        });
-                                        cx.notify();
+                                        this.submit_feedback(cx);
                                     },
                                 )),
                             )
@@ -409,9 +415,17 @@ impl Render for HtmlArtifact {
                                     window,
                                     cx,
                                 )
+                                .disabled(self.report_sending)
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
+                                        if this.annotations.reviewing {
+                                            this.annotations.reviewing = false;
+                                            this.annotation_script(
+                                                "window.__groveAnnotations?.resume?.()",
+                                            );
+                                        }
                                         this.report_input = None;
+                                        this.workflow_status.clear();
                                         cx.notify();
                                     },
                                 )),
@@ -419,11 +433,17 @@ impl Render for HtmlArtifact {
                     );
             } else {
                 header = header.child(
-                    document_action("report-comment", "Comment on report", "edit", window, cx)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.report_response = Some(String::new());
-                            cx.notify();
-                        })),
+                    document_action(
+                        "report-comment",
+                        "Comment on whole artifact",
+                        "edit",
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.report_response = Some(String::new());
+                        cx.notify();
+                    })),
                 );
             }
         }
@@ -458,12 +478,16 @@ impl Render for HtmlArtifact {
         }
         if report && self.path.is_none() {
             header = header.child(
-                document_action("html-reload", "Reload preview", "refresh", window, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
+                document_action("html-reload", "Reload preview", "refresh", window, cx)
+                    .disabled(
+                        self.annotations.active
+                            || self.annotations.count > 0
+                            || self.annotations.reviewing,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
                         this.load(cx);
                         cx.notify();
-                    }),
-                ),
+                    })),
             );
         }
         if !expanded {
@@ -649,6 +673,12 @@ impl Render for HtmlArtifact {
                 paused: self.paused.clone(),
             });
         }
+        let footer_action = if editable && !standalone {
+            header = header.child(browser_action);
+            None
+        } else {
+            (!standalone).then_some(browser_action)
+        };
         div()
             .id("html-artifact")
             .debug_selector(|| "html-artifact".into())
@@ -677,7 +707,7 @@ impl Render for HtmlArtifact {
             })
             .child(body)
             // A remote publication stays inside the offline viewer.
-            .when(!standalone, |card| {
+            .when_some(footer_action, |card, browser_action| {
                 card.child(
                     div()
                         .flex()

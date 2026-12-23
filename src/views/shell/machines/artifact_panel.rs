@@ -26,6 +26,7 @@ pub(super) struct Panel {
     // A pane-initiated transfer can outlive the network reply while a linked
     // file is validated locally. Closing the pane revokes just that handoff.
     pane_open: Option<std::rc::Rc<()>>,
+    annotation_drafts: HashMap<String, std::rc::Rc<std::cell::RefCell<String>>>,
     drafts: HashMap<
         String,
         std::rc::Rc<std::cell::RefCell<Option<grove_core::rich_plan::ArtifactDraft>>>,
@@ -382,13 +383,19 @@ impl Machines {
                         ensure!(row.extension.is_none(), "Unexpected plan file");
                         if self.access < Access::Agents || !self.state.parity {
                             plan.token = None;
+                            plan.annotation_token = None;
                         }
                         let lifetime = std::rc::Rc::downgrade(&panel.lifetime);
                         let machines = cx.weak_entity();
                         let target = self.target.clone();
-                        let token = plan.token.clone();
+                        let token = plan.annotation_token.clone().or_else(|| plan.token.clone());
                         let controls = crate::views::inline_html::RemotePlan {
                             metadata: plan,
+                            annotation_draft: panel
+                                .annotation_drafts
+                                .entry(id.clone())
+                                .or_default()
+                                .clone(),
                             draft: panel.drafts.entry(id).or_default().clone(),
                             dispatch: std::rc::Rc::new(move |command, handoff, cx| {
                                 let token = token.clone().ok_or("Read-only plan")?;
@@ -397,7 +404,9 @@ impl Machines {
                                         if lifetime.upgrade().is_none()
                                             || !host.matches_session(&target)
                                         {
-                                            return Err("Session changed. Reopen the plan.".into());
+                                            return Err(
+                                                "Session changed. Reopen the artifact.".into()
+                                            );
                                         }
                                         host.send(Op::Plan(token, command))
                                             .map_err(|e| e.to_string())?;

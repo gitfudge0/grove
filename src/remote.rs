@@ -786,6 +786,7 @@ impl Op {
                 artifacts::plan::Command::Change(artifacts::plan::ChangeAction::Publish(_)),
             ) => "Update PR description",
             Self::Plan(_, artifacts::plan::Command::Change(_)) => "Respond to change artifact",
+            Self::Plan(_, artifacts::plan::Command::Annotation(_)) => "Send artifact feedback",
             Self::Plan(..) => "Respond to plan",
             Self::RefreshModels | Self::Catalog { .. } => "List models",
             Self::Configure { .. } => "Configure model",

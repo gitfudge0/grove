@@ -756,6 +756,10 @@ impl HtmlSession {
             artifact.report_sending = false;
             match result {
                 Ok(()) => {
+                    if artifact.annotations.reviewing {
+                        artifact.annotation_script("window.__groveAnnotations?.clear?.()");
+                        artifact.annotations = Default::default();
+                    }
                     artifact.report_input = None;
                     artifact.workflow_status.clear();
                 }

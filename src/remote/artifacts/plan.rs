@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub token: Option<String>,
+    // Separate from workflow authority. Old clients see a read-only document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotation_token: Option<String>,
     pub revision: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<Change>,
@@ -32,6 +35,7 @@ pub enum ChangeAction {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Command {
     Change(ChangeAction),
+    Annotation(String),
     Approve,
     ChangeDecisions,
     Feedback {
@@ -80,6 +84,7 @@ pub(crate) fn metadata(
                 return None;
             }
             return Some(Plan {
+                annotation_token: None,
                 token: Some(change_token(reference, &doc)),
                 revision: doc.snapshot().fingerprint.clone(),
                 change: Some(change),
@@ -92,11 +97,60 @@ pub(crate) fn metadata(
         .iter()
         .find(|r| r.publication.as_ref() == Some(reference))?;
     Some(Plan {
+        annotation_token: None,
         token: (access >= Access::Agents && current(saved, plan))
             .then(|| anchor(&reference.publication_id)),
         revision: plan.document.revision_id.clone(),
         change: None,
     })
+}
+
+// Called only after reading a non-workflow publication with verified provenance.
+pub(super) fn annotation_metadata(
+    saved: &SavedSession,
+    reference: &Reference,
+    access: Access,
+) -> Option<Plan> {
+    (access >= Access::Agents
+        && reference.scope == grove_core::visuals::digest(saved.key.as_bytes())
+        && saved.visuals.contains(reference))
+    .then(|| Plan {
+        token: None,
+        annotation_token: Some(artifact_token(reference)),
+        revision: reference.revision_id.clone(),
+        change: None,
+    })
+}
+
+fn artifact_token(reference: &Reference) -> String {
+    anchor(&format!(
+        "annotation:{}:{}:{}",
+        reference.publication_id, reference.revision_id, reference.source_digest
+    ))
+}
+
+pub(crate) fn annotation_message(saved: &SavedSession, token: &str, text: &str) -> Result<String> {
+    ensure!(
+        !text.trim().is_empty() && text.len() <= 65536,
+        "Enter a shorter, non-empty review"
+    );
+    let scope = grove_core::visuals::digest(saved.key.as_bytes());
+    let reference = saved
+        .visuals
+        .iter()
+        .find(|r| r.scope == scope && artifact_token(r) == token)
+        .context("Reopen the artifact in its original session")?;
+    let (_, workflow) =
+        grove_core::visuals::read_with_provenance(reference).map_err(anyhow::Error::msg)?;
+    ensure!(!workflow, "Use the workflow's own feedback controls");
+    let message = format!(
+        "Feedback on artifact {} (revision {}):\n\n{}",
+        reference.title,
+        reference.revision_id,
+        text.trim()
+    );
+    grove_core::provider::validate_prompt(&message, &[]).map_err(anyhow::Error::msg)?;
+    Ok(message)
 }
 
 fn change_token(
@@ -147,7 +201,7 @@ impl Command {
         ensure!(current(saved, plan), "Open the current plan revision");
         let reference = plan.publication.clone().context("Plan unavailable")?;
         match self {
-            Self::Change(_) => bail!("Not a plan action"),
+            Self::Change(_) | Self::Annotation(_) => bail!("Not a plan action"),
             Self::Approve | Self::ChangeDecisions => {
                 if let Some(error) = saved
                     .rich_plans
@@ -279,5 +333,34 @@ fn remote_change_actions_require_full_access_and_current_host_result() {
         let saved =
             SavedSession::empty("session".into(), provider, "project".into(), "/repo".into());
         assert!(resolve(&saved, "expired").is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn annotation_tokens_require_the_owned_publication_and_agent_access() {
+    for provider in [
+        grove_core::provider::Provider::Codex,
+        grove_core::provider::Provider::Claude,
+    ] {
+        let mut saved =
+            SavedSession::empty("key".into(), provider, "project".into(), "/checkout".into());
+        let reference:Reference=serde_json::from_value(serde_json::json!({
+            "scope":grove_core::visuals::digest(saved.key.as_bytes()), "visual_id":"series","revision_id":"r1",
+            "publication_id":"pub","source_digest":"body","item_id":"tool","turn_id":"turn","title":"Guide"
+        })).unwrap();
+        assert!(annotation_metadata(&saved, &reference, Access::Development).is_none());
+        saved.visuals.push(reference.clone());
+        assert!(annotation_metadata(&saved, &reference, Access::View).is_none());
+        let control = annotation_metadata(&saved, &reference, Access::Agents).unwrap();
+        assert!(control.token.is_none());
+        let token = control.annotation_token.unwrap();
+        assert!(annotation_message(&saved, &token, "  ").is_err());
+        assert!(Command::Approve.action(&saved, &token).is_err());
+        saved.visuals[0].revision_id = "r2".into();
+        assert_ne!(token, artifact_token(&saved.visuals[0]));
+        assert!(annotation_message(&saved, &token, "Review").is_err());
+        saved.key = "fork".into();
+        assert!(annotation_metadata(&saved, &saved.visuals[0], Access::Agents).is_none());
     }
 }

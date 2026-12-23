@@ -1506,7 +1506,9 @@ fn remote_plan_drafts_are_private_and_approval_is_explicit(cx: &mut gpui::TestAp
             "Plan".into(),
             "<html>Plan</html>".into(),
             Some(RemotePlan {
+                annotation_draft: Default::default(),
                 metadata: Plan {
+                    annotation_token: None,
                     token: Some("revision".into()),
                     revision: "r1".into(),
                     change: None,
@@ -1557,7 +1559,9 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
             "Description".into(),
             "<html>PR</html>".into(),
             Some(RemotePlan {
+                annotation_draft: Default::default(),
                 metadata: Plan {
+                    annotation_token: None,
                     token: Some("current".into()),
                     revision: "r1".into(),
                     change: Some(Change {
@@ -1601,5 +1605,149 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
             doc.remote_response(event("regenerate"), cx);
             assert_eq!(calls.get(), 1);
         })
+    });
+}
+
+#[gpui::test]
+fn annotation_review_stays_with_its_publication_until_accepted(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = link_fixture(cx);
+    let session = fixture.read_with(cx, |fixture, _| fixture.session.clone());
+    let mut reference = attachment_reference();
+    reference.presentation.mode = grove_core::visuals::Presentation::Dashboard;
+    let key = format!("published:{}:{}", reference.scope, reference.publication_id);
+    let artifact = session.update(cx, |html, cx| {
+        let owner = cx.entity().downgrade();
+        let artifact = cx.new(|cx| {
+            let mut artifact = HtmlArtifact::new(
+                String::new(),
+                String::new(),
+                None,
+                owner,
+                Rc::default(),
+                ScrollHandle::new(),
+                cx,
+            );
+            artifact.publication = Some(reference.clone());
+            artifact
+        });
+        html.artifacts.insert(key, artifact.clone());
+        artifact
+    });
+    assert!(!artifact.read_with(cx, |a, cx| a.accepts_feedback(cx)));
+    session.update(cx, |html, _| html.report_readonly = false);
+    artifact.update(cx, |a, cx| {
+        assert!(a.accepts_feedback(cx));
+        a.workflow = true;
+        assert!(!a.accepts_feedback(cx));
+        a.workflow = false;
+        let message = |action: &str, response: &str, flag: &str| DocumentResponse {
+            action: action.into(),
+            response: response.into(),
+            answers: [(flag.into(), "1".into())].into(),
+        };
+        a.stage_feedback(message("annotation-count", "3", "active"), cx);
+        a.stage_feedback(message("annotation-count", "-1", "active"), cx);
+        assert!(a.annotations.active);
+        assert_eq!(a.annotations.count, 3);
+        a.stage_feedback(message("approve", "Never dispatch", "annotations"), cx);
+        assert!(a.report_response.is_none());
+        a.stage_feedback(message("feedback", "Review me", "annotations"), cx);
+        a.stage_feedback(message("feedback", "Replace", "annotations"), cx);
+        assert_eq!(a.report_response.take().as_deref(), Some("Review me"));
+        assert!(a.annotations.reviewing);
+        assert!(!a.report_sending);
+    });
+    cx.update(|window, cx| {
+        let input =
+            cx.new(|cx| gpui_component::input::InputState::new(window, cx).default_value("Edited"));
+        artifact.update(cx, |a, _| a.report_input = Some(input));
+        session.update(cx, |html, cx| {
+            html.finish_report_feedback(&reference, Err("Busy".into()), cx);
+        });
+        let a = artifact.read(cx);
+        assert_eq!(a.workflow_status, "Busy");
+        assert!(a.annotations.reviewing);
+        assert_eq!(a.annotations.count, 3);
+        assert_eq!(
+            a.report_input.as_ref().unwrap().read(cx).value().as_str(),
+            "Edited"
+        );
+        session.update(cx, |html, cx| {
+            html.finish_report_feedback(&reference, Ok(()), cx)
+        });
+        let a = artifact.read(cx);
+        assert!(a.report_input.is_none());
+        assert!(!a.annotations.reviewing);
+        assert_eq!(a.annotations.count, 0);
+    });
+}
+
+#[gpui::test]
+fn connected_annotation_requires_native_confirmation(cx: &mut gpui::TestAppContext) {
+    use crate::remote::artifacts::plan::{Command, Plan};
+    cx.update(gpui_component::init);
+    let calls = Rc::new(Cell::new(0));
+    let received = calls.clone();
+    let (viewer, cx) = cx.add_window_view(|window, cx| {
+        set_context(None, true, cx);
+        HtmlArtifact::remote(
+            "Guide".into(),
+            "<html><body>Guide</body></html>".into(),
+            Some(RemotePlan {
+                annotation_draft: Default::default(),
+                metadata: Plan {
+                    annotation_token: Some("a".into()),
+                    token: None,
+                    revision: "1".into(),
+                    change: None,
+                },
+                draft: Default::default(),
+                dispatch: Rc::new(move |command, handoff, _| {
+                    assert!(handoff.is_some());
+                    assert!(matches!(command,Command::Annotation(ref s) if s=="Edited review"));
+                    received.set(received.get() + 1);
+                    Ok(())
+                }),
+            }),
+            window,
+            cx,
+        )
+    });
+    viewer.update(cx, |viewer, cx| {
+        assert!(viewer.accepts_feedback(cx));
+        assert!(!viewer.workflow);
+        for action in ["approve", "feedback"] {
+            viewer.stage_feedback(
+                DocumentResponse {
+                    action: action.into(),
+                    response: "Suggested review".into(),
+                    answers: [("annotations".into(), "1".into())].into(),
+                },
+                cx,
+            );
+        }
+        assert!(viewer.annotations.reviewing);
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(calls.get(), 0);
+        viewer.update(cx, |viewer, cx| {
+            assert_eq!(
+                viewer
+                    .report_input
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .value()
+                    .as_str(),
+                "Suggested review"
+            );
+            viewer.report_input = Some(cx.new(|cx| {
+                gpui_component::input::InputState::new(window, cx).default_value("Edited review")
+            }));
+            viewer.submit_feedback(cx);
+            viewer.submit_feedback(cx);
+        });
+        assert_eq!(calls.get(), 1);
     });
 }

@@ -295,6 +295,7 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
                         request(),
                         Response::Artifacts(Reply::Chunk {
                             plan: Some(Plan {
+                                annotation_token: None,
                                 token: Some("current".into()),
                                 revision: "r1".into(),
                                 change: (action == "regenerate").then(|| Change {

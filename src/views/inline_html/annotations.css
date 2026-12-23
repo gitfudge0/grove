@@ -1,0 +1,854 @@
+#annotations {
+  --bg: var(--grove-bg, #fff);
+  --fg: var(--grove-fg, #141416);
+  --muted: var(--grove-muted, #66666d);
+  --surface: var(--grove-surface, #f7f7f8);
+  --line: var(--grove-border, #dedee0);
+  --hover: color-mix(in srgb, var(--fg) 8%, var(--bg));
+  --field: color-mix(in srgb, var(--fg) 7%, var(--bg));
+  --error: #b6384c;
+  --ok: var(--grove-success, #247339);
+  --pin: #155fc2;
+  --marker: rgba(75, 157, 255, 0.26);
+  --edge: #1764c5;
+  --shadow: 0 6px 24px #14141620;
+  --base: 13px;
+  --soft: 12px;
+  --tiny: 11px;
+  --round: 4px;
+  --speed: 140ms;
+  --sans-g: var(--grove-font, "DM Sans", sans-serif);
+  position: relative;
+  color: var(--fg);
+  font: 400 var(--base) / 1.45 var(--sans-g);
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+  isolation: isolate;
+}
+#annotations.dark {
+  --bg: #111;
+  --fg: #f7f7f8;
+  --muted: #aaaab2;
+  --surface: #171716;
+  --line: #34343a;
+  --hover: #232327;
+  --field: #1b1b1b;
+  --error: #ef7d8e;
+  --ok: #78d98b;
+  --shadow: 0 12px 40px #0005;
+}
+#annotations * {
+  box-sizing: border-box;
+}
+#annotations :where(div, button, span, textarea) {
+  letter-spacing: normal;
+  text-transform: none;
+  font-family: var(--sans-g);
+}
+#annotations [hidden] {
+  display: none !important;
+}
+#annotations button,
+#annotations textarea,
+#annotations input {
+  font: inherit;
+  letter-spacing: normal;
+  margin: 0;
+}
+#annotations button {
+  border: 0;
+  padding: 0;
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  vertical-align: middle;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: opacity 80ms;
+  -webkit-tap-highlight-color: transparent;
+}
+#annotations button[disabled] {
+  cursor: default;
+  opacity: 0.5;
+}
+#annotations .btn {
+  border-radius: var(--round);
+  height: 24px;
+  gap: 4px;
+  font: 500 var(--soft) / 16px var(--sans-g);
+  padding: 0 8px;
+  color: var(--muted);
+  flex-shrink: 0;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#annotations .btn.sq {
+  width: 24px;
+  padding: 0;
+}
+#annotations .sym {
+  display: block;
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+  stroke-width: 1.2;
+}
+#annotations .sq .sym,
+#annotations .sym.med {
+  width: 14px;
+  height: 14px;
+}
+#annotations .btn.secondary {
+  background: var(--field);
+}
+#annotations .btn.selected,
+#annotations .btn[aria-pressed="true"],
+#annotations .btn:not(:disabled):is(:hover, :active) {
+  background: var(--hover);
+  color: var(--fg);
+}
+#annotations .btn:not(:disabled):active {
+  background: color-mix(in srgb, var(--fg) 14%, var(--bg));
+}
+#annotations .btn.primary {
+  background: var(--fg);
+  color: var(--bg);
+}
+#annotations .btn.primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--fg) 82%, var(--bg));
+  color: var(--bg);
+}
+
+#annotations :focus-visible,
+#annotations:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+#annotations .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#annotations .actions,
+#annotations .headrow,
+#annotations .tools,
+#annotations .bar,
+#annotations .line,
+#annotations .row,
+#annotations .demo-tools,
+#annotations #annotationsNotes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+#annotations .bar,
+#annotations .tools {
+  justify-content: space-between;
+}
+#annotations .actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#annotations .flex {
+  flex: 1;
+  min-width: 0;
+}
+#annotations .cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+#annotations .minor {
+  font-size: var(--soft);
+  color: var(--muted);
+  line-height: 1.45;
+}
+#annotations .title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--fg);
+}
+#annotations #picker {
+  padding: 7px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  min-height: 39px;
+}
+#annotations .modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+#annotations #picker .tools {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#annotations #picker .microhint {
+  font-size: var(--soft);
+  line-height: 1.4;
+  color: var(--muted);
+  flex: 1 1 135px;
+}
+
+#annotations #ink,
+#annotations #pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: clip;
+}
+#annotations #ink {
+  z-index: 2;
+}
+#annotations #pins {
+  z-index: 5;
+}
+#annotations .mark,
+#annotations #rubber,
+#annotations #hoverBox {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 4px;
+}
+#annotations .mark.words {
+  background: var(--marker);
+  border-radius: 3px;
+  box-shadow: inset 0 -1.5px var(--edge);
+  mix-blend-mode: multiply;
+}
+#annotations .mark.block,
+#annotations .mark.area,
+#annotations #rubber {
+  border: 2px solid var(--edge);
+  box-shadow: 0 0 0 1px #fff9;
+}
+#annotations .mark.block {
+  border-radius: 8px;
+}
+#annotations .mark.area,
+#annotations #rubber {
+  border-radius: 1px;
+  border-style: dashed;
+  background: #3181e31a;
+}
+#annotations .mark.block.chosen,
+#annotations .mark.area.chosen {
+  box-shadow: 0 0 0 3px #307bdd35;
+  background: #4583ed14;
+}
+#annotations .mark.words.chosen {
+  background: #62adff80;
+  box-shadow: inset 0 -2px var(--edge);
+}
+#annotations #rubber {
+  z-index: 4;
+}
+#annotations #hoverBox {
+  z-index: 3;
+  border: 1.5px solid var(--edge);
+  box-shadow: 0 0 0 1px #fff9;
+  background: #3080e00a;
+}
+#annotations #hoverBox span {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: -23px;
+  font-size: 11px;
+  line-height: 19px;
+  font-weight: 500;
+  color: #fff;
+  background: var(--pin);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  border-radius: 4px;
+  padding: 0 6px;
+  max-width: 200px;
+}
+#annotations #hoverBox.inside span {
+  top: 3px;
+  left: 3px;
+}
+#annotations #hoverBox.toLeft span {
+  left: auto;
+  right: 0;
+}
+#annotations .pin {
+  position: absolute;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  min-width: 29px;
+  height: 29px;
+  padding: 0 4px;
+  border: 2px solid #fff;
+  background: var(--pin);
+  border-radius: 50% 50% 50% 20%;
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 15px;
+  box-shadow: 0 1px 4px #0b2f5a30;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+#annotations .pin:is(:hover, .active, :focus-visible) {
+  background: #073e9a;
+  box-shadow: 0 0 0 3px #1764c53d, 0 2px 6px #123c6145;
+}
+#annotations .pin:focus-visible {
+  outline: 2px solid #162e4b;
+  outline-offset: 1px;
+}
+#annotations #quick {
+  position: absolute;
+  z-index: 7;
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+#annotations #side {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  min-width: 0;
+  position: relative;
+  align-self: stretch;
+}
+#annotations .sidehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 39px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 12px;
+}
+#annotations .sidehead .count {
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 4px;
+  font-size: 13px;
+}
+#annotations .sidebody {
+  position: relative;
+  flex: 1;
+  min-height: 290px;
+}
+#annotations .stream {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  scrollbar-gutter: auto;
+  overscroll-behavior-y: auto;
+  scroll-padding: 8px;
+}
+#annotations .thread {
+  padding: 14px 14px 12px;
+  border-bottom: 1px solid var(--line);
+  transition: background-color 100ms;
+}
+#annotations .thread:last-child {
+  border-bottom: none;
+}
+#annotations .thread.focus {
+  background: var(--surface);
+}
+#annotations .thread-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+#annotations .jump {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  min-width: 0;
+  text-align: left;
+  flex: 1;
+  line-height: 18px;
+  min-height: 27px;
+  color: var(--fg);
+  border-radius: 4px;
+}
+#annotations .jump:hover .target-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#annotations .tick {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 1;
+  height: 21px;
+  min-width: 21px;
+  padding: 0 4px;
+  border-radius: 50% 50% 50% 20%;
+  color: white;
+  background: var(--pin);
+}
+#annotations .target-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+#annotations .tmeta {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--muted);
+  margin: 0 0 2px;
+}
+#annotations .note {
+  padding: 6px 0 2px 30px;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+#annotations .note + .note {
+  margin-top: 4px;
+}
+#annotations .note + .note:before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 30px;
+  right: 0;
+  border-top: 1px solid var(--line);
+}
+#annotations .note .text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  line-height: 1.48;
+  color: var(--fg);
+  padding: 1px 0 5px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#annotations .note .row {
+  gap: 0;
+  flex-shrink: 0;
+}
+#annotations .note .row .sym {
+  width: 13px;
+  height: 13px;
+}
+#annotations .addmore {
+  margin-left: 22px;
+  font-size: 12px;
+}
+#annotations .foot {
+  display: grid;
+  gap: 9px;
+  padding: 13px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+#annotations .foot .actions {
+  gap: 6px;
+}
+#annotations .empty {
+  padding: 20px 15px;
+  display: grid;
+  gap: 7px;
+}
+#annotations .empty .sym {
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
+#annotations .note-editor {
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+#annotations .target-preview {
+  display: grid;
+  gap: 4px;
+}
+#annotations .target-preview .name {
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 600;
+  white-space: pre-wrap;
+  max-height: 90px;
+  overflow: auto;
+}
+#annotations .target-preview .row {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#annotations .well {
+  font-size: 13px;
+  display: grid;
+  gap: 5px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: var(--muted);
+  align-items: start;
+  min-width: 0;
+}
+#annotations .well:focus-within {
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+}
+#annotations .well span {
+  font-size: 12px;
+  font-weight: 500;
+}
+#annotations .well textarea,
+#annotations .well textarea:focus-visible {
+  display: block;
+  appearance: none;
+  resize: vertical;
+  min-height: 56px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: none;
+  outline: 0;
+  color: var(--fg);
+  background: transparent;
+  border-radius: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: none;
+}
+#annotations .well textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+#annotations .helper {
+  line-height: 1.45;
+  color: var(--muted);
+  font-size: 12px;
+}
+#annotations .existing {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+#annotations .existing .note {
+  padding-left: 0;
+}
+#annotations .receipt {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+#annotations .receipt .sym {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+#annotations .receipt.ok {
+  color: var(--ok);
+}
+#annotations .receipt.err {
+  color: var(--error);
+}
+#annotations .receipt .explanation {
+  flex: 1;
+  min-width: 90px;
+}
+#annotations .reading {
+  background: var(--bg);
+  max-width: 690px;
+  margin: auto;
+  padding: 24px 24px 28px;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+#annotations .reading .destination {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#annotations .reading .destination > .sym {
+  width: 16px;
+  height: 16px;
+}
+#annotations .reading .destination .title {
+  font-size: 15px;
+}
+#annotations .reading .message {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.57;
+}
+#annotations .reading .batch {
+  border-block: 1px solid var(--line);
+}
+#annotations .reading .thread {
+  padding: 12px 0;
+}
+#annotations .reading .note {
+  padding-left: 30px;
+}
+#annotations .reading .target-name {
+  display: block;
+  white-space: pre-wrap;
+}
+#annotations .reading .well textarea {
+  min-height: 40px;
+}
+#annotations .reading .summary {
+  display: grid;
+  gap: 6px;
+}
+#annotations .location-map {
+  display: block;
+  margin: 0;
+  flex: none;
+  width: 82px;
+  height: auto;
+  max-height: 92px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  object-fit: contain;
+}
+#annotations .region-meta {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+#annotations .region-meta > .target-preview {
+  min-width: 0;
+}
+#annotations .jump .location-map {
+  width: 51px;
+  max-height: 62px;
+}
+#annotations .reading .jump .location-map {
+  width: 90px;
+  max-height: 98px;
+}
+#annotations .scopeTree {
+  display: grid;
+  gap: 2px;
+}
+#annotations .scopeTree .btn {
+  width: 100%;
+  padding: 5px 7px 5px calc(7px + var(--level) * 13px);
+  justify-content: flex-start;
+  gap: 6px;
+  text-align: left;
+  min-height: 26px;
+  height: auto;
+  white-space: normal;
+  font-size: 13px;
+}
+#annotations .scopeTree .btn .sym:last-child {
+  margin-left: auto;
+}
+#annotations .scopeTree .btn[aria-pressed="true"] {
+  font-weight: 600;
+}
+#annotations .scopeTree .btn:not([style="--level:0"]):before {
+  position: absolute;
+  content: "";
+  left: calc(var(--level) * 13px - 5px);
+  top: 3px;
+  height: 10px;
+  width: 6px;
+  border: solid var(--muted);
+  border-width: 0 0 1px 1px;
+  opacity: 0.65;
+}
+#annotations .note-editor {
+  gap: 10px;
+}
+#annotations .existing .note {
+  padding-top: 6px;
+  padding-bottom: 0;
+}
+#annotations .existing .note + .note:before {
+  left: 0;
+}
+#annotations .existing .note .text {
+  padding-bottom: 2px;
+  line-height: 1.4;
+}
+#annotations .shot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+#annotations .shot-row .minor {
+  flex: 1;
+  min-width: 100px;
+}
+#annotations .btn[data-do="save"] {
+  min-width: 109px;
+}
+#annotations .btn[data-do="send"] {
+  min-width: 127px;
+}
+#annotations .well textarea {
+  font-size: 14px;
+}
+#annotations .well textarea:focus {
+  caret-color: var(--fg);
+}
+#annotations .target-preview:has(.scopeTree) {
+  gap: 5px;
+}
+#annotations .stream {
+  scroll-padding-block: 12px;
+}
+#annotations .sheet-in {
+  animation-duration: 80ms;
+}
+#annotations .thread {
+  transition: none;
+}
+#annotations .thread .note .text {
+  overflow-wrap: anywhere;
+}
+#annotations .thread .note .row {
+  align-self: flex-start;
+}
+#annotations .thread .note .text:empty {
+  display: none;
+}
+#annotations .btn {
+  transition: none;
+}
+
+#annotations {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  text-align: left;
+  line-height: 1.45;
+}
+#annotations #picker,
+#annotations #side,
+#annotations #review,
+#annotations #quick {
+  position: absolute;
+  pointer-events: auto;
+  background: var(--bg);
+  color: var(--fg);
+  z-index: 8;
+}
+#annotations #picker {
+  top: 0;
+  left: 0;
+  right: var(--panel);
+  height: 40px;
+}
+#annotations #picker .tools {
+  flex-wrap: nowrap;
+  gap: 5px;
+  height: 100%;
+}
+#annotations #picker .microhint {
+  font-size: 12px;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#annotations #side {
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--panel);
+}
+#annotations #review {
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#annotations .reading {
+  gap: 14px;
+}
+#annotations .jump {
+  padding: 0;
+}
+#annotations .pin {
+  position: absolute;
+}
+#annotations #quick {
+  z-index: 9;
+}
+#annotations button:focus-visible {
+  outline: 2px solid var(--edge);
+  outline-offset: 1px;
+}
+#annotations .location-map {
+  aspect-ratio: 1.4;
+}
+#annotations .scopeTree .btn {
+  overflow-wrap: anywhere;
+}
+#annotations #side .stream {
+  overscroll-behavior: contain;
+}
+#annotations #side .sidebody {
+  min-height: 0;
+}
+@media (max-width: 635px) {
+  #annotations #side {
+    width: 100%;
+    top: auto;
+    height: min(45%, 420px);
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  #annotations #picker .microhint {
+    white-space: normal;
+    font-size: 10px;
+  }
+  #annotations #picker {
+    padding: 5px;
+  }
+  #annotations .reading {
+    padding: 14px;
+  }
+}

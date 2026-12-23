@@ -866,6 +866,22 @@ fn dispatch(
                     vec![Action::UpdateModels(models)]
                 }
                 Op::Configure { settings, model } => settings.actions(model, snap)?,
+                Op::Plan(token, artifacts::plan::Command::Annotation(text)) => {
+                    let message = artifacts::plan::annotation_message(&snap.saved, &token, &text)?;
+                    ensure!(
+                        c.active() && g.access >= Access::Agents,
+                        "Session unavailable"
+                    );
+                    ensure!(
+                        snap.status != provider::Status::Disconnected && !snap.reconnecting,
+                        "Reconnect the session before sending feedback"
+                    );
+                    agent
+                        .activate(args)
+                        .project_prompt(message)
+                        .map_err(anyhow::Error::msg)?;
+                    return Ok(done());
+                }
                 Op::Plan(token, command) => vec![command.action(&snap.saved, &token)?],
                 Op::Session(SessionCommand::Fork { id, restore }) => {
                     let boundary = session::fork_boundary(snap, &id, restore)?;

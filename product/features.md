@@ -127,7 +127,9 @@ no native capture loop and returns an unavailable error rather than a fake image
 
 Authored HTML artifacts default to the shared document UI in both preview and publication. Codex and Claude use another presentation only when the user or an applicable skill specifies one. Grove supplies the offline document runtime for headings, the contents rail, reading progress and section feedback. An ordinary HTML body with a title and headings is sufficient. Dashboard and canvas artifacts retain their own layout. Both the preview and the saved artifact use the same prepared bytes.
 
-Report comments can be entered in the viewer. A response composed inside an authored report opens in an editable native field. Send feedback submits that field to the owning conversation and preserves its composer draft.
+For authored HTML publications, select text in Preview or enter Comment mode to pick a component, choose its parent or mark a rectangular area. Press C to switch modes and Escape to leave a selection. Each numbered pin can hold multiple editable comments. Review feedback collects the targets and an optional overall note. Review in Grove opens an editable native confirmation. Only Send to session submits the batch to the owning conversation, preserving its composer draft. Existing section and whole-report feedback still use native confirmation.
+
+Connected viewers require agent access and a supporting host. Draft comments stay in controller memory for the active session and publication. Reopening restores saved notes and unfinished edits within the response size limit. Closing the session, changing connections or restarting can discard them. Marked regions describe the original viewport, bounds and nearby component without uploading page images. Read-only publications, linked files, exports and structured workflows keep their existing controls.
 
 When Grove accepts feedback, plan approval, a request to change decisions or regeneration, the artifact closes and the conversation appears. Saving a comment or reviewing a response keeps the artifact open. A rejected request leaves the viewer available for correction.
 

@@ -265,7 +265,7 @@ impl Transfer {
                         .into_iter()
                         .find(|a| id(a, published_plan(a, saved)) == selected)
                         .ok_or(STALE)?;
-                    let mut plan = None;
+                    let plan;
                     let document = if let Some(reference) = entry.published_reference() {
                         let (html, workflow) = grove_core::visuals::read_with_provenance(reference)
                             .map_err(|_| STALE)?;
@@ -275,9 +275,16 @@ impl Transfer {
                                 reference,
                                 self.scope.as_ref().ok_or(STALE)?.access,
                             );
+                        } else {
+                            plan = plan::annotation_metadata(
+                                saved,
+                                reference,
+                                self.scope.as_ref().ok_or(STALE)?.access,
+                            );
                         }
                         OpenDocument::Html(html)
                     } else {
+                        plan = None;
                         entry.open_document().map_err(|_| STALE)?
                     };
                     let bytes = match document {

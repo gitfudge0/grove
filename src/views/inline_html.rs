@@ -550,6 +550,28 @@ struct DocumentResponse {
     answers: std::collections::BTreeMap<String, String>,
 }
 
+/// Mirrors the toolbar only. Draft text and anchors live in the retained document.
+/// Web content can stage a suggestion but cannot submit the native field.
+#[derive(Default)]
+struct AnnotationState {
+    active: bool,
+    count: u32,
+    reviewing: bool,
+}
+
+fn attach_annotations(source: &mut String) {
+    // Only augment the native preview. Keep the publication, source and export untouched.
+    source.push_str("<script>window.__groveAnnotationCSS=");
+    source.push_str(
+        &serde_json::to_string(include_str!("inline_html/annotations.css"))
+            .expect("CSS serializes as a string")
+            .replace('<', "\\u003c"),
+    );
+    source.push_str(";</script><script>");
+    source.push_str(include_str!("inline_html/annotations.js"));
+    source.push_str("</script>");
+}
+
 pub(super) struct HtmlSession {
     pub(in crate::views) delivery_links: std::collections::HashSet<String>,
     delivery_scan: Option<(u64, gpui::Task<()>)>,
@@ -667,10 +689,11 @@ impl Drop for SurfaceLease {
     }
 }
 
-/// Only a host-verified workflow gets a response channel. A remote viewer never
+/// Only host-verified workflows gain workflow authority. A remote viewer never
 /// gains a local publication reference or access to a local conversation.
 pub(super) struct RemotePlan {
     pub metadata: crate::remote::artifacts::plan::Plan,
+    pub annotation_draft: Rc<std::cell::RefCell<String>>,
     pub draft: Rc<std::cell::RefCell<Option<grove_core::rich_plan::ArtifactDraft>>>,
     pub dispatch: remote_preview::Dispatch,
 }
@@ -684,6 +707,13 @@ pub(super) struct RemoteHandoff {
 
 impl RemoteHandoff {
     pub(super) fn close(self, cx: &mut App) -> Option<bool> {
+        let _ = self.viewer.update(cx, |viewer, _| {
+            if viewer.annotations.reviewing {
+                if let Some((plan, _)) = &viewer.remote_plan {
+                    plan.annotation_draft.borrow_mut().clear();
+                }
+            }
+        });
         self.window
             .update(cx, |_, window, _| {
                 let active = window.is_window_active();
@@ -696,7 +726,10 @@ impl RemoteHandoff {
     pub(super) fn fail(self, message: String, allow_retry: bool, cx: &mut App) {
         let _ = self.viewer.update(cx, |viewer, cx| {
             viewer.workflow_status = message;
-            viewer.set_actions_enabled(allow_retry, cx);
+            viewer.report_sending = !allow_retry;
+            if viewer.workflow {
+                viewer.set_actions_enabled(allow_retry, cx);
+            }
             cx.notify();
         });
     }
@@ -739,6 +772,7 @@ struct HtmlArtifact {
     report_input: Option<Entity<gpui_component::input::InputState>>,
     report_response: Option<String>,
     report_sending: bool,
+    annotations: AnnotationState,
     workflow_actions_enabled: bool,
     last_plan_view: Option<std::time::Instant>,
     plan_review: Option<(grove_core::rich_plan::ReviewState, String)>,
@@ -791,20 +825,25 @@ impl HtmlArtifact {
         artifact.workflow_actions_enabled = false;
         artifact.workflow_status = "Remote · Read only".into();
         if let Some(plan) = plan {
-            artifact.workflow = true;
-            artifact.workflow_actions_enabled = plan.metadata.token.is_some();
-            if artifact.workflow_actions_enabled {
-                artifact.workflow_status = format!("Revision {}", plan.metadata.revision);
-                let review = grove_core::rich_plan::ReviewState {
-                    artifact_draft: plan.draft.borrow().clone(),
-                    ..Default::default()
-                };
-                let value =
+            if plan.metadata.annotation_token.is_some() {
+                artifact.workflow_status.clear();
+                artifact.remote_plan = Some((plan, window.window_handle()));
+            } else {
+                artifact.workflow = true;
+                artifact.workflow_actions_enabled = plan.metadata.token.is_some();
+                if artifact.workflow_actions_enabled {
+                    artifact.workflow_status = format!("Revision {}", plan.metadata.revision);
+                    let review = grove_core::rich_plan::ReviewState {
+                        artifact_draft: plan.draft.borrow().clone(),
+                        ..Default::default()
+                    };
+                    let value =
                     serde_json::json!({"answers":{},"comments":{},"draft":review.artifact_draft})
                         .to_string()
                         .replace('<', "\\u003c");
-                artifact.plan_review = Some((review, value));
-                artifact.remote_plan = Some((plan, window.window_handle()));
+                    artifact.plan_review = Some((review, value));
+                    artifact.remote_plan = Some((plan, window.window_handle()));
+                }
             }
         }
         // A backtick sequence in untrusted source must not end its code block.
@@ -844,6 +883,7 @@ impl HtmlArtifact {
             report_input: None,
             report_response: None,
             report_sending: false,
+            annotations: AnnotationState::default(),
             workflow_actions_enabled: true,
             last_plan_view: None,
             plan_review: None,
@@ -892,6 +932,39 @@ impl HtmlArtifact {
         self.workflow_actions_enabled = enabled;
         if let Some(surface) = &self.surface {
             surface.native.report_theme(&format!("window.__groveWorkflowActionsEnabled={enabled};window.dispatchEvent(new Event('grove:action-state'));"), false);
+        }
+        cx.notify();
+    }
+    // Only the native confirmation button calls this. No web response dispatches a command.
+    fn submit_feedback(&mut self, cx: &mut Context<Self>) {
+        if self.report_sending || !self.accepts_feedback(cx) {
+            return;
+        }
+        let Some(input) = &self.report_input else {
+            return;
+        };
+        let text = input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        if let Some((plan, window)) = &self.remote_plan {
+            let handoff = RemoteHandoff {
+                window: *window,
+                viewer: cx.weak_entity(),
+            };
+            let command = crate::remote::artifacts::plan::Command::Annotation(text);
+            match (plan.dispatch)(command, Some(handoff), cx) {
+                Ok(()) => {
+                    self.report_sending = true;
+                    self.workflow_status = "Waiting for the host…".into();
+                }
+                Err(error) => self.workflow_status = error,
+            }
+        } else if let Some(reference) = self.publication.clone() {
+            self.report_sending = true;
+            let _ = self
+                .session
+                .update(cx, |_, cx| cx.emit(ReportFeedback { reference, text }));
         }
         cx.notify();
     }
@@ -1035,6 +1108,64 @@ impl HtmlArtifact {
         })
         .detach();
     }
+    fn accepts_feedback(&self, cx: &App) -> bool {
+        if self.remote_title.is_some() {
+            return !self.workflow
+                && self
+                    .remote_plan
+                    .as_ref()
+                    .is_some_and(|(p, _)| p.metadata.annotation_token.is_some());
+        }
+        !self.workflow
+            && self.publication.is_some()
+            && self
+                .session
+                .upgrade()
+                .is_some_and(|session| !session.read(cx).report_readonly)
+    }
+
+    fn annotation_script(&self, script: &'static str) {
+        if let Some(surface) = &self.surface {
+            surface.native.report_theme(script, false);
+        }
+    }
+
+    fn stage_feedback(&mut self, payload: DocumentResponse, cx: &mut Context<Self>) {
+        let flagged = |key: &str| payload.answers.get(key).is_some_and(|value| value == "1");
+        match payload.action.as_str() {
+            "annotation-count" => {
+                let Ok(count) = payload.response.parse::<u32>() else {
+                    return;
+                };
+                let active = flagged("active");
+                if let (Some((plan, _)), Some(snapshot)) =
+                    (&self.remote_plan, payload.answers.get("draft"))
+                {
+                    snapshot.clone_into(&mut plan.annotation_draft.borrow_mut());
+                }
+                if (self.annotations.count, self.annotations.active) != (count, active) {
+                    self.annotations.count = count;
+                    self.annotations.active = active;
+                    cx.notify();
+                }
+            }
+            "feedback" => {
+                let annotations = flagged("annotations");
+                if self.report_input.is_none()
+                    && self.report_response.is_none()
+                    && !payload.response.trim().is_empty()
+                {
+                    self.annotations.reviewing = annotations;
+                    self.report_response = Some(payload.response);
+                    cx.notify();
+                } else if annotations && !self.annotations.reviewing {
+                    self.annotation_script("window.__groveAnnotations?.resume?.()");
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         self.surface = None;
         self.size_limit = None;
@@ -1069,22 +1200,30 @@ impl HtmlArtifact {
         if self.publication.is_some() && !expanded(&cx.entity(), cx) {
             return;
         }
-        let source = if self.workflow {
+        let writable = self.accepts_feedback(cx);
+        let mut source = if self.workflow {
             // The command channel exists only in the host's verified document viewer.
             format!(
                 "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><script>window.__groveWorkflow=true;window.__groveWorkflowActionsEnabled={};window.__grovePlanReview={};</script><script>{}</script>{}",
                 self.workflow_actions_enabled, self.plan_review.as_ref().map_or("null",|(_,value)|value.as_str()), preference_script(cx.reduce_motion()), self.version.active
             )
         } else if shared_report {
-            let writable = self.publication.is_some()
-                && self
-                    .session
-                    .upgrade()
-                    .is_some_and(|session| !session.read(cx).report_readonly);
             format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><script>window.__groveReportFeedback={writable};</script><script>{}</script>{}", preference_script(cx.reduce_motion()), self.version.active)
         } else {
             sandboxed(&self.version.active, cx.reduce_motion())
         };
+        if writable {
+            if let Some((plan, _)) = &self.remote_plan {
+                // Controller-local draft, scoped to this publication. Never interpret it as script.
+                let encoded = serde_json::Value::String(plan.annotation_draft.borrow().clone())
+                    .to_string()
+                    .replace('<', "\\u003c");
+                source.push_str(&format!(
+                    "<script>window.__groveAnnotationDraft={encoded};</script>"
+                ));
+            }
+            attach_annotations(&mut source);
+        }
         let Some(native) = NativeDocument::new(&source) else {
             self.error = Some("Native HTML preview is unavailable".into());
             return;
@@ -1123,7 +1262,11 @@ impl HtmlArtifact {
                         .and_then(|s| s.native.take_workflow_response())
                         .and_then(|raw| serde_json::from_str::<DocumentResponse>(&raw).ok())
                     {
-                        this.remote_response(payload, cx);
+                        if this.workflow {
+                            this.remote_response(payload, cx);
+                        } else if this.accepts_feedback(cx) {
+                            this.stage_feedback(payload, cx);
+                        }
                     }
                 }
                 if visible && this.plan_review.is_some() {
@@ -1134,7 +1277,8 @@ impl HtmlArtifact {
                 let drain_draft = this
                     .last_plan_view
                     .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
-                if (this.workflow || shared_report)
+                if this.remote_title.is_none()
+                    && (this.workflow || writable)
                     && status == Some(LoadStatus::Ready)
                     && (visible || drain_draft)
                 {
@@ -1153,16 +1297,8 @@ impl HtmlArtifact {
                                         response: payload.response,
                                     });
                                 });
-                            } else if !this.workflow
-                                && visible
-                                && payload.action == "feedback"
-                                && !payload.response.trim().is_empty()
-                                && this.report_input.is_none()
-                                && this.report_response.is_none()
-                            {
-                                // Untrusted HTML can only populate this native review field.
-                                this.report_response = Some(payload.response);
-                                cx.notify();
+                            } else if visible && this.accepts_feedback(cx) {
+                                this.stage_feedback(payload, cx);
                             }
                         }
                     }
