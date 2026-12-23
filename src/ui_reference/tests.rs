@@ -916,7 +916,7 @@ fn session_worktree_count_uses_the_static_supporting_label() {
             .skip(3)
             .collect::<Vec<_>>()
     );
-    assert!(doc.actions.is_empty());
+    assert_eq!(doc.actions.len(), 0, "worktree counts must be static");
     let label = count_label::Bindings::fixture(std::rc::Rc::new(|_, _, _| unreachable!()));
     assert_eq!(label.count.as_ref(), "4 worktrees");
 }

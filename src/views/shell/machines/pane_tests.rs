@@ -264,7 +264,7 @@ fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
                 ],
             );
             cx.notify();
-        })
+        });
     });
     draw(cx);
     click(cx, "ui-reference-session-worktree-count");
@@ -525,7 +525,7 @@ fn connected_pane_native_snapshots() {
                     }
                     "two-worktrees" => set_scope(p, &["sip-468"], w, cx),
                     "four-worktrees" => {
-                        set_scope(p, &["sip-468", "auth-retry", "release-fixes"], w, cx)
+                        set_scope(p, &["sip-468", "auth-retry", "release-fixes"], w, cx);
                     }
                     "project-only" => set_scope(p, &[], w, cx),
                     _ => unreachable!(),

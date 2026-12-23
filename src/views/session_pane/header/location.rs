@@ -178,7 +178,7 @@ impl Location {
                             .items_center()
                             .min_w_0()
                             .gap(rpx(SPACE_SM))
-                            .when(!single, |d| d.flex_shrink_0())
+                            .when(!single, gpui::Styled::flex_shrink_0)
                             .when(!tiny, |d| {
                                 d.child(icon(glyph, ICON_MD, c::FG_DIM()).flex_shrink_0())
                             })
