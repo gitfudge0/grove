@@ -26,7 +26,6 @@ pub(super) struct Panel {
     // A pane-initiated transfer can outlive the network reply while a linked
     // file is validated locally. Closing the pane revokes just that handoff.
     pane_open: Option<std::rc::Rc<()>>,
-    annotation_drafts: HashMap<String, std::rc::Rc<std::cell::RefCell<String>>>,
     drafts: HashMap<
         String,
         std::rc::Rc<std::cell::RefCell<Option<grove_core::rich_plan::ArtifactDraft>>>,
@@ -115,6 +114,14 @@ impl Machines {
             return false;
         };
         match response {
+            Response::Done(message) if message.starts_with("Previous action") => {
+                pending.viewer.fail(
+                    message.clone(),
+                    message.starts_with("Previous action · Rejected"),
+                    cx,
+                );
+                return false;
+            }
             Response::Done(_) => {}
             Response::Started(generation, ..) if *generation == self.target.generation => {}
             Response::Error(error) => {
@@ -389,13 +396,28 @@ impl Machines {
                         let machines = cx.weak_entity();
                         let target = self.target.clone();
                         let token = plan.annotation_token.clone().or_else(|| plan.token.clone());
+                        let root = plan.annotation_token.as_deref().and_then(|token| {
+                            let scope = token
+                                .split_once('.')
+                                .map(|(scope, _)| scope)
+                                .unwrap_or(&self.state.draft_identity);
+                            if scope.is_empty() {
+                                return None;
+                            }
+                            let owner = if self.key == local::KEY {
+                                scope.into()
+                            } else {
+                                format!("{}:{scope}", self.key)
+                            };
+                            grove_core::visuals::comment_directory(&owner)
+                        });
+                        if let Some(path) = &root {
+                            self.comment_roots
+                                .insert((target.generation.clone(), target.session), path.clone());
+                        }
                         let controls = crate::views::inline_html::RemotePlan {
                             metadata: plan,
-                            annotation_draft: panel
-                                .annotation_drafts
-                                .entry(id.clone())
-                                .or_default()
-                                .clone(),
+                            annotation_draft: root,
                             draft: panel.drafts.entry(id).or_default().clone(),
                             dispatch: std::rc::Rc::new(move |command, handoff, cx| {
                                 let token = token.clone().ok_or("Read-only plan")?;

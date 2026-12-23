@@ -318,6 +318,8 @@ pub(crate) struct Machines {
     pending_artifact: Option<artifact_panel::PendingHandoff>,
     pending_workspace: Option<u64>,
     closing_session: Option<u64>,
+    comment_roots: HashMap<(String, u64), std::path::PathBuf>,
+    closing_comments: Option<std::path::PathBuf>,
     confirm: Option<Op>,
     drafts: HashMap<DraftKey, String>,
     positions: HashMap<String, Target>,
@@ -495,6 +497,8 @@ impl Machines {
             pending_artifact: None,
             pending_workspace: None,
             closing_session: None,
+            comment_roots: Default::default(),
+            closing_comments: None,
             confirm: None,
             drafts: HashMap::new(),
             positions: HashMap::new(),
@@ -1181,6 +1185,17 @@ impl Machines {
             }
             Update::Reply(response) => {
                 let sent = self.pending.take();
+                if matches!(sent, Some(Op::FinishSession)) {
+                    let confirmed = matches!(&response, Response::Done(msg) if !msg.starts_with("Previous action"));
+                    if let Some(root) = self.closing_comments.take().filter(|_| confirmed) {
+                        self.comment_roots.retain(|_, path| path != &root);
+                        if let Err(error) = std::fs::remove_dir_all(root) {
+                            if error.kind() != std::io::ErrorKind::NotFound {
+                                eprintln!("Could not remove closed session comments: {error}");
+                            }
+                        }
+                    }
+                }
                 if matches!(sent, Some(Op::Plan(..)))
                     && !self.finish_artifact_handoff(&response, w, cx)
                     && matches!(response, Response::Started(..))
@@ -1667,6 +1682,11 @@ impl Machines {
         if !matches!(op, Op::Inspect) {
             self.awaiting_checkout = matches!(op, Op::Repository(_)) && op.passive();
             self.closing_session = matches!(op, Op::FinishSession).then_some(target.session);
+            self.closing_comments = self.closing_session.and_then(|id| {
+                self.comment_roots
+                    .get(&(target.generation.clone(), id))
+                    .cloned()
+            });
             self.pending = Some(op);
             self.pending_workspace = self.target.local_workspace;
             self.status = self.pending_label().unwrap_or_default().into();

@@ -122,11 +122,15 @@ pub(super) fn annotation_metadata(
     })
 }
 
-fn artifact_token(reference: &Reference) -> String {
-    anchor(&format!(
-        "annotation:{}:{}:{}",
-        reference.publication_id, reference.revision_id, reference.source_digest
-    ))
+pub(crate) fn artifact_token(reference: &Reference) -> String {
+    format!(
+        "{}.{}",
+        reference.scope,
+        anchor(&format!(
+            "annotation:{}:{}:{}",
+            reference.publication_id, reference.revision_id, reference.source_digest
+        ))
+    )
 }
 
 pub(crate) fn annotation_message(saved: &SavedSession, token: &str, text: &str) -> Result<String> {

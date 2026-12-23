@@ -112,7 +112,7 @@ pub(super) fn message(groups: &[Group]) -> String {
 
 const MAP_WIDTH: f32 = 146.;
 const MAP_HEIGHT: f32 = 104.;
-const REVIEW_WIDTH: f32 = 720.;
+const REVIEW_WIDTH: f32 = 756.;
 
 impl Area {
     // Match the editor's SVG viewport. Clip boxes crossing the screen edge.
@@ -162,8 +162,10 @@ impl Group {
             .size(rpx(CONTROL_H))
             .flex_shrink_0()
             .rounded(rpx(RADIUS_FULL))
-            .bg(c::FG())
-            .text_color(c::BG())
+            .bg(c::BG_HL())
+            .border_1()
+            .border_color(c::BORDER())
+            .text_color(c::FG())
             .text_size(rpx(TEXT_SMALL))
             .font_weight(FontWeight::SEMIBOLD)
             .child(self.no.to_string());
@@ -219,7 +221,7 @@ impl Group {
             body = body.child(
                 div()
                     .border_l_2()
-                    .border_color(c::BORDER_STRONG())
+                    .border_color(c::SEL_RING())
                     .pl(rpx(SPACE_LG))
                     .text_color(c::FG_DIM())
                     .text_size(rpx(TEXT_BODY))
@@ -247,8 +249,10 @@ impl Group {
             .flex()
             .items_start()
             .gap(rpx(SPACE_2XL))
-            .py(rpx(SPACE_3XL))
-            .border_b_1()
+            .mt(rpx(SPACE_2XL))
+            .p(rpx(SPACE_2XL))
+            .rounded(rpx(RADIUS_PANEL))
+            .border_1()
             .border_color(c::BORDER())
             .child(badge)
             .child(body)
@@ -281,6 +285,46 @@ impl HtmlArtifact {
         let groups = &self.annotations.groups;
         let details = self.annotations.details;
         let rows = groups.iter().map(|group| group.row(details));
+        let sent = &self.annotations.sent;
+        let show_sent = self.annotations.show_sent;
+        let history = div()
+            .mt(rpx(SPACE_3XL))
+            .pt(rpx(SPACE_LG))
+            .border_t_1()
+            .border_color(c::BORDER())
+            .child(
+                crate::views::components::dense_disclosure_action(
+                    "review-sent",
+                    format!("Previously sent ({})", sent.len()),
+                    window,
+                    cx,
+                )
+                .icon(gpui_component::Icon::default().path(if show_sent {
+                    "icons/chev-down.svg"
+                } else {
+                    "icons/chev-right.svg"
+                }))
+                .debug_selector(|| "review-sent".into())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.annotations.show_sent = !this.annotations.show_sent;
+                    cx.notify();
+                })),
+            )
+            .when(show_sent, |list| {
+                list.children(sent.iter().map(|(target, note)| {
+                    div()
+                        .py(rpx(SPACE_LG))
+                        .px(rpx(SPACE_2XL))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(rpx(TEXT_SMALL))
+                                .text_color(c::FG_DIM())
+                                .child(target.clone()),
+                        )
+                        .child(div().text_size(rpx(TEXT_BODY)).child(note.clone()))
+                }))
+            });
         let summary = div()
             .flex()
             .items_center()
@@ -289,9 +333,18 @@ impl HtmlArtifact {
             .gap(rpx(SPACE_SM))
             .child(
                 div()
-                    .text_size(rpx(TEXT_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(count(groups)),
+                    .child(
+                        div()
+                            .text_size(rpx(TEXT_DISPLAY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("New feedback"),
+                    )
+                    .child(
+                        div()
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG_DIM())
+                            .child(count(groups)),
+                    ),
             )
             .child(
                 crate::views::components::dense_disclosure_action(
@@ -385,13 +438,20 @@ impl HtmlArtifact {
                                         .focus_bordered(false)
                                         .p_0(),
                                 ),
-                            ),
+                            )
+                            .when(!sent.is_empty(), |body| body.child(history)),
                     ),
             )
             .when(!self.workflow_status.is_empty(), |view| {
                 view.child(
                     div()
-                        .px(rpx(SPACE_LG))
+                        .px(rpx(SPACE_3XL))
+                        .py(rpx(SPACE_LG))
+                        .text_color(if self.report_sending {
+                            c::FG_DIM()
+                        } else {
+                            c::FORM_ERROR()
+                        })
                         .text_size(rpx(TEXT_SMALL))
                         .child(self.workflow_status.clone()),
                 )

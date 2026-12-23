@@ -1873,7 +1873,8 @@ fn annotation_review_native_snapshots() {
                             },
                             window.window_handle(),
                         ));
-                        view.stage_feedback(
+                        view.history.update(r#"{"threads":[{"no":1,"anchor":{"name":"Before breakfast"},"notes":[{"text":"Keep the title short.","sent":true}]}]}"#,"").unwrap();
+                    view.stage_feedback(
                             DocumentResponse {
                                 action: "feedback".into(),
                                 answers: [

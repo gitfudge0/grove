@@ -239,6 +239,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
 mod admin;
 mod changes;
 mod closed;
+mod feedback;
 mod inspect;
 mod registration;
 mod sessions;
@@ -251,7 +252,13 @@ fn journal(host: &Host) {
 }
 
 #[derive(Default)]
-struct Jobs(Vec<Job>, Uploads, changes::Analyses, workspace::Removals);
+struct Jobs(
+    Vec<Job>,
+    Uploads,
+    changes::Analyses,
+    workspace::Removals,
+    Vec<feedback::Pending>,
+);
 type Uploads = Vec<(u64, u64, Arc<attachments::Staged>)>;
 struct Job {
     project: Option<String>,
@@ -274,6 +281,7 @@ impl Jobs {
             && self.0.is_empty()
             && self.1.is_empty()
             && !self.2.active()
+            && self.4.is_empty()
             && !self.3.active()
             && !host.side_chats.borrow().busy()
             && runtime
@@ -288,6 +296,7 @@ impl Jobs {
     }
 
     fn poll(&mut self, host: &mut Host, rt: &mut Runtime) {
+        self.4.retain_mut(|p| !p.poll(host, rt));
         self.3.poll(rt);
         self.2.poll(rt);
         self.1.retain(|(id, submission, upload)| {
@@ -429,6 +438,14 @@ impl Jobs {
                     .is_some_and(|p| self.3.busy(&p.path))),
                 "Worktree removal in progress"
             );
+        }
+        if matches!(req.op, Op::Plan(_, artifacts::plan::Command::Annotation(_))) {
+            ensure!(
+                !self.4.iter().any(|pending| pending.session == t.session),
+                "Waiting for the previous feedback"
+            );
+            self.4.push(feedback::Pending::start(rt, g, c, req, reply)?);
+            return Ok(None);
         }
         if let Some(response) = self.2.handle(host, rt, g, &c, &req)? {
             return Ok(Some(response));
@@ -866,22 +883,6 @@ fn dispatch(
                     vec![Action::UpdateModels(models)]
                 }
                 Op::Configure { settings, model } => settings.actions(model, snap)?,
-                Op::Plan(token, artifacts::plan::Command::Annotation(text)) => {
-                    let message = artifacts::plan::annotation_message(&snap.saved, &token, &text)?;
-                    ensure!(
-                        c.active() && g.access >= Access::Agents,
-                        "Session unavailable"
-                    );
-                    ensure!(
-                        snap.status != provider::Status::Disconnected && !snap.reconnecting,
-                        "Reconnect the session before sending feedback"
-                    );
-                    agent
-                        .activate(args)
-                        .project_prompt(message)
-                        .map_err(anyhow::Error::msg)?;
-                    return Ok(done());
-                }
                 Op::Plan(token, command) => vec![command.action(&snap.saved, &token)?],
                 Op::Session(SessionCommand::Fork { id, restore }) => {
                     let boundary = session::fork_boundary(snap, &id, restore)?;

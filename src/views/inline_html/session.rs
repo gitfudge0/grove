@@ -757,7 +757,18 @@ impl HtmlSession {
             match result {
                 Ok(()) => {
                     if artifact.annotations.reviewing {
-                        artifact.annotation_script("window.__groveAnnotations?.clear?.()");
+                        if let Err(e) = artifact.history.accepted() {
+                            eprintln!("Could not save accepted comments: {e}");
+                        }
+                        let overall = artifact
+                            .report_input
+                            .as_ref()
+                            .map(|i| i.read(cx).value().to_string())
+                            .unwrap_or_default();
+                        artifact.annotation_script(&format!(
+                            "window.__groveAnnotations?.accepted?.({})",
+                            serde_json::Value::String(overall)
+                        ));
                         artifact.annotations = Default::default();
                     }
                     artifact.report_input = None;

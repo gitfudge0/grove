@@ -362,6 +362,13 @@ impl Render for HtmlArtifact {
                             })
                             .default_value(draft)
                     }));
+                    if self.annotations.reviewing {
+                        self.overall_watch = Some(
+                            cx.observe(self.report_input.as_ref().unwrap(), |this, _, cx| {
+                                this.persist_overall(cx)
+                            }),
+                        );
+                    }
                 }
             }
             if let Some(input) = self.report_input.as_ref() {

@@ -174,6 +174,14 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
+/// Derive a private directory name even when the identity came from a peer.
+pub fn comment_directory(owner: &str) -> Option<PathBuf> {
+    crate::storage::config_dir().ok().map(|dir| {
+        dir.join("artifact-comments-v1")
+            .join(digest(owner.as_bytes()))
+    })
+}
+
 pub fn directory() -> Result<PathBuf, String> {
     crate::storage::config_dir()
         .map(|p| p.join("visuals-v1"))

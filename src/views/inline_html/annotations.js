@@ -52,6 +52,7 @@
     showMarks = true,
     editing = null,
     threads = [],
+    sentOverall = [],
     unfinished = [],
     deleted = null,
     status = "",
@@ -65,9 +66,11 @@
     hovered = null;
   const previous = window.__groveTakeResponse;
   let pending = null,
-    counts = null;
+    counts = null,
+    parts = [];
   window.__groveTakeResponse = () => {
-    if (pending) {
+    if (parts.length) return parts.shift();
+    if (pending && !counts) {
       const p = pending;
       pending = null;
       return p;
@@ -141,8 +144,12 @@
   };
   const formatN = (n, s) => n + " " + s + (n === 1 ? "" : "s");
   const total = () => threads.reduce((n, t) => n + t.notes.length, 0);
+  const unsent = () =>
+    threads.reduce((sum, t) => sum + t.notes.filter((n) => !n.sent).length, 0);
   const countText = () =>
-    formatN(total(), "comment") + " on " + formatN(threads.length, "target");
+    formatN(unsent(), "new comment") +
+    " · " +
+    formatN(total() - unsent(), "sent");
   const findThread = (anchor) =>
     threads.find((t) => t.anchor.key === anchor.key);
   const byNum = (n) => threads.find((t) => t.no === Number(n));
@@ -557,7 +564,7 @@
       "edit",
       "Review feedback",
       "primary",
-      !total() || unfinished.length ? "disabled" : ""
+      !unsent() || unfinished.length ? "disabled" : ""
     );
   }
   function noteActions(t, n, del = true) {
@@ -585,7 +592,11 @@
       '"><div class="text">' +
       esc(n.text) +
       "</div>" +
-      (editable ? noteActions(t, n) : "") +
+      (n.sent
+        ? '<span class="sent">Sent</span>'
+        : editable
+        ? noteActions(t, n)
+        : "") +
       "</div>"
     );
   }
@@ -827,7 +838,15 @@
       '<div class="sidebody"><div class="stream" tabindex="0" aria-label="Drafts by target">' +
       (ready
         ? unfinished.map(draftRow).join("") +
-          threads.map((t) => thread(t)).join("")
+          threads.map((t) => thread(t)).join("") +
+          sentOverall
+            .map(
+              (note) =>
+                '<div class="thread"><div class="minor">Overall note · Sent</div><div class="note"><div class="text">' +
+                esc(note) +
+                "</div></div></div>"
+            )
+            .join("")
         : empty) +
       "</div></div>" +
       '<div class="foot">' +
@@ -838,7 +857,7 @@
           formatN(unfinished.length, "draft") +
           " to review."
         : total()
-        ? countText() + " · Unsent"
+        ? countText()
         : "No comments yet") +
       '</div><div class="actions">' +
       reviewButton() +
@@ -920,51 +939,54 @@
   }
   // The native review and the outgoing message use the same ordered notes.
   function reviewGroups() {
-    return threads.map(({ no, anchor: a, notes }) => {
-      const section = a.el?.closest("section,article,main");
-      const title = section?.querySelector("h1,h2,h3,[role=heading]");
-      const heading =
-        title &&
-        Array.from(title.childNodes)
-          .filter(
-            (node) => !node.matches?.("button, [hidden], [aria-hidden=true]")
-          )
-          .map((node) =>
-            node.nodeType === Node.TEXT_NODE ? node.data : node.innerText
-          )
-          .join("")
-          .trim()
-          .slice(0, 96);
-      let label = a.name;
-      if (
-        a.kind === "component" &&
-        a.el &&
-        (label === a.el.localName || label === a.el.id)
-      ) {
-        const excerpt = a.el.innerText?.trim().replace(/\s+/g, " ");
-        if (excerpt)
-          label = excerpt.length > 128 ? excerpt.slice(0, 127) + "…" : excerpt;
-      }
-      return {
-        no,
-        kind: a.kind,
-        label,
-        section: heading && heading !== label ? heading : "",
-        target:
-          (a.path || "") +
-          (a.kind === "text" ? " · offset " + a.start : "") +
-          (a.kind === "area" ? " · scroll " + a.scroll : ""),
-        area:
-          a.kind === "area"
-            ? {
-                viewport: [a.sw, a.sh],
-                selection: [a.x, a.y, a.w, a.h],
-                boxes: a.map || [],
-              }
-            : null,
-        notes: notes.map((n) => n.text.trim()),
-      };
-    });
+    return threads
+      .filter((t) => t.notes.some((n) => !n.sent))
+      .map(({ no, anchor: a, notes }) => {
+        const section = a.el?.closest("section,article,main");
+        const title = section?.querySelector("h1,h2,h3,[role=heading]");
+        const heading =
+          title &&
+          Array.from(title.childNodes)
+            .filter(
+              (node) => !node.matches?.("button, [hidden], [aria-hidden=true]")
+            )
+            .map((node) =>
+              node.nodeType === Node.TEXT_NODE ? node.data : node.innerText
+            )
+            .join("")
+            .trim()
+            .slice(0, 96);
+        let label = a.name;
+        if (
+          a.kind === "component" &&
+          a.el &&
+          (label === a.el.localName || label === a.el.id)
+        ) {
+          const excerpt = a.el.innerText?.trim().replace(/\s+/g, " ");
+          if (excerpt)
+            label =
+              excerpt.length > 128 ? excerpt.slice(0, 127) + "…" : excerpt;
+        }
+        return {
+          no,
+          kind: a.kind,
+          label,
+          section: heading && heading !== label ? heading : "",
+          target:
+            (a.path || "") +
+            (a.kind === "text" ? " · offset " + a.start : "") +
+            (a.kind === "area" ? " · scroll " + a.scroll : ""),
+          area:
+            a.kind === "area"
+              ? {
+                  viewport: [a.sw, a.sh],
+                  selection: [a.x, a.y, a.w, a.h],
+                  boxes: a.map || [],
+                }
+              : null,
+          notes: notes.filter((n) => !n.sent).map((n) => n.text.trim()),
+        };
+      });
   }
 
   function dispatch(cmd) {
@@ -1062,7 +1084,7 @@
 
   // Stage the review once. Only the native review action can send it.
   function openReview() {
-    if (locked || !total() || editing || unfinished.length) return;
+    if (locked || !unsent() || editing || unfinished.length) return;
     cancelPick();
     const packet = JSON.stringify({
       action: "feedback",
@@ -1073,6 +1095,12 @@
       status = "Shorten this review before sending.";
       render();
       speak(status);
+      return;
+    }
+    notifyHost();
+    if (!JSON.parse(counts).answers.draft && !parts.length) {
+      status = "Save a smaller batch before reviewing.";
+      render();
       return;
     }
     pending = packet;
@@ -1098,7 +1126,17 @@
       showThreads(null, false);
       focusAt(one("review"));
     },
+    accepted(overall) {
+      for (const thread of threads)
+        for (const note of thread.notes) note.sent = true;
+      if (overall?.trim()) sentOverall.push(overall.trim());
+      locked = false;
+      deleted = null;
+      status = "Sent to session";
+      preview();
+    },
     clear() {
+      sentOverall = [];
       locked = false;
       threads = [];
       status = "";
@@ -1115,7 +1153,7 @@
     if (editing?.value.trim() && editing.value !== editing.original)
       incomplete.push(editing);
     if (!incomplete.length && !threads.length) return "";
-    return JSON.stringify({ threads, incomplete }, (key, value) =>
+    return JSON.stringify({ threads, incomplete, sentOverall }, (key, value) =>
       ["el", "range", "parts", "source", "key", "textContent"].includes(key)
         ? undefined
         : value
@@ -1131,11 +1169,34 @@
       response: String(total() + unfinished.length),
       answers,
     };
+    parts = [];
     counts = JSON.stringify(packet);
-    if (new TextEncoder().encode(counts).length > 65536) {
+    const encoder = new TextEncoder();
+    if (encoder.encode(counts).length > 65536) {
+      // The bridge accepts 64 KiB per packet. Only the final count commits
+      // the snapshot, so an interrupted transfer leaves the prior copy intact.
+      const draft = answers.draft;
       delete answers.draft;
+      if (encoder.encode(draft).length <= 2 * 1024 * 1024) {
+        for (let i = 0; i < draft.length; ) {
+          let end = Math.min(i + 15000, draft.length);
+          if (end < draft.length && /[\uD800-\uDBFF]/.test(draft[end - 1]))
+            end--;
+          parts.push(
+            JSON.stringify({
+              action: "annotation-part",
+              response: draft.slice(i, end),
+              answers: { first: i === 0 ? "1" : "0" },
+            })
+          );
+          i = end;
+        }
+        answers.segmented = "1";
+      } else {
+        answers.overflow = "1";
+        speak("Comment history is too large to save.");
+      }
       counts = JSON.stringify(packet);
-      speak("Large draft. Keep this window open until you submit.");
     }
   }
   function restoreQuote(el, start, raw) {
@@ -1203,6 +1264,7 @@
           notes: t.notes.map((n) => ({
             id: Number(n.id),
             text: String(n.text),
+            sent: n.sent === true,
           })),
         };
       });
@@ -1219,8 +1281,11 @@
         };
       });
       threads = groups;
+      sentOverall = Array.isArray(saved.sentOverall)
+        ? saved.sentOverall.map(String)
+        : [];
       unfinished = edits;
-      if (threads.length || unfinished.length) view = "comment";
+      if (unsent() || unfinished.length) view = "comment";
     } catch {
       status = "Could not restore previous comments";
     }

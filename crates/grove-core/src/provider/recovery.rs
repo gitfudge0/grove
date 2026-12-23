@@ -295,7 +295,30 @@ pub fn finish_history_reopen(key: &str) -> Result<(), String> {
 }
 
 pub fn archive_closed_session(saved: &SavedSession) -> Result<(), String> {
-    archive_closed_in_dirs(saved, &recovery_dir()?, &session_history_dir()?)
+    let comments = crate::visuals::comment_directory(&crate::visuals::digest(saved.key.as_bytes()));
+    archive_with_comments(
+        saved,
+        &recovery_dir()?,
+        &session_history_dir()?,
+        comments.as_deref(),
+    )
+}
+
+fn archive_with_comments(
+    saved: &SavedSession,
+    active: &std::path::Path,
+    history: &std::path::Path,
+    comments: Option<&std::path::Path>,
+) -> Result<(), String> {
+    archive_closed_in_dirs(saved, active, history)?;
+    if let Some(dir) = comments {
+        if let Err(e) = std::fs::remove_dir_all(dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("Could not remove archived artifact comments: {e}");
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn archive_closed_in_dirs(
@@ -380,4 +403,30 @@ pub(crate) fn recover_saved_for_test(saved: &SavedSession) -> SavedSession {
     let dir = tempfile::tempdir().unwrap();
     persist_in_dir(saved, dir.path()).unwrap();
     load_from_dir(dir.path()).unwrap().sessions.remove(0)
+}
+
+#[test]
+fn done_removes_only_this_sessions_comment_revisions_after_successful_archive() {
+    let root = tempfile::tempdir().unwrap();
+    let active = root.path().join("sessions");
+    let history = root.path().join("history");
+    let comments = root.path().join("comments");
+    let other = root.path().join("other");
+    std::fs::create_dir_all(&comments).unwrap();
+    std::fs::write(&other, "keep").unwrap();
+    for rev in ["r1", "r2"] {
+        std::fs::write(comments.join(rev), "draft").unwrap();
+    }
+    let saved = SavedSession::empty(
+        "safe".into(),
+        crate::provider::Provider::Codex,
+        "p".into(),
+        "/p".into(),
+    );
+    persist_in_dir(&saved, &active).unwrap();
+    assert!(archive_with_comments(&saved, &active, &other, Some(&comments)).is_err());
+    assert_eq!(std::fs::read_dir(&comments).unwrap().count(), 2);
+    archive_with_comments(&saved, &active, &history, Some(&comments)).unwrap();
+    assert!(!comments.exists());
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "keep");
 }
