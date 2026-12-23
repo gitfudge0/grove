@@ -3,10 +3,22 @@ use super::*;
 use crate::remote::artifacts::{Reply, Request as Read, Row, MAX_BYTES};
 use crate::views::{
     components::transcript_action,
-    session_pane::artifacts::{self as outputs, OutputState, Revision},
+    inline_html::RemoteHandoff,
+    session_pane::{
+        self as pane,
+        artifacts::{self as outputs, OutputState, Revision},
+    },
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
 use sha2::{Digest, Sha256};
+
+// A command can outlive selection of its session. Keep the window identity
+// alongside the pending command, independent of the current artifact list.
+pub(super) struct PendingHandoff {
+    viewer: RemoteHandoff,
+    session: std::rc::Weak<()>,
+    page: Option<pane::Page>,
+}
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -81,6 +93,55 @@ impl Download {
 }
 
 impl Machines {
+    pub(super) fn interrupt_artifact_handoff(&mut self, cx: &mut Context<Self>) {
+        if let Some(pending) = self.pending_artifact.take() {
+            pending.viewer.fail(
+                "Connection changed. Check the session before retrying.".into(),
+                false,
+                cx,
+            );
+        }
+    }
+
+    /// Return false if a late regeneration reply must not change the selection.
+    pub(super) fn finish_artifact_handoff(
+        &mut self,
+        response: &Response,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pending) = self.pending_artifact.take() else {
+            return false;
+        };
+        match response {
+            Response::Done(_) => {}
+            Response::Started(generation, ..) if *generation == self.target.generation => {}
+            Response::Error(error) => {
+                pending.viewer.fail(error.clone(), true, cx);
+                return false;
+            }
+            _ => return false,
+        }
+        let Some(active) = pending.viewer.close(cx) else {
+            return false;
+        };
+        if pending.session.upgrade().is_none()
+            || self.pending_workspace != self.target.local_workspace
+        {
+            return false;
+        }
+        if self.narrow_conversation()
+            && self.checkout_visible()
+            && pending.page == Some(self.pane_page())
+        {
+            self.pane_action(&pane::Action::Back, window, cx);
+        }
+        if active {
+            window.activate_window();
+        }
+        true
+    }
+
     // Fleet monitors survive navigation, but an in-flight open belongs to the
     // visible session. Drop its request identity when the sidebar moves away.
     pub(crate) fn watch_artifact_navigation(
@@ -329,7 +390,7 @@ impl Machines {
                         let controls = crate::views::inline_html::RemotePlan {
                             metadata: plan,
                             draft: panel.drafts.entry(id).or_default().clone(),
-                            dispatch: std::rc::Rc::new(move |command, cx| {
+                            dispatch: std::rc::Rc::new(move |command, handoff, cx| {
                                 let token = token.clone().ok_or("Read-only plan")?;
                                 machines
                                     .update(cx, |host, cx| {
@@ -340,6 +401,14 @@ impl Machines {
                                         }
                                         host.send(Op::Plan(token, command))
                                             .map_err(|e| e.to_string())?;
+                                        host.pending_artifact =
+                                            handoff.map(|viewer| PendingHandoff {
+                                                viewer,
+                                                session: lifetime.clone(),
+                                                page: host
+                                                    .checkout_visible()
+                                                    .then(|| host.pane_page()),
+                                            });
                                         cx.notify();
                                         Ok(())
                                     })

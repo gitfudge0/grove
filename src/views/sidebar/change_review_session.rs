@@ -237,16 +237,20 @@ impl Sidebar {
         }
         Ok(id)
     }
-    pub(in crate::views::sidebar) fn run_review(&mut self, target: &Key, cx: &mut Context<Self>) {
+    pub(in crate::views::sidebar) fn run_review(
+        &mut self,
+        target: &Key,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(entry) = self.reviews.entries.get_mut(target) else {
-            return;
+            return false;
         };
         if entry.saving {
-            return;
+            return false;
         }
         let (Some(controller), Some(scope)) = (entry.controller.clone(), entry.scope.clone())
         else {
-            return;
+            return false;
         };
         entry.run = entry.run.wrapping_add(1);
         entry.checking = false;
@@ -254,7 +258,8 @@ impl Sidebar {
         entry.freshness = None;
         controller.update(cx, |c, cx| {
             c.start(target.path.clone(), scope, String::new(), cx);
-        });
+            c.phase.busy()
+        })
     }
     pub(in crate::views::sidebar) fn restore_session_review(&mut self, cx: &mut Context<Self>) {
         if self.dashboard_open {

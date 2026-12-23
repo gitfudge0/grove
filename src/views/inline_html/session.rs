@@ -703,6 +703,14 @@ impl HtmlSession {
                 _ => None,
             }
         };
+        // Keep a dispatch error visible for this opening. A new delivery state
+        // takes precedence, and Back clears the message for the next opening.
+        if status.is_none()
+            && active.read(cx).workflow_actions_enabled
+            && !active.read(cx).workflow_status.is_empty()
+        {
+            return;
+        }
         self.set_workflow_actions_enabled(&reference, status.is_none(), cx);
         let label = status.map_or_else(
             || format!("Revision {}", plan.document.revision_id),
@@ -749,7 +757,7 @@ impl HtmlSession {
             match result {
                 Ok(()) => {
                     artifact.report_input = None;
-                    artifact.workflow_status = "Feedback submitted".into();
+                    artifact.workflow_status.clear();
                 }
                 Err(error) => artifact.workflow_status = error,
             }
@@ -762,14 +770,8 @@ impl HtmlSession {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        self.publication(reference, cx).update(cx, |artifact, cx| {
-            if artifact.workflow_actions_enabled == enabled { return; }
-            artifact.workflow_actions_enabled = enabled;
-            if let Some(surface) = &artifact.surface {
-                surface.native.report_theme(&format!("window.__groveWorkflowActionsEnabled={enabled};window.dispatchEvent(new Event('grove:action-state'));"), false);
-            }
-            cx.notify();
-        });
+        self.publication(reference, cx)
+            .update(cx, |artifact, cx| artifact.set_actions_enabled(enabled, cx));
     }
 
     pub(in crate::views) fn set_workflow_status(

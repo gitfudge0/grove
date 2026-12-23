@@ -689,6 +689,7 @@ pub(crate) enum CodexViewEvent {
     FileOpened,
     FileClosed,
     TaskJump,
+    ArtifactHandoff,
 }
 impl gpui::EventEmitter<CodexViewEvent> for CodexView {}
 

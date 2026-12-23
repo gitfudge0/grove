@@ -471,6 +471,76 @@ fn assert_linked_draft(fixture: &LinkedFixture, cx: &gpui::VisualTestContext) {
 }
 
 #[gpui::test]
+fn retained_change_feedback_returns_to_the_conversation_and_keeps_its_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::views::inline_html::{render_expanded, WorkflowAction};
+    use grove_core::change_description_store::{Source, Store};
+    use grove_core::codex::{Action, Provider};
+    for provider in [Provider::Codex, Provider::Claude] {
+        let (fixture, cx) = linked_fixture(cx, provider);
+        let store = Store::open().unwrap();
+        let description = frozen_description();
+        store.save(&description).unwrap();
+        let reference = cx.update(|window, cx| {
+            fixture.session.update(cx, |session, _| {
+                session.state.saved.thread_id = Some("thread".into());
+                store
+                    .bind(&session.state.saved.key, &Source::from(&description))
+                    .unwrap();
+            });
+            fixture.sidebar.update(cx, |sidebar, cx| {
+                sidebar.descriptions.open = sidebar.linked_description_key();
+                let (_, document, _) = sidebar.description_document().unwrap();
+                let reference = document
+                    .reopen(&fixture.session.read(cx).state.saved)
+                    .unwrap();
+                sidebar.sync_change_documents(window, cx);
+                reference
+            })
+        });
+        cx.run_until_parked();
+        let html = cx.update(|window, cx| {
+            fixture.sidebar.update(cx, |sidebar, cx| {
+                sidebar.sync_change_documents(window, cx);
+                sidebar.codex_views[&fixture.id].read(cx).html.clone()
+            })
+        });
+        cx.run_until_parked();
+        let send = |action: &str, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                assert!(render_expanded(window, cx).is_some());
+                html.update(cx, |_, cx| {
+                    cx.emit(WorkflowAction {
+                        reference: reference.clone(),
+                        action: action.into(),
+                        answers: std::collections::BTreeMap::new(),
+                        response: "Explain the webhook retry".into(),
+                    });
+                });
+            });
+            cx.run_until_parked();
+        };
+        send("copy-markdown", cx);
+        assert!(fixture
+            .actions
+            .try_iter()
+            .all(|a| !matches!(a, Action::ProjectPrompt { .. })));
+        send("feedback", cx);
+        assert!(fixture.actions.try_iter().any(|a| matches!(a, Action::ProjectPrompt { text, .. }
+            if text.contains("Explain the webhook retry") && text.contains(&description.snapshot.fingerprint))));
+        cx.update(|window, cx| {
+            assert!(render_expanded(window, cx).is_none());
+            assert_eq!(
+                fixture.sidebar.read(cx).selection,
+                Some(Selection::Session(fixture.id))
+            );
+        });
+        assert_linked_draft(&fixture, cx);
+    }
+}
+
+#[gpui::test]
 fn linked_session_panel_reopens_description_without_local_changes_or_attached_pr(
     cx: &mut gpui::TestAppContext,
 ) {

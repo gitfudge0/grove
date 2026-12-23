@@ -1,6 +1,6 @@
 //! Publish and reopen saved change analyses in their retained conversation's HTML viewer.
 use super::*;
-use crate::views::inline_html::WorkflowAction;
+use crate::views::inline_html::{PublicationView, WorkflowAction};
 use grove_core::{change_artifacts::ResultDocument, visuals::Reference};
 use std::sync::Arc;
 
@@ -203,6 +203,13 @@ impl Sidebar {
         if event.reference.scope != grove_core::visuals::digest(session_key.as_bytes()) {
             return;
         }
+        let Some(viewer) = self
+            .codex_views
+            .get(&id)
+            .and_then(|view| PublicationView::current(&view.read(cx).html, &event.reference, cx))
+        else {
+            return;
+        };
         let action = event.action.clone();
         let response = event.response.clone();
         let reference = event.reference.clone();
@@ -213,15 +220,18 @@ impl Sidebar {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.selection != Some(Selection::Session(id))
+                    || (action == "preview-pr" && !viewer.is_current(cx))
                     || this.change_artifacts.sessions.get(&id).is_none_or(|p| {
                         p.reference.as_ref() != Some(&reference) || !same(&p.document, &current)
                     })
                 {
                     return;
                 }
-                match check {
-                    Ok(()) => this
-                        .apply_change_document_action(id, current, &action, &response, window, cx),
+                match check.and_then(|()| {
+                    this.apply_change_document_action(id, current, &action, &response, window, cx)
+                }) {
+                    Ok(true) if viewer.dismiss(window, cx) => this.reveal_conversation(cx),
+                    Ok(_) => {}
                     Err(error) => this
                         .runtime
                         .read(cx)
@@ -242,12 +252,12 @@ impl Sidebar {
         response: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Result<bool, String> {
         match action {
             "feedback" if !response.trim().is_empty() => {
                 let Some(session) = self.runtime.read(cx).registry.read(cx).codex(id).cloned()
                 else {
-                    return;
+                    return Ok(false);
                 };
                 let text = format!(
                     "Feedback on {} (snapshot {}):\n\n{}",
@@ -255,9 +265,8 @@ impl Sidebar {
                     current.snapshot().fingerprint,
                     response
                 );
-                session.update(cx, |session, cx| {
-                    session.send(grove_core::codex::Action::Prompt(text), cx);
-                });
+                session.update(cx, |session, cx| session.project_prompt(text, cx))?;
+                return Ok(true);
             }
             "copy-markdown" => {
                 let markdown = match current {
@@ -267,19 +276,14 @@ impl Sidebar {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
             }
             "regenerate" => {
-                crate::views::inline_html::dismiss_expanded(window, cx);
-                match current {
-                    ResultDocument::Description(_) => {
-                        if let Some(key) = self.linked_description_key() {
-                            self.run_session_description(key, cx);
-                        }
-                    }
-                    ResultDocument::Review(_) => {
-                        if let Some(key) = self.linked_review_key() {
-                            self.run_review(&key, cx);
-                        }
-                    }
-                }
+                return Ok(match current {
+                    ResultDocument::Description(_) => self
+                        .linked_description_key()
+                        .is_some_and(|key| self.run_session_description(key, cx)),
+                    ResultDocument::Review(_) => self
+                        .linked_review_key()
+                        .is_some_and(|key| self.run_review(&key, cx)),
+                })
             }
             "preview-pr" if matches!(current, ResultDocument::Description(_)) => {
                 if let Some(key) = self.linked_description_key() {
@@ -288,6 +292,7 @@ impl Sidebar {
             }
             _ => {}
         }
+        Ok(false)
     }
 }
 

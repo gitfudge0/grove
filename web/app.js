@@ -534,8 +534,9 @@ function call(op,write=false,t={...target},id=operationId(),attachments=null) {
     pending.set(n,{resolve,reject,write,id})
   })
 }
-async function mutate(op,t={...target}) {
+async function mutate(op,t={...target},current) {
   const result=await call(op,true,t)
+  if(current&&!current())return result
   if(result.Started && key(t)===key()) select({...t,session:result.Started[1],turn:null})
   if(result.Done) notice(result.Done)
   return result
@@ -1199,36 +1200,54 @@ async function openArtifact(row){
   if(n!==paneVersion)return
   if(!digest.every((b,i)=>b===chunk.sha256[i]))throw new Error('Artifact verification failed')
   const plan=chunk.plan
+  const t={...target}
+  const actions=el('div',null,'actions')
+  const error=el('small')
+  error.setAttribute('role','alert')
+  // A late regeneration can navigate to a new session. Guard that navigation
+  // and the close against switching viewers, even when reopening this revision.
+  const current=()=>n===paneVersion&&$('panel').open&&key(t)===key()
+  async function handoff(command){
+    if(!current())return
+    const controls=actions.querySelectorAll('button')
+    for(const control of controls)control.disabled=true
+    error.remove()
+    try{
+      const result=await mutate({Plan:[plan.token,command]},t,current)
+      if(result.Done!=null&&current())$('panel').close()
+    }catch(e){
+      if(current()){
+        error.textContent=e.message
+        actions.append(error)
+      }
+    }finally{
+      for(const control of controls)control.disabled=false
+    }
+  }
   if(full()&&target.project&&plan?.change&&plan.token){
-    const t={...target}
-    const change=action=>mutate({Plan:[plan.token,{Change:action}]},t)
-    const actions=el('div',null,'actions')
     actions.append(panelAction('message-circle','Send feedback',()=>{
       const text=prompt('Feedback for this result')
-      if(text?.trim())return change({Feedback:text})
+      if(text?.trim())return handoff({Change:{Feedback:text}})
     }),panelAction('refresh','Regenerate',()=>{
-      if(confirm('Capture the latest changes and regenerate?'))return change('Regenerate')
+      if(confirm('Capture the latest changes and regenerate?'))return handoff({Change:'Regenerate'})
     }))
     if(plan.change.preview){
       const [url,body]=plan.change.preview
       const editor=el('textarea')
       editor.value=body
       actions.append(editor,panelAction('edit','Update PR description',()=>{
-        if(confirm('Replace the description of '+url+' with the edited text?'))return change({Publish:editor.value})
+        if(confirm('Replace the description of '+url+' with the edited text?'))return mutate({Plan:[plan.token,{Change:{Publish:editor.value}}]},t)
       }))
     }
-    $('pane').append(actions)
   }else if(!plan?.change&&agents()&&plan?.token){
-    const t={...target}
-    const actions=el('div',null,'actions')
     actions.append(panelAction('message-circle','Send feedback',()=>{
       const response=prompt('Feedback for this plan revision')
-      if(response)return mutate({Plan:[plan.token,{Feedback:{answers:{},response}}]},t)
+      if(response?.trim())return handoff({Feedback:{answers:{},response}})
     }),panelAction('check','Approve & implement',()=>{
-      if(confirm('Approve '+row.title+' on '+state.computer+'?'))return mutate({Plan:[plan.token,'Approve']},t)
+      if(confirm('Approve '+row.title+' on '+state.computer+'?'))return handoff('Approve')
     }))
-    $('pane').append(actions)
   }
+  if(actions.childElementCount)$('pane').append(actions)
   if(['png','jpg','jpeg','webp','gif'].includes(row.extension)){
     const img=el('img')
     img.src=artifactUrl=URL.createObjectURL(new Blob([data],{type:'image/'+row.extension}))

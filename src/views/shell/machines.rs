@@ -315,6 +315,7 @@ pub(crate) struct Machines {
     awaiting_checkout: bool,
     screen: terminal_panel::Screen,
     pending: Option<Op>,
+    pending_artifact: Option<artifact_panel::PendingHandoff>,
     pending_workspace: Option<u64>,
     closing_session: Option<u64>,
     confirm: Option<Op>,
@@ -491,6 +492,7 @@ impl Machines {
             awaiting_checkout: false,
             screen: Default::default(),
             pending: None,
+            pending_artifact: None,
             pending_workspace: None,
             closing_session: None,
             confirm: None,
@@ -639,6 +641,7 @@ impl Machines {
         self.trees.clear();
         self.confirm = None;
         self.pending_context = None;
+        self.interrupt_artifact_handoff(cx);
         self.status = if self.pending.take().is_some() {
             "Outcome unknown. Check host state before repeating the action.".into()
         } else {
@@ -942,6 +945,7 @@ impl Machines {
                 self.artifacts = Default::default();
                 self.buffer.clear();
                 self.pending_context = None;
+                self.interrupt_artifact_handoff(cx);
                 self.pending = None;
                 self.awaiting_checkout = false;
                 self.online = false;
@@ -1177,6 +1181,13 @@ impl Machines {
             }
             Update::Reply(response) => {
                 let sent = self.pending.take();
+                if matches!(sent, Some(Op::Plan(..)))
+                    && !self.finish_artifact_handoff(&response, w, cx)
+                    && matches!(response, Response::Started(..))
+                {
+                    self.status.clear();
+                    return;
+                }
                 if self.pending_workspace != self.target.local_workspace
                     && (sent.is_some() || matches!(response, Response::Started(..)))
                 {

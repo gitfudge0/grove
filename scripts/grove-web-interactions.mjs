@@ -170,6 +170,7 @@ export async function testLayout({send,evaluate,capture,until}) {
   // change is delivered. Focusing a hidden Done button would do nothing.
   await until('innerWidth===1360 && document.getElementById("rail").getClientRects().length>0')
   await testSessionCards({send,evaluate,capture})
+  await testArtifactHandoffs({evaluate,until})
   await testHeaderTasks({send,evaluate,capture})
   await testReadingPosition({send,evaluate,capture})
   await testNotices({send,evaluate,capture})
@@ -182,6 +183,98 @@ export async function testLayout({send,evaluate,capture,until}) {
   await testReviewTray({send,evaluate,capture})
   await testTranscript({evaluate,capture,send})
   console.log('PASS native session fixture, both themes, desktop, tablet and mobile geometry')
+}
+
+async function testArtifactHandoffs({evaluate,until}){
+  assert(await evaluate('testLink.fixture'))
+  const html=Buffer.from('<h1>Result</h1>')
+  const chunk={id:'result',offset:0,total:html.length,data:html.toString('base64url'),
+    sha256:[...new Uint8Array(await crypto.subtle.digest('SHA-256',html))]}
+  const open=async plan=>{
+    await evaluate(`(async()=>{
+      const respond=response=>testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response})})
+      document.querySelector('#shortcuts [aria-label="Artifacts"]').click()
+      if(testLink.reply.Artifacts?.List?.offset!==0)throw Error('Expected artifact list request')
+      respond({Artifacts:{List:{rows:[{id:'result',title:'Snapshot',group:'Documents'}]}}})
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+      document.querySelector('#pane>button').click()
+      if(testLink.reply.Artifacts?.Read?.id!=='result')throw Error('Expected artifact read request')
+      respond({Artifacts:{Chunk:${JSON.stringify({...chunk,plan})}}})
+    })()`)
+    await until('!!document.querySelector("#panel[open] #pane iframe")')
+  }
+  const submit=(label,answer)=>evaluate(`(()=>{
+    const {confirm,prompt}=window
+    try{
+      window.confirm=window.prompt=()=>${JSON.stringify(answer)}
+      const previous=testLink.seq
+      document.querySelector('#pane button[title="${label}"]').click()
+      if(testLink.seq!==previous)return [testLink.seq,testLink.reply.Plan]
+    }finally{Object.assign(window,{confirm,prompt})}
+  })()`)
+  const reply=(sequence,response)=>evaluate(`testLink.onmessage({data:JSON.stringify(${JSON.stringify({version:1,sequence,response})})})`)
+  const visible=()=>evaluate('document.querySelector("#panel").open')
+  const plan={token:'plan-r1'}
+  const review={token:'review-r1',change:{markdown:'Review'}}
+  const description={token:'description-r1',change:{markdown:'Description',preview:['example','Proposed body']}}
+  const draft=await evaluate('document.querySelector("#draft").value')
+  await evaluate('document.querySelector("#draft").value="A separate draft"')
+  await open(plan)
+  assert.equal(await submit('Approve & implement',false),undefined)
+  assert.equal(await submit('Send feedback','  '),undefined)
+  const [failed]=await submit('Approve & implement',true)
+  assert(await visible())
+  assert.equal(await submit('Approve & implement',true),undefined,'duplicate while pending')
+  await reply(failed,{Error:'Stale plan'})
+  assert(await visible(),'rejected submissions keep the viewer')
+  assert.equal(await evaluate('document.querySelector("#pane [role=alert]").textContent'),'Stale plan')
+  for(const provider of ['codex','claude']){
+    await evaluate(`(()=>{
+      const message=structuredClone(sessionFixture)
+      message.response.State.conversation.provider='${provider}'
+      testLink.onmessage({data:JSON.stringify(message)})
+    })()`)
+    for(const [artifact,label,answer,expected] of [
+      [plan,'Approve & implement',true,'Approve'],
+      [plan,'Send feedback','More detail',{Feedback:{answers:{},response:'More detail'}}],
+      [review,'Send feedback','Check this',{Change:{Feedback:'Check this'}}],
+      [description,'Send feedback','Revise',{Change:{Feedback:'Revise'}}]
+    ]){
+      if(!await visible())await open(artifact)
+      const [id,command]=await submit(label,answer)
+      assert.deepEqual(command,[artifact.token,expected])
+      await reply(id,{Done:'Dispatched to host'})
+      assert(!await visible(),'accepted '+label+' closes '+artifact.token)
+      assert.equal(await evaluate('document.querySelector("#draft").value'),'A separate draft')
+    }
+  }
+  await evaluate('document.querySelector("#draft").value='+JSON.stringify(draft))
+  await open(description)
+  const [update]=await submit('Update PR description',true)
+  await reply(update,{Done:'PR description updated'})
+  assert(await visible(),'publication is separate from conversation feedback')
+  const [generation,selected]=await evaluate('[sessionFixture.response.State.generation,sessionFixture.response.State.selected]')
+  for(const [label,answer,response] of [
+    ['Send feedback','Feedback',{Done:'Feedback dispatched'}],
+    ['Regenerate',true,{Started:[generation,selected+1,'late']}]
+  ]){
+    const [late]=await submit(label,answer)
+    await evaluate('document.querySelector("#close").click()')
+    await open(description)
+    await reply(late,response)
+    assert(await visible(),'late '+label+' cannot close a reopened copy')
+  }
+  const [regen,command]=await submit('Regenerate',true)
+  assert.deepEqual(command,[description.token,{Change:'Regenerate'}])
+  await reply(regen,{Started:[generation,selected,'active']})
+  assert(!await visible(),'regeneration returns to the retained session')
+  assert(await evaluate('testLink.subscription!==sessionFixture.sequence && testLink.destination.session===sessionFixture.response.State.selected'))
+  // Regeneration subscribed again. Subsequent fixtures clone either snapshot.
+  await evaluate(`(()=>{
+    testLink.snapshot.sequence=sessionFixture.sequence=testLink.subscription
+    testLink.onmessage({data:JSON.stringify(sessionFixture)})
+  })()`)
+  console.log('PASS artifact approval, feedback, regeneration, rejection and stale replies')
 }
 
 async function testImageDelivery({send,evaluate,capture}){

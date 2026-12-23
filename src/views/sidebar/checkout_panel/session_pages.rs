@@ -39,7 +39,7 @@ impl Sidebar {
         )
     }
 
-    pub(in crate::views::sidebar) fn finish_task_jump(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::views::sidebar) fn reveal_conversation(&mut self, cx: &mut Context<Self>) {
         if self.checkout_panel.frame.is_some_and(|f| f.single) {
             self.checkout_panel.width_override = None;
             self.checkout_panel.panel_motion = None;

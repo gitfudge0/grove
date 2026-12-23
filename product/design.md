@@ -350,6 +350,14 @@ reader input and canvas camera state survive navigation. Source-file changes nev
 replace a saved publication. Missing/corrupt bundle failures show a source-attached
 explanation without a futile Retry; browser handoff is disabled until bytes load.
 
+When the owning session accepts work from an artifact, close only the viewer
+that sent it and reveal the conversation. This applies to plan approval,
+decision changes, submitted feedback and regeneration. Follow the session
+returned by regeneration. On narrow windows, dismiss the covering Session or
+Artifacts page. Preserve the conversation draft. A late reply must leave a
+reopened viewer or a newer selection alone. Drafting, reviewing a response,
+copying, PR publication, cancellation and rejected requests keep the viewer open.
+
 Agent-requested screenshot previews remain available through isolated native
 capture using the same theme/fonts/zoom, reduced-motion and offline rules. They
 must not steal focus or mutate a live document. Capture dimensions, diagnostics and

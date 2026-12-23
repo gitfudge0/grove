@@ -1196,6 +1196,134 @@ fn selection_reference_preview_is_bounded_at_narrow_width_and_zoom(cx: &mut gpui
     }
 }
 
+fn open_artifact(
+    view: &Entity<CodexView>,
+    reference: &grove_core::visuals::Reference,
+    cx: &mut gpui::VisualTestContext,
+) {
+    cx.update(|window, cx| {
+        let html = view.read(cx).html.clone();
+        html.update(cx, |html, cx| html.open_published(reference, window, cx));
+    });
+    draw(cx);
+    assert!(artifact_open(cx));
+}
+
+fn artifact_open(cx: &mut gpui::VisualTestContext) -> bool {
+    cx.update(|window, cx| crate::views::inline_html::render_expanded(window, cx).is_some())
+}
+
+#[gpui::test]
+fn plan_handoff_returns_to_conversation_but_saving_a_draft_does_not(cx: &mut gpui::TestAppContext) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, actions, updates) = fixture(cx);
+        let mut state = snapshot();
+        state.saved.provider = provider;
+        state.saved.rich_plans = serde_json::from_value(json!({"revisions":[
+            {"message_id":"first", "source":"plan", "assets":[],
+             "document":{"schema_version":1,"plan_id":"handoff","revision_id":"r1",
+                "title":"Deployment","markdown":"Choose an audience",
+                "decisions":[{"id":"rollout","prompt":"Who receives it first?",
+                    "options":[{"id":"pilot","label":"Pilot","description":"Start small"}]}]}},
+            {"message_id":"second", "source":"plan", "assets":[],
+             "document":{"schema_version":1,"plan_id":"handoff","revision_id":"r2",
+                "title":"Deployment","markdown":"Start with the pilot group.",
+                "finalized_from":{"revision_id":"r1","answers":{"rollout":"Pilot"}}}}
+        ]}))
+        .unwrap();
+        let previous = &mut state.saved.rich_plans.revisions[0].review;
+        previous.delivery = grove_core::rich_plan::ResponseDelivery::Sent { id: 1 };
+        previous.submitted_answers = Some([("rollout".into(), "Pilot".into())].into());
+        state.saved.draft = "Separate draft".into();
+        grove_core::rich_plan::publish_missing(&mut state.saved);
+        let reference = state.saved.rich_plans.revisions[1]
+            .publication
+            .clone()
+            .unwrap();
+        updates.send(state).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(40));
+        draw(cx);
+        let emit = |action: &str, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |view, cx| {
+                view.html.update(cx, |_, cx| {
+                    cx.emit(crate::views::inline_html::WorkflowAction {
+                        reference: reference.clone(),
+                        action: action.into(),
+                        answers: std::collections::BTreeMap::new(),
+                        response: if action == "plan-draft" {
+                            "{}"
+                        } else {
+                            "Clarify the checks"
+                        }
+                        .into(),
+                    });
+                });
+            });
+            cx.run_until_parked();
+        };
+        open_artifact(&view, &reference, cx);
+        emit("plan-draft", cx);
+        assert!(artifact_open(cx));
+        assert!(actions
+            .try_iter()
+            .any(|a| matches!(a, Action::SavePlanArtifactDraft { .. })));
+        emit("feedback", cx);
+        assert!(actions
+            .try_iter()
+            .any(|a| matches!(a, Action::PlanArtifactFeedback { .. })));
+        assert!(
+            !artifact_open(cx),
+            "{provider:?} feedback left the plan open"
+        );
+        open_artifact(&view, &reference, cx);
+        emit("change-decisions", cx);
+        assert!(actions
+            .try_iter()
+            .any(|a| matches!(a, Action::ChangePlanArtifactDecisions { .. })));
+        assert!(
+            !artifact_open(cx),
+            "{provider:?} decision request left the plan open"
+        );
+        // Feedback can be exhausted on a finalized plan that still allows approval.
+        view.update(cx, |view, cx| {
+            view.session.update(cx, |session, cx| {
+                session.state.saved.rich_plans.revisions[1].review.delivery =
+                    grove_core::rich_plan::ResponseDelivery::Sent { id: 2 };
+                cx.notify();
+            });
+        });
+        open_artifact(&view, &reference, cx);
+        emit("feedback", cx);
+        assert!(
+            artifact_open(cx),
+            "{provider:?} duplicate response closed the plan"
+        );
+        assert!(!actions
+            .try_iter()
+            .any(|a| matches!(a, Action::PlanArtifactFeedback { .. })));
+        emit("approve", cx);
+        assert!(actions
+            .try_iter()
+            .any(|a| matches!(a, Action::ApprovePlanArtifact { .. })));
+        assert!(
+            !artifact_open(cx),
+            "{provider:?} approval left the plan open"
+        );
+        open_artifact(&view, &reference, cx);
+        drop(actions);
+        emit("approve", cx);
+        assert!(
+            artifact_open(cx),
+            "a disconnected handoff must stay visible"
+        );
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.session.read(cx).state.saved.draft.clone()),
+            "Separate draft"
+        );
+    }
+}
+
 fn verify_report_feedback_owner(provider: codex::Provider, cx: &mut gpui::TestAppContext) {
     let (view, cx, actions, updates) = fixture(cx);
     let mut response = snapshot();
@@ -1227,12 +1355,22 @@ fn verify_report_feedback_owner(provider: codex::Provider, cx: &mut gpui::TestAp
     };
     let mut foreign = reference.clone();
     foreign.scope = "0".repeat(64);
+    open_artifact(&view, &reference, cx);
     emit(foreign, cx);
+    assert!(artifact_open(cx));
     assert!(!actions
         .try_iter()
         .any(|a| matches!(a, Action::ProjectPrompt { .. })));
-    emit(reference, cx);
+    emit(reference.clone(), cx);
     assert!(actions.try_iter().any(|a| matches!(a,Action::ProjectPrompt{text,..} if text.contains("Clarify the third result.") && text.contains("Delivery report"))));
+    assert!(
+        !artifact_open(cx),
+        "{provider:?} report feedback left the viewer open"
+    );
+    open_artifact(&view, &reference, cx);
+    drop(actions);
+    emit(reference, cx);
+    assert!(artifact_open(cx), "a rejected report must stay visible");
     assert_eq!(
         view.read_with(cx, |view, cx| view
             .session

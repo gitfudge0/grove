@@ -7,7 +7,8 @@ use crate::{
 };
 use gpui::Focusable;
 use gpui_component::input::{Input, InputState};
-pub(super) type Dispatch = Rc<dyn Fn(Command, &mut App) -> Result<(), String>>;
+pub(super) type Dispatch =
+    Rc<dyn Fn(Command, Option<RemoteHandoff>, &mut App) -> Result<(), String>>;
 struct Preview {
     url: String,
     input: Entity<InputState>,
@@ -83,6 +84,7 @@ impl Render for Preview {
                                 let body = this.input.read(cx).value().to_string();
                                 this.status = match (this.send)(
                                     Command::Change(ChangeAction::Publish(body)),
+                                    None,
                                     cx,
                                 ) {
                                     Ok(()) => {

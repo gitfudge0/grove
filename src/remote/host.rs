@@ -654,9 +654,11 @@ impl Host {
                                     doc.snapshot().fingerprint,
                                     text
                                 );
-                                session.update(cx, |s, cx| {
-                                    s.send(grove_core::provider::Action::Prompt(text), cx)
-                                });
+                                session
+                                    .update(cx, |s, cx| {
+                                        s.try_send(grove_core::provider::Action::Prompt(text), cx)
+                                    })
+                                    .map_err(anyhow::Error::msg)?;
                                 Ok(Some(Response::Done("Feedback dispatched".into())))
                             }
                         }
@@ -1269,7 +1271,8 @@ impl Host {
                     let action = match op {
                         Op::Plan(token, command) => {
                             ensure!(grant.access>=Access::Agents && snap.saved.cwd==t.checkout,"Session unavailable");
-                            command.action(&snap.saved,&token)?
+                            let action = command.action(&snap.saved, &token)?;
+                            return session.try_send(action, cx).map_err(anyhow::Error::msg);
                         }
                         Op::Session(SessionCommand::Clear)=>{
                             ensure!(!attachments::occupied(&snap.saved),"The host has an unsent draft");

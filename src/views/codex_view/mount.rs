@@ -4,6 +4,8 @@ use super::{
     composer_placeholder, image_from_url, Action, Cell, CodexSession, CodexView, CodexViewEvent,
     ComposerMenu, HashMap, HashSet, InputEvent, InputState, Rc, TurnHistory,
 };
+use crate::remote::artifacts::plan::Command as PlanCommand;
+use crate::views::inline_html::PublicationView;
 use gpui::AppContext as _;
 use gpui::{Context, Entity, Window};
 
@@ -198,7 +200,7 @@ impl CodexView {
         subscriptions.push(cx.subscribe_in(
             &html,
             window,
-            |this, _, event: &super::super::inline_html::WorkflowAction, window, cx| {
+            |this, html, event: &super::super::inline_html::WorkflowAction, window, cx| {
                 let state = &this.session.read(cx).state;
                 let Some(revision) = state
                     .saved
@@ -227,36 +229,72 @@ impl CodexView {
                 if this.transcript_only() || !revision.actionable_in(&state.saved.key) {
                     return;
                 }
-                let action = match event.action.as_str() {
-                    "approve" => Action::ApprovePlanArtifact {
-                        reference: event.reference.clone(),
-                    },
-                    "change-decisions" => Action::ChangePlanArtifactDecisions {
-                        reference: event.reference.clone(),
-                    },
-                    "plan-draft" => Action::SavePlanArtifactDraft {
-                        reference: event.reference.clone(),
-                        answers: event.answers.clone(),
-                        comments: event.response.clone(),
-                    },
-                    "feedback" => Action::PlanArtifactFeedback {
-                        reference: event.reference.clone(),
+                // A late draft is allowed to drain after Back. It never sends work.
+                if event.action == "plan-draft" {
+                    this.session.update(cx, |session, cx| {
+                        session.send(
+                            Action::SavePlanArtifactDraft {
+                                reference: event.reference.clone(),
+                                answers: event.answers.clone(),
+                                comments: event.response.clone(),
+                            },
+                            cx,
+                        );
+                    });
+                    return;
+                }
+                let Some(viewer) = PublicationView::current(html, &event.reference, cx) else {
+                    return;
+                };
+                if state.status == grove_core::codex::Status::Disconnected
+                    || state.saved.pending_edit.is_some()
+                {
+                    html.update(cx, |html, cx| {
+                        html.set_workflow_status(
+                            &event.reference,
+                            "Reconnect before sending a plan response.".into(),
+                            cx,
+                        );
+                    });
+                    return;
+                }
+                let command = match event.action.as_str() {
+                    "approve" => PlanCommand::Approve,
+                    "change-decisions" => PlanCommand::ChangeDecisions,
+                    "feedback" => PlanCommand::Feedback {
                         answers: event.answers.clone(),
                         response: event.response.clone(),
                     },
                     _ => return,
                 };
-                this.session
-                    .update(cx, |session, cx| session.send(action, cx));
+                let action = command
+                    .for_revision(&state.saved, revision)
+                    .map_err(|e| e.to_string());
+                match action.and_then(|action| {
+                    this.session
+                        .update(cx, |session, cx| session.try_send(action, cx))
+                }) {
+                    Ok(()) => {
+                        if viewer.dismiss(window, cx) {
+                            cx.emit(CodexViewEvent::ArtifactHandoff);
+                        }
+                    }
+                    Err(error) => html.update(cx, |html, cx| {
+                        html.set_workflow_status(&event.reference, error, cx);
+                    }),
+                }
             },
         ));
         subscriptions.push(cx.subscribe_in(
             &html,
             window,
-            |this, html, feedback: &super::super::inline_html::ReportFeedback, _, cx| {
+            |this, html, feedback: &super::super::inline_html::ReportFeedback, window, cx| {
                 let saved = &this.session.read(cx).state.saved;
                 let reference = &feedback.reference;
-                let valid = !this.transcript_only()
+                let viewer = PublicationView::current(html, reference, cx);
+                let valid = viewer.is_some()
+                    && !feedback.text.trim().is_empty()
+                    && !this.transcript_only()
                     && reference.scope == grove_core::visuals::digest(saved.key.as_bytes())
                     && reference.presentation.mode == grove_core::visuals::Presentation::Document
                     && saved.visuals.contains(reference);
@@ -271,9 +309,13 @@ impl CodexView {
                 } else {
                     Err("Reopen this report in its owning conversation to send feedback.".into())
                 };
+                let submitted = result.is_ok();
                 html.update(cx, |html, cx| {
                     html.finish_report_feedback(reference, result, cx);
                 });
+                if submitted && viewer.is_some_and(|viewer| viewer.dismiss(window, cx)) {
+                    cx.emit(CodexViewEvent::ArtifactHandoff);
+                }
             },
         ));
         subscriptions.push(cx.observe(&html, |this, _, cx| {

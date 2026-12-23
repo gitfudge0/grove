@@ -49,8 +49,8 @@ impl Sidebar {
                 CodexViewEvent::DescribeChanges(preference, source) if matches!(this.selection, Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id) => {
                     this.invoke_description_skill(preference.clone(), source.clone(), cx);
                 }
-                CodexViewEvent::TaskJump if matches!(this.selection, Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id) => {
-                    this.finish_task_jump(cx);
+                CodexViewEvent::TaskJump | CodexViewEvent::ArtifactHandoff if matches!(this.selection, Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id) => {
+                    this.reveal_conversation(cx);
                 }
                 CodexViewEvent::FileOpened if matches!(this.selection, Some(Selection::Session(selected) | Selection::Home(selected)) if selected == id) => {
                     this.files_active = true;

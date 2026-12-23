@@ -588,7 +588,9 @@ impl Sidebar {
                         window,
                         cx,
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.run_review(&target, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_review(&target, cx);
+                    })),
                 );
         }
         if entry.result.is_some() && !busy && entry.error.is_none() {

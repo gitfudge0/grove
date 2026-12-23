@@ -214,6 +214,168 @@ fn connected_pages_follow_access_and_preserve_the_conversation(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::remote::artifacts::{
+        plan::{Change, Plan},
+        Reply, Row,
+    };
+    use crate::views::inline_html::tests::remote_document_action as act;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
+    use gpui::AppContext as _;
+    use sha2::{Digest, Sha256};
+
+    cx.update(super::super::tests::init);
+    for (provider, action, narrow) in [
+        (Provider::Codex, "approve", true),
+        (Provider::Claude, "change-decisions", false),
+        (Provider::Claude, "feedback", true),
+        (Provider::Codex, "regenerate", false),
+    ] {
+        let (tx, rx) = std::sync::mpsc::sync_channel(32);
+        let (panel, cx) = cx.add_window_view(|w, cx| {
+            let runtime = cx.new(crate::runtime::Runtime::new);
+            let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+            let mut p = Machines::new(service, false, w, cx);
+            populate(&mut p, provider, w, cx);
+            p.worker = Some(tx);
+            p.set_session_width(if narrow { 420. } else { 1100. });
+            p.checkout_width_override = true;
+            let page = if action == "approve" {
+                PanePage::Session
+            } else {
+                PanePage::Artifacts
+            };
+            p.pane_action(&pane::Action::Select(page), w, cx);
+            p.sync_artifacts();
+            p
+        });
+        let request = || {
+            rx.try_iter()
+                .find_map(|(_, job)| match job {
+                    client::Job::Command(Request {
+                        id,
+                        op: Op::Artifacts(_),
+                        ..
+                    }) => Some(id),
+                    _ => None,
+                })
+                .expect("expected a request for the artifact")
+        };
+        cx.update(|w, cx| {
+            let row = Row {
+                anchor: None,
+                delivery_links: vec![],
+                is_plan: action != "regenerate",
+                id: "a".into(),
+                group: "group".into(),
+                title: "Proposal".into(),
+                kind: "Document".into(),
+                updated_at: 1,
+                extension: None,
+            };
+            panel.update(cx, |p, cx| {
+                p.artifact_reply(
+                    request(),
+                    Response::Artifacts(Reply::List {
+                        rows: vec![row],
+                        next: None,
+                    }),
+                    cx,
+                );
+            });
+            let open = |cx: &mut gpui::App| {
+                let windows = cx.windows();
+                panel.update(cx, |p, cx| {
+                    let view = p.conversation_view().unwrap().entity_id();
+                    p.open_transcript_artifact(view, "a".into(), cx);
+                    let bytes = b"<html>Proposal</html>";
+                    p.artifact_reply(
+                        request(),
+                        Response::Artifacts(Reply::Chunk {
+                            plan: Some(Plan {
+                                token: Some("current".into()),
+                                revision: "r1".into(),
+                                change: (action == "regenerate").then(|| Change {
+                                    markdown: "Review".into(),
+                                    preview: None,
+                                }),
+                            }),
+                            id: "a".into(),
+                            offset: 0,
+                            total: bytes.len(),
+                            sha256: Sha256::digest(bytes).into(),
+                            data: B64.encode(bytes),
+                        }),
+                        cx,
+                    );
+                });
+                cx.windows()
+                    .into_iter()
+                    .find(|h| !windows.contains(h))
+                    .unwrap()
+            };
+            if action == "regenerate" {
+                let previous = open(cx);
+                assert!(!act(previous, action, cx).0);
+                previous.update(cx, |_, w, _| w.remove_window()).unwrap();
+                let reopened = open(cx);
+                panel.update(cx, |p, cx| {
+                    p.receive(
+                        Update::Reply(Response::Started("g".into(), 3, "previous".into())),
+                        w,
+                        cx,
+                    );
+                });
+                assert_eq!(panel.read(cx).target.session, 1);
+                assert!(cx.windows().contains(&reopened));
+                reopened.update(cx, |_, w, _| w.remove_window()).unwrap();
+            }
+            let sender = open(cx);
+            let other = open(cx);
+            assert!(!act(sender, action, cx).0);
+            assert!(!act(sender, action, cx).0);
+            assert_eq!(
+                rx.try_iter()
+                    .filter(|(_, j)| matches!(
+                        j,
+                        client::Job::Command(Request {
+                            op: Op::Plan(..),
+                            ..
+                        })
+                    ))
+                    .count(),
+                1
+            );
+            assert!(cx.windows().contains(&sender));
+            panel.update(cx, |p, cx| {
+                p.receive(Update::Reply(Response::Error("Session busy".into())), w, cx);
+            });
+            assert_eq!(act(sender, "inspect", cx), (true, "Session busy".into()));
+            assert!(!act(sender, action, cx).0);
+            let response = if action == "regenerate" {
+                Response::Started("g".into(), 2, "operation".into())
+            } else {
+                Response::Done("Dispatched to host".into())
+            };
+            panel.update(cx, |p, cx| p.receive(Update::Reply(response), w, cx));
+            assert!(
+                !cx.windows().contains(&sender),
+                "{provider:?} {action} stayed open"
+            );
+            assert!(cx.windows().contains(&other));
+            assert_eq!(
+                panel.read(cx).target.session,
+                if action == "regenerate" { 2 } else { 1 }
+            );
+            assert_eq!(panel.read(cx).checkout_visible(), !narrow);
+            other.update(cx, |_, w, _| w.remove_window()).unwrap();
+        });
+    }
+}
+
+#[gpui::test]
 fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
     cx: &mut gpui::TestAppContext,
 ) {

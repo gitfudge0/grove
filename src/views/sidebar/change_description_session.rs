@@ -277,7 +277,7 @@ impl Sidebar {
         &mut self,
         target: Key,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if let Some(scope) = self
             .descriptions
             .entries
@@ -291,7 +291,7 @@ impl Sidebar {
             if let Ok(source) = source.normalized() {
                 if let Some((id, active)) = self.active_description_for_source(&source, cx) {
                     self.open_description_session(id, active, cx);
-                    return;
+                    return true;
                 }
             }
         }
@@ -299,22 +299,22 @@ impl Sidebar {
             Ok(store) => store,
             Err(error) => {
                 self.description_error(error, cx);
-                return;
+                return false;
             }
         };
         let Some(entry) = self.descriptions.entries.get_mut(&target) else {
-            return;
+            return false;
         };
         if entry.cancel.is_some() || entry.publishing {
             self.descriptions.open = Some(target);
-            return;
+            return false;
         }
         let (Some(id), Some(session_key), Some(scope)) = (
             entry.session,
             entry.session_key.clone(),
             entry.scope.clone(),
         ) else {
-            return;
+            return false;
         };
         self.descriptions.revision = self.descriptions.revision.wrapping_add(1);
         let run = self.descriptions.revision;
@@ -403,6 +403,7 @@ impl Sidebar {
             });
         })
         .detach();
+        true
     }
 
     pub(super) fn retire_description_request(

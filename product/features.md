@@ -129,6 +129,8 @@ Authored HTML artifacts default to the shared document UI in both preview and pu
 
 Report comments can be entered in the viewer. A response composed inside an authored report opens in an editable native field. Send feedback submits that field to the owning conversation and preserves its composer draft.
 
+When Grove accepts feedback, plan approval, a request to change decisions or regeneration, the artifact closes and the conversation appears. Saving a comment or reviewing a response keeps the artifact open. A rejected request leaves the viewer available for correction.
+
 The app generates plan, description and review HTML from validated workflow content. These documents use the same bundled design as reports. Their native viewer accepts bounded responses only for the opened immutable publication. The workflow owner validates the action, session, revision and current state. Browser exports retain local reading and copying. Host actions require the owning conversation.
 
 Historical complete HTML fences and local files marked as integrated reports are converted during session restoration. The conversion keeps the original message and uses its owning session, message and source position or link as the publication identity. The report remains available after a linked source moves or changes. A conversion failure leaves the original available and displays the error. Converted reports identify unavailable historical provenance.

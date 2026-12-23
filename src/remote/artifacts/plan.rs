@@ -129,20 +129,23 @@ pub(crate) fn resolve(
 }
 impl Command {
     pub(crate) fn action(self, saved: &SavedSession, token: &str) -> Result<Action> {
-        let (plan, reference) = saved
+        let plan = saved
             .rich_plans
             .revisions
             .iter()
             .find_map(|plan| {
                 let reference = plan.publication.as_ref()?;
-                (anchor(&reference.publication_id) == token).then_some((plan, reference))
+                (anchor(&reference.publication_id) == token).then_some(plan)
             })
             .context("Plan unavailable")?;
-        ensure!(
-            current(saved, plan),
-            "Open the current plan revision on the host"
-        );
-        let reference = reference.clone();
+        self.for_revision(saved, plan)
+    }
+
+    /// Both native viewers must check eligibility before acknowledging a handoff.
+    /// A finalized revision can still be approved after feedback was submitted.
+    pub(crate) fn for_revision(self, saved: &SavedSession, plan: &PlanRevision) -> Result<Action> {
+        ensure!(current(saved, plan), "Open the current plan revision");
+        let reference = plan.publication.clone().context("Plan unavailable")?;
         match self {
             Self::Change(_) => bail!("Not a plan action"),
             Self::Approve | Self::ChangeDecisions => {
@@ -173,9 +176,13 @@ impl Command {
                     "Plan response too large"
                 );
                 let mut plans = saved.rich_plans.clone();
-                plans
+                let (_, _, complete) = plans
                     .record_artifact_feedback(&reference, &answers, &response)
                     .map_err(anyhow::Error::msg)?;
+                ensure!(
+                    !response.trim().is_empty() || (complete && !answers.is_empty()),
+                    "Enter feedback or answer the plan decisions before sending"
+                );
                 Ok(Action::PlanArtifactFeedback {
                     reference,
                     answers,
@@ -235,6 +242,15 @@ mod tests {
                 matches!(Command::Approve.action(&saved,&token),Ok(Action::ApprovePlanArtifact { reference: r }) if r==reference)
             );
             assert!(Command::Approve.action(&saved, "unrelated").is_err());
+            let feedback = Command::Feedback {
+                answers: BTreeMap::new(),
+                response: "Explain the next step".into(),
+            };
+            assert!(feedback.clone().action(&saved, &token).is_ok());
+            let mut submitted = saved.clone();
+            submitted.rich_plans.revisions[0].review.delivery = ResponseDelivery::Sent { id: 1 };
+            assert!(feedback.action(&submitted, &token).is_err());
+            assert!(Command::Approve.action(&submitted, &token).is_ok());
             saved.rich_plans.revisions[0].inherited = true;
             assert!(Command::Approve.action(&saved, &token).is_err());
             saved.rich_plans.revisions[0].inherited = false;

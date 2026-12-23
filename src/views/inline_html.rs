@@ -381,6 +381,7 @@ pub(super) fn oversized_card(
 #[derive(Default)]
 pub(super) struct HtmlUi {
     expanded: Option<WeakEntity<HtmlArtifact>>,
+    opening: u64,
     owner: Option<EntityId>,
     selected: Option<EntityId>,
     blocked: bool,
@@ -472,6 +473,35 @@ pub(super) fn dismiss_expanded(window: &mut Window, cx: &mut App) -> bool {
     };
     artifact.update(cx, |artifact, cx| artifact.toggle_expand(window, cx));
     true
+}
+
+/// Publications are retained across Back and reopen. An asynchronous check for
+/// one opening must never dismiss a later opening, even of the same revision.
+pub(super) struct PublicationView(u64);
+
+impl PublicationView {
+    pub(super) fn current(
+        session: &Entity<HtmlSession>,
+        reference: &grove_core::visuals::Reference,
+        cx: &App,
+    ) -> Option<Self> {
+        let ui = cx.try_global::<HtmlUi>()?;
+        let artifact = ui.expanded.as_ref()?.upgrade()?;
+        let artifact = artifact.read(cx);
+        (ui.owner == Some(session.entity_id())
+            && artifact.workflow_actions_enabled
+            && artifact.publication.as_ref() == Some(reference))
+        .then_some(Self(ui.opening))
+    }
+
+    pub(super) fn is_current(&self, cx: &App) -> bool {
+        cx.try_global::<HtmlUi>()
+            .is_some_and(|ui| ui.opening == self.0 && ui.expanded.is_some())
+    }
+
+    pub(super) fn dismiss(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.is_current(cx) && dismiss_expanded(window, cx)
+    }
 }
 
 pub(super) fn render_expanded(_window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -645,6 +675,33 @@ pub(super) struct RemotePlan {
     pub dispatch: remote_preview::Dispatch,
 }
 
+/// A reply belongs to the particular window that submitted the work. Neither
+/// handle keeps a closed window alive or resolves to a reopened publication.
+pub(super) struct RemoteHandoff {
+    window: gpui::AnyWindowHandle,
+    viewer: WeakEntity<HtmlArtifact>,
+}
+
+impl RemoteHandoff {
+    pub(super) fn close(self, cx: &mut App) -> Option<bool> {
+        self.window
+            .update(cx, |_, window, _| {
+                let active = window.is_window_active();
+                window.remove_window();
+                active
+            })
+            .ok()
+    }
+
+    pub(super) fn fail(self, message: String, allow_retry: bool, cx: &mut App) {
+        let _ = self.viewer.update(cx, |viewer, cx| {
+            viewer.workflow_status = message;
+            viewer.set_actions_enabled(allow_retry, cx);
+            cx.notify();
+        });
+    }
+}
+
 pub(super) fn open_remote_publication(
     title: String,
     bytes: Vec<u8>,
@@ -674,7 +731,7 @@ pub(super) fn open_remote_publication(
 
 struct HtmlArtifact {
     remote_title: Option<String>,
-    remote_plan: Option<RemotePlan>,
+    remote_plan: Option<(RemotePlan, gpui::AnyWindowHandle)>,
     publication: Option<grove_core::visuals::Reference>,
     publication_failed: bool,
     workflow: bool,
@@ -747,7 +804,7 @@ impl HtmlArtifact {
                         .to_string()
                         .replace('<', "\\u003c");
                 artifact.plan_review = Some((review, value));
-                artifact.remote_plan = Some(plan);
+                artifact.remote_plan = Some((plan, window.window_handle()));
             }
         }
         // A backtick sequence in untrusted source must not end its code block.
@@ -828,9 +885,19 @@ impl HtmlArtifact {
         }
         artifact
     }
+    fn set_actions_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.workflow_actions_enabled == enabled {
+            return;
+        }
+        self.workflow_actions_enabled = enabled;
+        if let Some(surface) = &self.surface {
+            surface.native.report_theme(&format!("window.__groveWorkflowActionsEnabled={enabled};window.dispatchEvent(new Event('grove:action-state'));"), false);
+        }
+        cx.notify();
+    }
     fn remote_response(&mut self, payload: DocumentResponse, cx: &mut Context<Self>) {
         use crate::remote::artifacts::plan::Command;
-        let Some(plan) = self
+        let Some((plan, window)) = self
             .remote_plan
             .as_ref()
             .filter(|_| self.workflow_actions_enabled)
@@ -883,13 +950,14 @@ impl HtmlArtifact {
                 _ => return,
             }
         };
-        self.workflow_status = match (plan.dispatch)(command, cx) {
+        let handoff = RemoteHandoff {
+            window: *window,
+            viewer: cx.weak_entity(),
+        };
+        self.workflow_status = match (plan.dispatch)(command, Some(handoff), cx) {
             Ok(()) => {
-                self.workflow_actions_enabled = false;
-                if let Some(surface) = &self.surface {
-                    surface.native.report_theme("window.__groveWorkflowActionsEnabled=false;window.dispatchEvent(new Event('grove:action-state'));",false);
-                }
-                "Requested · Check the host session for confirmation".into()
+                self.set_actions_enabled(false, cx);
+                "Waiting for the host…".into()
             }
             Err(error) => error,
         };
@@ -1124,6 +1192,9 @@ impl HtmlArtifact {
         if expanded(&cx.entity(), cx) {
             cx.global_mut::<HtmlUi>().expanded = None;
             cx.global_mut::<HtmlUi>().owner = None;
+            if self.plan_review.is_some() {
+                self.workflow_status.clear();
+            }
             if let Some(offset) = self.return_offset.take() {
                 self.scroll.set_offset(offset);
             }
@@ -1135,6 +1206,7 @@ impl HtmlArtifact {
             self.return_offset = Some(self.scroll.offset());
             let entity = cx.entity().downgrade();
             let ui = cx.global_mut::<HtmlUi>();
+            ui.opening = ui.opening.wrapping_add(1);
             ui.expanded = Some(entity);
             ui.owner = Some(self.owner);
             if self.publication.is_some()
@@ -1172,7 +1244,7 @@ impl HtmlArtifact {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 // A capture owns an independent native document, never a live transcript surface.
 struct PendingCapture {

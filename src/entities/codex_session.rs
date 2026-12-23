@@ -821,6 +821,18 @@ impl CodexSession {
         }
     }
     pub fn send(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Err(error) = self.try_send(action, cx) {
+            self.state.error = Some(error);
+            cx.notify();
+        }
+    }
+
+    /// Reports dispatch to the owning session, not completion of a provider turn.
+    pub(crate) fn try_send(
+        &mut self,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         if self.restored.is_some() {
             if matches!(action, Action::Reconnect) && self.state.status == codex::Status::Failed {
                 if let Some(restore) = self.restored.as_mut() {
@@ -847,11 +859,12 @@ impl CodexSession {
                     | Action::ClearConversation
                     | Action::ApprovePlan { .. }
                     | Action::SendPlanResponse { .. }
+                    | Action::ApprovePlanArtifact { .. }
+                    | Action::ChangePlanArtifactDecisions { .. }
+                    | Action::PlanArtifactFeedback { .. }
             )
         {
-            self.state.error=Some("Wait for this provider’s authentication action to finish. Your draft is preserved.".into());
-            cx.notify();
-            return;
+            return Err("Wait for this provider’s authentication action to finish. Your draft is preserved.".into());
         }
         if self.is_deferred() {
             match action {
@@ -919,19 +932,16 @@ impl CodexSession {
                     self.state.saved.roots = roots;
                 }
                 _ => {
-                    self.state.error = Some(
+                    return Err(
                         "Launch this Dashboard draft before using conversation actions.".into(),
                     );
                 }
             }
             self.revalidate_catalog_selection();
             cx.notify();
-            return;
+            return Ok(());
         }
-        if let Err(e) = self.handle.send(action) {
-            self.state.error = Some(e);
-            cx.notify();
-        }
+        self.handle.send(action)
     }
     /// Project actions use the provider's visible queue and leave all composer data intact.
     pub fn project_prompt(&mut self, text: String, cx: &mut Context<Self>) -> Result<u64, String> {

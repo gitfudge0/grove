@@ -67,6 +67,34 @@ fn attachment_reference() -> grove_core::visuals::Reference {
     }
 }
 
+#[gpui::test]
+fn a_delayed_handoff_cannot_dismiss_a_reopened_publication(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = link_fixture(cx);
+    let reference = attachment_reference();
+    let session = fixture.read_with(cx, |fixture, _| fixture.session.clone());
+    let open = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            session.update(cx, |html, cx| html.open_published(&reference, window, cx));
+        });
+        draw_links(cx);
+        cx.update(|_, cx| PublicationView::current(&session, &reference, cx).unwrap())
+    };
+    let original = open(cx);
+    cx.update(|window, cx| assert!(dismiss_expanded(window, cx)));
+    let reopened = open(cx);
+    cx.update(|window, cx| {
+        assert!(!original.dismiss(window, cx));
+        assert!(reopened.is_current(cx));
+        let mut other_reference = reference.clone();
+        other_reference.publication_id = "3".repeat(64);
+        assert!(PublicationView::current(&session, &other_reference, cx).is_none());
+        let other = cx.new(|_| HtmlSession::new(PathBuf::new(), ScrollHandle::new()));
+        assert!(PublicationView::current(&other, &reference, cx).is_none());
+        assert!(reopened.dismiss(window, cx));
+        assert!(render_expanded(window, cx).is_none());
+    });
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "opens an isolated native attachment fixture; requires X11 and import"]
@@ -1433,6 +1461,38 @@ fn remote_artifact_window_is_read_only_and_independent_of_local_selection(
     assert!(cx.debug_bounds("html-artifact-browser").is_none());
 }
 
+/// Drive the same response boundary used by the platform HTML surface.
+pub(in crate::views) fn remote_document_action(
+    window: gpui::AnyWindowHandle,
+    action: &str,
+    cx: &mut App,
+) -> (bool, String) {
+    window
+        .update(cx, |_, window, cx| {
+            let viewer = gpui_component::Root::read(window, cx)
+                .view()
+                .clone()
+                .downcast::<HtmlArtifact>()
+                .ok()
+                .unwrap();
+            viewer.update(cx, |viewer, cx| {
+                viewer.remote_response(
+                    DocumentResponse {
+                        action: action.into(),
+                        answers: std::collections::BTreeMap::new(),
+                        response: "Please clarify".into(),
+                    },
+                    cx,
+                );
+                (
+                    viewer.workflow_actions_enabled,
+                    viewer.workflow_status.clone(),
+                )
+            })
+        })
+        .unwrap()
+}
+
 #[gpui::test]
 fn remote_plan_drafts_are_private_and_approval_is_explicit(cx: &mut gpui::TestAppContext) {
     use crate::remote::artifacts::plan::{Command, Plan};
@@ -1452,7 +1512,8 @@ fn remote_plan_drafts_are_private_and_approval_is_explicit(cx: &mut gpui::TestAp
                     change: None,
                 },
                 draft: draft.clone(),
-                dispatch: std::rc::Rc::new(move |command, _| {
+                dispatch: std::rc::Rc::new(move |command, handoff, _| {
+                    assert!(handoff.is_some());
                     assert!(matches!(command, Command::Approve));
                     calls.set(calls.get() + 1);
                     Ok(())
@@ -1508,7 +1569,8 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
                     }),
                 },
                 draft: Rc::default(),
-                dispatch: Rc::new(move |command, _| {
+                dispatch: Rc::new(move |command, handoff, _| {
+                    assert!(handoff.is_some());
                     assert!(matches!(command, Command::Change(ChangeAction::Regenerate)));
                     count.set(count.get() + 1);
                     Ok(())
