@@ -116,7 +116,7 @@ fn computers_network_qa() {
                             if page == Page::Connect && !code {
                                 p.action(Ui::Alternatives, w, cx).unwrap();
                             }
-                            cx.notify()
+                            cx.notify();
                         });
                         w.refresh();
                     })
@@ -150,7 +150,7 @@ fn computers_network_qa() {
                                 cx.notify();
                             } else if nearby {
                                 p.action(Ui::Share(true), w, cx).unwrap();
-                                std::fs::write(out.join("link"), "nearby").unwrap();
+                                fs_err::write(out.join("link"), "nearby").unwrap();
                             } else {
                                 p.invite_access = Access::Development;
                                 let old = p.invitation_link(false, cx).unwrap();
@@ -164,7 +164,7 @@ fn computers_network_qa() {
                                 )
                                 .unwrap();
                             }
-                        })
+                        });
                     })
                     .unwrap();
                 } else {
@@ -192,7 +192,7 @@ fn computers_network_qa() {
                                 .success());
                         }
                     }
-                    let link = std::fs::read_to_string(out.join("link")).unwrap();
+                    let link = fs_err::read_to_string(out.join("link")).unwrap();
                     cx.update_window(win.into(), |_, w, cx| {
                         if mode == "code" {
                             for digit in link.chars().filter(char::is_ascii_digit) {
@@ -231,7 +231,7 @@ fn computers_network_qa() {
                             p.invitation.update(cx, |i, cx| i.set_value(link, w, cx));
                             p.action(Ui::Pair, w, cx).unwrap();
                             cx.notify();
-                        })
+                        });
                     })
                     .unwrap();
                 }
@@ -262,8 +262,8 @@ fn computers_network_qa() {
                             }
                             panel.update(cx, |p, cx| {
                                 p.action(Ui::FindCode, w, cx).unwrap();
-                                cx.notify()
-                            })
+                                cx.notify();
+                            });
                         })
                         .unwrap();
                     }
@@ -279,11 +279,11 @@ fn computers_network_qa() {
                         cx.update_window(win.into(), |_, w, cx| {
                             panel.update(cx, |p, cx| {
                                 p.action(Ui::Page(Page::Connect), w, cx).unwrap();
-                            })
+                            });
                         })
                         .unwrap();
                         cx.background_executor().timer(Duration::from_secs(1)).await;
-                        std::fs::write(out.join("done"), "ok").unwrap();
+                        fs_err::write(out.join("done"), "ok").unwrap();
                         break;
                     }
                     if mode == "code-providers" && role == "host" {
@@ -301,7 +301,7 @@ fn computers_network_qa() {
                                         grants.values_mut().next().unwrap().access = access;
                                     });
                                 });
-                                std::fs::write(ack, "ok").unwrap();
+                                fs_err::write(ack, "ok").unwrap();
                             }
                         }
                     }
@@ -316,7 +316,7 @@ fn computers_network_qa() {
                         });
                         if let Some(number) = request {
                             if mode == "code-cancel" {
-                                std::fs::write(out.join("waiting"), "ok").unwrap();
+                                fs_err::write(out.join("waiting"), "ok").unwrap();
                                 assert!(
                                     !out.join("done").exists(),
                                     "cancel did not withdraw request"
@@ -336,8 +336,8 @@ fn computers_network_qa() {
                                     p.action(Ui::Allow(number.clone(), access), w, cx).unwrap();
                                     assert!(p.service.read(cx).code.is_none());
                                     assert!(p.action(Ui::Allow(number, access), w, cx).is_err());
-                                    cx.notify()
-                                })
+                                    cx.notify();
+                                });
                             })
                             .unwrap();
                         }
@@ -359,13 +359,13 @@ fn computers_network_qa() {
                                     .as_ref()
                                     .map(|r| r.number.clone());
                                 if let (Some(number), Ok(other)) =
-                                    (number, std::fs::read_to_string(out.join("number")))
+                                    (number, fs_err::read_to_string(out.join("number")))
                                 {
                                     assert_eq!(number, other);
                                     p.action(Ui::Allow(number, Some(Access::View)), w, cx)
                                         .unwrap();
                                 }
-                            })
+                            });
                         })
                         .unwrap();
                     }
@@ -404,7 +404,7 @@ fn computers_network_qa() {
                                     Access::View
                                 }
                             );
-                            assert!(!p.state.workspace.is_empty());
+                            assert_ne!(p.state.workspace, "");
                             true
                         });
                         if mode.ends_with("-recovery") {
@@ -419,14 +419,14 @@ fn computers_network_qa() {
                             });
                             if original.is_none() && done {
                                 original = Some((key.clone(), generation.clone(), connection));
-                                std::fs::write(out.join("ready"), "ok").unwrap();
+                                fs_err::write(out.join("ready"), "ok").unwrap();
                             }
                             if out.join("dropped").exists() {
                                 let since = dropped.get_or_insert_with(Instant::now);
                                 if label == "Reconnecting" && !out.join("offline").exists() {
                                     eprintln!("Loss detected in {:?}", since.elapsed());
                                     snapshot("reconnecting");
-                                    std::fs::write(out.join("offline"), "ok").unwrap();
+                                    fs_err::write(out.join("offline"), "ok").unwrap();
                                 }
                             }
                             if !out.join("restored").exists() {
@@ -460,7 +460,7 @@ fn computers_network_qa() {
                                     .spawn(async move { exercise(id, pin, route, dir, agents) })
                                     .await;
                             }
-                            std::fs::write(out.join("done"), "ok").unwrap();
+                            fs_err::write(out.join("done"), "ok").unwrap();
                             break;
                         }
                     } else if work && out.join("revoke").exists() && !out.join("revoked").exists() {
@@ -477,10 +477,10 @@ fn computers_network_qa() {
                                     .unwrap()
                                     .clone();
                                 p.action(Ui::Revoke(key), w, cx).unwrap();
-                            })
+                            });
                         })
                         .unwrap();
-                        std::fs::write(out.join("revoked"), "ok").unwrap();
+                        fs_err::write(out.join("revoked"), "ok").unwrap();
                     } else if out.join("done").exists() {
                         break;
                     }
@@ -488,17 +488,17 @@ fn computers_network_qa() {
                 assert!(out.join("done").exists(), "no live workspace state");
                 if role == "host" && failure {
                     cx.update(|cx| {
-                        assert!(panel.read(cx).service.read(cx).host.book.grants.is_empty())
+                        assert!(panel.read(cx).service.read(cx).host.book.grants.is_empty());
                     });
                 }
                 if role == "host" && !nearby && !code {
-                    let link = std::fs::read_to_string(out.join("link")).unwrap();
+                    let link = fs_err::read_to_string(out.join("link")).unwrap();
                     let (_, _, code) = invitation::parse(&link).unwrap();
                     cx.update(|cx| {
                         panel.read(cx).service.clone().update(cx, |s, _| {
                             assert!(s.host.invitation.is_none());
                             assert!(s.host.join("replay", &code).is_none());
-                        })
+                        });
                     });
                 }
                 cx.update(|cx| cx.quit());
@@ -537,7 +537,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
                 "follow-up.txt"
             };
             let path = out.join("client").join(name);
-            std::fs::write(&path, name).unwrap();
+            fs_err::write(&path, name).unwrap();
             Op::Outgoing(
                 Box::new(op),
                 std::sync::Arc::new(attachments::Selection {
@@ -566,7 +566,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
         panic!("missing state")
     };
     let path = out.join("project").to_string_lossy().into_owned();
-    assert_eq!(state.projects, [path.clone()]);
+    assert_eq!(state.projects, std::slice::from_ref(&path));
     let mut target = Target {
         generation: state.generation,
         checkout: path.clone(),
@@ -630,7 +630,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
                 &target,
                 Op::Start {
                     roots: Vec::new(),
-                    settings: Default::default(),
+                    settings: ModelSettings::default(),
                     agent: name.into(),
                     prompt: prompt.into(),
                     model: model.clone(),
@@ -661,7 +661,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
                         .strip_prefix(&format!("{prompt}\n@"))
                         .expect("missing attached file");
                     assert!(std::path::Path::new(file).starts_with(out.join("host")));
-                    assert_eq!(std::fs::read_to_string(file).unwrap(), "launch.txt");
+                    assert_eq!(fs_err::read_to_string(file).unwrap(), "launch.txt");
                     assert_eq!(s.first_prompt, Some(prompt_digest(&text)));
                     if let Some(model) = model.as_deref() {
                         let catalog = conversation
@@ -674,7 +674,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
                             .any(|v| v["model"].as_str() == Some(model)));
                     }
                     eprintln!("{name}: first prompt visible in paired session and matched native conversation");
-                    target.turn = s.turn.clone();
+                    target.turn.clone_from(&s.turn);
                     let follow = if conversation.status.busy() {
                         Op::Continue("Follow up".into(), false)
                     } else {
@@ -758,7 +758,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
         );
         for _ in 0..30 {
             // The shell creates the file before printf writes its contents.
-            if std::fs::read(out.join("project/pairing-check.txt"))
+            if fs_err::read(out.join("project/pairing-check.txt"))
                 .is_ok_and(|data| data == b"paired")
             {
                 break;
@@ -766,7 +766,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             std::thread::sleep(Duration::from_millis(100));
         }
         assert_eq!(
-            std::fs::read(out.join("project/pairing-check.txt")).unwrap(),
+            fs_err::read(out.join("project/pairing-check.txt")).unwrap(),
             b"paired"
         );
         for id in [session, 0] {
@@ -780,7 +780,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
                 else {
                     panic!("missing remote Files response");
                 };
-                assert!(revision.is_empty());
+                assert_eq!(revision, "");
                 let page = serde_json::from_str::<CheckoutPage>(&payload).unwrap();
                 if matches!(query, Browse::Directory(_)) {
                     assert!(page
@@ -804,7 +804,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
             else {
                 panic!("missing passive checkout response")
             };
-            assert!(revision.is_empty());
+            assert_eq!(revision, "");
             serde_json::from_str::<CheckoutPage>(&payload).unwrap().text
         };
         let history: grove_core::history::BranchHistory =
@@ -820,7 +820,7 @@ fn exercise(id: Identity, pin: String, route: String, out: PathBuf, agents: bool
         );
         eprintln!("Verified paired host branch history, changed files and working patch");
     }
-    std::fs::write(out.join("revoke"), "ok").unwrap();
+    fs_err::write(out.join("revoke"), "ok").unwrap();
     for _ in 0..30 {
         if out.join("revoked").exists() {
             break;
@@ -884,7 +884,7 @@ fn add_artifact_fixtures(runtime: &Entity<Runtime>, cx: &mut gpui::App) {
             saved.visuals.push(reference);
         }
         let file = format!("qa-{id}.txt");
-        std::fs::write(PathBuf::from(&saved.cwd).join(&file), qa_file(id)).unwrap();
+        fs_err::write(PathBuf::from(&saved.cwd).join(&file), qa_file(id)).unwrap();
         let text = format!(
             "<grove-review-summary>\nDeliverable: [Results]({file})\n</grove-review-summary>"
         );
@@ -904,7 +904,7 @@ fn add_artifact_fixtures(runtime: &Entity<Runtime>, cx: &mut gpui::App) {
         });
         let handle = session.read(cx).handle.clone();
         registry.update(cx, |registry, _| {
-            registry.attach_codex(session_id, session, handle)
+            registry.attach_codex(session_id, session, handle);
         });
     }
 }
@@ -928,7 +928,7 @@ fn exercise_artifacts(
     let mut files = HashMap::new();
     for access in [Access::Development, Access::View, Access::Agents] {
         let marker = out.join(format!("grant-{access:?}"));
-        std::fs::write(&marker, "ok").unwrap();
+        fs_err::write(&marker, "ok").unwrap();
         let ack = marker.with_extension("ready");
         for _ in 0..60 {
             if ack.exists() {
@@ -958,7 +958,7 @@ fn exercise_artifacts(
                 let Response::State(view) = call(target, Op::Inspect) else {
                     panic!("missing inventory")
                 };
-                assert!(view.finishable_sessions.is_empty());
+                assert_eq!(view.finishable_sessions, Vec::<u64>::new());
                 assert!(matches!(
                     call(target, Op::FinishSession),
                     Response::Error(_) | Response::Denied
@@ -1060,7 +1060,7 @@ fn exercise_artifacts(
                     assert_eq!(offset, bytes.len());
                     assert_eq!(total, source.len());
                     assert_eq!(sha256, hash);
-                    assert!(!data.is_empty());
+                    assert_ne!(data, "");
                     bytes.extend(URL_SAFE_NO_PAD.decode(data).unwrap());
                 }
                 assert!(bytes == source.as_bytes());

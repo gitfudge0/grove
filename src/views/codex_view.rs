@@ -1191,11 +1191,11 @@ impl CodexView {
                         "Compare the layout with these notes and run the fixtures.",
                         w,
                         cx,
-                    )
+                    );
                 });
             }
             "interrupted" => {
-                self.remote_failure = Some("Transfer interrupted. Your draft is saved.".into())
+                self.remote_failure = Some("Transfer interrupted. Your draft is saved.".into());
             }
             "picker" => {
                 self.remote_failure = None;
@@ -1203,6 +1203,6 @@ impl CodexView {
             }
             _ => unreachable!(),
         }
-        cx.notify()
+        cx.notify();
     }
 }
