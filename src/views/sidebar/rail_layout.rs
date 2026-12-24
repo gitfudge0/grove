@@ -37,6 +37,21 @@ impl Sidebar {
         }
     }
 
+    /// Only a sidebar attached to the shell has window controls above it.
+    /// As the rail slides away, reserve the exposed part of their hit area.
+    pub(super) fn session_header_inset(&self, window: &Window, cx: &App) -> f32 {
+        if cfg!(target_os = "macos")
+            && self.shell_focus.is_some()
+            && !self.is_grid()
+            && !self.is_zen()
+        {
+            (crate::views::shell::MAC_FIXED_HEADER_W - self.animated_sidebar_width(window, cx))
+                .max(0.)
+        } else {
+            0.
+        }
+    }
+
     pub(super) fn context_width(&self, window: &Window, cx: &App) -> f32 {
         let preferred = self.drag.map_or_else(
             || {

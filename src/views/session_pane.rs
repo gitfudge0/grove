@@ -232,6 +232,7 @@ pub(crate) struct Frame {
     pub(crate) width: f32,
     pub(crate) single: bool,
     pub(crate) conversation_width: f32,
+    pub(crate) header_inset: f32,
     limit: f32,
 }
 
@@ -246,10 +247,16 @@ impl Frame {
         };
         Self {
             width,
+            header_inset: 0.,
             conversation_width: if single { available } else { available - width },
             single,
             limit,
         }
+    }
+
+    pub(crate) fn with_header_inset(mut self, inset: f32) -> Self {
+        self.header_inset = inset;
+        self
     }
 }
 
@@ -576,10 +583,16 @@ impl Pane<'_> {
             .min_w_0()
             .flex_shrink_0()
             .h(rpx(header::height(
-                frame.conversation_width,
+                frame.conversation_width - frame.header_inset,
                 !frame.single && has_project_header,
             )))
-            .pl(rpx(if back_only { SPACE_MD } else { HEADING_INSET }))
+            .pl(rpx(if frame.single {
+                SPACE_MD + frame.header_inset
+            } else if back_only {
+                SPACE_MD
+            } else {
+                HEADING_INSET
+            }))
             .pr(rpx(SPACE_MD))
             .gap(rpx(SPACE_MD))
             .border_b_1()

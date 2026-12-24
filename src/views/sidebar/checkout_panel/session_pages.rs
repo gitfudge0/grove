@@ -37,6 +37,7 @@ impl Sidebar {
             self.checkout_panel.pane_width,
             Self::logical_window_width(w) - self.rail_width(w, cx),
         )
+        .with_header_inset(self.session_header_inset(w, cx))
     }
 
     pub(in crate::views::sidebar) fn reveal_conversation(&mut self, cx: &mut Context<Self>) {

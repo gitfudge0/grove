@@ -109,9 +109,11 @@ impl Render for Sidebar {
                     caption,
                 )
             });
+            let leading = self.session_header_inset(window, cx);
             let sidebar = cx.weak_entity();
             panel.update(cx, |p, _| {
                 p.header_insets = insets;
+                p.session_header_inset = leading;
                 p.checkout_sidebar = Some(sidebar);
             });
             self.sync_checkout_source(

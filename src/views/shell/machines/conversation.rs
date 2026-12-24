@@ -597,7 +597,7 @@ impl Machines {
             frame.conversation_width
         } else {
             frame.conversation_width + frame.width
-        };
+        } - frame.header_inset;
         let launch = self.active_launch();
         let card = launch.map_or_else(
             || &self.state.session_cards[&self.target.session],
@@ -728,6 +728,9 @@ impl Machines {
                 d.mt(rpx(APPBAR_TOP_INSET))
                     .pl(rpx(SPACE_3XL + left))
                     .pr(rpx(SPACE_3XL + right))
+            })
+            .when(frame.header_inset > 0., |d| {
+                d.pl(rpx(frame.header_inset + SPACE_LG))
             })
             .child(identity)
             .child(

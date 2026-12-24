@@ -325,6 +325,7 @@ impl Sidebar {
             && !self.files_active
             && self.history.is_none();
         let header_owner = cx.entity().entity_id();
+        let leading = self.session_header_inset(window, cx);
         let mut header = div()
             .id(gpui::SharedString::from(format!(
                 "terminal-header-{}",
@@ -361,7 +362,8 @@ impl Sidebar {
                     |_, (), _, _| {},
                 )
                 .absolute()
-                .inset_0(),
+                .inset_0()
+                .left(rpx(leading)),
             )
             .min_w_0()
             .flex_shrink_0()
@@ -369,6 +371,7 @@ impl Sidebar {
             .items_center()
             .gap(rpx(SPACE_MD))
             .px(rpx(SPACE_3XL))
+            .when(leading > 0., |header| header.pl(rpx(leading + SPACE_LG)))
             .when(self.shares_window_header, |header| {
                 let leading = (toggle_width - self.animated_sidebar_width(window, cx)).max(0.);
                 header

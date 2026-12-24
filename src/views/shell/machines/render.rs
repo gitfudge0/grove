@@ -295,7 +295,8 @@ impl Render for Machines {
                 f32::from(w.viewport_size().width)
                     / (f32::from(w.rem_size()) / crate::zoom::REM_BASE)
             }),
-        );
+        )
+        .with_header_inset(self.session_header_inset);
         let tabs = checkout_open
             && pane_state.is_some()
             && self.confirm.is_none()

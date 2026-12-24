@@ -134,14 +134,21 @@ fn local_workspace_sidebar() {
         c::sync_component_theme(cx);
     });
     let mut shell = None;
-    let compact = std::env::var_os("GROVE_WORKSPACE_QA_COMPACT").is_some();
+    let narrow = std::env::var_os("GROVE_WORKSPACE_QA_NARROW").is_some();
+    let compact = narrow || std::env::var_os("GROVE_WORKSPACE_QA_COMPACT").is_some();
     if compact {
         cx.update(|cx| {
             assert!(grove_core::theme::set_by_name("grove-light"));
             c::sync_component_theme(cx);
         });
     }
-    let width = if compact { 840. } else { 1120. };
+    let width = if narrow {
+        600.
+    } else if compact {
+        840.
+    } else {
+        1120.
+    };
     let window = cx
         .open_window(gpui::size(gpui::px(width), gpui::px(760.)), |w, cx| {
             let view = cx.new(|cx| Shell::new(w, cx));
@@ -282,6 +289,22 @@ fn local_workspace_sidebar() {
         .unwrap();
     }
     capture(&mut cx, "paused-server");
+    // The workspace menu lives in the expanded sidebar. Open the rail to
+    // exercise the menu, then close it before the keyboard switcher.
+    let toggle_rail = |cx: &mut gpui::HeadlessAppContext| {
+        cx.update_window(window.into(), |_, w, cx| {
+            shell
+                .read(cx)
+                .sidebar
+                .clone()
+                .update(cx, |s, cx| s.toggle_sidebar(w, cx));
+        })
+        .unwrap();
+    };
+    if narrow {
+        toggle_rail(&mut cx);
+        capture(&mut cx, "rail-open");
+    }
     // Exercise the actual workspace menu dispatch path, independent of
     // the command switcher. The server cannot help with either selection.
     for (arrow, expected) in [("up", 1), ("down", 2)] {
@@ -319,6 +342,9 @@ fn local_workspace_sidebar() {
             );
             check_preview(expected, cx);
         });
+    }
+    if narrow {
+        toggle_rail(&mut cx);
     }
     signal("-CONT");
     let wait_for = |cx: &mut gpui::HeadlessAppContext, workspace: u64, selected: bool| {
@@ -401,7 +427,12 @@ fn local_workspace_sidebar() {
         assert!(panel.displayed_conversation(cx).is_none());
     };
     cx.update(|cx| check_cold_frame(cx));
-    if compact {
+    if narrow {
+        cx.update_window(window.into(), |_, w, cx| {
+            assert!(shell.read(cx).sidebar.read(cx).navigation_collapsed(w, cx));
+        })
+        .unwrap();
+    } else if compact {
         // A connected conversation auto-collapses navigation at this width.
         // Reopen it to exercise the single-pane layout alongside the rail.
         cx.update_window(window.into(), |_, w, cx| {
@@ -504,7 +535,10 @@ fn local_workspace_sidebar() {
                 let x = if visible {
                     width - SPACE_LG - ICON_BTN_W / 2.
                 } else {
-                    shell.read(cx).sidebar.read(cx).rail_width(w, cx) + SPACE_MD + ICON_BTN_W / 2.
+                    shell.read(cx).sidebar.read(cx).rail_width(w, cx)
+                        + if narrow { MAC_FIXED_HEADER_W } else { 0. }
+                        + SPACE_MD
+                        + ICON_BTN_W / 2.
                 };
                 let position = point(px(x), px(APPBAR_TOTAL_H / 2.));
                 w.dispatch_event(

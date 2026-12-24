@@ -394,6 +394,57 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
     }
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn collapsed_rail_keeps_session_identity_and_back_clear_of_window_controls(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    cx.update(super::super::tests::init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        let runtime = shell.read(cx).runtime.clone();
+        let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+        let panel = cx.new(|cx| Machines::new(service, false, w, cx));
+        panel.update(cx, |p, cx| {
+            populate(p, Provider::Codex, w, cx);
+            p.checkout_open = false;
+        });
+        shell.read(cx).sidebar.clone().update(cx, |s, cx| {
+            s.connected = Some(panel);
+            cx.notify();
+        });
+    });
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            let _ = w.draw(cx);
+        });
+    };
+    for width in [600., 480., 320.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(650.)));
+        draw(cx);
+        let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
+        let title = cx.debug_bounds("session-header-title-1").unwrap();
+        let open = cx.debug_bounds("session-panel-toggle").unwrap();
+        assert!(
+            title.left() > toggle.right() && title.size.width > gpui::px(0.),
+            "{width}: {title:?}"
+        );
+        assert!(open.right() <= gpui::px(width), "{width}: {open:?}");
+        cx.simulate_click(open.center(), gpui::Modifiers::default());
+        draw(cx);
+        let back = cx.debug_bounds("session-pane-back").unwrap();
+        assert!(back.left() > toggle.right(), "{width}: {back:?}");
+        cx.simulate_click(back.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("session-pane").is_none());
+        assert!(cx.debug_bounds("session-header-title-1").is_some());
+    }
+}
+
 #[gpui::test]
 fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
     cx: &mut gpui::TestAppContext,
