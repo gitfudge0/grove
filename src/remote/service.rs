@@ -806,19 +806,22 @@ fn dispatch(
                     return Ok(artifacts::serve(&c, scope, request, Some(&snap.saved)))
                 }
                 Op::OlderSide(before) => {
+                    let side = side.selected(t, &snap.saved)?;
                     return Ok(Response::SideHistory(
                         side.identity(),
                         before,
                         host.side_chats.borrow().older(&side, before)?,
-                    ))
+                    ));
                 }
                 Op::SideQuestion(text) => {
+                    let side = side.selected(t, &snap.saved)?;
                     host.side_chats
                         .borrow_mut()
                         .ask(side, &snap.saved, req.id, text)?;
                     return Ok(done());
                 }
                 Op::StopSideChat(id) => {
+                    let side = side.selected(t, &snap.saved)?;
                     host.side_chats.borrow().stop(&side, &id)?;
                     return Ok(done());
                 }

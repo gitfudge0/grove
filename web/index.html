@@ -6,10 +6,13 @@
 <title>Grove</title>
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/conversation.css">
+<link rel="stylesheet" href="/requests.css">
 <link rel="stylesheet" href="/panels.css">
 <link rel="stylesheet" href="/pickers.css">
 <link rel="stylesheet" href="/composer.css">
 <script type="module" src="/app.js"></script>
+<link rel="stylesheet" href="/session-pane.css">
+<link rel="stylesheet" href="/replies.css">
 <link rel="stylesheet" href="/mobile.css">
 </head>
 <body>
@@ -20,7 +23,7 @@
     <p>Enter the six digits from your host computer. Run <code>grove server web-code</code> on the host to get a code.</p>
     <div id="digits"><input id="code" aria-label="Pairing code" aria-describedby="pairState" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{3} ?[0-9]{3}" required autofocus></div>
     <button class="primary" data-icon="connect">Connect</button>
-    <button type="button" id="backWorkspace" hidden>Back to workspace</button>
+    <button type="button" id="backWorkspace" data-icon="arrow-left" hidden>Back to workspace</button>
     <p id="pairState" role="status"></p>
   </form>
 </section>
@@ -28,7 +31,11 @@
  <aside id="rail">
   <div class="brand"><button id="dismiss" data-icon="sidebar-collapse" aria-label="Close navigation"></button><button id="workspaceButton" aria-haspopup="dialog"><span id="workspaceName">Grove</span></button></div>
   <button id="home" data-icon="plus">New session</button>
-  <div id="shortcuts"></div>
+  <div id="shortcuts">
+   <button id="historyButton" data-icon="history" aria-pressed="false">History</button>
+   <button id="workspaceArtifacts" data-icon="gallery">Artifacts</button>
+   <button id="launchTerminal" data-icon="terminal" aria-label="Open terminal">Terminals<span data-icon="plus"></span></button>
+  </div>
   <section id="historyRail" hidden>
    <div class="historySearch"><span data-icon="search"></span><input type="search" id="historyQuery" placeholder="Search history" aria-label="Search history" maxlength="240"><button id="historyClose" data-icon="arrow-left" aria-label="Back to sessions"></button></div>
    <small id="historyCount" role="status"></small>
@@ -46,26 +53,44 @@
  </aside>
  <button id="scrim" tabindex="-1" aria-label="Dismiss navigation"></button>
  <main>
-  <header>
-   <button id="menu" data-icon="sidebar-expand" aria-label="Sessions"></button>
-   <div id="place">
-    <div id="placeInfo"></div>
-    <button id="headerTasks" hidden popovertarget="headerTaskPanel" aria-controls="headerTaskPanel" aria-expanded="false"></button>
-   </div>
-   <section id="headerTaskPanel" popover role="group" tabindex="0">
-    <strong></strong><div id="headerTaskCurrent" role="status"></div>
-    <p></p><div id="headerTaskList" role="group" aria-label="Tasks"></div>
-   </section><span id="network" role="status"></span>
-   <button id="moreTools" popovertarget="tools" aria-label="More actions" data-icon="more"></button>
-   <div id="tools"></div>
-  </header>
+  <span id="network" role="status"></span>
   <section id="historyCanvas" hidden aria-label="Saved conversation">
    <header><button id="historyBack" data-icon="arrow-left" aria-label="Back to history"></button><strong id="historyTitle"></strong><button id="reopen" data-icon="history">Reopen</button></header>
    <p id="historyStatus" role="status"></p>
    <div id="historyFeed"></div>
   </section>
   <div id="body">
-   <div id="center">
+   <div id="sessionCanvas">
+    <header id="conversationHeader">
+     <button id="menu" data-icon="sidebar-expand" aria-label="Sessions"></button>
+     <div id="place" hidden>
+      <span id="providerMark"></span>
+      <div id="placeInfo">
+       <div id="titleLine">
+        <button id="sessionTitle" aria-label="Edit session title"></button>
+        <span id="staticTitle"></span>
+       </div>
+       <form id="titleEditor" hidden>
+        <input id="titleInput" aria-label="Session title" placeholder="Session title" autocomplete="off">
+        <button type="button" id="regenerateTitle" data-icon="refresh" aria-label="Regenerate title"></button>
+        <button type="button" id="cancelTitle" data-icon="close" aria-label="Cancel title edit"></button>
+        <button id="saveTitle" data-icon="check" aria-label="Save title"></button>
+       </form>
+       <div id="statusLine">
+        <span id="sessionStatus"></span>
+        <button id="headerTasks" hidden aria-controls="sessionPage"></button>
+        <span id="headerMeter" hidden></span>
+        <span id="currentStep" role="status"></span>
+        <div id="sessionLocation" role="group"></div>
+       </div>
+      </div>
+     </div>
+     <div id="tools">
+      <button id="sessionActions" hidden data-icon="more" aria-label="Session actions" aria-haspopup="dialog"></button>
+      <button id="toggleCheckout" hidden data-icon="panel-right" aria-controls="checkoutPanel" aria-label="Show right pane"></button>
+     </div>
+    </header>
+    <div id="center">
     <section id="content">
       <div id="intro"><h1>Ship fast. Break faster.</h1><p id="destination"></p></div>
       <div id="sessionIntro" hidden><h1>Ship fast. Break faster.</h1><span></span></div>
@@ -75,6 +100,7 @@
     <footer>
       <div id="stopHint" hidden role="status"></div>
       <div id="requests">
+       <div id="questionTray"></div>
        <div id="interact"></div>
        <div id="queueTray" hidden></div>
        <div id="notice" role="status"></div>
@@ -149,8 +175,29 @@
         <select id="checkout" aria-label="Worktree"></select>
       </div>
     </footer>
+    </div>
    </div>
-   <section id="checkoutPanel" aria-label="Checkout tools" hidden></section>
+   <section id="checkoutPanel" aria-labelledby="paneHeading" hidden>
+    <div id="paneResize" role="separator" aria-label="Right pane width" aria-orientation="vertical" aria-valuemin="280" tabindex="0"></div>
+    <div class="paneHeader">
+     <button id="paneBack" data-icon="arrow-left" aria-label="Back to conversation"></button>
+     <h2 id="paneHeading"></h2>
+     <button id="paneHide" data-icon="panel-right" aria-label="Hide right pane"></button>
+    </div>
+    <div class="paneLayout">
+     <div id="panePages">
+      <section id="sessionPage" hidden>
+       <div id="sessionTasks"></div>
+       <div id="planShortcuts"></div>
+      </section>
+      <section id="changesPage" hidden></section>
+      <section id="artifactsPage" hidden></section>
+      <section id="filesPage" hidden></section>
+      <section id="chatPage" hidden></section>
+     </div>
+     <div id="paneRail" role="tablist" aria-label="Right pane" aria-orientation="vertical"></div>
+    </div>
+   </section>
   </div>
  </main>
  <dialog id="worktreeScope" aria-labelledby="scopeHeading">
@@ -164,8 +211,8 @@
    <p id="scopeWarning" role="status" hidden></p>
    <div class="scopeButtons">
     <small id="scopeCount" aria-live="polite"></small>
-    <button id="cancelScope">Cancel</button>
-    <button id="applyScope" class="primary">Continue</button>
+    <button id="cancelScope" data-icon="close">Cancel</button>
+    <button id="applyScope" data-icon="arrow-right" class="primary">Continue</button>
    </div>
  </dialog>
  <dialog id="switcher" aria-label="Switch workspace or session">

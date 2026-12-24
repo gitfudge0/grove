@@ -1,3 +1,7 @@
+import {workflowReceipt} from './receipts.js'
+import {promptText} from './replies.js'
+import {renderReplyReceipt,replyContext} from './reply-receipt.js'
+import {questionPage,questionOverflow} from './question-fields.js'
 import {providerNotices} from './provider-notices.js'
 import {markdown} from './response-markdown.js'
 // Provider text is untrusted. Build DOM nodes directly, never parse provider
@@ -19,7 +23,7 @@ function action(label,run,cls){
   return button
 }
 
-export function copyButton(label,source){
+export function copyButton(label,source,labeled=false){
   let timer
   const copy=action('',async()=>{
     try{
@@ -31,6 +35,7 @@ export function copyButton(label,source){
   })
   function show(text,glyph){
     copy.replaceChildren(icon(glyph))
+    if(labeled)copy.append(node('span',text))
     copy.setAttribute('aria-label',text)
     copy.title=text
   }
@@ -96,43 +101,53 @@ function taskPhase(phase){
   return {waiting,stopped,running,mark}
 }
 
-export function tasks(row,phase,jump){
+export function tasks(row,phase,jump,disclosure={}){
   const list=node('details',null,'tasks')
-  list.open=true
-  const plan=row.plan.filter(Boolean)
+  list.open=disclosure.open!==false
+  list.ontoggle=()=>{if(list.isConnected)disclosure.open=list.open}
+  const plan=row.plan
   const done=plan.filter(task=>task.status==='completed').length
-  const current=plan.find(task=>task.active)
-  const complete=done===plan.length
-  const {waiting,stopped,mark}=taskPhase(phase)
+  const {waiting,stopped,running,mark}=taskPhase(phase)
   const header=node('summary')
   header.setAttribute('aria-label','Tasks, '+done+' of '+plan.length+' done')
   const meter=node('span',null,'task-meter')
   const fill=node('span')
   fill.style.width=100*done/plan.length+'%'
   meter.append(fill)
-  header.append(icon('chev-right'),mark(complete,!!current),node('span','Tasks'),node('span',done+'/'+plan.length),meter)
-  const note=complete?'All '+done+' tasks done':!current?'':waiting?current.step+' · Waiting for you':
-    stopped?'Stopped at '+current.step:current.activeForm||current.step
-  if(note){
-    const description=node('span',note,'task-note')
-    header.setAttribute('aria-description',note)
-    description.title=note
-    header.append(description)
-    if(current&&(waiting||stopped))header.append(node('span',waiting?'Waiting for you':note,'task-phase'))
-  }
+  if(done===plan.length)meter.classList.add('complete')
+  header.append(icon('chev-right'),node('span','Tasks'),node('span',done+'/'+plan.length,'task-count'),meter)
   list.append(header)
   if(row.explanation)list.append(node('p',row.explanation))
-  for(const task of plan){
-    const entry=jump?action('',()=>jump(task.start),'task-row'):node('div',null,'task-row')
-    entry.title=task.step||task.text||''
-    entry.append(mark(task.status==='completed',task.active),node('span',entry.title,'task-title'))
-    if(jump){
-      entry.setAttribute('aria-label','Jump to start: '+entry.title)
-      const hint=node('span','Jump to start','task-jump')
-      hint.prepend(icon('arrow-up'))
-      entry.append(hint)
+  // Only fold a continuous prefix, keeping out-of-order completions in context.
+  let prefix=0
+  while(plan[prefix]?.status==='completed')prefix++
+  let previous
+  if(plan.length>8&&prefix>=5){
+    previous=node('details',null,'earlierTasks')
+    previous.open=!!disclosure.earlier
+    previous.ontoggle=()=>{if(previous.isConnected)disclosure.earlier=previous.open}
+    const summary=node('summary')
+    summary.dataset.task='previous'
+    summary.append(icon('chev-right'),prefix+' completed')
+    previous.append(summary)
+    list.append(previous)
+  }
+  for(const [index,task] of plan.entries()){
+    const started=task.active||task.status==='completed'
+    const entry=jump&&started?action('',()=>jump(task.start),'task-row'):node('div',null,'task-row')
+    const title=node('span',task.step,'task-title')
+    if(task.active)title.classList.add('currentTask')
+    entry.dataset.task='item-'+task.id
+    entry.append(mark(task.status==='completed',task.active),title)
+    const detail=task.active&&(waiting?'Waiting for you':stopped?'Stopped':running&&task.activeForm)
+    if(detail&&detail!==task.step)title.append(node('small',detail,'task-phase'))
+    if(jump&&started){
+      entry.append(icon('arrow-up'))
+      entry.setAttribute('aria-label','Jump to start: '+task.step)
+      entry.setAttribute('aria-description',detail||entry.firstChild.getAttribute('aria-label'))
+      entry.title='Jump to start: '+task.step
     }
-    list.append(entry)
+    ;(previous&&index<prefix?previous:list).append(entry)
   }
   return list
 }
@@ -257,6 +272,12 @@ function labeledPair([prompt,value],index,pairs){
   return pair
 }
 
+function questionAction(glyph,label,run,cls){
+  const control=action(label,run,cls)
+  control.prepend(icon(glyph))
+  return control
+}
+
 export function questionReceipt(group,answers,provider){
   const card=node('section',null,'questionReceipt')
   const head=node('div',null,'questionSent')
@@ -271,10 +292,10 @@ export function questionReceipt(group,answers,provider){
   })
   const count=pairs.length
   const more=count===1?'View question and answer':'View all '+count+' questions and answers'
-  const toggle=action(more,()=>{
+  const toggle=questionAction('chev-right',more,()=>{
     const expanded=card.classList.toggle('expanded')
     toggle.setAttribute('aria-expanded',String(expanded))
-    toggle.textContent=expanded?'Hide questions and answers':more
+    toggle.replaceChildren(icon(expanded?'chev-down':'chev-right'),expanded?'Hide questions and answers':more)
   })
   toggle.setAttribute('aria-expanded','false')
   const footer=node('div',null,'actions')
@@ -283,7 +304,7 @@ export function questionReceipt(group,answers,provider){
   return card
 }
 
-export function renderRow(row,provider,running=false){
+export function renderRow(row,provider,running=false,context,index){
   if(!row||internal(row)||row.type==='subAgentActivity')return null
   const article=node('article',null,'message')
   if(row.type==='userMessage'){
@@ -295,9 +316,11 @@ export function renderRow(row,provider,running=false){
       article.append(...pairs.map(labeledPair))
       return article
     }
-    article.append(node('div','You','author'))
-    if(row.reference)article.append(node('blockquote',row.reference.text,'prompt'))
-    if(row.text)article.append(node('div',row.text,'prompt'))
+    if(row.reference)renderReplyReceipt(article,row,provider,context,index,node,icon)
+    else if(!workflowReceipt(article,row,context,index,node,icon)){
+      article.append(node('div','You','author'))
+      if(row.text)article.append(node('div',row.text,'prompt'))
+    }
     const images=node('div',null,'message-images')
     for(const item of row.content||[]){
       if(item?.type!=='image'||!/^data:image\/(png|jpeg|gif|webp);base64,/i.test(item.url))continue
@@ -333,142 +356,142 @@ export function renderRow(row,provider,running=false){
   return article
 }
 
-function questionPage(q,index,count){
-  const page=node('section')
-  if(count>1)page.append(node('small','Question '+(index+1)+' of '+count))
-  page.append(node('strong',q.text))
-  if(q.description)page.append(node('p',q.description))
-  const choices=[]
-  let custom,other
-  function choice(text,description,preview){
-    const label=node('label')
-    const input=node('input')
-    input.type=q.multiple?'checkbox':'radio'
-    input.name='choice-'+index
-    input.value=text
-    const title=node('span',text)
-    if(description)title.append(node('small',description))
-    if(preview)title.append(node('pre',preview))
-    label.append(input,title)
-    page.append(label)
-    return input
-  }
-  if(q.options.length){
-    page.append(node('small',q.multiple?'Choose one or more':'Choose one'))
-    for(const option of q.options){
-      const input=choice(option.label,option.description,option.preview)
-      choices.push(input)
-      input.onchange=()=>{
-        if(!q.multiple&&custom){custom.value='';custom.hidden=true}
-      }
-    }
-  }
-  const number=q.kind?.Number
-  if(q.allow_custom||!q.options.length){
-    custom=node('input')
-    custom.type=q.secret?'password':'text'
-    custom.placeholder=q.placeholder||'Your answer'
-    custom.setAttribute('aria-label',q.text)
-    if(number){
-      custom.inputMode='decimal'
-      if(number.default_value!=null)custom.value=number.default_value
-      page.append(node('small',number.min+' – '+number.max+' '+(number.unit||'')))
-    }
-    if(choices.length){
-      other=choice(q.multiple?'Add a custom answer':'Write my own answer')
-      custom.hidden=true
-      other.onchange=()=>{
-        custom.hidden=!other.checked
-        if(other.checked)custom.focus()
-      }
-      custom.oninput=()=>{other.checked=true;custom.hidden=false}
-    }
-    page.append(custom)
-  }
-  function read(){
-    const values=choices.filter(input=>input.checked).map(input=>input.value)
-    let extra=''
-    if(custom&&(!other||other.checked)){
-      extra=custom.value
-      if(!extra.trim()||values.includes(extra))return null
-      if(number&&(!/^-?\d+(\.\d+)?$/.test(extra.trim())||Number(extra)<number.min||Number(extra)>number.max))return null
-      values.push(extra)
-    }
-    if(!values.length)return null
-    const summary=q.secret?'Secure answer provided':values.map(v=>extra&&other&&v===extra?'Custom answer · '+v:v).join('\n')
-    return {values,summary}
-  }
-  return {page,read}
-}
-
-// The parent replaces this form when the request changes. Keep drafts in the
-// original inputs while paging and reviewing, and send only on explicit submit.
+// The source stays in the transcript. The single editable form lives in the
+// composer tray and keeps its inputs and review through collapse and streaming.
+let questionId=0
 export function questionForm(group,provider,send){
-  const form=node('form',null,'questions')
-  form.autocomplete='off'
-  form.onsubmit=e=>e.preventDefault()
+  const card=node('form',null,'questions')
+  card.id='question-'+(++questionId)
+  card.autocomplete='off'
+  card.onsubmit=e=>e.preventDefault()
+  const agent=provider==='claude'?'Claude Code':'Codex'
+  card.setAttribute('aria-label','Questions from '+agent)
   const questions=group.questions
-  const pages=questions.map((q,i)=>questionPage(q,i,questions.length))
+  const helpers={node,icon,questionAction,id:card.id}
+  const pages=questions.map((q,i)=>questionPage(q,i,questions.length,group.title,helpers))
+  const source=questionAction('status-answer','',()=>disclose(true,true),'question-source')
+  source.append(node('span','View question · '+(group.title||questions[0].text)))
+  source.setAttribute('aria-controls',card.id)
   const heading=node('div',null,'question-heading')
-  heading.append(icon('status-answer'),'Answer needed',node('small',provider==='claude'?'Claude Code':'Codex'),
-    action('Cancel questions',()=>submit(null)))
-  if(group.title)heading.append(node('strong',group.title))
-  const content=node('div')
+  const toggle=action('',()=>disclose(content.hidden,true),'question-toggle')
+  const status=node('span'),detail=node('small')
+  toggle.append(icon('chev-right'),status,detail)
+  const cancel=questionAction('close','Cancel',()=>submit(null),'question-cancel')
+  cancel.append(node('span',' questions'))
+  cancel.setAttribute('aria-label','Cancel questions')
+  heading.append(toggle,cancel)
+  const content=node('div',null,'question-content')
+  content.id=card.id+'-content'
+  toggle.setAttribute('aria-controls',content.id)
   const footer=node('div',null,'actions')
   const error=node('div')
   error.setAttribute('role','alert')
-  form.append(heading,content,footer,error)
-  let locked=false
+  const overflow=questionOverflow(content,helpers)
+  card.append(heading,content,overflow.link,error,footer)
+  let locked=false,index=0,reviewing=false
+  function disclose(expanded,focus){
+    if(focus&&!card.isConnected)return
+    const label=reviewing?'Review response':'Answer needed'
+    const prompt=questions[index].text
+    status.replaceChildren(icon('status-answer'),label)
+    if(expanded)detail.replaceChildren(icon(provider==='claude'?'claude':'codex'),agent)
+    else detail.textContent=prompt
+    toggle.setAttribute('aria-label',label+' from '+agent+'. '+prompt)
+    toggle.setAttribute('aria-expanded',String(expanded))
+    content.hidden=cancel.hidden=error.hidden=footer.hidden=!expanded
+    if(expanded)overflow.schedule()
+    else overflow.link.hidden=true
+    if(focus){
+      toggle.focus({preventScroll:true})
+      card.scrollIntoView({block:'nearest'})
+    }
+  }
   async function submit(answers){
-    if(locked||!form.isConnected)return
+    if(locked||!card.isConnected)return
     locked=true
     error.textContent=''
-    const fields=[...form.querySelectorAll('button,input')]
+    if(card.contains(document.activeElement))toggle.focus({preventScroll:true})
+    const fields=[...card.querySelectorAll('button:not(.question-toggle),input,textarea')]
     for(const field of fields)field.disabled=true
+    footer.querySelector('.primary').replaceChildren(icon('status-working'),'Sending…')
     try{await send(answers)}
     catch(reason){
+      if(!card.isConnected)return
       locked=false
       for(const field of fields)field.disabled=false
-      edit(0)
+      edit(index,true)
       error.textContent=reason.message
     }
   }
-  function edit(index,fromReview=false){
-    const {page}=pages[index]
-    content.replaceChildren(page)
+  function edit(nextIndex,fromReview=false){
+    const focused=card.contains(document.activeElement)
+    index=nextIndex
+    reviewing=false
+    const {intro,page}=pages[index]
+    content.replaceChildren(intro,page)
+    overflow.observe(page)
+    content.scrollTop=0
+    disclose(true,false)
     const count=node('small')
-    footer.replaceChildren(count)
-    if(index>0&&!fromReview)footer.append(action('Back',()=>edit(index-1)))
-    const last=index===pages.length-1||fromReview
-    const next=action(last?'Review response':'Next',()=>{
-      if(!last)return edit(index+1)
+    const controls=node('div',null,'question-buttons')
+    footer.replaceChildren(count,controls)
+    if(pages.length>1){
+      const back=questionAction('chev-left','Back',()=>edit(index-1))
+      back.disabled=index===0
+      controls.append(back)
+    }
+    const next=action('',()=>{
+      if(locked)return
       const answers=pages.map(p=>p.read())
       const missing=answers.indexOf(null)
+      if(index<pages.length-1&&(!fromReview||missing>=0))return edit(index+1)
       if(missing>=0)return edit(missing)
       review(answers)
     },'primary')
-    footer.append(next)
+    controls.append(next)
     function refresh(){
-      const completed=pages.filter(p=>p.read()).length
-      count.textContent=pages.length>1?completed+' of '+pages.length+' answered':''
-      next.disabled=last&&!pages[index].read()
+      pages[index].refresh()
+      overflow.schedule()
+      const answers=pages.map(p=>p.read())
+      const missing=answers.indexOf(null)
+      const advance=index<pages.length-1&&(!fromReview||missing>=0)
+      const back=!advance&&missing>=0&&missing!==index
+      const label=advance?'Next':back?'Go to question '+(missing+1):'Review response'
+      const answered=answers.filter(Boolean).length
+      count.textContent=answered+' of '+pages.length+' answered'
+      if(answered===pages.length)count.prepend(icon('check'))
+      next.disabled=!advance&&!back&&missing>=0
+      if(next.textContent!==label)next.replaceChildren(icon('arrow-right'),label)
     }
     page.oninput=page.onchange=refresh
     refresh()
+    if(focused)intro.focus()
   }
   function review(answers){
-    content.replaceChildren()
+    reviewing=true
+    const list=node('div',null,'question-review')
     questions.forEach((q,i)=>{
       const row=node('section')
-      row.append(action('Edit',()=>edit(i,true)),node('small',q.text),node('strong',answers[i].summary))
-      content.append(row)
+      const change=questionAction('edit','Edit',()=>edit(i,true))
+      change.setAttribute('aria-label','Edit question '+(i+1))
+      const copy=node('div')
+      copy.append(node('p',(questions.length>1?(i+1)+'. ':'')+q.text),node('strong',answers[i].summary))
+      if(answers[i].impact)copy.append(node('small',answers[i].impact))
+      row.append(copy,change)
+      list.append(row)
     })
-    const confirm=action('Send answers',()=>submit(
+    content.replaceChildren(list)
+    overflow.observe(list)
+    content.scrollTop=0
+    const confirm=questionAction('send','Send answers',()=>submit(
       Object.fromEntries(questions.map((q,i)=>[q.id,answers[i].values]))),'primary')
-    footer.replaceChildren(node('small','Review response'),confirm)
+    const count=node('small',pages.length===1?'1 answer':pages.length+' answers')
+    count.prepend(icon('check'))
+    footer.replaceChildren(count,confirm)
+    disclose(true,true)
   }
   if(pages.length)edit(0)
-  return form
+  return {card,source}
 }
 
 // Each prompt and the entire following response are two history turns. Keep
@@ -599,17 +622,19 @@ export function transcript(feed,scroll,rail,render,text){
     }
     const oldOpen=new Set(Array.from(feed.querySelectorAll('details[open]'),d=>d.dataset.source))
     const collapsed=new Set(Array.from(feed.querySelectorAll('.toolGroup:not([open])'),d=>d.dataset.source))
-    const focusedQuestion=feed.contains(document.activeElement)&&document.activeElement.closest('.questions,.questionReceipt')?document.activeElement:null
+    const focusedQuestion=feed.contains(document.activeElement)&&document.activeElement.closest('.question-source,.questionReceipt')?document.activeElement:null
     const rows=[]
     // Preserve browser state (open tools, scrolled command output and images)
     // when a child streams a new item into an otherwise unchanged response.
     const previous=readOnly?new Map(Array.from(feed.querySelectorAll('article.message'),row=>[row.itemIndex,row])):null
+    const replies=replyContext(items,text,feed)
+    replies.plan=options.plan
     function message(row,index,running=false){
-      if(!readOnly)return render(row,provider,running)
+      if(!readOnly)return render(row,provider,running,replies,index)
       const stamp=JSON.stringify([provider,row,running])
       const old=previous.get(index)
       if(old?.stamp===stamp)return old
-      const element=render(row,provider,running)
+      const element=render(row,provider,running,replies,index)
       if(element){element.stamp=stamp;element.itemIndex=index}
       return element
     }
@@ -714,6 +739,7 @@ export function transcript(feed,scroll,rail,render,text){
         const prompt=message(row,i)
         prompt.dataset.message=source(row,i)
         const bar=footer(row.groveReceivedAt,[])
+        if(navigator.clipboard?.writeText&&text(row))bar.append(copyButton('Copy message',()=>promptText(text(row))))
         edit?.(bar,row)
         const entry=node('section',null,'prompt-row')
         entry.append(prompt)
@@ -810,6 +836,7 @@ export function transcript(feed,scroll,rail,render,text){
     }
     if(readOnly){
       feed.replaceChildren(...rows.filter(row=>row.childElementCount))
+      replies.restore()
       restoreNotices()
       return
     }
@@ -827,7 +854,7 @@ export function transcript(feed,scroll,rail,render,text){
     markers=prompts.map((index,i)=>{
       const label='Go to message '+(i+1)
       const control=action('',()=>reveal(index,{jump:i}))
-      control.title=text(items[index]).slice(0,240)
+      control.title=promptText(text(items[index])).slice(0,240)
       control.setAttribute('aria-label',label+' · '+control.title)
       return control
     })
@@ -836,92 +863,12 @@ export function transcript(feed,scroll,rail,render,text){
     markers[focused]?.focus({preventScroll:true})
     selected=-1
     feed.replaceChildren(...rows)
+    replies.restore()
     restoreNotices()
     if(focusedQuestion?.isConnected)focusedQuestion.focus({preventScroll:true})
     if(destination)destination().scrollIntoView({block:'start'})
     else if(move?.jump!=null)visible.find(pair=>pair.index===move.jump)?.element.scrollIntoView({block:'start'})
     else if(move?.bottom||(!move&&following))scroll.scrollTop=scroll.scrollHeight
     mark()
-  }
-}
-// The header is an independent read-only view of the same checklist as the
-// composer dock. Keep its focus and scroll container mounted across updates.
-export function headerTasks(trigger,panel){
-  const heading=panel.querySelector('strong'),current=panel.querySelector('[role=status]')
-  const note=panel.querySelector('p'),list=panel.querySelector('#headerTaskList')
-  const open=()=>panel.matches(':popover-open')
-  function position(){
-    if(!open())return
-    const r=trigger.getBoundingClientRect(),v=window.visualViewport
-    const x=v?.offsetLeft||0,y=v?.offsetTop||0
-    const width=v?.width||innerWidth,height=v?.height||innerHeight
-    panel.style.maxWidth=Math.max(0,width-16)+'px'
-    panel.style.maxHeight=Math.max(0,height-16)+'px'
-    panel.style.left=Math.max(x+8,Math.min(r.right,x+width-8)-panel.offsetWidth)+'px'
-    panel.style.top=Math.max(y+8,Math.min(r.bottom,y+height-8-panel.offsetHeight))+'px'
-  }
-  const observer=new ResizeObserver(position)
-  panel.onbeforetoggle=event=>{
-    const visible=event.newState==='open'
-    trigger.setAttribute('aria-expanded',String(visible))
-    if(visible){
-      observer.observe(panel)
-      observer.observe(trigger.parentElement)
-    }else observer.disconnect()
-    for(const viewport of [window,window.visualViewport]){
-      if(visible)viewport?.addEventListener('resize',position)
-      else viewport?.removeEventListener('resize',position)
-    }
-  }
-  panel.ontoggle=()=>{
-    if(!open())return
-    panel.scrollTop=list.scrollTop=0
-    position()
-    panel.focus({preventScroll:true})
-  }
-  panel.onkeydown=event=>{
-    if(event.key!=='Escape')return
-    event.preventDefault()
-    event.stopPropagation()
-    panel.hidePopover()
-    trigger.focus({preventScroll:true})
-  }
-  return (row,phase='Idle')=>{
-    const plan=row?.plan
-    trigger.hidden=!plan?.length
-    if(trigger.hidden){
-      if(open())panel.hidePopover()
-      trigger.replaceChildren()
-      trigger.removeAttribute("aria-label")
-      trigger.removeAttribute("title")
-      panel.removeAttribute("aria-label")
-      heading.textContent=current.textContent=note.textContent=''
-      list.replaceChildren()
-      return
-    }
-    const {mark,waiting,running}=taskPhase(phase)
-    const completed=plan.filter(task=>task.status==='completed').length
-    const active=plan.find(task=>task.active)
-    const failed=['Disconnected','Failed'].includes(phase)
-    const label=waiting?'Needs you':failed?'Failed':phase==='Interrupted'?'Idle':phase
-    const name=label+' · '+completed+' of '+plan.length+' tasks complete'
-    const glyph=running?'working':waiting?'attention':failed?'failed':phase==='Done'?'success':'idle'
-    const symbol=icon('status-'+glyph)
-    if(running)symbol.classList.add('spinning')
-    trigger.replaceChildren(symbol,(running?'':label+' · ')+completed+'/'+plan.length)
-    trigger.title=name+' · Show task list'
-    trigger.setAttribute('aria-label',name)
-    panel.setAttribute('aria-label',name)
-    heading.textContent=name
-    current.textContent=active?'Current: '+(active.activeForm||active.step):completed===plan.length?'All tasks done':''
-    note.textContent=row.explanation||''
-    const scroll=list.scrollTop
-    list.replaceChildren(...plan.map(task=>{
-      const line=node('div')
-      line.append(mark(task.status==='completed',task.active),node('span',task.step))
-      return line
-    }))
-    list.scrollTop=scroll
-    position()
   }
 }

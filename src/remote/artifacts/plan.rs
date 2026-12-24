@@ -4,7 +4,7 @@ use super::{anchor, Access};
 use anyhow::{bail, ensure, Context, Result};
 use grove_core::{
     provider::{Action, SavedSession},
-    rich_plan::{PlanRevision, ResponseDelivery},
+    rich_plan::{decision_key, DecisionOption, PlanRevision, ResponseDelivery},
     visuals::Reference,
 };
 use serde::{Deserialize, Serialize};
@@ -17,9 +17,55 @@ pub struct Plan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotation_token: Option<String>,
     pub revision: String,
+    // Browser viewers cannot run document scripts. Send display data only
+    // for the exact actionable revision, separate from its authority token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controls: Option<Box<PlanControls>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<Change>,
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlanControls {
+    decisions: Vec<PlanDecision>,
+    feedback: bool,
+    approve: bool,
+    change_decisions: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct PlanDecision {
+    key: String,
+    prompt: String,
+    options: Vec<DecisionOption>,
+}
+
+fn controls(saved: &SavedSession, plan: &PlanRevision) -> Option<Box<PlanControls>> {
+    let doc = &plan.document;
+    let approve = saved
+        .rich_plans
+        .approval_error(&doc.plan_id, &doc.revision_id)
+        .is_none();
+    let controls = PlanControls {
+        decisions: doc
+            .all_decisions()
+            .into_iter()
+            .map(|d| PlanDecision {
+                key: decision_key(&d.id),
+                prompt: d.prompt.clone(),
+                options: d.options.clone(),
+            })
+            .collect(),
+        feedback: matches!(
+            plan.review.delivery,
+            ResponseDelivery::Draft | ResponseDelivery::Failed { .. }
+        ),
+        approve,
+        change_decisions: approve && doc.finalized_from.is_some(),
+    };
+    // Leave room for the final base64 chunk and framing in a 2 MiB record.
+    (serde_json::to_vec(&controls).ok()?.len() <= 1024 * 1024).then(|| Box::new(controls))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Change {
     pub markdown: String,
@@ -85,6 +131,7 @@ pub(crate) fn metadata(
             }
             return Some(Plan {
                 annotation_token: None,
+                controls: None,
                 token: Some(change_token(reference, &doc)),
                 revision: doc.snapshot().fingerprint.clone(),
                 change: Some(change),
@@ -96,10 +143,15 @@ pub(crate) fn metadata(
         .revisions
         .iter()
         .find(|r| r.publication.as_ref() == Some(reference))?;
+    let actionable = access >= Access::Agents && current(saved, plan);
     Some(Plan {
         annotation_token: None,
-        token: (access >= Access::Agents && current(saved, plan))
-            .then(|| anchor(&reference.publication_id)),
+        controls: if actionable {
+            controls(saved, plan)
+        } else {
+            None
+        },
+        token: actionable.then(|| anchor(&reference.publication_id)),
         revision: plan.document.revision_id.clone(),
         change: None,
     })
@@ -117,6 +169,7 @@ pub(super) fn annotation_metadata(
     .then(|| Plan {
         token: None,
         annotation_token: Some(artifact_token(reference)),
+        controls: None,
         revision: reference.revision_id.clone(),
         change: None,
     })
@@ -291,6 +344,37 @@ mod tests {
             let inventory = grove_core::artifacts::remote_artifacts(&saved, false);
             let row = super::super::row(&inventory[0], &saved).unwrap();
             assert_eq!(row.anchor, Some(anchor("answer")));
+            let current = metadata(&saved, &reference, Access::Agents).unwrap();
+            let controls = current.controls.as_ref().unwrap();
+            assert!(controls.approve && controls.feedback && !controls.change_decisions);
+            assert!(metadata(&saved, &reference, Access::View)
+                .unwrap()
+                .controls
+                .is_none());
+            let mut undecided = saved.clone();
+            undecided.rich_plans.revisions[0].document.decisions.push(
+                serde_json::from_value(json!({
+                    "id":"rollout","prompt":"Start with which team?","default":"eng",
+                    "options":[{"id":"eng","label":"Engineering"}]
+                }))
+                .unwrap(),
+            );
+            let open = metadata(&undecided, &reference, Access::Agents).unwrap();
+            let controls = open.controls.unwrap();
+            assert!(!controls.approve && !controls.change_decisions);
+            let key = decision_key("rollout");
+            assert_eq!(controls.decisions[0].key, key);
+            assert!(!serde_json::to_string(&controls)
+                .unwrap()
+                .contains("default"));
+            let token = open.token.unwrap();
+            assert!(Command::Approve.action(&undecided, &token).is_err());
+            assert!(Command::Feedback {
+                answers: BTreeMap::from([(key, "option:eng".to_owned())]),
+                response: String::new()
+            }
+            .action(&undecided, &token)
+            .is_ok());
             let mut approved = saved.clone();
             let (_, payload) = approved
                 .rich_plans
@@ -321,6 +405,11 @@ mod tests {
             assert!(feedback.clone().action(&saved, &token).is_ok());
             let mut submitted = saved.clone();
             submitted.rich_plans.revisions[0].review.delivery = ResponseDelivery::Sent { id: 1 };
+            let controls = metadata(&submitted, &reference, Access::Agents)
+                .unwrap()
+                .controls
+                .unwrap();
+            assert!(!controls.feedback && controls.approve);
             assert!(feedback.action(&submitted, &token).is_err());
             assert!(Command::Approve.action(&submitted, &token).is_ok());
             saved.rich_plans.revisions[0].inherited = true;
@@ -330,6 +419,10 @@ mod tests {
             newer.document.revision_id = "r2".into();
             newer.publication.as_mut().unwrap().publication_id = "publication2".into();
             saved.rich_plans.revisions.push(newer);
+            assert!(metadata(&saved, &reference, Access::Agents)
+                .unwrap()
+                .controls
+                .is_none());
             assert!(Command::Approve.action(&saved, &token).is_err());
         }
     }

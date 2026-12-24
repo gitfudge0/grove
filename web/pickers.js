@@ -1,4 +1,4 @@
-import {across} from './scope.js'
+import {across,addProject} from './scope.js'
 // Keep host state, form values and change handlers on the existing selects.
 // Only enhance the composer and destination controls, never request forms.
 export function setupPickers(icon) {
@@ -35,7 +35,7 @@ function setupPicker(select, icon) {
   function label(option, menu) {
     const nodes = []
     if (select.id === 'project') {
-      const mark = icon(option?.value===across?across:option?.value === '' ? 'home' : option?.dataset.symbol || 'folder')
+      const mark = icon(option?.value===addProject?'plus':option?.value===across?across:option?.value === '' ? 'home' : option?.dataset.symbol || 'folder')
       if (option?.dataset.color) mark.dataset.color = option.dataset.color
       nodes.push(mark)
     } else if (select.id === 'checkout') nodes.push(icon(menu && !option.value ? 'panel-right' : 'git-branch'))
@@ -86,10 +86,10 @@ function setupPicker(select, icon) {
       if (option.disabled || option.hidden) continue
       const row = document.createElement('div')
       if (select.id === 'project' && option.value === '') row.className = 'no-project'
-      if(select.id==='project'&&option.value===across)row.className='across'
+      if(select.id==='project'&&[across,addProject].includes(option.value))row.className='project-action '+(option.value===across?'across':'add-project')
       row.id = list.id + '-' + option.index
       row.optionValue=option.value
-      if(destination)row.title=option.label
+      if(destination)row.optionLabel=option.label
       if(option.value===preferred)retained=row
       row.setAttribute('role', 'option')
       row.setAttribute('aria-selected', option.selected)
@@ -184,7 +184,7 @@ function setupPicker(select, icon) {
       const rows=Array.from(list.children)
       const start=rows.indexOf(active)
       const find=value=>rows.slice(start+1).concat(rows.slice(0,start+1))
-        .find(row=>row.title.toLowerCase().startsWith(value))
+        .find(row=>row.optionLabel.toLowerCase().startsWith(value))
       next=find(prefix)
       if(!next){prefix=key;next=find(key)}
       if(next)highlight(next)

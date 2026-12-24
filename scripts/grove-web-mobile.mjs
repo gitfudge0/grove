@@ -21,7 +21,7 @@ export async function checkMobile({send,evaluate,capture},screen) {
   async function inspect(name,selector){
     const issues=await evaluate(`(()=>{
       const issues=[]
-      for(const el of document.querySelectorAll('html,#workspace,main,#center,#content,footer,#interact,#feed,#targets,#choices,#composer,#tools,#termBar,#panel[open],#pane,#switcher[open],:popover-open')){
+      for(const el of document.querySelectorAll('html,#workspace,main,#center,#content,footer,#interact,#checkoutPanel,#panePages,#feed,#targets,#choices,#composer,#tools,#termBar,#panel[open],#pane,#switcher[open],:popover-open')){
         if(!el.clientWidth)continue
         if(el.scrollWidth>el.clientWidth+1)issues.push((el.id||el.localName)+' overflows '+(el.scrollWidth-el.clientWidth))
       }
@@ -76,11 +76,14 @@ export async function checkMobile({send,evaluate,capture},screen) {
       await evaluate('document.querySelectorAll(":popover-open").forEach(p=>p.hidePopover())')
     }
     if(screen==='home'){
-      await tap('#moreTools')
-      await inspect(w+'-tools','#tools')
-      await tap('#tools [aria-label=Files]')
-      await inspect(w+'-files','#panel')
-      await tap('#close')
+      await tap('#toggleCheckout')
+      await inspect(w+'-tools','#checkoutPanel')
+      await tap('#filesTab')
+      await inspect(w+'-files','#filesPage')
+      await tap('#paneBack')
+      assert(await evaluate('!document.getElementById("changesPage").hidden'))
+      await tap('#paneBack')
+      assert(await evaluate('!document.getElementById("sessionCanvas").inert'))
       await tap('#menu')
       await tap('#workspaceButton')
       await inspect(w+'-workspace','#switcher')

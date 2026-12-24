@@ -38,7 +38,6 @@ export function setupHistory({$,el,button,call,select,bytes,rail,narrow,ready}){
     const id=++selection
     selected=entry.token
     if(narrow.matches)rail(false)
-    if($('headerTaskPanel').matches(':popover-open'))$('headerTaskPanel').hidePopover()
     canvas.hidden=false
     $('body').hidden=true
     $('historyTitle').textContent=entry.title

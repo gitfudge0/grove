@@ -1,9 +1,16 @@
 #composer {
-  display:flex;flex-direction:column;gap:8px;
-  padding:8px 12px 12px;background:var(--rail);border:1px solid light-dark(#dedee0,#282827);
-  border-radius:12px;box-shadow:0 6px 56px -8px light-dark(#5674cf10,transparent);
+  display:flex;flex-direction:column;gap:4px;
+  padding:12px;background:var(--rail);border:1px solid light-dark(#dedee0,#282827);
+  border-radius:12px;box-shadow:0 6px 56px -8px color-mix(in srgb,var(--glow) 65%,transparent);
 }
-#composer:focus-within {border-color:color-mix(in srgb,var(--muted) 65%,var(--line))}
+#composer:focus-within {border-color:color-mix(in srgb,var(--muted) 65%,var(--line));box-shadow:0 6px 56px var(--glow)}
+@media(prefers-reduced-motion:no-preference){
+  #composer:has(#draft:focus,#queueEditor:focus) {animation:composer-glow 10s ease-in-out infinite}
+  @keyframes composer-glow {
+    0%,100% {box-shadow:0 6px 56px color-mix(in srgb,var(--glow) 65%,transparent)}
+    50% {box-shadow:0 6px 56px var(--glow)}
+  }
+}
 #draft {display:block;resize:none;width:100%;min-height:48px;max-height:25dvh;outline:none;padding:0;font-size:14px;line-height:20px;field-sizing:content}
 #draft::placeholder {color:var(--muted)}
 #center:has(#intro[hidden]) #draft {min-height:72px}
@@ -95,9 +102,6 @@
   border:1px solid var(--line);border-bottom:0;border-radius:12px 12px 0 0;
   background:var(--rail);font-size:12px;color:var(--muted);
 }
-#requests:has(.task-dock:not(:empty)) #queueTray {border-radius:0}
-#requests:has(#queueTray:not([hidden])) .task-dock {margin-bottom:0}
-#requests:has(#queueTray:not([hidden])) .tasks {border-radius:12px 12px 0 0;border-bottom:0}
 .queue-head,.queued {display:flex;align-items:center;gap:8px;min-height:28px}
 .queue-head {min-height:24px}
 .queue-head span:last-of-type {margin-right:auto}
@@ -113,7 +117,7 @@
 #queueWarning {color:var(--warning);font-size:12px}
 #composer.editing-queue :is(#writing,#fileList,#addContext,#send,#stop),
 #composer.editing-queue+#sendHint,
-#requests:has(+#composer.editing-queue) :is(.reference,.saved-draft) {display:none}
+#requests:has(+#composer.editing-queue) .saved-draft {display:none}
 @media(max-width:759px){#queueTray {margin-inline:12px}}
 @media(max-width:819px),(pointer:coarse) {
   #queueTray {max-height:none;padding:4px 8px}

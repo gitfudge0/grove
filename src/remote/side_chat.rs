@@ -97,6 +97,22 @@ impl Key {
             parent: parent.key.clone(),
         }
     }
+
+    /// Callers first check the whole session's visibility in the granted
+    /// workspace. Never accept a different checkout just because it is also
+    /// registered in that workspace.
+    pub fn selected(mut self, target: &Target, parent: &SavedSession) -> Result<Self> {
+        if let Some(path) = &target.side_checkout {
+            ensure!(
+                !path.is_empty()
+                    && target.checkout == parent.cwd
+                    && (path == &parent.cwd || parent.roots.iter().any(|r| &r.wt_path == path)),
+                "Side chat checkout changed. Choose a worktree again."
+            );
+            self.checkout.clone_from(path);
+        }
+        Ok(self)
+    }
 }
 
 type Messages = Vec<(String, String)>;
@@ -335,6 +351,57 @@ impl Chats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_chat_selection_is_limited_to_the_parent_and_isolated_per_checkout() {
+        use grove_core::{provider::Provider, session_meta::ContextRoot};
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut parent =
+                SavedSession::empty("parent".into(), provider, "Grove".into(), "/primary".into());
+            parent.roots.push(ContextRoot {
+                project: "Other".into(),
+                wt_path: "/secondary".into(),
+            });
+            let mut target = Target {
+                session: 1,
+                checkout: parent.cwd.clone(),
+                ..Default::default()
+            };
+            let key = |t: &Target| Key::new("laptop", 4, t, &parent);
+            let main = key(&target);
+            assert!(!serde_json::to_value(&target)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("side_checkout"));
+            target.side_checkout = Some(parent.cwd.clone());
+            assert!(key(&target).selected(&target, &parent).unwrap() == main);
+            target.side_checkout = Some("/secondary".into());
+            let other = key(&target).selected(&target, &parent).unwrap();
+            assert_ne!(other.identity(), main.identity());
+            assert_eq!(key(&target).identity(), main.identity());
+            let mut chats = Chats::default();
+            let chat = Chat::default();
+            chat.state
+                .lock()
+                .unwrap()
+                .begin("active".into(), "other checkout".into());
+            chats.0.insert(other.clone(), chat);
+            assert!(chats.snapshot(&main).messages.is_empty());
+            assert!(chats.stop(&main, "active").is_err());
+            chats.stop(&other, "active").unwrap();
+            for unknown in ["", "/unrelated", "/secondary/../unrelated"] {
+                target.side_checkout = Some(unknown.into());
+                assert!(key(&target).selected(&target, &parent).is_err());
+            }
+            target.side_checkout = Some("/secondary".into());
+            target.checkout = "/different".into();
+            assert!(key(&target).selected(&target, &parent).is_err());
+            target.checkout = parent.cwd.clone();
+            parent.roots.clear();
+            assert!(other.selected(&target, &parent).is_err());
+        }
+    }
 
     #[test]
     fn side_chat_states_are_peer_and_session_private_and_stops_are_request_bound() {

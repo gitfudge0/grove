@@ -2,7 +2,7 @@ import {formatDraft} from './draft-markdown.js'
 
 // Host IDs and revisions can exceed Number.MAX_SAFE_INTEGER. Keep the original
 // JSON values on commands and compare their lossless wire representations.
-export function setupQueue({$,el,icon,tool,mutate,splitReference,withReference,safely,available,target,closeMenus}){
+export function setupQueue({$,el,icon,tool,mutate,splitReference,withReference,queueReferences,safely,available,target,closeMenus}){
   const tray=$('queueTray'),editor=$('queueEditor'),draft=$('draft')
   const save=$('saveQueue'),cancel=$('cancelQueue'),warning=$('queueWarning')
   const paintEditor=formatDraft(editor)
@@ -22,6 +22,7 @@ export function setupQueue({$,el,icon,tool,mutate,splitReference,withReference,s
     save.disabled=pending||!!edit?.stale||(!editor.value.trim()&&!edit?.reference&&!edit?.attached)
     warning.hidden=!edit?.warning
     warning.textContent=edit?.warning||''
+    queueReferences(edit,updateEditor)
   }
   function finish(focus){
     clearTimeout(edit?.timeout)

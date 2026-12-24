@@ -15,7 +15,7 @@
   border-radius:12px;
 }
 .message.pending {opacity:.78}
-.message .author {font-size:12px;line-height:18px;color:var(--muted);margin-bottom:8px}
+.message .author {font-size:12px;line-height:20px;color:var(--muted);margin-bottom:8px}
 .message .prompt,.message .prose p {white-space:pre-wrap;color:var(--ink)}
 .message-images {display:flex;flex-wrap:wrap;gap:8px}
 .attachment-count {display:block;margin-block:8px}
@@ -58,9 +58,10 @@
 #feed details[open]>summary>.chev-right,.tasks[open]>summary>.chev-right {transform:rotate(90deg)}
 #center {position:relative}
 #feed,.readonly-transcript,.response,.prompt-row {display:flex;flex-direction:column;gap:20px;min-width:0}
-#feed {padding-block:24px 16px}
+#feed {padding-block:32px 16px}
 :is(#feed,.readonly-transcript) .message {margin:0;width:100%}
-:is(#feed,.readonly-transcript) .user {width:fit-content;align-self:flex-end}
+:is(#feed,.readonly-transcript) .response>.message:has(.prose)+.message:has(.prose) {margin-top:-8px}
+:is(#feed,.readonly-transcript) .user:not(.messageReceipt) {width:fit-content;align-self:flex-end}
 .prompt-row {gap:4px;align-items:flex-end}
 .response:empty {display:none}
 .message-actions {display:flex;align-items:center;gap:4px;min-height:24px;font-size:12px;color:var(--muted)}
@@ -97,51 +98,45 @@
   #center:has(.message-map:not(:empty)) {padding-left:24px}
   .message-map:not(:empty) {left:0}
 }
-.task-dock:not(:empty),.provider-alert:not(:empty),.reference:not(:empty),.saved-draft:not(:empty){
+.provider-alert:not(:empty),.saved-draft:not(:empty){
   max-height:min(22dvh,240px);overflow:auto;margin-bottom:8px;font-size:12px;
 }
-.tasks,.provider-alert:not(:empty),.reference:not(:empty) {
+.tasks,.provider-alert:not(:empty) {
   border:1px solid var(--line);border-radius:6px;padding:8px 12px;overflow-wrap:anywhere;
 }
-.provider-alert:not(:empty),.reference:not(:empty) {display:flex;align-items:start;gap:8px;white-space:pre-wrap}
+.provider-alert:not(:empty) {display:flex;align-items:start;gap:8px;white-space:pre-wrap}
+.provider-alert>span {flex:1;min-width:0}
+.provider-alert>button {flex:none;white-space:nowrap}
+.provider-alert>.icon {flex:none;margin-top:3px}
 .provider-alert .icon {color:var(--warning)}
-.reference button {margin-left:auto}
-.task-dock:not(:empty) {margin-inline:20px}
-@media(max-width:759px){.task-dock:not(:empty) {margin-inline:12px}}
-.task-dock .tasks {background:var(--rail);border-radius:12px}
-.task-dock:not(:empty):not(:has(~ :not(:empty))) {margin-bottom:0}
-.task-dock:not(:has(~ :not(:empty))) .tasks {border-radius:12px 12px 0 0;border-bottom:0}
 .tasks summary {font-weight:500;min-height:24px;gap:8px}
 .tasks summary>.chev-right {margin-right:-4px}
-.tasks .icon:not(.chev-right) {width:12px;height:12px;flex:none}
-.tasks summary>span:not(.task-note,.task-phase) {flex:none}
-.tasks summary:has(.task-note) {white-space:nowrap}
-.tasks[open]>summary {color:var(--ink)}
-.task-meter {width:28px;height:4px;background:var(--line);flex:none;border-radius:4px;overflow:hidden}
+.tasks .icon {width:12px;height:12px;flex:none}
+.task-count {margin-left:auto;color:var(--muted);font-weight:400}
+.task-meter {width:46px;height:4px;background:var(--line);flex:none;border-radius:4px;overflow:hidden}
 .task-meter span {display:block;height:100%;background:var(--muted);border-radius:inherit}
-.tasks summary:has(.status-success) .task-meter span {background:var(--success)}
-.task-note,.task-phase,.task-title {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.task-note,.task-phase {font-weight:400;color:var(--muted)}
-.task-note::before,.task-phase::before {content:'· ';color:var(--muted)}
-.tasks[open] .task-note,.tasks:not([open]) .task-phase {display:none}
-.tasks .task-row {display:flex;width:100%;align-items:center;gap:8px;padding:0 0 0 18px;min-height:28px;font-size:inherit;text-align:left}
-.task-title {flex:1}
-.task-jump {display:flex;align-items:center;gap:4px;padding-inline:8px;opacity:0;font-size:11px;color:var(--muted)}
-.task-row:is(:hover,:focus-visible) .task-jump {opacity:1}
+.task-meter.complete span {background:var(--success)}
+.tasks .task-row {display:flex;width:100%;align-items:start;gap:8px;padding:8px;min-height:34px;font:inherit;line-height:18px;text-align:left;white-space:normal}
+.tasks .task-row>.icon {margin-top:3px}
+.task-row .arrow-up {color:var(--muted);opacity:0}
+.task-row:is(:hover,:focus-visible) .arrow-up {opacity:1}
+.task-title {flex:1;min-width:0;overflow-wrap:anywhere}
+.task-title.currentTask {font-weight:600}
+.task-title .task-phase {font-weight:400}
 .tasks .status-success {color:var(--success)}
 .tasks .status-success+.task-title,.tasks .status-stopped,.tasks .task-pending,.tasks .status-working {color:var(--muted)}
+.tasks .task-row:hover .task-title {color:var(--ink)}
 .tasks .status-working.spinning {color:var(--accent)}
-.tasks .status-attention,.tasks summary:has(.status-attention) .task-phase {color:var(--warning)}
+.task-phase {display:block;font-size:12px;line-height:18px;color:var(--muted);margin-top:2px}
+.tasks .status-attention,.tasks .status-attention+.task-title .task-phase {color:var(--warning)}
+.earlierTasks summary {padding-inline:8px;font-weight:400;color:var(--muted)}
+.earlierTasks[open]>summary>.chev-right {transform:rotate(90deg)}
 @media (prefers-reduced-motion:no-preference) {
   .tasks .spinning {animation:task-spin 1s linear infinite}
   @keyframes task-spin {to {transform:rotate(360deg)}}
 }
-@media (max-width:819px),(pointer:coarse) {
-  .tasks button.task-row {min-height:36px}
-  .task-jump {opacity:1;font-size:0;padding-inline:4px}
-}
-.tasks p {margin:0;padding:4px 8px 4px 38px}
-.selection-tools,.edit-message {
+.tasks p {margin:0;padding:4px 8px 4px 28px;color:var(--muted)}
+.edit-message {
   position:fixed;inset:auto;margin:0;color:var(--ink);background:var(--surface);
   border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 18px #0002;
 }
@@ -149,60 +144,187 @@
 .edit-message p,.edit-message .actions {margin-top:8px}
 .edit-message::backdrop {background:#0004}
 #center:has(.edit-message[open]) #content {overflow:hidden}
-#center footer {max-height:75dvh;overflow:auto;flex:none}
-/* Keep request text and actions readable even with several outstanding forms. */
-#interact {overflow:auto;max-height:min(40dvh,380px);overflow-wrap:anywhere}
-#interact:not(:empty) {
-  padding:12px 16px;
-  border:1px solid var(--line);
-  border-radius:6px;
-  margin-bottom:8px;
-  background:var(--bg);
+#center footer {max-height:75dvh;flex:none}
+#center footer.overflowing {overflow:auto}
+.questions strong {display:block}
+.questions input:not([type=radio],[type=checkbox]) {display:block;width:100%;margin:4px 0;background:var(--bg)}
+.questions small {display:block;font-size:12px;color:var(--muted)}
+.questionReceipt {min-width:0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.questionSent {display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;margin-bottom:8px}
+.question-source {align-self:flex-start;max-width:100%;padding:0;gap:4px;font-size:12px;color:var(--muted)}
+.question-source span,.question-toggle small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#feed .question-source .icon {color:var(--warning);width:12px;height:12px}
+:is(.question-source,.question-toggle):enabled:is(:hover,:active) {background:transparent;color:var(--ink)}
+/* Share the native height budget across requests. A single form keeps its
+   heading and actions fixed while its choices or review scroll independently. */
+#center footer:has(#questionTray:not(:empty)) {
+  display:flex;flex-direction:column;max-height:min(95%,calc(var(--available,100dvh) * .83));
 }
-:is(#interact,.questions) label,:is(#interact,.questions) strong {display:block}
-:is(#interact,.questions) label {padding:6px 8px;border-radius:4px}
-:is(#interact,.questions) label:has(input:is([type=radio],[type=checkbox])) {
-  display:flex;
-  align-items:baseline;
-  gap:8px;
-  cursor:pointer;
+#center footer:has(#questionTray:not(:empty))>:not(#requests) {flex:none}
+#requests:has(#questionTray:not(:empty)) {
+  --question-limit:min(450px,calc(var(--available,100dvh) * .45));
+  display:flex;flex-direction:column;min-height:0;
+  max-height:var(--question-limit);overflow:auto;overscroll-behavior:contain;overflow-anchor:none;
 }
-:is(#interact,.questions) label:hover {background:var(--hover)}
-:is(#interact,.questions) label:has(:checked:is(input)) {background:var(--active)}
-:is(#interact,.questions) input:is([type=radio],[type=checkbox]) {flex:none;margin:0;accent-color:var(--ink)}
-:is(#interact,.questions) input:not([type=radio],[type=checkbox]),:is(#interact,.questions) select {
-  display:block;
-  width:100%;
-  margin:4px 0;
-  background:var(--bg);
+#requests:has(#questionTray:not(:empty))>:not(#questionTray) {flex:none}
+#questionTray:not(:empty) {display:flex;flex-direction:column;gap:8px;margin-inline:20px;container:questions / inline-size}
+/* Shrink a lone question to fit. When requests stack, scroll the whole tray
+   instead of shrinking the question underneath a queue, task or alert. */
+#requests:not(:has(> :not(#questionTray,[hidden]):not(:empty))) > #questionTray:has(.questions:only-child) {min-height:0}
+.questions {
+  --inset:18px;display:flex;flex-direction:column;flex:none;min-width:0;max-height:var(--question-limit);
+  border:1px solid var(--line);border-bottom:0;border-radius:12px 12px 0 0;background:var(--rail);overflow-wrap:anywhere;
 }
-:is(#interact,.questions) select[multiple] {height:auto}
-:is(#interact,.questions) small {display:block;font-size:12px;color:var(--muted)}
-#interact .requestDetails {max-height:13dvh;overflow:auto;white-space:pre-wrap;margin:6px 0}
-#interact :is(form,.actions)+:is(form,.actions) {border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
-#interact form>button {margin:6px 4px 0 0}
-#interact .actions span {flex:1;min-width:0}
-.questions,.questionReceipt {min-width:0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
-.questions .question-heading,.questionSent {display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--warning);margin-bottom:8px}
-.question-heading button {margin-left:auto;color:var(--muted)}
-.question-heading strong {flex-basis:100%;color:var(--ink)}
-.questions .actions {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.questions label span {min-width:0}
-.questions input:not([type=radio],[type=checkbox]) {min-height:32px;padding-inline:8px}
-.questions pre {max-height:160px;overflow:auto}
-@media(max-width:819px),(pointer:coarse){
-  .questions :is(button,label,input:not([type=radio],[type=checkbox])) {min-height:40px}
-  .questions,.questionReceipt {padding:8px 10px}
+.questions:only-child {flex-shrink:1;min-height:0}
+.questions button,.questionReceipt button {font-size:12px;gap:4px;min-height:28px}
+.questions button .icon,.questionReceipt button .icon {width:12px;height:12px}
+.questions :focus-visible {outline:2px solid var(--muted);outline-offset:-2px}
+.question-heading,.questions .actions,.question-buttons {display:flex;align-items:center;gap:8px;flex:none}
+.question-heading {padding:8px var(--inset)}
+.questions .actions {padding:12px var(--inset)}
+.questions .actions button {min-height:32px;padding-inline:8px}
+.questions .actions small,.questions .question-toggle[aria-expanded=true] small {display:flex;align-items:center;gap:4px}
+.questions .actions small .icon {width:12px;height:12px}
+.questions .question-toggle[aria-expanded=true] small {margin-left:4px;padding-left:8px;border-left:1px solid var(--line);line-height:12px}
+.question-toggle .claude {color:light-dark(#c75f3b,#d97757)}
+.question-toggle .icon {flex:none}
+.question-heading:has([aria-expanded=true]) {border-bottom:1px solid var(--seam)}
+.question-heading button,.question-review button,.question-buttons button:not(.primary) {color:var(--muted)}
+.question-heading button:enabled:hover,.question-review button:enabled:hover,.question-buttons button:enabled:hover:not(.primary) {color:var(--ink)}
+.question-heading .question-toggle {
+  display:grid;grid-template-columns:12px auto minmax(0,1fr);justify-content:start;
+  flex:1;padding:0;min-height:24px;text-align:left;
 }
-.questions section {white-space:pre-wrap}
-.questions section+section {border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
-.questions section>button {float:right}
-.questions strong {font-size:14px;margin-bottom:4px}
-.questions .actions {margin-top:8px}
+.question-toggle[aria-expanded=true] .chev-right {transform:rotate(90deg)}
+.question-toggle>span {display:flex;align-items:center;gap:4px;font-size:13px;font-weight:600;color:var(--warning)}
+.questions .question-toggle .status-answer {width:16px;height:16px}
+.questions .question-toggle[aria-expanded=false] small {color:var(--ink)}
+.questions .question-cancel {gap:0;white-space:pre}
+.question-cancel .icon {margin-right:4px}
+.question-content {display:flex;flex-direction:column;min-height:32px;overflow:auto}
+.question-prompt,.question-options,.question-review {padding-inline:var(--inset);overflow:auto;white-space:pre-wrap}
+.question-prompt {max-height:calc(var(--question-limit) * .4);flex:none;padding-block:16px 12px}
+.question-prompt>:not(:first-child) {margin-top:4px}
+.question-text {font-size:15px;line-height:21px;font-weight:600}
+.question-text.long {font-size:14px}
+.question-prompt p.collapsed {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.questions :is(.question-context,.question-more) {font-size:12px;min-height:24px;padding-inline:0;color:var(--muted)}
+.questions .question-more {align-self:stretch;flex:none;border-top:1px solid var(--seam)}
+.questions .question-context {margin-left:0}
+.request-status:not(:empty) {font-size:12px;line-height:16px;color:var(--muted);margin:0 0 6px}
+@media(max-height:650px){.request-status {display:none}}
+.question-prompt small,.question-prompt p {line-height:16px}
+.question-options {
+  display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:4px;min-height:32px;padding-bottom:12px;
+}
+.question-options label {
+  display:flex;align-items:flex-start;gap:12px;padding:8px 14px;border:1px solid transparent;border-radius:8px;
+  cursor:pointer;min-width:0;line-height:19px;font-size:13.5px
+}
+.question-options label>.icon {flex:none;width:16px;height:16px;color:var(--muted)}
+.question-options .choice-copy {flex:1;min-width:0}
+.question-options .choice-title {font-weight:500}
+.question-options .recommended {margin-left:8px;font-size:11px;color:var(--muted)}
+.questions .question-options small {font-size:12.5px;line-height:18px;margin-top:2px}
+.question-options .own {grid-column:1/-1;color:var(--muted)}
+.question-options .own:has(:checked),.question-options label:has(:checked)>.icon {color:var(--ink)}
+.question-options :is(.own,.own .choice-title),.question-options.plain label,.question-options.plain .choice-title {
+  font-size:13px;font-weight:400;align-items:center
+}
+.question-options.plain .option>.icon {display:none}
+.question-options label:has(:disabled) {cursor:default}
+.question-options label:has(:enabled):hover {background:var(--hover)}
+.questions .question-options label:has(:checked) {border-color:light-dark(#787881,#73737c);background:light-dark(#ededf0,#232327)}
+.question-options label:has(:focus-visible) {outline:2px solid var(--ink);outline-offset:-2px}
+.question-options label input {
+  flex:none;margin:0;width:15px;height:15px;padding:0;appearance:none;display:grid;place-items:center;
+  border:1px solid var(--muted);border-radius:4px;cursor:inherit
+}
+.question-options label input[type=radio] {border-radius:50%}
+.question-options label input:focus-visible {outline:none}
+.question-options label input:checked {background:var(--ink);border-color:var(--ink)}
+.question-options input[type=radio]:checked::after {content:'';width:6px;height:6px;background:var(--rail);border-radius:50%}
+.question-options input[type=checkbox]:checked::after {
+  content:'';width:4px;height:7px;border:solid var(--rail);border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)
+}
+@media(forced-colors:active){
+  .question-options label input {appearance:auto}
+  .question-options label input:checked::after {display:none}
+}
+.questions textarea,.questions input:not([type=radio],[type=checkbox]) {
+  min-height:32px;padding:6px 8px;outline-offset:0
+}
+.questions textarea {
+  grid-column:1/-1;width:100%;field-sizing:content;min-height:54px;max-height:174px;resize:vertical;
+  background:var(--bg);border:1px solid var(--line);line-height:20px
+}
+.questions textarea[rows="4"] {min-height:94px}
+.question-number {display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.questions .question-number input:not([type=radio],[type=checkbox]) {width:96px}
+.question-number button {min-width:28px}
+.questions pre {max-height:160px;overflow:auto;margin:4px 0 0;padding:6px}
+.questions:has(.question-options[data-layout=list]) .question-heading {padding-block:6px}
+.questions:has(.question-options[data-layout=list]) .question-prompt {padding-block:12px 8px}
+@container questions (width > 680px){
+  .question-options[data-layout=three],.question-options[data-layout=compact] {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .question-options[data-layout=two] {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .question-options:is([data-layout=two],[data-layout=three]) {gap:10px}
+  .question-options:where(:not([data-layout=list])) label {border-color:var(--line);padding-block:10px}
+  .question-options:where(:not([data-layout=list])) .option {background:light-dark(var(--bg),var(--surface))}
+  .question-options:where(:not([data-layout=list])) .option:has(:enabled):hover {background:var(--hover)}
+  .question-options.cards .option {
+    display:grid;grid-template-columns:16px minmax(0,1fr) 15px;align-content:start;align-items:center;
+    padding-block:14px;gap:2px 8px
+  }
+  .question-options.cards .option .choice-copy {display:contents}
+  .question-options.cards .option input {grid-column:3;grid-row:1}
+  .question-options.cards .recommended {grid-column:2;grid-row:1;margin:0;line-height:16px}
+  .question-options.cards .option .choice-title {grid-column:1/-1;grid-row:2;margin-top:12px}
+  .questions .question-options.cards .option small {grid-column:1/-1;grid-row:3;margin-top:2px}
+  .question-options[data-layout=compact] {gap:6px}
+  .question-options[data-layout=compact] label {padding:8px 10px;gap:6px;font-size:13px;line-height:16px;border-radius:6px}
+  .question-options[data-layout=compact] .option>.icon {display:none}
+  .questions .question-options[data-layout=compact] .option small {margin-top:0;font-size:12px;line-height:16px}
+  .questions:has(.question-options[data-layout=compact]) .question-heading {padding-block:6px}
+  .questions:has(.question-options[data-layout=compact]) .question-prompt {padding-block:12px 8px}
+}
+@container questions (width <= 680px){
+  .questions .question-heading {padding-block:6px}
+  .questions .question-prompt {padding-block:12px 8px}
+}
+.question-review section {display:flex;align-items:flex-start;gap:8px;padding-block:14px}
+.question-review section+section {border-top:1px solid var(--seam)}
+.question-review section>div {flex:1;min-width:0;display:grid;gap:6px;line-height:18px}
+.question-review strong {font-weight:500}
+.question-review button {flex:none}
+.questions [role=alert]:not(:empty) {overflow:auto;max-height:60px;padding:4px var(--inset);font-size:12px}
+.questions .actions {border-top:1px solid var(--seam);flex-wrap:wrap;justify-content:flex-end}
 .questions .actions small {margin-right:auto}
+.question-buttons {max-width:100%;gap:4px}
+@media(max-width:759px){#questionTray:not(:empty) {margin-inline:12px}}
+@container questions (width <= 430px){
+  .questions {--inset:10px}
+  .question-cancel span {display:none}
+  .question-heading .question-toggle {grid-template-columns:12px minmax(0,1fr);row-gap:0}
+  .question-toggle .chev-right {grid-row:span 2}
+  .questions .actions {row-gap:2px}
+}
+@media(max-width:819px),(pointer:coarse){
+  #questionTray button,#questionTray label,#questionTray input:not([type=radio],[type=checkbox]),.question-source {min-height:40px}
+  .questionReceipt {padding:8px 10px}
+}
+@media(max-height:650px){
+  .question-content {display:block}
+  .question-prompt,.question-options,.question-review {max-height:none;overflow:visible}
+  .question-prompt {padding-top:8px}
+  .question-heading,.questions .actions {padding-block:4px}
+}
+@media(max-height:480px){
+  #questionTray button {min-height:32px}
+  .question-heading,.questions .actions {padding-block:2px}
+}
 @media(max-height:500px){
   #interact {max-height:32dvh}
-  #interact:not(:empty) {padding:6px 8px}
 }
 .user blockquote.prompt {margin:0 0 8px;color:var(--muted)}
 
@@ -214,45 +336,7 @@
 @media(max-width:819px),(pointer:coarse){
   .readonly-transcript summary {min-height:36px}
 }
-.selection-tools {padding:0;background:transparent;border:none;box-shadow:none}
-.selection-tools:popover-open {display:flex;gap:4px}
-.selection-tools button {
-  width:24px;height:24px;padding:0;background:var(--surface);border:1px solid var(--line);
-  box-shadow:0 4px 12px #0002;
-}
-.selection-tools .icon {width:14px;height:14px}
 .code-block>div,.message-actions,.message .author {user-select:none}
-@media(max-width:819px),(pointer:coarse){
-  .selection-tools button {width:36px;height:36px}
-}
-
-#placeInfo {display:contents}
-#place:has(#headerTasks:not([hidden])) .status {display:none}
-#headerTasks {height:24px;flex:none;white-space:nowrap;gap:4px;padding:0 4px;font-size:11px;color:var(--muted)}
-#headerTasks:is(:hover,:focus-visible,[aria-expanded=true]) {background:var(--hover);color:var(--ink)}
-#headerTasks .icon,#headerTaskList .icon {width:12px;height:12px}
-#headerTaskPanel {
-  position:fixed;inset:auto;margin:0;padding:16px;border-radius:6px;width:min(420px,100vw - 16px);
-  max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;
-  font:12px/18px Grove,sans-serif;overflow-wrap:anywhere;color:var(--ink);
-  background:var(--surface);border:1px solid var(--line)
-}
-#headerTaskPanel:popover-open {display:flex;flex-direction:column;gap:12px}
-#headerTaskPanel>:empty {display:none}
-#headerTaskPanel>strong {font:inherit;font-weight:500}
-#headerTaskList {display:flex;flex-direction:column;gap:8px;max-height:480px;min-height:36px;overflow:auto}
-#headerTaskList>div {display:flex;align-items:flex-start;gap:8px}
-#headerTaskList .icon {margin-top:3px;color:var(--muted)}
-#headerTaskList .status-success,#headerTasks:has(.status-success) {color:var(--success)}
-#headerTaskList .status-attention,#headerTasks:has(.status-attention) {color:var(--warning)}
-#headerTasks:has(.status-failed) {color:var(--danger)}
-#headerTaskList .spinning,#headerTasks:has(.spinning) {color:var(--accent)}
-@media(prefers-reduced-motion:no-preference){
-  :is(#headerTasks,#headerTaskList) .spinning {animation:task-spin 1s linear infinite}
-}
-@media(max-width:819px),(pointer:coarse){
-  #headerTasks {height:40px;min-width:40px}
-}
 
 .sessionReview:not(:empty) {
   margin-inline:20px;border:1px solid var(--line);border-bottom:none;border-radius:12px 12px 0 0;
@@ -268,7 +352,6 @@
 .reviewHeader [aria-expanded=true] .chev-right {transform:rotate(90deg)}
 .reviewHeader .markReviewed {margin-left:auto;gap:4px}
 .sessionReview p {padding-left:16px;margin-top:4px;overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-#requests .sessionReview:not(:empty)+.task-dock .tasks {border-radius:0}
 #requests :is(#interact,.provider-alert):not(:empty)~.sessionReview {border-radius:0}
 @media(max-width:759px){.sessionReview:not(:empty) {margin-inline:12px}}
 @media(max-width:819px),(pointer:coarse){.reviewHeader button {min-height:40px}}

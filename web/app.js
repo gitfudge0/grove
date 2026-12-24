@@ -1,10 +1,18 @@
+import {sessionLocation,setupHeader} from './session-header.js'
+import {setupSessionPane} from './session-pane.js'
 import {sessionPlacement,sections,animateMoves} from './session-placement.js'
 import {setupAttachments} from './attachments.js'
 import {formatDraft} from './draft-markdown.js'
 import {continueMarkdown} from './newline.js'
-import {across,setupScope} from './scope.js'
+import {across,addProject,setupScope} from './scope.js'
+import {setupWorkflow} from './workflow.js'
+import {setupArtifacts} from './artifacts.js'
+import {setupSideChat} from './side-chat.js'
+import {setupFiles} from './files.js'
+import {setupGit} from './git.js'
 import {checkoutChanges} from './changes.js'
 import {setupHistory} from './history.js'
+import {setupRequests} from './requests.js'
 import {setupQueue} from './queue.js'
 import {setupComposer,setupInterrupt} from './composer.js'
 import {workspaceSwitcher} from './workspaces.js'
@@ -48,8 +56,7 @@ function icon(name){
 }
 for(const control of document.querySelectorAll('[data-icon]')){
   control.prepend(icon(control.dataset.icon))
-  if(control.closest('#composer,#sendHint'))continue
-  control.title=control.getAttribute('aria-label')||control.title||control.textContent
+  if(!control.closest('#composer,#sendHint')&&control.hasAttribute('aria-label'))control.title=control.getAttribute('aria-label')
 }
 
 function tool(label,glyph,action){
@@ -104,7 +111,13 @@ async function finishCard(destination){
 const placement=sessionPlacement(()=>{
   if(ready)navigation(state)
 })
-function sessionCard(s,[id,label,cwd,project]){
+function projectIcon(identity){
+  const glyph=icon(symbols[identity?.symbol]||'folder')
+  if(identity)glyph.dataset.color=identity.color
+  return glyph
+}
+function sessionCard(s,rowData){
+  const [id,label,cwd,project]=rowData
   const card=s.session_cards[id]||{}
   const destination={...blank(),generation:s.generation,session:id,checkout:cwd,project}
   const container=el('div',null,'sessionCard')
@@ -112,13 +125,15 @@ function sessionCard(s,[id,label,cwd,project]){
   row.dataset.session=id
   row.setAttribute('aria-current',String(id===target.session))
   const meta=el('span',null,'meta')
-  const symbol=icon(project?symbols[card.identity?.symbol]||'folder':'home')
-  if(project)symbol.dataset.color=card.identity?.color
-  meta.append(icon('laptop'),el('span',s.computer),symbol,el('span',card.project||filename(project)),icon('git-branch'),
-    el('span',card.branch||filename(cwd)),icon(card.agent?.toLowerCase()||'terminal'))
+  const info=sessionLocation(s,rowData)
+  meta.append(icon('laptop'),el('span',s.computer))
+  if(info)meta.append(projectIcon(info.identity),el('span',info.cardProject),icon(info.multiple?'across-worktrees':'git-branch'),el('span',info.cardTree))
+  else meta.append(icon('home'),el('span','No project'))
+  meta.append(icon(card.agent?.toLowerCase()||'terminal'))
   const closing=closingSessions.has(id)
   row.append(meta,el('span',card.title||label,'title'),statusLine(closing?{...card,status:'Closing'}:card))
-  row.title=[label,cwd,s.computer].join(' · ')
+  row.setAttribute('aria-label',[card.title||label,card.agent,s.computer,info?.description||'No project',
+    closing?'Closing':card.status,card.tasks&&card.tasks.join(' of ')+' tasks completed'].filter(Boolean).join(' · '))
   container.append(row)
   if(s.finishable_sessions.includes(id)){
     const done=button('',()=>finishCard({...destination,turn:target.session===id?target.turn:null}),'sessionDone')
@@ -135,21 +150,24 @@ function restoreCardFocus(container,focused){
   const {session,finish}=focused.dataset
   if(session||finish)container.querySelector(session?'[data-session="'+session+'"]':'[data-finish="'+finish+'"]')?.focus({preventScroll:true})
 }
-function navigation(s,branch=$('checkout').selectedOptions[0]?.text){
+function navigation(s){
   $('workspaceName').textContent=s.workspace||'Grove'
   $('workspaceButton').setAttribute('aria-label','Switch workspace or session, '+$('workspaceName').textContent)
   $('account').replaceChildren(icon('laptop'),el('span',s.computer+' · '+(full()?'Full access':agents()?'Agents':'View only')))
   $('host').replaceChildren(icon('laptop'),el('span',s.computer))
-  const card=s.session_cards[target.session]
-  const place=$('placeInfo')
-  $('sessionIntro').lastElementChild.textContent=card?[card.project,card.branch].filter(Boolean).join(' · '):''
-  place.replaceChildren(el('span',[card?.project||s.project_details?.[target.project]?.[0]||filename(target.project),card?.branch||branch].filter(Boolean).join('  /  ')))
-  if(card)place.append(icon(card.agent?.toLowerCase()||'terminal'),el('strong',card.title),statusLine(card))
-  place.title=target.checkout
-  $('place').hidden=!target.session
+  header.render(s)
   $('destination').textContent=target.checkout?s.computer+' is selected for your next session.':'Register a project on the host to get started.'
   $('destination').hidden=!!target.checkout&&agents()
   $('home').setAttribute('aria-current',String(!target.session))
+  $('home').hidden=!agents()
+  $('historyButton').hidden=!agents()
+  $('workspaceArtifacts').hidden=!s.artifact_support
+  $('launchTerminal').hidden=!full()||!target.project||!target.checkout
+  let number=0
+  for(const node of [$('home'),$('historyButton'),$('workspaceArtifacts')]){
+    if(node.hidden)delete node.dataset.shortcut
+    else node.dataset.shortcut=++number
+  }
   const list=$('sessions')
   const grouped=storage.getItem('grove:group')==='worktrees'
   $('byActivity').setAttribute('aria-pressed',String(!grouped))
@@ -222,7 +240,7 @@ function navigation(s,branch=$('checkout').selectedOptions[0]?.text){
 for(const [id,mode] of [['byActivity','activity'],['byWorktree','worktrees']]){
   $(id).onclick=()=>{
     storage.setItem('grove:group',mode)
-    if(ready)navigation(state,$('checkout').selectedOptions[0]?.text)
+    if(ready)navigation(state)
   }
 }
 $('grid').onclick=()=>{
@@ -240,55 +258,20 @@ function renderGrid(grid,s){
 }
 
 function actions(s){
-  const tools=$('tools'),shortcuts=$('shortcuts'),panel=$('checkoutPanel')
-  const development=full()&&!!target.project&&!!target.checkout
-  const finish=s.finishable_sessions.includes(target.session)
-  const branch=s.session_cards[target.session]?.branch||$('checkout').selectedOptions[0]?.text
-  const stamp=JSON.stringify([key(),development,agents(),!!s.conversation,finish,s.history_support,branch])
-  const details=s.conversation&&agents()
-  if(details)agentPanel.sync(s.conversation)
-  if(tools.dataset.stamp===stamp)return
-  tools.dataset.stamp=stamp
-  tools.replaceChildren()
-  shortcuts.replaceChildren()
-  panel.replaceChildren()
-  panel.hidden=!development&&!details
-  if(agents()){
-    const history=tool('History','history',()=>archive.toggle())
-    history.id='historyButton'
-    history.setAttribute('aria-pressed',String(!$('historyRail').hidden))
-    shortcuts.append(history)
-  }
-  if(s.conversation)shortcuts.append(tool('Artifacts','gallery',()=>artifacts()))
-  if(s.conversation&&agents())tools.append(tool('Side chat','message-circle',sideChat),tool('Session','more',sessionActions))
-  if(development){
-    const launch=()=>mutate({Launch:'Terminal'})
-    const terminals=tool('Terminals','terminal',launch)
-    terminals.append(icon('plus'))
-    shortcuts.append(terminals)
-    const toggle=tool('Toggle checkout panel','panel-right',()=>{
-      $('workspace').classList.toggle('hideCheckout')
-      toggle.setAttribute('aria-pressed',String(!$('workspace').classList.contains('hideCheckout')))
-    })
-    toggle.id='toggleCheckout'
-    toggle.setAttribute('aria-pressed',String(!$('workspace').classList.contains('hideCheckout')))
-    tools.append(toggle,tool('Files','folder',()=>files('')),tool('Checkout','diff',checkout),tool('Terminal','terminal',launch))
-    const block=el('div',null,'checkoutGroup')
-    const {summary,categories,refresh}=checkoutChanges({el,button,tool,icon,browse,panelAction,show,diffView,current:v=>v===paneVersion,checkout})
-    block.append(el('small','Local changes'),summary,categories,el('hr'),
-      el('small','Pull request'),tool('View pull request','git-pull-request',pullRequest),el('hr'),
-      el('small','Git'),tool(branch||'Commits','git-branch',()=>commits()),tool('Refresh status','refresh',refresh),tool('Git actions','chev-right',checkout),el('hr'),
-      el('small','Checkout'),tool('Files','folder',()=>files('')),tool('Open terminal','terminal',launch),tool('Worktrees','folder',worktrees))
-    panel.append(block)
-    refresh()
-  }
-  if(details)agentPanel.mount(panel,tools)
-  for(const [index,node] of [$('home'),...shortcuts.children].entries()){
-    if(node.textContent==='Terminals')continue
-    node.dataset.shortcut=index+1
-  }
-  if(finish)tools.append(tool('Finish','check',()=>{if(confirm('End this session on '+s.computer+'?'))return mutate('FinishSession')}))
+  const conversation=s.conversation&&agents()
+  $('sessionActions').hidden=!conversation&&!s.finishable_sessions.includes(target.session)
+  if(conversation)agentPanel.sync(s.conversation)
+  if(conversation)sideChat.observe(s)
+  artifacts.observe(s)
+  sessionPane.sync(s)
 }
+$('historyButton').onclick=()=>archive.toggle()
+function launch(){
+  if(ready&&full()&&target.project&&target.checkout)return mutate({Launch:'Terminal'})
+}
+$('launchTerminal').onclick=safely(launch)
+$('sessionActions').onclick=sessionActions
+$('workspaceArtifacts').onclick=safely(()=>artifacts.workspace())
 
 function notice(text = '') { $('notice').textContent = text }
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
@@ -373,7 +356,7 @@ function reset(switching=false) {
   $('switcher').close()
   pairing=false
   clearTimeout(watchdog)
-  delete $('interact').dataset.stamp
+  requests.reset()
   clearTimeout(timer)
   authorized = false
   ready = false
@@ -387,14 +370,14 @@ function reset(switching=false) {
   $('targets').hidden=true
   resetRail()
   $('pair').hidden = false
-  for (const id of ['feed','interact','pane','sessions','notice','tools','account','placeInfo']) $(id).replaceChildren()
+  for (const id of ['feed','pane','sessions','notice','account','sessionLocation','sessionStatus','staticTitle','sessionTitle','host']) $(id).replaceChildren()
   $('draft').value = $('code').value = ''
   paintDraft()
   syncDigits()
   delete $('sessions').dataset.stamp
-  delete $('tools').dataset.stamp
-  $('checkoutPanel').replaceChildren()
-  $('shortcuts').replaceChildren()
+  header.reset()
+  sessionPane.reset(!switching)
+  if(!switching)workflow.reset()
   pairingBusy(false)
   $('pairState').textContent = ''
   session = state = currentFrame = null
@@ -427,6 +410,7 @@ $('logout').onclick = safely(async () => {
 })
 function offline(message) {
   ready = false
+  header.offline()
   capture = false
   $('workspaceButton').disabled=true
   $('network').textContent = message
@@ -527,7 +511,7 @@ function transmit(op,t,id,subscribe=false,attachments=null) {
   ws.send(JSON.stringify({version:1,sequence:n,subscribe,request:{target:t,op,id},attachments}))
   return n
 }
-function subscribe() {subscription=transmit('Inspect',target,'',true)}
+function subscribe() {subscription=transmit('Inspect',sideChat.destination(),'',true)}
 function call(op,write=false,t={...target},id=operationId(),attachments=null) {
   return new Promise((resolve,reject)=>{
     const n=transmit(op,t,id,false,attachments)
@@ -539,9 +523,12 @@ async function mutate(op,t={...target},current) {
   if(current&&!current())return result
   if(result.Started && key(t)===key()) select({...t,session:result.Started[1],turn:null})
   if(result.Done) notice(result.Done)
+  if(op.Repository&&session&&key()===key(t))changes.refresh()
   return result
 }
 function select(next) {
+  sessionPane.reset()
+  header.reset()
   worktreeScope.close()
   archive.close()
   composer.close()
@@ -553,7 +540,7 @@ function select(next) {
   document.querySelector('main').inert=false
   $('menu').setAttribute('aria-expanded','false')
   $('feed').replaceChildren()
-  $('interact').replaceChildren();delete $('interact').dataset.stamp
+  requests.reset()
   $('terminal').hidden=true
   currentFrame=null
   interruption.sync(null)
@@ -613,20 +600,17 @@ window.visualViewport?.addEventListener('resize',fitKeyboard)
 window.visualViewport?.addEventListener('scroll',fitKeyboard)
 fitKeyboard()
 function resetRail(){
-  $('tools').popover=narrow.matches?'auto':null
   $('menu').setAttribute('aria-expanded','false')
   $('rail').classList.remove('open')
   document.querySelector('main').inert=false
-  $('workspace').classList.remove('collapsed')
+  $('workspace').classList.toggle('collapsed',!narrow.matches&&storage.getItem('grove:sidebarHidden')==='true')
 }
 narrow.addEventListener('change',resetRail)
 resetRail()
-$('tools').addEventListener('click',e=>{
-  if(e.target.closest('button')&&$('tools').matches(':popover-open'))$('tools').hidePopover()
-})
 $('scrim').onclick=()=>rail(false)
 function rail(open){
   document.querySelector('main').inert=open&&narrow.matches
+  if(!narrow.matches)storage.setItem('grove:sidebarHidden',String(!open))
   $('workspace').classList.toggle('collapsed',!open)
   $('rail').classList.toggle('open',open&&narrow.matches)
   $('menu').setAttribute('aria-expanded',String(open))
@@ -659,9 +643,11 @@ document.addEventListener('keydown',e=>{
 $('home').onclick=()=>select({...target,session:0,turn:null,revision:''})
 $('project').onchange=()=>{
   const project=$('project').value
-  if(project===across){
+  if(project===across||project===addProject){
     $('project').value=worktreeScope.count()?across:target.project
-    worktreeScope.open()
+    $('project').dispatchEvent(new Event('picker-sync'))
+    if(project===addProject)registerProject()
+    else worktreeScope.open()
     return
   }
   worktreeScope.clear()
@@ -739,8 +725,10 @@ function render(s,controls) {
       if(!remembered.session || matches.length===1){
         const next={...blank(),generation:s.generation,project,checkout,session:remembered.session?matches[0][0]:0}
         if(target.generation)saveDraft()
-        const draft=storage.getItem(draftKey(remembered))
-        if(draft && !storage.getItem(draftKey(next)))storage.setItem(draftKey(next),draft)
+        for(const prefix of ['', 'quote:']){
+          const draft=storage.getItem(prefix+draftKey(remembered))
+          if(draft && storage.getItem(prefix+draftKey(next))==null)storage.setItem(prefix+draftKey(next),draft)
+        }
         select(next)
         if(uncertain.size)notice('Reconnected. Check the conversation before repeating the last action.')
         return
@@ -777,8 +765,7 @@ function render(s,controls) {
   $('workspaceButton').disabled=false
   $('network').textContent='Connected'
   $('network').removeAttribute('data-offline')
-  const branch=s.checkouts[target.project]?.find(([path])=>path===target.checkout)?.[1]
-  navigation(s,branch)
+  navigation(s)
   $('intro').hidden=!!target.session
   $('targets').hidden=!!target.session
   $('terminal').hidden=!s.terminal
@@ -800,6 +787,9 @@ function render(s,controls) {
   })
   if(s.projectless_home)projects.unshift(['','No project'])
   if(s.scoped_start||scoped)projects.push([across,'Across worktrees…'])
+  if(full()&&s.project_registration)projects.push([addProject,'Add project'])
+  $('project').disabled=!agents()
+  $('checkout').disabled=!agents()
   $('project').dataset.count=scoped?String(worktreeScope.count()):''
   options('project',projects,scoped?across:missingHome?null:target.project)
   if(scoped&&worktreeScope.invalid()){
@@ -825,7 +815,8 @@ function render(s,controls) {
        previous?.conversation?.items?.length!==s.conversation.items.length||
        JSON.stringify(previous?.conversation?.periods)!==JSON.stringify(s.conversation.periods))conversation(s.conversation)
     syncCards(s.conversation)
-    interactions(s.conversation,controls)
+    queueTray.render(agents()?s.conversation:null)
+    requests.update(s.conversation,controls)
     for(const [id,accepted] of Object.entries(s.prompt_receipts)){
       const item=awaiting.get(id)
       if(!item)continue
@@ -852,45 +843,35 @@ function clearDraft(item){
   notice()
 }
 const attachmentTray=setupAttachments({$,el,button,icon,draftKey,notice,updateSend,attachmentData,storage,bytes,editing:()=>queueTray.editing()})
+const header=setupHeader({$,el,icon,projectIcon,statusLine,agents,ready:()=>ready,call,key,target:()=>target,notice})
 const agentPanel=setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key})
-const {syncCards,skills,conversation,loadHistory,currentReference,clearReference,showReference,withReference,resetTranscript}=setupTranscript({
-  $,el,button,tool,icon,call,mutate,agents,notice,key,draftKey,storage,operationId,updateSend,bytes,openArtifact,show,
-  state:()=>state,target:()=>target,awaiting:()=>awaiting,agentPanel,attachmentTray
+const sideChat=setupSideChat({$,el,button,icon,key,operationId,call,target:()=>target,ready:()=>ready,subscribe,filename})
+const views=new Map([['chat',sideChat]])
+const {checkout,commits,pullRequest,worktrees}=setupGit({$,el,button,panelAction,icon,call,mutate,show,diffView,filename,
+  state:()=>state,target:()=>({...target}),
+  current:(n,t)=>n===paneVersion&&$('panel').open&&session&&full()&&key(t)===key(),
+  selectCheckout(path){
+    worktreeScope.clear()
+    select({...target,session:0,checkout:path,turn:null,revision:''})
+  }
 })
-const queueTray=setupQueue({$,el,icon,tool,mutate,splitReference,withReference,safely,
+const changes=checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,diffView,current:v=>v===paneVersion,
+  checkout,worktrees,commits,pullRequest,launch,script:runScript,changeAction,target:()=>target})
+views.set('changes',changes)
+const sessionPane=setupSessionPane({$,el,icon,agents,full,storage,key,target:()=>target,agentPanel,views})
+const workflow=setupWorkflow({$,el,button,panelAction,agents,full,key,mutate,returnToConversation:sessionPane.revealConversation})
+const artifacts=setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key,state:()=>state,target:()=>target,agents,
+  ready:()=>ready,current:n=>n===paneVersion&&$('panel').open})
+views.set('artifacts',artifacts)
+views.set('files',setupFiles({$,el,icon,button,tool,key,target:()=>target,browse,filename,pane:sessionPane,ready:()=>ready}))
+const {syncCards,skills,conversation,loadHistory,queueReferences,currentReference,clearReference,showReference,withReference,resetTranscript}=setupTranscript({
+  $,el,button,tool,icon,call,mutate,agents,notice,key,draftKey,storage,operationId,updateSend,bytes,artifacts,openArtifact,show,
+  state:()=>state,target:()=>target,awaiting:()=>awaiting,agentPanel,attachmentTray,sessionPane,header
+})
+const queueTray=setupQueue({$,el,icon,tool,mutate,splitReference,withReference,queueReferences,safely,
   available:()=>ready&&agents()&&!sending,target:()=>({...target}),closeMenus:()=>composer.close()})
-function interactions(c,controls){
-  queueTray.render(agents()?c:null)
-  const box=$('interact')
-  // The host keeps the first request in the original protocol fields.
-  // The arrays contain only additional requests.
-  const approval=c.approval??c.requests.approvals[0]
-  const stamp=JSON.stringify([key(),c.provider,c.epoch,approval,controls,c.requests,target.turn])
-  if(box.dataset.stamp===stamp&&box.childElementCount)return
-  box.dataset.stamp=stamp
-  box.replaceChildren()
-  if(!agents())return
-  const t={...target}
-  if(approval&&controls?.approval){
-    const {title,details,choices,fingerprint}=controls.approval
-    box.append(el('strong',title),el('pre',details||JSON.stringify(approval.claudeRequest||approval.params||approval,null,2),'requestDetails'))
-    const actions=el('div',null,'actions')
-    box.append(actions)
-    for(const [choice,label,extended] of choices)actions.append(button(label,()=>{
-      if(extended&&!confirm(label+' on '+state.computer+'?\n\n'+details))return
-      return mutate({Respond:{Approval:{epoch:c.epoch,id:approval.id,choice,input:null,feedback:null,fingerprint}}},t)
-    }))
-    if(!choices.length)box.append(el('p','Review this request on the host computer.'))
-  }
-  if(full()&&controls?.form&&c.requests.forms.length){
-    const request=c.requests.forms[0]
-    const reply=(action,content=null)=>mutate({Respond:{Form:{
-      epoch:c.epoch,id:request.id,action,content,fingerprint:controls.form
-    }}},t)
-    box.append(elicitation(request,reply))
-  }
-
-}
+const requests=setupRequests({box:$('interact'),el,button,icon,agents,full,key,mutate,preserveInteger,
+  host:()=>state.computer,ready:()=>ready&&agents()})
 const interruption=setupInterrupt({
   available:()=>ready&&agents()&&!$('composer').hidden,
   send:()=>mutate('Stop'),safely
@@ -953,7 +934,7 @@ $('composer').onsubmit=safely(async e=>{
       content:batch.images.map(url=>({type:'image',url}))}
     const visible=text.trim()||reference||batch.images.length
     if(t.session&&mode==='send'&&visible){
-      item.bubble=renderRow(outgoing)
+      item.bubble=renderRow(outgoing,state.conversation?.provider)
       $('feed').append(item.bubble)
       $('content').scrollTop=$('content').scrollHeight
     }
@@ -963,7 +944,7 @@ $('composer').onsubmit=safely(async e=>{
       item.destination=key(next)
       select(next)
       if(awaiting.has(id)&&visible){
-        item.bubble=renderRow(outgoing)
+        item.bubble=renderRow(outgoing,state.conversation?.provider)
         $('intro').hidden=true
         $('feed').append(item.bubble)
       }
@@ -975,10 +956,9 @@ $('composer').onsubmit=safely(async e=>{
   }finally{sending=false;updateSend()}
 })
 
-let paneVersion=0, artifactUrl, sideTimer
+let paneVersion=0, artifactUrl
 function cleanup(){
   ++paneVersion
-  clearTimeout(sideTimer)
   if(artifactUrl)URL.revokeObjectURL(artifactUrl)
   artifactUrl=null
 }
@@ -1058,112 +1038,77 @@ async function browse(query,offset=0) {
   const r=await call({Repository:{Browse:[query,offset]}})
   return JSON.parse(r.Repository[0])
 }
-async function files(path,file=false,offset=0){
-  const parent=path.split(/[\\/]/).slice(0,-1).join('/')
-  const version=show(path||target.checkout,path?()=>files(parent):null,'viewer',parent||target.checkout)
-  const page=await browse(file?{File:path}:{Directory:path},offset)
-  if(version!==paneVersion)return
-  for(const [name,type] of page.rows){
-    $('pane').append(panelAction(type==='folder'?'folder':'file',filename(name),()=>files(name,type!=='folder'),'file'))
-  }
-  if(!page.rows.length&&!page.preview&&!page.text)$('pane').append(el('p',file?'Empty file':'Empty folder'))
-  if(page.preview){
-    const img=el('img');img.alt=path;img.src='data:image/png;base64,'+page.preview;$('pane').append(img)
-  }
-  if(page.text)$('pane').append(el('pre',page.text,'source'))
-  if(page.next!=null)$('pane').append(panelAction('arrow-right','Next page',()=>files(path,file,page.next)))
-}
-function worktrees(){
-  show('Worktrees',null,'session')
-  for(const [checkout,branch] of state.checkouts[target.project]||[]){
-    const row=panelAction('git-branch',branch||filename(checkout),()=>{
-      worktreeScope.clear()
-      select({...target,session:0,checkout,turn:null,revision:''})
-    })
-    if(target.checkout===checkout)row.append(icon('check'))
-    $('pane').append(row)
-  }
-  $('pane').append(panelAction('folder','Manage checkout and worktrees…',checkout))
-}
-async function pullRequest(){
-  const version=show('Pull request',null,'viewer')
-  const pane=$('pane')
-  pane.append(el('p','Checking this branch…'))
-  try{
-    const page=await browse('PullRequest')
-    if(version===paneVersion)pane.replaceChildren(el('pre',page.text,'source'))
-  }catch(error){
-    if(version===paneVersion)pane.replaceChildren(el('p',error.message))
-  }
-}
-async function checkout(){
-  const version=show('Checkout · '+target.checkout)
+function runScript(id,name){
   const t={...target}
-  const {Repository:[summary,revision]}=await call({Repository:'Status'})
-  if(version!==paneVersion)return
-  t.revision=revision
-  const actions=el('div',null,'actions')
-  actions.append(panelAction('refresh','Refresh',checkout),panelAction('diff','Diff',async()=>{
-    const n=show('Working changes',checkout,'viewer','Checkout')
-    const r=await call({Repository:'Diff'})
-    if(n===paneVersion)$('pane').append(diffView(r.Repository[0]||'No changes'))
-  }),panelAction('history','History',()=>commits()))
-  const commands={Stage:'plus',Unstage:'minus',Commit:'git',Fetch:'download',Pull:'download',Push:'git-push',Create:'git-branch',Remove:'trash'}
-  for(const [name,glyph] of Object.entries(commands)){
-    actions.append(panelAction(glyph,({Stage:'Stage all',Unstage:'Unstage all',Create:'New worktree',Remove:'Remove worktree'})[name]||name,async()=>{
-      let op=name
-      if(name==='Commit'||name==='Create'){
-        const value=prompt(name==='Commit'?'Commit message':'Worktree name')
-        if(!value)return
-        op={[name]:value}
-      }
-      if(!confirm(name+' on '+state.computer+' · '+t.checkout+'?'))return
-      await mutate({Repository:op},t)
-      if(version===paneVersion)await checkout()
-    }))
-  }
-  for(const [id,name] of state.project_scripts[t.project]||[])actions.append(panelAction('play','Run '+name,()=>{if(confirm('Run '+name+' in '+t.checkout+'?'))return mutate({Script:id},t)}))
-  $('pane').append(actions,el('pre',summary))
-  $('pane').append(panelAction('git-pull-request','View pull request',pullRequest))
-  const changes=await browse('Changes')
-  if(version!==paneVersion)return
-  for(const [path,kind] of changes.rows){
-    const row=el('div',null,'actions')
-    const action=kind==='staged'?'Unstage':'Stage'
-    row.append(panelAction(commands[action],action,async()=>{
-      await mutate({Repository:{Edit:{[action]:path}}},t)
-      if(version===paneVersion)await checkout()
-    }),panelAction('file',path,async()=>{
-      const n=show(path,checkout,'viewer','Checkout')
-      const page=await browse({Diff:path})
-      if(n===paneVersion)$('pane').append(diffView(page.text||'No changes'))
-    },'file'))
-    $('pane').append(row)
-  }
+  if(ready&&full()&&confirm('Run '+name+' in '+t.checkout+'?'))return mutate({Script:id},t)
 }
-async function commits(offset=0){
-  const n=show('Commit history',checkout,'viewer','Checkout')
-  const page=await browse('History',offset)
-  if(n!==paneVersion)return
-  for(const [sha,subject] of page.rows){
-    const row=panelAction('git',subject,async()=>{
-      const v=show(sha,()=>commits(offset),'viewer','commit history')
-      const detail=await browse({Commit:sha})
-      if(v===paneVersion)$('pane').append(diffView(detail.text||'No changes'))
-    })
-    row.append(el('code',sha.slice(0,8),'sha'))
-    $('pane').append(row)
+function changeAction(command){
+  if(!ready||!full()||!state.conversation||!target.project)return
+  const t={...target}
+  if(confirm('Send the captured changes to the provider on '+state.computer+'?'))return mutate({Session:{Changes:command}},t)
+}
+function registerProject(){
+  if(!ready||!full()||!state.project_registration||target.session||sending)return
+  const workspace=state.workspace_identity,destination={...target}
+  const version=show('Add project',null,'session')
+  const form=el('form',null,'registration')
+  form.append(el('p','Share an existing Git checkout on '+state.computer+' and its linked worktrees with '+state.workspace+'.'))
+  function field(label,maxLength){
+    const row=el('label',label),input=el('input')
+    input.maxLength=maxLength
+    input.autocomplete='off'
+    input.spellcheck=false
+    row.append(input)
+    form.append(row)
+    return input
   }
-  if(!page.rows.length)$('pane').append(el('p','No commits'))
-  if(page.next!=null)$('pane').append(panelAction('history','Older commits',()=>commits(page.next)))
+  const path=field('Checkout folder',4096),name=field('Project name (optional)',256)
+  path.required=true
+  const error=el('div',null,'warning'),buttons=el('div',null,'actions')
+  error.setAttribute('role','alert')
+  const cancel=button('Cancel',()=>$('panel').close()),submit=el('button','Add project','primary')
+  buttons.append(cancel,submit)
+  form.append(error,buttons)
+  $('pane').append(form)
+  path.focus()
+  const current=()=>version===paneVersion&&$('panel').open&&workspace===state?.workspace_identity&&key(destination)===key()
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    if(submit.disabled||!current()||!full()||!state.project_registration)return
+    error.textContent=''
+    submit.disabled=path.readOnly=name.readOnly=true
+    submit.textContent='Adding…'
+    cancel.textContent='Close'
+    try{
+      const {Done:root}=await call({RegisterProject:{workspace,path:path.value.trim(),name:name.value.trim()}},true,destination)
+      if(!current())return
+      if(!root||root.startsWith('Previous action'))throw Error('Registration not confirmed. Check the project list before retrying.')
+      worktreeScope.clear()
+      select({...destination,project:root,checkout:root,turn:null,revision:''})
+    }catch(e){
+      if(!current())return
+      error.textContent=e.message
+      submit.disabled=path.readOnly=name.readOnly=false
+      submit.textContent='Add project'
+      cancel.textContent='Cancel'
+      path.focus()
+    }
+  }
 }
 function sessionActions(){
+  if(!ready||!target.session)return
   const t={...target}
   const run=command=>mutate({Session:command},t).then(()=>$('panel').close())
   show('Session',null,'session')
-  $('pane').append(panelAction('rename','Rename',()=>{
-    const title=prompt('New session name')
-    if(title?.trim())return run({Rename:title})
+  if(state.finishable_sessions.includes(t.session))$('pane').append(panelAction('check','Finish',async()=>{
+    if(!confirm('End this session on '+state.computer+'?'))return
+    $('panel').close()
+    await finishCard(t)
+  }))
+  if(!state.conversation||!agents())return
+  if(state.parity)$('pane').prepend(panelAction('rename','Rename',()=>{
+    $('panel').close()
+    header.open()
   }),panelAction('collapse-all','Compact',()=>run('Compact')),panelAction('refresh','Refresh context',()=>run('RefreshContext')),
   panelAction('refresh','Refresh models',()=>mutate('RefreshModels',t)))
   if(state.history_support)$('pane').append(panelAction('history','Current transcript',loadHistory))
@@ -1173,81 +1118,44 @@ function sessionActions(){
     }))
   }
 }
-async function artifacts(offset=0){
-  const n=show('Artifacts')
-  const r=await call({Artifacts:{List:{offset}}})
-  if(n!==paneVersion)return
-  const {rows,next}=r.Artifacts.List
-  if(!rows.length)$('pane').append(el('p','No published artifacts in this session.'))
-  for(const row of rows)$('pane').append(panelAction('gallery',row.group+' · '+row.title,()=>openArtifact(row)))
-  if(next!=null)$('pane').append(panelAction('arrow-right','More',()=>artifacts(next)))
-}
-async function openArtifact(row){
-  const n=show(row.title,()=>artifacts(),'viewer','artifacts')
-  const parts=[]
-  let offset=0,chunk
-  do{
-    const r=await call({Artifacts:{Read:{id:row.id,offset}}})
-    if(n!==paneVersion)return
-    chunk=r.Artifacts.Chunk
-    if(chunk.id!==row.id||chunk.offset!==offset||chunk.total>64*1024*1024)throw new Error('Invalid artifact transfer')
-    const data=bytes(chunk.data.replaceAll('-','+').replaceAll('_','/'))
-    if(!data.length&&offset<chunk.total)throw new Error('Incomplete artifact')
-    parts.push(data);offset+=data.length
-  }while(offset<chunk.total)
-  const data=await new Blob(parts).arrayBuffer()
-  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',data))
-  if(n!==paneVersion)return
-  if(!digest.every((b,i)=>b===chunk.sha256[i]))throw new Error('Artifact verification failed')
-  const plan=chunk.plan
-  const t={...target}
-  const actions=el('div',null,'actions')
-  const error=el('small')
-  error.setAttribute('role','alert')
-  // A late regeneration can navigate to a new session. Guard that navigation
-  // and the close against switching viewers, even when reopening this revision.
-  const current=()=>n===paneVersion&&$('panel').open&&key(t)===key()
-  async function handoff(command){
-    if(!current())return
-    const controls=actions.querySelectorAll('button')
-    for(const control of controls)control.disabled=true
-    error.remove()
-    try{
-      const result=await mutate({Plan:[plan.token,command]},t,current)
-      if(result.Done!=null&&current())$('panel').close()
-    }catch(e){
-      if(current()){
-        error.textContent=e.message
-        actions.append(error)
-      }
-    }finally{
-      for(const control of controls)control.disabled=false
-    }
+async function openArtifact(row,destination={...target},back){
+  const t={...destination}
+  const n=show(row.title,back||(()=>$('panel').close()),'viewer','artifacts')
+  const valid=()=>n===paneVersion&&$('panel').open
+  const pane=$('pane')
+  pane.append(el('p','Opening artifact…'))
+  let received
+  try{
+    received=await artifacts.transfer(async()=>{
+      const parts=[]
+      let offset=0,chunk
+      do{
+        if(!valid())return
+        const r=await call({Artifacts:{Read:{id:row.id,offset}}},false,t)
+        if(!valid())return
+        chunk=r.Artifacts.Chunk
+        if(chunk.id!==row.id||chunk.offset!==offset||!Number.isSafeInteger(chunk.total)||
+          chunk.total<0||chunk.total>64*1024*1024)throw Error('Invalid artifact transfer')
+        const data=bytes(chunk.data.replaceAll('-','+').replaceAll('_','/'))
+        if(!data.length&&offset<chunk.total||data.length+offset>chunk.total)throw Error('Incomplete artifact')
+        parts.push(data);offset+=data.length
+      }while(offset<chunk.total)
+      const data=await new Blob(parts).arrayBuffer()
+      const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',data))
+      if(!digest.every((b,i)=>b===chunk.sha256[i]))throw new Error('Artifact verification failed')
+      return {data,plan:chunk.plan}
+    })
+  }catch(error){
+    if(valid())pane.replaceChildren(el('p',error.message),button('Retry',()=>openArtifact(row,t,back)))
+    return
   }
-  if(full()&&target.project&&plan?.change&&plan.token){
-    actions.append(panelAction('message-circle','Send feedback',()=>{
-      const text=prompt('Feedback for this result')
-      if(text?.trim())return handoff({Change:{Feedback:text}})
-    }),panelAction('refresh','Regenerate',()=>{
-      if(confirm('Capture the latest changes and regenerate?'))return handoff({Change:'Regenerate'})
-    }))
-    if(plan.change.preview){
-      const [url,body]=plan.change.preview
-      const editor=el('textarea')
-      editor.value=body
-      actions.append(editor,panelAction('edit','Update PR description',()=>{
-        if(confirm('Replace the description of '+url+' with the edited text?'))return mutate({Plan:[plan.token,{Change:{Publish:editor.value}}]},t)
-      }))
-    }
-  }else if(!plan?.change&&agents()&&plan?.token){
-    actions.append(panelAction('message-circle','Send feedback',()=>{
-      const response=prompt('Feedback for this plan revision')
-      if(response?.trim())return handoff({Feedback:{answers:{},response}})
-    }),panelAction('check','Approve & implement',()=>{
-      if(confirm('Approve '+row.title+' on '+state.computer+'?'))return handoff('Approve')
-    }))
-  }
-  if(actions.childElementCount)$('pane').append(actions)
+  if(!valid()||!received)return
+  pane.replaceChildren()
+  const {data,plan}=received
+  const selected=key(t)===key()&&!!state.conversation
+  if(selected)t.turn=target.turn
+  if(selected)workflow.mount({row,t,plan,valid,computer:state.computer})
+  else pane.append(panelAction('message-circle','Open conversation',()=>select({...t,turn:null})))
   if(['png','jpg','jpeg','webp','gif'].includes(row.extension)){
     const img=el('img')
     img.src=artifactUrl=URL.createObjectURL(new Blob([data],{type:'image/'+row.extension}))
@@ -1260,28 +1168,6 @@ async function openArtifact(row){
     frame.src=artifactUrl=URL.createObjectURL(new Blob([data],{type:'text/html;charset=utf-8'}))
     $('pane').append(frame)
   }else $('pane').append(el('pre',new TextDecoder().decode(data)))
-}
-function sideChat(){
-  const n=show('Side chat',null,'chat')
-  const list=el('div'),input=el('textarea')
-  input.placeholder='Ask about this session'
-  input.setAttribute('aria-label',input.placeholder)
-  const t={...target}
-  $('pane').append(list,input,panelAction('send','Ask',async()=>{
-    if(!input.value.trim())return
-    await mutate({SideQuestion:input.value},t)
-    input.value=''
-  }))
-  function update(){
-    if(n!==paneVersion)return
-    const chat=state.side_chat
-    list.replaceChildren()
-    for(const [q,a] of chat?.messages||[])list.append(el('div',q,'question'),el('div',a,'answer'))
-    if(chat?.busy)list.append(panelAction('stop','Stop',()=>mutate({StopSideChat:chat.request},t)))
-    if(chat?.error)list.append(el('p',chat.error))
-    sideTimer=setTimeout(update,500)
-  }
-  update()
 }
 const canvas=document.querySelector('canvas')
 const screen=el('div',null,'screen')
@@ -1375,63 +1261,15 @@ async function startBrowser() {
       : error.message
   }
 }
-$('workspaceButton').append(icon('chev-down'))
+$('workspace').classList.toggle('mac',mac)
+// A scroll container clips the composer shadow even when everything fits.
+// Only turn on scrolling while the composer and its trays exceed the budget.
+const footer=document.querySelector('#center footer')
+const fitFooter=new ResizeObserver(()=>footer.classList.toggle('overflowing',footer.scrollHeight>footer.clientHeight))
+fitFooter.observe(footer)
+for(const child of footer.children)fitFooter.observe(child)
 setupPickers(icon)
-const worktreeScope=setupScope({$,el,icon,storage,select,target:()=>target,state:()=>state,available,ready:()=>ready&&!sending})
+const worktreeScope=setupScope({$,el,icon,projectIcon,storage,select,target:()=>target,state:()=>state,available,ready:()=>ready&&!sending})
 const archive=setupHistory({$,el,button,call,select,bytes,rail,narrow,ready:()=>ready})
 const composer=setupComposer({icon,el,button,catalogs,call,key,full,notice,skills,interrupt:interruption.interrupt,hasProject:()=>!!target.project})
 startBrowser()
-
-// The host validates the original schema again at dispatch. Never open a
-// provider URL or persist an answer in browser storage.
-function elicitation(request,reply) {
-  const form=el('form')
-  form.autocomplete='off'
-  form.append(el('strong',request.server_name),el('p',request.message))
-  const entries=[]
-  for(const field of request.mode.Form.fields){
-    const kind=field.kind
-    const label=el('label',field.title+(field.required?' * ':' '))
-    let input, read
-    if(kind==='Boolean'||kind.Select||kind.MultiSelect){
-      input=el('select')
-      input.multiple=!!kind.MultiSelect
-      if(!input.multiple)input.append(new Option('Choose…',''))
-      const choices=kind==='Boolean'?[{title:'Yes',value:'true'},{title:'No',value:'false'}]:(kind.Select||kind.MultiSelect).options
-      for(const {title,value} of choices){
-        const option=new Option(title,value)
-        option.selected=input.multiple?!!field.default?.includes(value):String(field.default??'')===value
-        input.append(option)
-      }
-      read=()=>input.multiple?Array.from(input.selectedOptions,o=>o.value)
-        :kind==='Boolean'?input.value==='true':input.value
-    }else{
-      input=el('input')
-      if(kind.Number){
-        input.type='number'
-        input.step=kind.Number.integer?'1':'any'
-        if(kind.Number.minimum!=null)input.min=kind.Number.minimum
-        if(kind.Number.maximum!=null)input.max=kind.Number.maximum
-      }else{
-        input.type=kind.String.format==='email'?'email':'text'
-        if(kind.String.min_length!=null)input.minLength=kind.String.min_length
-        if(kind.String.max_length!=null)input.maxLength=kind.String.max_length
-      }
-      input.value=field.default??''
-      read=()=>kind.Number?input.valueAsNumber:input.value
-    }
-    input.required=field.required
-    label.append(input)
-    if(field.description)label.append(el('small',field.description))
-    form.append(label)
-    entries.push({field,input,read})
-  }
-  form.onsubmit=e=>e.preventDefault()
-  form.append(button('Decline',()=>reply('decline')),button('Cancel',()=>reply('cancel')),
-    button('Submit form',()=>{
-      if(!form.reportValidity())return
-      const values=entries.filter(({input,field})=>input.value!==''||field.required)
-      return reply('accept',Object.fromEntries(values.map(({field,read})=>[field.name,read()])))
-    }))
-  return form
-}

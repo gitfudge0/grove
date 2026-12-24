@@ -176,11 +176,14 @@ fn send(
 // Fingerprint the original provider values on the host. A JavaScript round
 // trip can change numeric representations and object key ordering.
 fn controls(c: &ConversationState, access: Access) -> Option<Value> {
-    use grove_core::controls::{approval_choices, approval_details, approval_title};
+    use grove_core::controls::{
+        approval_choices, approval_command, approval_command_extra, approval_details,
+        approval_title,
+    };
     if access < Access::Agents {
         return None;
     }
-    let approval = c.approval.as_ref().map(|request| {
+    let approval_controls = |request: &Value| {
         let fingerprint = interactions::fingerprint(request);
         let choices = approval_choices(request)
             .into_iter()
@@ -202,23 +205,35 @@ fn controls(c: &ConversationState, access: Access) -> Option<Value> {
                 })
             })
             .collect::<Vec<_>>();
-        json!({
+        let mut controls = json!({
             "title": approval_title(request),
             "details": approval_details(request),
             "choices": choices,
             "fingerprint": fingerprint,
-        })
-    });
-    let form = c
+        });
+        if approval_command(request).is_some() {
+            controls["command_extra"] = json!(approval_command_extra(request));
+        }
+        controls
+    };
+    let mut forms = c
         .requests
         .forms
-        .first()
+        .iter()
         .filter(|_| access == Access::Development)
         .map(interactions::fingerprint);
-    if approval.is_none() && form.is_none() {
+    let form = forms.next();
+    if c.approval.is_none() && c.requests.approvals.is_empty() && form.is_none() {
         return None;
     }
-    Some(json!({"approval":approval, "form":form}))
+    // Keep the first request in the original wire fields. Additional controls
+    // have the same order as the bounded, access-filtered conversation snapshot.
+    Some(json!({
+        "approval": c.approval.as_ref().map(approval_controls),
+        "form": form,
+        "more_approvals": c.requests.approvals.iter().map(approval_controls).collect::<Vec<_>>(),
+        "more_forms": forms.collect::<Vec<_>>(),
+    }))
 }
 
 #[cfg(test)]
@@ -246,10 +261,21 @@ mod tests {
             snap.approvals.push(approval.clone());
             let form=ElicitationRequest::parse_codex(json!(2),&json!({"message":"Confirm","requestedSchema":{"type":"object","properties":{"ready":{"type":"boolean"}}}})).unwrap();
             snap.elicitations.push(form.clone());
+            let mut second_approval = approval.clone();
+            second_approval["id"] = json!(3);
+            snap.approvals.push(second_approval.clone());
+            let mut second_form = form.clone();
+            second_form.id = json!(4);
+            snap.elicitations.push(second_form.clone());
             let c = ConversationState::capture(&snap, Access::Development);
             assert!(controls(&c, Access::View).is_none());
             let agents = controls(&c, Access::Agents).unwrap();
             assert!(agents["form"].is_null());
+            assert_eq!(agents["more_forms"], json!([]));
+            assert_eq!(
+                agents["more_approvals"][0]["choices"],
+                agents["approval"]["choices"]
+            );
             let choices = agents["approval"]["choices"].as_array().unwrap();
             assert!(choices.iter().all(|choice| choice[2] == false));
             assert!(choices.iter().any(|choice| choice[0] == "deny"));
@@ -268,6 +294,18 @@ mod tests {
                 json!(interactions::fingerprint(&approval))
             );
             assert_eq!(full["form"], json!(interactions::fingerprint(&form)));
+            assert_eq!(
+                full["more_forms"],
+                json!([interactions::fingerprint(&second_form)])
+            );
+            assert_eq!(
+                full["more_approvals"][0]["fingerprint"],
+                json!(interactions::fingerprint(&second_approval))
+            );
+            assert_eq!(
+                full["approval"]["command_extra"].is_string(),
+                provider == Provider::Claude
+            );
         }
     }
 }

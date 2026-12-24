@@ -103,3 +103,32 @@
   .showSessions,#closeSwitcher {min-width:40px}
 }
 #switcher .actions {border-top:1px solid var(--line);justify-content:space-between;padding:8px 16px}
+.registration {display:flex;flex-direction:column;gap:16px}
+.registration p {font-size:12px;color:var(--muted)}
+.registration label {display:grid;gap:6px}
+.registration input {min-width:0;width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.registration .warning {color:var(--danger)}
+.registration .warning:empty {display:none}
+.registration .actions {justify-content:flex-end}
+.gitGroup {display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--seam);padding-block:16px;margin-top:8px}
+.gitGroup strong {font-size:13px;font-weight:500}
+.gitGroup a {color:var(--accent)}
+.gitGroup .gitActions {gap:8px}
+.gitActions {margin-top:4px}
+.gitActions button:not(.file) {flex:none}
+#pane .gitActions button.file {width:auto;flex:1 1 100px}
+.checkList p {padding-left:12px}
+#pane .reviewScope {white-space:pre-wrap;overflow-wrap:anywhere}
+
+.workflow,.workflow fieldset {min-width:0;margin:0;border:0;padding:0}
+.workflow {margin-bottom:12px}
+.workflow fieldset,.workflowReview {border:1px solid var(--line);border-radius:8px;margin-bottom:12px;padding:12px}
+.workflow legend,.workflowReview strong {font-weight:500}
+.workflowForm label {display:flex;align-items:flex-start;gap:8px;padding:8px 0;cursor:pointer}
+.workflowForm label small {display:block;margin-top:2px}
+.workflowForm label input {margin:4px 0;flex:none}
+.workflowReview {display:grid;gap:8px;white-space:pre-wrap}
+.workflow [role=alert] {color:var(--danger);display:block}
+.workflow [role=alert]:not(:empty) {margin-top:8px}
+#pane .workflowForm fieldset textarea {min-height:42px}
+#pane .workflow textarea[aria-label="Proposed PR description"] {height:min(42vh,480px)}

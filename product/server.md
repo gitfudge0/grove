@@ -86,7 +86,12 @@ the draft. The server chooses the directory and keeps these conversations
 and their history within the granting workspace. Checkout tools, file
 suggestions and terminal launches require a registered project.
 
-On a paired desktop with Full access, **Add project** registers an existing Git checkout on the selected host. Enter its absolute host path and an optional name. The host shares that repository and its worktrees with the granted workspace. A repository already registered in any workspace cannot be added again. Hosts without registration support omit the action. Local project setup still supports cloning.
+With Full access in a browser or on a paired desktop, **Add project** registers
+an existing Git checkout on the selected host. Enter its absolute host path
+and an optional name. The host shares that repository and its worktrees with
+the granted workspace. A repository already registered in any workspace
+cannot be added again. Hosts without registration support omit the action.
+Local project setup still supports cloning.
 
 With Full access, select **Across worktrees** in the desktop or browser project menu
 to include several checkouts in a Codex or Claude session. **Continue**
@@ -185,13 +190,42 @@ Enter opens the selected row. Each tab remembers its selection and keeps text
 drafts separate by connection. Disconnect browser signs out all connections
 on this origin. The host can revoke each connection individually.
 
-### Inspecting agent progress
+### Using the right pane
 
-With Agents or Full access, hover over an agent above **Context** to see
-its observed activity and available child transcript. Click the row or
-press Enter or Space to keep the preview open. Escape closes it. On a phone,
-open the session toolbar menu, choose **Agents** and tap a row. The preview
-is read-only and available only when the host reports subagents.
+Use the panel button in the header to reopen the last view, such as
+**Show Session** or **Show Changes**. On a wide screen, drag the divider
+or focus it and use the arrow keys. Double-click the divider or press
+Enter to restore its usual width. On a phone the pane fills the screen.
+**Back** returns from Files or Side chat to the previous page, then to
+the conversation.
+
+- **Session** shows tasks, agents and context with Agents or Full access.
+  Select an active or completed task to jump to where it started. Hover over an
+  agent above **Context** to see its activity and available child transcript.
+  Click, tap or press Enter or Space on the row to keep the read-only preview
+  open. Escape closes it.
+- **Artifacts** lists publications in this session, including earlier
+  versions. Use **Artifacts** in the sidebar to browse other sessions in
+  the workspace. A plan approval receipt opens the exact approved revision
+  when it is still available. Sending answers or feedback requests a
+  revision. Approval is a separate action.
+- **Changes** and **Files** require Full access and a selected checkout.
+  Inspect staged and unstaged changes in Changes. Use Files for read-only
+  previews of text up to 2 MiB and supported image thumbnails. Expanded
+  directories refresh while the page is active.
+- **Side chat** with Agents or Full access uses a separate conversation for
+  supported Codex and Claude sessions. In a session spanning worktrees,
+  select a worktree before asking. Switching worktrees keeps each Side chat
+  draft separate while the page is open and leaves the main draft intact.
+
+### Answering and replying
+
+With Agents or Full access, questions and approval requests appear above
+the composer. For multi-question requests, review your answers together
+before sending them. To respond to specific passages, select text and
+choose **Reply**. Add a note to each selection or leave it quoted, then
+send the passages together with an optional message. Use **Passage details**
+to read the full selections later.
 
 ### Browsing closed conversations
 
@@ -199,8 +233,8 @@ With Agents or Full access, select **History** to search closed Codex and
 Claude conversations in the approved workspace. Selecting a result displays
 the saved messages without contacting a provider or replacing the live
 draft. **Reopen** returns a supported record to the active sessions list.
-Archived project records are read-only. To inspect the current conversation
-instead, choose **Session → Current transcript** with Full access.
+Archived project records are read-only. Choose **Session actions → Current
+transcript** to page through the active conversation.
 
 ## Native remote access
 
@@ -260,5 +294,9 @@ and send small prompts that can consume quota. Run them only with
 account-owner approval. Set `GROVE_TEST_QUESTION=1` for a structured choice
 on the first prompt. Set `GROVE_TEST_DENIAL=1` for a command approval on the
 second prompt. The script will only decline it and may send a separate follow-up if the denial stops the turn. Both depend on the provider
-offering the requested interaction. The default offline browser check uses
-synthetic requests for Codex and Claude and intercepts their replies locally.
+offering the requested interaction. The default offline browser check pairs
+with a disposable host to exercise grants, project registration, checkout
+changes and file previews. It intercepts Codex and Claude fixture traffic
+locally for desktop and phone layout, questions, approvals, selection
+replies, plan receipts, agent activity and Side chat. These fixtures do
+not contact either provider.

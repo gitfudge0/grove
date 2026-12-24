@@ -26,14 +26,28 @@ export function selectionContent(range,roots){
     }
     return clone
   }
-  const container=document.createElement('div')
+  const container=document.createElement('div'),owners=new Set()
   for(const root of roots){
     const part=copy(root)
-    if(part)container.append(part)
+    if(part){
+      container.append(part)
+      owners.add(root.closest('article'))
+    }
   }
   const markdown=Array.from(container.children,serialize).map(text=>text.trimEnd()).join('\n\n')
   for(const block of container.querySelectorAll('pre'))block.removeAttribute('data-language')
-  return {markdown,html:container.innerHTML}
+  return {markdown,html:container.innerHTML,plain:plain(container),owners}
+}
+
+// Selection.toString() also includes intervening tool rows and controls.
+// Build all three representations from the same contributing prose and code.
+function plain(node){
+  if(node.nodeType===Node.TEXT_NODE)return node.data
+  const tag=node.localName
+  if(tag==='br')return '\n'
+  const gap=tag==='tr'?'\t':tag==='div'||tag==='li'||tag==='blockquote'||tag==='ul'||tag==='ol'||
+    tag==='table'||tag==='thead'||tag==='tbody'?'\n':''
+  return Array.from(node.childNodes,plain).join(gap)
 }
 
 function ticks(value,min){

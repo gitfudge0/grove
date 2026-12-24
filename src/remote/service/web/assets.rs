@@ -8,8 +8,8 @@ const CSS: &str = "text/css; charset=utf-8";
 static ICONS: LazyLock<String> = LazyLock::new(|| {
     let names = "star star-filled plus minus close check chev-down chev-up chev-left chev-right send stop arrow-up arrow-left
         arrow-right sidebar-collapse sidebar-expand panel-right monitor laptop paperclip terminal
-        gallery home brain tool cog message-warning message-error external-link status-limited across-worktrees folder folder-open file git git-branch git-push git-pull-request unified diff refresh history download trash
-        play rename collapse-all expand-all eye edit message-circle reply search more codex claude opencode
+        gallery chart-pie home brain tool cog message-warning message-error external-link status-limited across-worktrees folder folder-open file git git-branch git-push git-pull-request unified diff refresh history download trash
+        play person restart restore archive contrast zen project-bolt rename collapse-all expand-all eye edit message-circle reply search more codex claude opencode
         task-pending status-success status-working status-idle status-attention status-failed status-approval
         status-answer status-disconnected status-canceled status-unknown status-warning status-stopped queue steer list wifi link connect shield copy grid reset lightning lock lock-open command";
     let symbols: Vec<_> = grove_core::storage::identity::SYMBOLS
@@ -42,6 +42,11 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
         "/attachments.js" => (JS, include_bytes!("../../../../web/attachments.js")),
         "/agents.js" => (JS, include_bytes!("../../../../web/agents.js")),
         "/scope.js" => (JS, include_bytes!("../../../../web/scope.js")),
+        "/side-chat.js" => (JS, include_bytes!("../../../../web/side-chat.js")),
+        "/artifacts.js" => (JS, include_bytes!("../../../../web/artifacts.js")),
+        "/git.js" => (JS, include_bytes!("../../../../web/git.js")),
+        "/workflow.js" => (JS, include_bytes!("../../../../web/workflow.js")),
+        "/files.js" => (JS, include_bytes!("../../../../web/files.js")),
         "/changes.js" => (JS, include_bytes!("../../../../web/changes.js")),
         "/history.js" => (JS, include_bytes!("../../../../web/history.js")),
         "/app.js" => (JS, include_bytes!("../../../../web/app.js")),
@@ -56,11 +61,21 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
         "/provider-notices.js" => (JS, include_bytes!("../../../../web/provider-notices.js")),
         "/selection.js" => (JS, include_bytes!("../../../../web/selection.js")),
         "/transcript.js" => (JS, include_bytes!("../../../../web/transcript.js")),
+        "/question-fields.js" => (JS, include_bytes!("../../../../web/question-fields.js")),
         "/question-trail.js" => (JS, include_bytes!("../../../../web/question-trail.js")),
+        "/requests.js" => (JS, include_bytes!("../../../../web/requests.js")),
+        "/requests.css" => (CSS, include_bytes!("../../../../web/requests.css")),
         "/queue.js" => (JS, include_bytes!("../../../../web/queue.js")),
         "/draft-markdown.js" => (JS, include_bytes!("../../../../web/draft-markdown.js")),
         "/newline.js" => (JS, include_bytes!("../../../../web/newline.js")),
         "/composer.js" => (JS, include_bytes!("../../../../web/composer.js")),
+        "/session-header.js" => (JS, include_bytes!("../../../../web/session-header.js")),
+        "/session-pane.js" => (JS, include_bytes!("../../../../web/session-pane.js")),
+        "/receipts.js" => (JS, include_bytes!("../../../../web/receipts.js")),
+        "/reply-receipt.js" => (JS, include_bytes!("../../../../web/reply-receipt.js")),
+        "/replies.js" => (JS, include_bytes!("../../../../web/replies.js")),
+        "/replies.css" => (CSS, include_bytes!("../../../../web/replies.css")),
+        "/session-pane.css" => (CSS, include_bytes!("../../../../web/session-pane.css")),
         "/mobile.css" => (CSS, include_bytes!("../../../../web/mobile.css")),
         "/composer.css" => (CSS, include_bytes!("../../../../web/composer.css")),
         "/app.css" => (CSS, include_bytes!("../../../../web/app.css")),

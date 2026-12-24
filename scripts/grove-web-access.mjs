@@ -38,7 +38,7 @@ export async function testWebAccess({network, cli, evaluate, send, until, wait})
     assert.match(session.name, /^Chrome\b/)
     assert(session.seconds_left > 0 && session.seconds_left <= 28800)
     assert.equal(await evaluate('document.getElementById("composer").hidden'), access === 'View')
-    assert.equal(await evaluate('document.getElementById("tools").textContent.includes("Terminal")'), access === 'Development')
+    assert.equal(await evaluate('!document.getElementById("launchTerminal").hidden'), access === 'Development')
     return session.id
   }
 
@@ -93,6 +93,23 @@ export async function testWebAccess({network, cli, evaluate, send, until, wait})
     await revoke(peer)
     await replay(url)
     console.log('PASS one-click local login, session reuse, revocation and replay rejection')
+    for(const [level,access] of [['view','View'],['agents','Agents']]){
+      await open()
+      await send('Page.navigate',{url:host.origin})
+      await until('document.getElementById("code") && document.readyState==="complete"')
+      await evaluate('document.getElementById("code").value='+JSON.stringify(cli('web-code'))+';document.getElementById("pairForm").requestSubmit()')
+      await wait(()=>status().pending)
+      const pending=status().pending
+      await until('document.getElementById("pairState").textContent.includes('+JSON.stringify(pending)+')')
+      const id=cli('web-approve',pending,level)
+      assert.equal(await checkSession(access),id)
+      assert(await evaluate('document.getElementById("checkoutPanel").hidden && document.getElementById("toggleCheckout").hidden'))
+      assert.equal(await evaluate('document.getElementById("historyButton").hidden'),access==='View')
+      assert.equal(await evaluate('document.getElementById("home").hidden'),access==='View')
+      assert(await evaluate('!document.querySelector("#project option[value=add-project]")'))
+      await revoke(id)
+    }
+    console.log('PASS local View and Agents grants restrict Home, session history, terminal and checkout controls')
   }
   await open()
 }

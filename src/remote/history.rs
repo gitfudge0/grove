@@ -15,6 +15,7 @@ const LIMIT: usize = 128 * 1024 * 1024;
 // A changed projection must invalidate both the poll and delta prefix.
 fn projection_key(s: &Snapshot) -> u64 {
     let mut h = DefaultHasher::new();
+    s.saved.thread_id.hash(&mut h);
     s.saved.visuals.len().hash(&mut h);
     for plan in &s.saved.rich_plans.revisions {
         plan.approval_digest.hash(&mut h);
@@ -102,6 +103,27 @@ pub(super) fn project_answer(item: &Value, text: &str, out: &mut Value) {
             let lengths: Vec<_> = pairs.iter().map(|(q, a)| [q.len(), a.len()]).collect();
             out["groveAnswerLayout"] = json!({"digest":layout["digest"],"pairs":lengths});
         }
+    }
+}
+
+// The browser does not receive the session's provider resume token. Match
+// thread-bound native passages here and project only the matching indices.
+// Browser-authored passages are unbound and resolve within their visible session.
+pub(super) fn project_reply_context(row: &mut Value, thread: Option<&str>) {
+    let Some(thread) = thread else { return };
+    let Some((draft, _)) = row["content"][0]["text"]
+        .as_str()
+        .and_then(provider::ReferenceDraft::parse_prompt)
+    else {
+        return;
+    };
+    let matches: Vec<usize> = draft
+        .passages()
+        .enumerate()
+        .filter_map(|(i, p)| (p.thread_id.as_deref() == Some(thread)).then_some(i))
+        .collect();
+    if !matches.is_empty() {
+        row["groveReplySources"] = json!(matches);
     }
 }
 
@@ -215,6 +237,9 @@ impl Transfer {
                         access,
                         i["id"].as_str().is_some_and(|id| anchors.contains(id)),
                     );
+                    if row["type"] == "userMessage" {
+                        project_reply_context(&mut row, s.saved.thread_id.as_deref());
+                    }
                     if let Some(receipt) = row["content"][0]["text"]
                         .as_str()
                         .and_then(|text| artifacts::approval(&s.saved, i, text))
@@ -463,6 +488,48 @@ mod tests {
         let prefix = delta.prefix;
         mirror.merge(delta).unwrap();
         prefix
+    }
+    #[test]
+    fn reply_source_links_follow_thread_ownership_in_recent_and_paged_history() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut s = Snapshot::new(SavedSession::empty(
+                "session".into(),
+                provider,
+                "project".into(),
+                "checkout".into(),
+            ));
+            let passage = |id: &str| provider::ReferenceDraft {
+                id: id.into(),
+                thread_id: Some(id.into()),
+                sources: vec![provider::ReferenceSource {
+                    message_id: "answer".into(),
+                    role: "Assistant".into(),
+                }],
+                text: "An exact passage".into(),
+                reply: "Follow up".into(),
+                additional: vec![],
+            };
+            let mut draft = passage("first");
+            draft.additional.push(passage("second"));
+            s.saved
+                .items
+                .push(json!({"type":"userMessage","id":"question",
+                "content":[{"type":"text","text":draft.serialize("Check both")}],
+                "groveReplySources":[0,1]}));
+            let mut mirror = Mirror::default();
+            let mut transfer = Transfer::default();
+            for (owner, expected) in [
+                ("first", json!([0])),
+                ("second", json!([1])),
+                ("unrelated", Value::Null),
+            ] {
+                s.saved.thread_id = Some(owner.into());
+                let recent = ConversationState::capture(&s, Access::Agents);
+                assert_eq!(recent.items[0]["groveReplySources"], expected);
+                assert_eq!(sync(&s, Access::Agents, &mut transfer, &mut mirror), 0);
+                assert_eq!(mirror.display.items[0]["groveReplySources"], expected);
+            }
+        }
     }
     #[test]
     fn incremental_history_keeps_filtered_offsets_and_reuses_child_items() {

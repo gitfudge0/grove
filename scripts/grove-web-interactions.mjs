@@ -1,6 +1,9 @@
 // Browser-side provider fixtures. Only the isolated non-provider QA run loads
 // this hook. Never forward a synthetic answer or permission to the real server.
 import assert from 'node:assert/strict'
+import {testPane,testSessionGeometry} from './grove-web-pane.mjs'
+import {testReplies,testWorkflowReceipts} from './grove-web-replies.mjs'
+import {testPinnedQuestions,testQuestionOrdering} from './grove-web-questions.mjs'
 
 export function instrumentSocket() {
   window.WebSocket=class extends WebSocket {
@@ -21,6 +24,7 @@ export function instrumentSocket() {
         this.destination=message.request.target
         this.reply=message.request.op
         this.seq=message.sequence
+        this.requestId=message.request.id
         return
       }
       super.send(data)
@@ -35,11 +39,11 @@ export async function testInteractions({evaluate,click,capture}) {
   const form={id:9,server_name:'Test server',message:'Choose settings',mode:{Form:{fields:[
     {name:'enabled',title:'Enable',required:true,kind:'Boolean'},
     {name:'count',title:'Count',required:true,kind:{Number:{integer:true,minimum:1}}},
-    {name:'items',title:'Trees',kind:{MultiSelect:{options:[{title:'Oak',value:'oak'}]}}}
+    {name:'items',title:'Trees',kind:{MultiSelect:{min_items:1,max_items:1,options:[{title:'Oak',value:'oak'},{title:'Maple',value:'maple'}]}}}
   ]}}}
   const question={id:77,instance:3,questions:[{id:'q',text:'Which tree?',allow_custom:true,options:[{label:'Oak'},{label:'Maple'}]}]}
   for(const provider of ['codex','claude']){
-    const approval=provider==='codex'?{id:10,params:{command:'echo example'}}:
+    const approval=provider==='codex'?{id:10,method:'item/commandExecution/requestApproval',params:{command:'echo example'}}:
       {id:10,claudeRequest:{tool_name:'Bash',input:{command:'echo example'}},claudeInput:{command:'echo example'}}
     const choices=[['deny','Decline and continue',false]]
     if(provider==='claude')choices.push(['allow_once','Allow once',false])
@@ -49,27 +53,41 @@ export async function testInteractions({evaluate,click,capture}) {
         {type:'agentMessage',text:'<grove-review-summary>Hidden'},
         {type:'agentMessage',text:'Streaming<grove-rev'}],
       requests:{questions:[],approvals:[],forms:[form]}}
-    const controls={approval:{title:'Allow command?',details:'Command requested\necho example\n'+'Example detail\n'.repeat(20),choices,fingerprint},form:fingerprint}
+    const controls={approval:{title:'Allow command?',command_extra:'',details:'Command requested\necho example\n'+'Example detail\n'.repeat(20),choices,fingerprint},form:fingerprint}
     await evaluate(`(()=>{
       const link=window.testLink
       link.fixture=true
-      const message=structuredClone(link.snapshot)
+      const message=window.requestFixture=structuredClone(link.snapshot)
       message.controls=${JSON.stringify(controls)}
       Object.assign(message.response.State,{terminal:false,parity:false,conversation:${JSON.stringify(c)}})
       link.onmessage({data:JSON.stringify(message)})
     })()`)
-    assert.equal(await evaluate('document.querySelector(".tasks").open'),false,'new requests collapse the checklist')
-    await evaluate('document.querySelector(".tasks summary").click()')
+    assert(await evaluate('document.querySelector("#sessionTasks .tasks").open'),'new requests keep Session tasks open')
     assert.deepEqual(await evaluate('[...document.querySelectorAll("#feed article")].map(row=>row.lastChild.textContent)'),['Visible','Streaming'])
     assert.equal(await evaluate('document.querySelector("#interact").innerText.includes("Allow once")'),provider==='claude')
     assert(await evaluate('document.querySelector("#interact button").getBoundingClientRect().bottom<=document.getElementById("interact").getBoundingClientRect().bottom'))
-    await click('Decline and continue')
-    assert.deepEqual(await evaluate('testLink.reply.Respond.Approval'),{epoch:12,id:10,choice:'deny',feedback:null,input:null,fingerprint})
+    assert.equal(await evaluate('document.querySelector(".commandApproval pre").textContent'),'echo example')
+    await evaluate('document.querySelector(".commandApproval summary").click()')
+    await capture('web-command-inspect-'+provider)
+    if(provider==='claude'){
+      assert(await evaluate(`(()=>{
+        const card=document.querySelector(".commandApproval")
+        card.querySelector(".requestHeading button").click()
+        if(!card.querySelector(".otherActions").matches(":popover-open"))return false
+        card.querySelector(".otherActions button").click()
+        const editor=card.querySelector("textarea")
+        editor.value="[]"
+        editor.dispatchEvent(new Event("input"))
+        return card.querySelector(".primary").disabled&&!!card.querySelector(".requestError").innerText
+      })()`),'invalid Claude JSON disables acceptance and still permits denial')
+    }
+    await click(provider==='claude'?'Ask for another approach':'Decline and continue')
+    assert.deepEqual(await evaluate('testLink.reply.Respond.Approval'),{epoch:12,id:10,choice:'deny',feedback:provider==='claude'?'Please try a different approach.':null,input:null,fingerprint})
     await evaluate(`(()=>{
       const form=document.querySelector(".questions")
       const option=form.querySelector("input[type=radio]")
       option.click()
-      const custom=form.querySelector("input[placeholder]")
+      const custom=form.querySelector("textarea[placeholder]")
       custom.value="Pine"
       custom.dispatchEvent(new Event("input"))
       if(option.checked)throw Error("Ambiguous answer")
@@ -83,17 +101,86 @@ export async function testInteractions({evaluate,click,capture}) {
     await click('Review response')
     await click('Send answers')
     assert.deepEqual(await evaluate('testLink.reply.ReplyQuestion'),[12,3,77,{q:['Oak']}])
-    await evaluate(`(()=>{
+    assert(await evaluate(`(()=>{
       const form=document.querySelector("#interact form")
-      form.querySelector("select").value="false"
-      form.querySelector("input").value="2"
-      form.querySelector("select[multiple]").value="oak"
-    })()`)
+      const count=form.querySelector("input[type=number]")
+      count.value='2'
+      count.dispatchEvent(new Event('input',{bubbles:true}))
+      const submit=form.querySelector('.primary')
+      if(submit.disabled||!form.textContent.includes("Unchecked sends No."))return false
+      const [include,oak,maple]=form.querySelectorAll('fieldset:last-of-type input')
+      include.click()
+      if(!submit.disabled)return false
+      oak.click()
+      if(submit.disabled)return false
+      maple.click()
+      if(!submit.disabled)return false
+      maple.click()
+      return !submit.disabled
+    })()`),'required booleans, optional fields and selection limits')
+    assert(await evaluate(`(()=>{
+      const first=document.querySelector("#interact form")
+      const count=first.querySelector('input[type=number]')
+      count.focus()
+      const m=requestFixture
+      const c=m.response.State.conversation
+      c.approval=null
+      m.controls.approval=null
+      c.requests.forms.push({id:33,server_name:'Tools',message:'Permit access?',mode:{Form:{fields:[]}}})
+      m.controls.more_forms=[Array(32).fill(9)]
+      testLink.onmessage({data:JSON.stringify(m)})
+      return first===document.querySelector('#interact form')&&count.value==='2'&&document.activeElement===count&&
+        document.querySelectorAll('#interact form').length===2
+    })()`),'approval removal and new form preserve the current form and focus')
     await capture('web-requests-'+provider)
-    await click('Submit form')
+    await click('Submit')
     assert.deepEqual(await evaluate('testLink.reply.Respond.Form'),{epoch:12,id:9,action:'accept',content:{enabled:false,count:2,items:['oak']},fingerprint})
+    assert(await evaluate(`(()=>{
+      const form=document.querySelector('#interact form')
+      const id=testLink.requestId
+      form.querySelector('.primary').click()
+      if(testLink.requestId!==id||!form.inert)return false
+      testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response:{Error:'Form changed'}})})
+      return true
+    })()`),'pending forms cannot submit twice')
+    assert(await evaluate(`(()=>{
+      const form=document.querySelector('#interact form')
+      const input=form.querySelector('input[type=number]')
+      return !form.inert&&form.textContent.includes('Form changed')&&input.value==='2'
+    })()`),'rejected form keeps the typed fields and allows recovery')
+    await evaluate(`(()=>{
+      const form=document.querySelector('#interact form:last-of-type')
+      form.querySelector('.primary').click()
+    })()`)
+    assert.deepEqual(await evaluate('testLink.reply.Respond.Form'),{epoch:12,id:33,action:'accept',content:{},fingerprint:Array(32).fill(9)})
+    const extra=Array(32).fill(10)
+    assert(await evaluate(`(()=>{
+      const m=requestFixture,c=m.response.State.conversation
+      c.approval={...${JSON.stringify(approval)},id:40}
+      c.requests.forms=[]
+      c.requests.approvals=[{...c.approval,id:41,groveAgent:'Reviewer'}]
+      m.controls=${JSON.stringify(controls)}
+      m.controls.more_approvals=[{...m.controls.approval,title:'Reviewer: verify changes',fingerprint:${JSON.stringify(extra)}}]
+      testLink.onmessage({data:JSON.stringify(m)})
+      const cards=document.querySelectorAll('#interact .commandApproval')
+      const second=cards[1]
+      if(cards.length!==2||!second.textContent.includes('Reviewer'))return false
+      if(c.provider==='claude'){
+        second.querySelector('.requestHeading button').click()
+        second.querySelector('.otherActions button').click()
+        const input=second.querySelector('textarea')
+        input.value=JSON.stringify({command:'echo edited'})
+        input.dispatchEvent(new Event('input'))
+        second.querySelector('.primary').click()
+      }else second.querySelector('.requestActions button').click()
+      return second.inert&&!cards[0].inert
+    })()`),'second approval locks only its own card')
+    const edited=provider==='claude'
+    assert.deepEqual(await evaluate('testLink.reply.Respond.Approval'),{epoch:12,id:41,choice:edited?'allow_once':'deny',
+      feedback:null,input:edited?{command:'echo edited'}:null,fingerprint:extra})
+    await evaluate('delete window.requestFixture')
   }
-  console.log('PASS Codex and Claude browser fixtures for approvals, questions and typed forms')
+  console.log('PASS Codex and Claude browser fixtures for approvals, questions and concurrent typed forms')
 }
 
 // Mirror the native remote_composer_native_qa conversation on the isolated
@@ -113,6 +200,7 @@ export async function testLayout({send,evaluate,capture,until}) {
     state.computer='Office Mac'
     state.workspace='Grove'
     state.terminal=false
+    state.side_chat={messages:[],before:0,request:'',busy:false}
     state.parity=false
     state.conversation={
       provider:'codex',epoch:13,revision:2,queue:{},queued:[],periods:[[0,3,84000]],
@@ -147,13 +235,14 @@ export async function testLayout({send,evaluate,capture,until}) {
       assert(dimensions[2]>0&&dimensions[2]<=760)
       assert.equal(dimensions[3],width)
       const checkout=await evaluate('document.getElementById("checkoutPanel").offsetWidth')
-      assert.equal(checkout,width>=1080?280:0,'Checkout visibility at '+width)
-      const overflow=await evaluate(`[...document.querySelectorAll('main,main>header,#composer,#choices,#feed,#historyCanvas,#checkoutPanel')]
+      const available=width-dimensions[0]
+      assert.equal(checkout,available>=620?Math.min(336,available-330):0,'Pane visibility at '+width)
+      const overflow=await evaluate(`[...document.querySelectorAll('main,#conversationHeader,#composer,#choices,#feed,#historyCanvas,#checkoutPanel,#panePages')]
         .filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+1).map(el=>el.id||el.localName)`)
       assert.deepEqual(overflow,[],'Overflow at '+width+': '+overflow.join(', '))
       if(width===1440&&height===738){
         const bounds=await evaluate('document.querySelector("#composer").getBoundingClientRect().toJSON()')
-        assert.deepEqual([bounds.x,bounds.y,bounds.width,bounds.height],[342,574,760,126])
+        assert.deepEqual([bounds.x,bounds.y,bounds.width,bounds.height],[320,574,748,126])
       }
       await capture('web-session-'+width+'x'+height+'-'+value)
     }
@@ -172,15 +261,21 @@ export async function testLayout({send,evaluate,capture,until}) {
   await testSessionCards({send,evaluate,capture})
   await testArtifactHandoffs({evaluate,until})
   await testHeaderTasks({send,evaluate,capture})
+  await testPane({send,evaluate,capture,until})
   await testReadingPosition({send,evaluate,capture})
   await testNotices({send,evaluate,capture})
+  await testPinnedQuestions({send,evaluate,capture})
   await testImageDelivery({send,evaluate,capture})
   await testComposerControls({send,evaluate,capture})
   await testSessionStates({send,evaluate,capture})
   await testQueue({send,evaluate,capture})
   await testInterrupt({send,evaluate,capture})
   await testRichResponses({send,evaluate,capture})
+  await testReplies({send,evaluate,capture})
   await testReviewTray({send,evaluate,capture})
+  await testWorkflowReceipts({evaluate,capture,send,until})
+  await testQuestionOrdering({evaluate,until,capture})
+  await testSessionGeometry({send,evaluate,capture,until})
   await testTranscript({evaluate,capture,send})
   console.log('PASS native session fixture, both themes, desktop, tablet and mobile geometry')
 }
@@ -193,11 +288,14 @@ async function testArtifactHandoffs({evaluate,until}){
   const open=async plan=>{
     await evaluate(`(async()=>{
       const respond=response=>testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response})})
-      document.querySelector('#shortcuts [aria-label="Artifacts"]').click()
+      document.querySelector('#workspaceArtifacts').click()
+      document.querySelector('.outputSources button').click()
+      await new Promise(resolve=>requestAnimationFrame(resolve))
       if(testLink.reply.Artifacts?.List?.offset!==0)throw Error('Expected artifact list request')
       respond({Artifacts:{List:{rows:[{id:'result',title:'Snapshot',group:'Documents'}]}}})
       await new Promise(resolve=>requestAnimationFrame(resolve))
-      document.querySelector('#pane>button').click()
+      document.querySelector('.workspaceOutputs .openOutput').click()
+      await new Promise(resolve=>requestAnimationFrame(resolve))
       if(testLink.reply.Artifacts?.Read?.id!=='result')throw Error('Expected artifact read request')
       respond({Artifacts:{Chunk:${JSON.stringify({...chunk,plan})}}})
     })()`)
@@ -208,17 +306,57 @@ async function testArtifactHandoffs({evaluate,until}){
     try{
       window.confirm=window.prompt=()=>${JSON.stringify(answer)}
       const previous=testLink.seq
-      document.querySelector('#pane button[title="${label}"]').click()
+      const action=label=>document.querySelector('#pane button[title="'+label+'"]')
+      if('${label}'==='Send feedback'){
+        if(!document.querySelector('.workflowForm'))action('Feedback').click()
+        const form=document.querySelector('.workflowForm'),input=form.querySelector('textarea')
+        input.value=${JSON.stringify(answer)}
+        input.dispatchEvent(new Event('input'))
+        form.querySelector('.primary').click()
+        if(testLink.seq===previous)form.querySelector('button').click()
+      }else if('${label}'==='Update PR description'){
+        action('Update PR description').click()
+        document.querySelector('.workflow .primary').click()
+      }else action('${label}').click()
       if(testLink.seq!==previous)return [testLink.seq,testLink.reply.Plan]
     }finally{Object.assign(window,{confirm,prompt})}
   })()`)
   const reply=(sequence,response)=>evaluate(`testLink.onmessage({data:JSON.stringify(${JSON.stringify({version:1,sequence,response})})})`)
   const visible=()=>evaluate('document.querySelector("#panel").open')
-  const plan={token:'plan-r1'}
+  const plan={token:'plan-r1',controls:{approve:true,feedback:true,decisions:[]}}
   const review={token:'review-r1',change:{markdown:'Review'}}
   const description={token:'description-r1',change:{markdown:'Description',preview:['example','Proposed body']}}
   const draft=await evaluate('document.querySelector("#draft").value')
   await evaluate('document.querySelector("#draft").value="A separate draft"')
+  await open({token:'pending',controls:{approve:false,feedback:true,decisions:[
+    {key:'choice',prompt:'Release?',options:[{id:'pilot',label:'Pilot'}]}, {key:'scope',prompt:'Which team?',options:[]}
+  ]}})
+  assert(await evaluate(`(()=>{
+    const panel=document.querySelector('.workflow')
+    if(panel.querySelector('[title="Approve & implement"]'))return false
+    const before=testLink.seq
+    panel.querySelector('[title="Answer decisions"]').click()
+    const form=panel.querySelector('form'),review=form.querySelector('.primary')
+    if(!review.disabled||form.querySelector('input').checked)return false
+    form.querySelector('input').click()
+    if(!review.disabled)return false
+    const own=form.querySelectorAll('fieldset textarea')[1]
+    own.value='Engineering'
+    own.dispatchEvent(new Event('input'))
+    review.click()
+    return testLink.seq===before&&panel.querySelector('.workflowReview').textContent.includes('Engineering')
+  })()`))
+  const [answerId,answerCommand]=await evaluate(`(()=>{
+    document.querySelector('.workflow .primary').click()
+    return [testLink.seq,testLink.reply.Plan]
+  })()`)
+  assert.deepEqual(answerCommand,['pending',{Feedback:{answers:{choice:'option:pilot',scope:'custom:Engineering'},response:''}}])
+  await reply(answerId,{Done:'Revision requested'})
+  assert(!await visible())
+  await open({annotation_token:'read-comment'})
+  const [annotationId,annotationCommand]=await submit('Send feedback','Add a label\n\n• Keep it short')
+  assert.deepEqual(annotationCommand,['read-comment',{Annotation:'1 comment on 1 target\n\n1. Whole artifact · Whole artifact\n• Add a label\n  \n  • Keep it short'}])
+  await reply(annotationId,{Done:'Sent feedback'})
   await open(plan)
   assert.equal(await submit('Approve & implement',false),undefined)
   assert.equal(await submit('Send feedback','  '),undefined)
@@ -424,6 +562,7 @@ async function testSessionStates({send,evaluate,capture}){
           resolved_access:provider==='claude'?'default':null}})
       window.refreshSession=(status,settings={})=>{
         c.status=status
+        c.error=status==='Disconnected'?'The provider disconnected before acknowledging this message. Your draft is still here.':null
         Object.assign(c.catalog,settings)
         testLink.onmessage({data:JSON.stringify(m)})
       }
@@ -447,6 +586,16 @@ async function testSessionStates({send,evaluate,capture}){
       await evaluate("refreshSession('Working')")
       assert.equal(await evaluate('document.querySelector("#sessionIntro").offsetHeight'),0)
       assert.equal(await evaluate('document.querySelector("#composer").getBoundingClientRect().bottom'),footer)
+      await evaluate("refreshSession('Disconnected')")
+      await tick()
+      assert(await evaluate(`(()=>{
+        const alert=document.querySelector('.provider-alert'),button=alert.querySelector('button')
+        const text=document.createRange()
+        text.selectNodeContents(button.lastChild)
+        return button.textContent==='Reconnect'&&text.getClientRects().length===1&&
+          alert.scrollWidth<=alert.clientWidth+1&&button.getBoundingClientRect().right<=alert.getBoundingClientRect().right
+      })()`),provider+' disconnected at '+width)
+      if(width===320||width===1440)await capture('disconnected-'+provider+'-'+width)
       await evaluate("refreshSession('Idle')")
     }
     await evaluate(`document.querySelector('#access').click()`)
@@ -720,7 +869,7 @@ async function testRichResponses({send,evaluate,capture}){
         return r.left>=pane.left&&r.right<=pane.right+1&&r.top>=pane.top&&r.bottom<=pane.bottom+1
       })()`),'selection actions fit the transcript')
       await capture('rich-response-'+width+'-'+provider)
-      await evaluate('document.querySelector(".selection-tools button:last-child").click()')
+      await evaluate('document.querySelector(".selection-tools .copySelection").click()')
       assert.equal(await evaluate('window.copiedResponse'),quote)
       await evaluate('window.copiedResponse=""')
       await send('Input.dispatchKeyEvent',{type:'keyDown',key:'C',code:'KeyC',modifiers:10,windowsVirtualKeyCode:67})
@@ -857,7 +1006,7 @@ async function testTranscript({evaluate,capture,send}){
         periods.push({start_item,end_item:rows.length,duration_ms:1000})
       }
       rows.push({type:'plan',plan:[{id:'draft',step:'Preserve draft',status:'in_progress',activeForm:'Preserving draft'}]})
-      state.conversation={provider:'${provider}',epoch:14,queue:{editable:[42],revision:4},queued:[[42,'Keep my text']],periods:[],items:[],
+      state.conversation={provider:'${provider}',status:'Working',epoch:14,queue:{editable:[42],revision:4},queued:[[42,'Keep my text']],periods:[],items:[],
         requests:{questions:[],approvals:[],forms:[]}}
       periods.at(-1).subagents=[{id:'child',name:'Regression tests',role:'Reviewer',task:'Check draft recovery',activity:"bash -lc 'cargo test session_switching'",status:'working'}]
       const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
@@ -887,6 +1036,14 @@ async function testTranscript({evaluate,capture,send}){
       }
       const rev='${provider}'==='codex'?20:30
       await publish(rev,0)
+      // Inspect omits the recent items. The reader can open the title editor
+      // before history finishes decoding. Wait for the first prompt to enable
+      // regeneration, including when the editor is already open.
+      $('#sessionTitle').click()
+      if($('#titleEditor').hidden)throw Error('Could not edit the conversation title')
+      for(let i=0;i<60&&$('#regenerateTitle').disabled;i++)await frame()
+      if($('#regenerateTitle').disabled)throw Error('Missing paged title action')
+      $('#cancelTitle').click()
       window.updateAgent=n=>publish(rev+n,rows.length)
       window.toolTurn=async(done=false)=>{
         const start=periods.at(-1).start_item
@@ -932,9 +1089,8 @@ async function testTranscript({evaluate,capture,send}){
       $('.history-controls button:last-child').click()
       counts.push(visible())
       // Both provider projections reuse one session and its disclosure choice.
-      if($('.tasks').open)$('.tasks summary').click()
-      if(!$('.tasks summary').innerText.includes('Preserving draft'))throw Error('Missing active task summary')
-      $('.tasks summary').click()
+      if(!$('.tasks').open)$('.tasks summary').click()
+      if(!$('.task-phase')?.textContent.includes('Preserving draft'))throw Error('Missing active task detail')
       $('.task-row').click()
       if(visible()!==7)throw Error('Task did not reveal the earlier response')
       $('.history-controls button:last-child').click()
@@ -942,9 +1098,7 @@ async function testTranscript({evaluate,capture,send}){
       counts.push(visible())
       $('.work summary').click()
       $('.work .activity summary').click()
-      if($('.tasks').open||!$('#composer').classList.contains('browsing'))throw Error('Minimap did not compact the composer')
-      $('.tasks summary').click()
-      $('.tasks summary').click()
+      if(!$('.tasks').open||!$('#composer').classList.contains('browsing'))throw Error('Minimap should only compact the composer')
       rows.at(-1).plan[0].status='completed'
       await publish(rev+1,rows.length-1)
       const draft=$('#draft').value
@@ -957,9 +1111,10 @@ async function testTranscript({evaluate,capture,send}){
       await frame()
       $('#feed').dispatchEvent(new PointerEvent('pointerup'))
       await frame()
-      $('.selection-tools button').click()
+      $('.selection-tools .primary').click()
+      $('.inlineReply .primary').click()
       const reference=$('.reference span').textContent
-      $('.reference button').click()
+      $('.reference .removeReply').click()
       $('[aria-label="Edit message"]').click()
       const restoreDisabled=$('.edit-message button:last-child').disabled
       $('.edit-message button').click()
@@ -968,7 +1123,7 @@ async function testTranscript({evaluate,capture,send}){
         $('.activity details').open,!!$('.activity .failed'),restoreDisabled,$('#draft').value===draft,
         $('.message-map').getBoundingClientRect().right<=$('#feed').getBoundingClientRect().left]
     })()`)
-    assert.deepEqual(result,['Keep my text','Answer',[5,7,5,7],'Checking 2\n\n**Answer** 2',false,'Tasks1/1All 1 tasks done',true,true,true,true,true,true])
+    assert.deepEqual(result,['Keep my text','Answer',[5,7,5,7],'Checking 2\n\n**Answer** 2',true,'Tasks1/1',true,true,true,true,true,true])
     await capture('web-transcript-'+provider)
     const center=selector=>evaluate(`(()=>{
       const node=document.querySelector("${selector}")
@@ -976,25 +1131,25 @@ async function testTranscript({evaluate,capture,send}){
       const r=node.getBoundingClientRect()
       return {x:r.x+r.width/2,y:r.y+r.height/2}
     })()`)
-    await evaluate('document.querySelector(".history-controls button:last-child").click();document.querySelector(".tasks summary").click();document.querySelector(".task-row").focus()')
+    await evaluate('document.querySelector(".history-controls button:last-child").click();document.querySelector(".task-row").focus()')
     await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13})
     assert.equal(await evaluate('document.querySelectorAll("#feed .user").length'),7)
     assert(await evaluate('document.querySelector(".tasks .task-meter span").style.width==="100%"'))
-    const checkDock=async inset=>{
+    const checkTasks=async()=>{
       const layout=await evaluate(`(()=>{
         const rect=selector=>document.querySelector(selector).getBoundingClientRect()
-        return [rect('.tasks').left-rect('#composer').left,
-          rect('#composer').right-rect('.tasks').right,
-          rect('.tasks summary [role=img]').left-rect('.task-row [role=img]').left,
+        return [rect('.tasks').left-rect('#sessionPage').left,
+          rect('#sessionPage').right-rect('.tasks').right,
+          rect('.tasks summary .chev-right').left-rect('.task-row [role=img]').left,
           rect('.tasks summary span').left-rect('.task-title').left,
-          Math.round(rect('#feed .work').top-rect('#content').top)]
+          rect('.task-meter').right<=rect('.task-row').right]
       })()`)
-      assert.deepEqual(layout,[inset,inset,0,0,0])
+      assert.deepEqual(layout,[0,0,0,-4,true])
     }
-    const compact='document.querySelector("#composer").classList.contains("browsing") && !document.querySelector(".tasks").open && document.querySelector("#draft").offsetHeight===24'
+    const compact='document.querySelector("#composer").classList.contains("browsing") && document.querySelector(".tasks").open && document.querySelector("#draft").offsetHeight===24'
     assert(await evaluate(compact))
-    await evaluate('document.querySelector(".tasks summary").click()')
-    await checkDock(20)
+    assert.equal(await evaluate('Math.round(document.querySelector("#feed .work").getBoundingClientRect().top-document.querySelector("#content").getBoundingClientRect().top)'),0)
+    await checkTasks()
     await capture('web-tasks-'+provider)
     const wheel=async deltaY=>{
       const point=await center('#content')
@@ -1082,7 +1237,7 @@ async function testTranscript({evaluate,capture,send}){
     await send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true})
     await send('Emulation.setTouchEmulationEnabled',{enabled:true})
     await evaluate('document.querySelector(".history-controls button:last-child").click()')
-    for(const selector of ['.tasks summary','.task-row','.tasks summary','#moreTools','#showAgents','.agentDialog .agentRow']){
+    for(const selector of ['#toggleCheckout','.tasks summary','.task-row','#toggleCheckout','.agentRow']){
       const point=await center(selector)
       await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
       await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
@@ -1092,8 +1247,8 @@ async function testTranscript({evaluate,capture,send}){
         assert(await evaluate(compact))
         await evaluate('new Promise(resolve=>setTimeout(resolve,200))')
         await capture('mobile-browsing-'+provider)
-        await evaluate('document.querySelector(".tasks summary").click()')
-        await checkDock(12)
+      }else if(selector==='.tasks summary'){
+        await checkTasks()
         await capture('mobile-tasks-'+provider)
       }
     }
@@ -1120,11 +1275,11 @@ async function testTranscript({evaluate,capture,send}){
     })()`),'restored child tools use a completed work disclosure')
     await capture('mobile-agent-saved-'+provider)
     await escape()
-    await evaluate('document.querySelector(".agentDialog").close()')
+    await evaluate('document.querySelector("#paneBack").click()')
     await send('Emulation.setTouchEmulationEnabled',{enabled:false})
     await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
     await evaluate('window.groupAgents()')
-    const names=()=>evaluate('Array.from(document.querySelectorAll(".agentRow>span:first-of-type"),node=>node.textContent)')
+    const names=()=>evaluate('Array.from(document.querySelectorAll(".agentRow>.agentIcon+span"),node=>node.textContent)')
     const visible=['Regression tests','Earlier','Unconfirmed','One','Two']
     assert.deepEqual(await names(),visible)
     assert.equal(await evaluate('document.querySelector(".agentMore").textContent'),'Show 2 more')
@@ -1294,49 +1449,65 @@ async function testHeaderTasks({send,evaluate,capture}){
       await tick()
     }
     await publish('Working')
-    assert.equal(await evaluate('document.getElementById("headerTasks").textContent'),'1/3')
-    await evaluate('document.getElementById("headerTasks").focus()')
+    assert.deepEqual(await evaluate(`(()=>{
+      const q=s=>document.querySelector(s)
+      return [q('#paneHeading').textContent,q('#headerTasks').hidden,q('#headerMeter').childElementCount,
+        q('#currentStep').textContent,q('#sessionTasks .task-phase').textContent,
+        q('#sessionLocation').parentElement.id,q('#sessionTasks .tasks').open]
+    })()`),['Session',true,3,'Restore attachments and cursor','Restoring attachments and cursor','statusLine',true])
+    await evaluate('document.querySelector("#sessionTab").focus()')
+    await press('ArrowDown',40)
+    assert(await evaluate('document.activeElement.id==="changesTab"&&!document.querySelector("#headerTasks").hidden'))
+    await evaluate(`(()=>{
+      if(testLink.reply.Repository)testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response:{Repository:[JSON.stringify({rows:[],text:'[]'}),'',[]]}})})
+      document.querySelector('#headerTasks').focus()
+    })()`)
     await press('Enter',13)
     await tick()
-    assert.equal(await evaluate('document.activeElement.id'),'headerTaskPanel')
-    assert.equal(await evaluate('document.getElementById("headerTaskCurrent").textContent'),'Current: Restoring attachments and cursor')
-    assert.equal(await evaluate('document.getElementById("headerTaskList").childElementCount'),3)
+    assert(await evaluate('document.activeElement===document.querySelector("#sessionTasks summary")'))
     await capture('web-header-tasks-'+provider)
     await publish('Waiting')
-    assert.equal(await evaluate('document.getElementById("headerTasks").textContent'),'Needs you · 1/3')
-    assert(await evaluate('document.querySelector("#headerTaskPanel:popover-open #headerTaskList .status-attention")!==null'))
-    await press('Escape',27)
-    assert.equal(await evaluate('document.activeElement.id'),'headerTasks')
+    assert(await evaluate('document.querySelector("#sessionTasks .status-attention")&&document.querySelector("#sessionTasks .task-phase").textContent==="Waiting for you"'))
+    await evaluate('document.querySelector("#paneHide").click()')
+    assert(await evaluate('document.activeElement.id==="toggleCheckout"&&document.querySelector("#toggleCheckout").textContent==="1/3"'))
+    await evaluate('document.querySelector("#toggleCheckout").click()')
     await resize(320,568)
     await tick()
-    const point=await evaluate('(()=>{const r=document.getElementById("headerTasks").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+    await send('Emulation.setTouchEmulationEnabled',{enabled:true})
+    const point=await evaluate('(()=>{const r=document.getElementById("toggleCheckout").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
     await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
     await tick()
-    assert(await evaluate('document.getElementById("headerTaskPanel").matches(":popover-open")'))
+    await send('Emulation.setTouchEmulationEnabled',{enabled:false})
+    assert(await evaluate('document.getElementById("sessionCanvas").inert&&document.getElementById("paneBack").offsetWidth>=36'))
     await capture('mobile-header-tasks-'+provider)
     await publish('Working',36)
     for(const [width,height] of [[320,568],[667,320],[1360,860]]){
       await resize(width,height)
       await tick()
       assert(await evaluate(`(()=>{
-        const panel=document.getElementById('headerTaskPanel')
-        const list=document.getElementById('headerTaskList')
-        const r=panel.getBoundingClientRect(),header=document.querySelector('main>header')
-        return r.left>=7&&r.top>=7&&r.right<=innerWidth-7&&r.bottom<=innerHeight-7&&
-          header.scrollWidth<=header.clientWidth&&panel.scrollWidth<=panel.clientWidth&&
-          list.scrollWidth<=list.clientWidth&&list.scrollHeight>list.clientHeight
-      })()`),'bounded task panel at '+width)
+        const panel=document.getElementById('checkoutPanel'),list=document.getElementById('sessionPage')
+        const r=panel.getBoundingClientRect(),header=document.querySelector('#conversationHeader')
+        return r.left>=0&&r.top===0&&r.right<=innerWidth+1&&r.bottom===innerHeight&&
+          header.scrollWidth<=header.clientWidth+1&&panel.scrollWidth<=panel.clientWidth+1&&
+          list.scrollWidth<=list.clientWidth+1&&list.scrollHeight>list.clientHeight
+      })()`),'bounded task page at '+width)
       await capture('long-header-'+provider+'-'+width)
     }
-    await evaluate('document.getElementById("headerTaskList").scrollTop=80')
+    await evaluate('document.querySelector("#sessionPage").scrollTop=80')
+    await publish('Working',37)
+    assert.equal(await evaluate('document.querySelector("#sessionPage").scrollTop'),80)
     await publish('Done',36)
-    assert.equal(await evaluate('document.getElementById("headerTaskList").scrollTop'),80)
-    assert.equal(await evaluate('document.getElementById("headerTaskCurrent").textContent'),'All tasks done')
+    assert(await evaluate('document.querySelector(".earlierTasks summary").textContent==="36 completed"&&!document.querySelector(".earlierTasks").open'))
+    await evaluate('document.querySelector(".earlierTasks summary").click()')
+    await publish('Done',37)
+    assert(await evaluate('document.querySelector(".earlierTasks").open&&document.querySelector(".task-count").textContent==="37/37"'))
+    await evaluate('document.querySelector(".earlierTasks summary").click()')
+    await tick()
     await publish('Idle',0)
-    assert(await evaluate('document.getElementById("headerTasks").hidden&&!document.querySelector("#headerTaskPanel:popover-open")'))
+    assert(await evaluate('document.getElementById("headerTasks").hidden&&document.getElementById("headerMeter").hidden&&!document.querySelector("#sessionTasks .tasks")'))
     await evaluate('testLink.onmessage({data:JSON.stringify(sessionFixture)})')
-    console.log('PASS '+provider+' header task progress, focus, touch, live updates and disclosure bounds')
+    console.log('PASS '+provider+' task rail, progress, focus, touch, streaming and disclosure bounds')
   }
 }
 
@@ -1374,24 +1545,24 @@ async function testReviewTray({send,evaluate,capture}){
     const brief='Preserved **drafts**.\nVerification: Reload passed.\nDeliverable: [Example](https://example.com)'
     await publish(41,brief)
     assert.equal(await evaluate('document.querySelector(".sessionReview p")?.textContent'),'Preserved drafts. Reload passed.')
-    assert(!await evaluate('document.querySelector(".task-dock .tasks").open'))
+    assert(await evaluate('document.querySelector("#sessionTasks .tasks").open'))
     await capture('web-review-'+provider)
-    await evaluate('document.querySelector(".task-dock summary").click();document.querySelector(".reviewHeader button").click()')
+    await evaluate('document.querySelector("#sessionTasks summary").click();document.querySelector(".reviewHeader button").click()')
     await publish(41,brief)
-    assert(await evaluate('document.querySelector(".sessionReview p").hidden&&document.querySelector(".task-dock .tasks").open'))
+    assert(await evaluate('document.querySelector(".sessionReview p").hidden&&!document.querySelector("#sessionTasks .tasks").open'))
     await evaluate('window.oldMark=document.querySelector(".markReviewed")')
     await publish(42)
     assert.equal(await evaluate('document.querySelector(".sessionReview p").textContent'),'Recovered unsent messages.')
-    assert(!await evaluate('document.querySelector(".task-dock .tasks").open'))
+    assert(!await evaluate('document.querySelector("#sessionTasks .tasks").open'))
     assert(await evaluate('oldMark.click();!!testLink.reply.History'))
     await resize(320,568)
     await publish(43,'Verified '+('longword '.repeat(55)))
     assert(await evaluate(`(()=>{
       const review=document.querySelector('.sessionReview'),note=review.querySelector('p')
-      const task=document.querySelector('.task-dock')
+      const composer=document.querySelector('#composer')
       return review.scrollWidth<=review.clientWidth&&note.clientHeight<=36&&note.textContent.length<=240&&
-        review.getBoundingClientRect().bottom===task.getBoundingClientRect().top&&
-        review.getBoundingClientRect().left===task.getBoundingClientRect().left
+        review.getBoundingClientRect().bottom<=composer.getBoundingClientRect().top+1&&
+        !document.querySelector('#requests .tasks')
     })()`))
     await capture('mobile-review-'+provider)
     await publish(44,'',true)
@@ -1403,6 +1574,7 @@ async function testReviewTray({send,evaluate,capture}){
     await evaluate('document.getElementById("notice").textContent="";document.querySelector(".markReviewed").click()')
     await evaluate('testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response:{Done:""}})})')
     await publish(0)
+    await evaluate('document.querySelector("#sessionTasks summary").click()')
     assert(await evaluate('!document.querySelector(".reviewHeader")'))
     await resize(1360,860)
     await evaluate('testLink.onmessage({data:JSON.stringify(sessionFixture)})')
@@ -1475,7 +1647,7 @@ async function testNotices({send,evaluate,capture}){
       window.publishNotice=()=>{c.revision++;testLink.onmessage({data:JSON.stringify(m)})}
       publishNotice()
     })()`)
-    const run=body=>evaluate('(()=>{const c=noticeSession,get=s=>document.querySelector("#feed "+s);'+body+'})()')
+    const run=body=>evaluate('(()=>{const c=noticeSession,get=s=>document.querySelector((s.startsWith(".questions")?"#questionTray ":"#feed ")+s);'+body+'})()')
     assert.equal(await run('get(".noticeToggle").focus();return get(".noticeToggle").textContent'),'10 tool connections unavailable · 1 needs sign-in')
     assert(await run('return get(".noticeDetails").hidden'))
     await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13})
@@ -1516,7 +1688,7 @@ async function testNotices({send,evaluate,capture}){
       c.requests.questions=[{...question,id:79,instance:5}]
       publishNotice()
       get('.questions input').click()
-      document.querySelectorAll('#feed .questions')[1].querySelector('.question-heading button').click()`)
+      document.querySelectorAll('#questionTray .questions')[1].querySelector('.question-cancel').click()`)
     assert.deepEqual(await evaluate('testLink.reply.ReplyQuestion'),[123,5,79,null])
     assert(await run(`testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response:{Done:""}})})
       c.requests.questions=[]

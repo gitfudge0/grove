@@ -12,17 +12,78 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     if(body)return el('small',body,'agentCommand')
     return el('small',!text||/^activity unavailable$/i.test(text)?a.task||'':text)
   }
-  const group=el('div',null,'checkoutGroup agentGroup')
-  const heading=el('small'),list=el('div'),context=el('div',null,'checkoutGroup contextGroup')
-  const meter=el('div',null,'contextMeter'),usage=el('div'),total=el('div')
+  const group=el('div',null,'agentGroup')
+  const heading=el('small'),list=el('div'),context=el('div',null,'contextGroup')
+  const meter=el('div',null,'contextMeter'),percent=el('span'),total=el('div')
+  const model=el('div',null,'contextModel'),breakdown=el('div'),limits=el('div')
+  const error=el('div',null,'refreshError')
+  error.setAttribute('role','alert')
   meter.setAttribute('role','meter')
-  for(let i=0;i<26;i++)meter.append(el('span'))
+  meter.setAttribute('aria-valuemin','0')
+  meter.setAttribute('aria-valuemax','100')
+  for(let i=0;i<24;i++)meter.append(el('span'))
   meter.setAttribute('aria-label','Context used')
-  const refresh=tool('Refresh context','refresh',()=>mutate({Session:'RefreshContext'}))
+  let conversation,contextStamp,refreshing
+  const refresh=tool('Refresh context','refresh',async()=>{
+    const request=refreshing={}
+    refresh.disabled=true
+    error.textContent=''
+    try{await mutate({Session:'RefreshContext'})}
+    catch(e){
+      if(request===refreshing)error.textContent=(meter.hidden?'Refresh failed. ':'Refresh failed. Values may be stale. ')+e.message
+    }finally{if(request===refreshing)refresh.disabled=false}
+  })
   refresh.lastChild.remove()
-  const title=el('small','Context')
-  title.append(refresh)
-  context.append(title,usage,meter,total)
+  const title=el('div',null,'contextTitle')
+  title.append(icon('chart-pie'),'Context',refresh,percent)
+  context.append(title,model,meter,total,error,breakdown,limits)
+  function measured(at){
+    const seconds=Math.max(0,Math.floor(Date.now()/1000-at))
+    if(seconds<60)return 'just now'
+    const [unit,length]=seconds<3600?['minute',60]:seconds<86400?['hour',3600]:['day',86400]
+    const n=Math.floor(seconds/length)
+    return n+' '+unit+(n===1?'':'s')+' ago'
+  }
+  function usage(){
+    if(!conversation)return
+    const u=conversation.context,details=metadata?.context,catalog=conversation.catalog
+    const selected=provider==='Codex'&&(catalog?.model||catalog?.resolved_model)
+    const identity=selected||details?.model||catalog?.model||provider
+    const age=details?.measured_at?measured(details.measured_at):null
+    const windows=(metadata?.usage?.windows||[]).filter(w=>Number.isFinite(w.remaining_percent))
+    const stamp=JSON.stringify([provider,u,details,identity,age,windows])
+    if(stamp===contextStamp)return
+    contextStamp=stamp
+    model.replaceChildren(icon(provider.toLowerCase()),el('span',identity))
+    if(age)model.append(el('small','Measured '+age))
+    percent.hidden=meter.hidden=!u?.window
+    if(u?.window){
+      const fraction=Math.min(1,Math.max(0,u.used/u.window)),value=Math.round(100*fraction)
+      meter.setAttribute('aria-valuenow',value)
+      meter.setAttribute('aria-valuetext',value+'% used, '+u.used+' of '+u.window+' tokens')
+      context.classList.toggle('warning',value>=80)
+      for(const [i,bar] of Array.from(meter.children).entries()){
+        const filled=Math.min(1,Math.max(0,24*fraction-i))
+        bar.style.setProperty('--fill',(filled*100)+'%')
+      }
+      percent.textContent=value+'% used'
+      total.textContent=Math.max(0,u.window-u.used).toLocaleString('en-US')+' tokens left'
+    }else{
+      percent.textContent=''
+      total.textContent='Usage unavailable'
+    }
+    breakdown.replaceChildren()
+    for(const category of details?.categories||[]){
+      breakdown.append(el('div',category.label+' · '+category.tokens))
+      for(const entry of category.entries||[])breakdown.append(el('div',entry.label+' · '+entry.tokens,'contextItem'))
+    }
+    limits.replaceChildren(...windows.map(w=>{
+      const row=el('div',null,'allowance')
+      row.append(el('span',/limit$/i.test(w.name)?w.name:w.name+' limit'),
+        el('span',Math.round(w.remaining_percent)+'% remaining'))
+      return row
+    }))
+  }
   // Mirror checkout_agent_groups. Newer observations replace an agent in
   // place, and a child can still be running after its parent turn has ended.
   const limit=5,disclosures=new Map(),older=el('div')
@@ -55,20 +116,6 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     history.setAttribute('aria-expanded',String(!!disclosure.previous))
     history.replaceChildren(icon(disclosure.previous?'chev-up':'chev-down'),'Previous agents ('+previous.length+')')
   }
-  const dialog=el('dialog',null,'agentDialog')
-  dialog.setAttribute('aria-label','Agents')
-  const trigger=tool('Agents','list',()=>{
-    close()
-    dialog.append(group)
-    dialog.showModal()
-  })
-  trigger.id='showAgents'
-  const dismiss=tool('Close agents','close',()=>dialog.close())
-  dismiss.lastChild.remove()
-  dialog.append(dismiss)
-  document.body.append(dialog)
-  dialog.onclose=()=>{close();if(context.isConnected)context.before(group)}
-
   const peek=el('section',null,'agentPeek')
   peek.popover='manual'
   peek.setAttribute('role','dialog')
@@ -88,6 +135,10 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
   const size=new ResizeObserver(followEnd)
   size.observe(body)
   size.observe(messages)
+  // The live work disclosure moves the latest command between two groups.
+  // Its intermediate height can clamp scrollTop even when the final height
+  // is unchanged, so restore following before the queued scroll event.
+  new MutationObserver(followEnd).observe(messages,{childList:true})
   const exit=tool('Close preview','close',()=>close())
   exit.lastChild.remove()
   head.append(identity,exit)
@@ -129,7 +180,7 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     if(!current)return
     const row=rows.get(current).button.getBoundingClientRect()
     if(!row.width){close();return}
-    const mobile=dialog.open
+    const mobile=$('checkoutPanel').classList.contains('single')
     const pane=mobile?{left:0,top:0,width:innerWidth,height:innerHeight,bottom:innerHeight}:$('content').getBoundingClientRect()
     const width=Math.min(pane.width-16,360),height=Math.min(pane.height-16,360)
     const left=mobile?(innerWidth-width)/2:Math.max(pane.left+8,Math.min(row.left-8,pane.left+pane.width-8)-width)
@@ -171,8 +222,7 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
       close()
       current=id
       rows.get(id).button.setAttribute('aria-expanded','true')
-      const parent=dialog.open?dialog:document.body
-      parent.append(peek)
+      document.body.append(peek)
       peek.showPopover()
       tick=setInterval(freshness,1000)
       paint()
@@ -193,7 +243,7 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     if(current&&e.key==='Escape'){e.stopPropagation();e.preventDefault();close()}
   },true)
   window.addEventListener('resize',position)
-  $('checkoutPanel').addEventListener('scroll',close)
+  $('sessionPage').addEventListener('scroll',()=>close(false))
   new ResizeObserver(position).observe($('content'))
   function makeRow(id){
     const button=el('button',null,'agentRow')
@@ -213,6 +263,12 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     const agents=new Map()
     for(const period of delta?.periods||[])for(const a of period.subagents||[])agents.set(a.id,{...a,name:a.name.trim()||'Agent'})
     metadata=delta?.activity||{}
+    if(!delta){
+      refreshing=null
+      refresh.disabled=false
+      error.textContent=''
+    }
+    usage()
     received=performance.now()
     children=metadata.children||{}
     if(!delta||current&&!agents.has(current)||hover&&!agents.has(hover))close()
@@ -232,33 +288,23 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
       const [label,glyph]=status(a)
       const state=el('span',label,'status')
       state.prepend(icon('status-'+glyph))
-      button.replaceChildren(icon(provider.toLowerCase()),el('span',a.name),state,activity(a))
+      const mark=el('span',null,'agentIcon')
+      mark.append(icon(provider.toLowerCase()))
+      button.replaceChildren(mark,el('span',a.name),state,activity(a))
       button.setAttribute('aria-label',[provider,a.name,label,a.task,a.activity].filter(Boolean).join(' · '))
       rows.set(id,{button,agent:a,stamp})
     }
     layout()
-    heading.textContent='Agents · '+running+' running'
-    group.hidden=trigger.hidden=!agents.size
-    if(!agents.size&&dialog.open)dialog.close()
+    heading.replaceChildren('Agents',el('span',running+' running'))
+    group.hidden=!agents.size
     paint()
   }
   update()
-  return {update,mount(panel,tools){
-    const card=panel.querySelector('.checkoutGroup')||el('div',null,'checkoutGroup')
-    if(!card.isConnected)panel.append(card)
-    if(!dialog.open)card.append(group)
-    card.append(context)
-    tools.append(trigger)
+  return {update,close:()=>close(false),mount(panel){
+    panel.append(group,context)
   },sync(c){
-    provider=c.provider?.toLowerCase()==='claude'?'Claude':'Codex'
-    const u=c.context
-    meter.hidden=!u?.window
-    total.hidden=meter.hidden
-    if(!u?.window){usage.textContent='Usage unavailable';return}
-    const fraction=Math.min(1,u.used/u.window),percent=Math.round(100*fraction)
-    meter.setAttribute('aria-valuenow',percent)
-    for(const [i,bar] of Array.from(meter.children).entries())bar.classList.toggle('filled',i<26*fraction)
-    usage.replaceChildren(el('strong',u.used.toLocaleString()),' tokens used')
-    total.replaceChildren(el('span',u.window.toLocaleString()+' total'),el('b',percent+'% used'))
+    provider=({claude:'Claude',codex:'Codex',opencode:'OpenCode'})[c.provider?.toLowerCase()]||c.provider
+    conversation=c
+    usage()
   }}
 }

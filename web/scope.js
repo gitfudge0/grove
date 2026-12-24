@@ -1,7 +1,7 @@
 // Scope belongs to the deferred Home draft. Only Continue changes the stored
 // selection. A session's destination always comes from the host.
-export const across='across-worktrees'
-export function setupScope({$,el,icon,storage,select,target,state,available,ready}){
+export const across='across-worktrees',addProject='add-project'
+export function setupScope({$,el,icon,projectIcon,storage,select,target,state,available,ready}){
   const dialog=$('worktreeScope'),query=$('scopeSearch'),list=$('scopeList')
   const apply=$('applyScope'),warning=$('scopeWarning')
   let pending=[],saved=[],owner,stamp
@@ -60,7 +60,9 @@ export function setupScope({$,el,icon,storage,select,target,state,available,read
       const name=s.project_details?.[project]?.[0]||project.split(/[\\/]/).pop()
       const rows=(s.checkouts[project]||[]).filter(([path,branch])=>[name,branch,path].join(' ').toLowerCase().includes(term))
       if(!rows.length)continue
-      list.append(el('strong',name))
+      const heading=el('strong')
+      heading.append(projectIcon(s.project_details?.[project]?.[1]),el('span',name))
+      list.append(heading)
       for(const [checkout,branch] of rows)row({project,checkout},branch)
     }
     const missing=pending.filter(root=>!valid(root))

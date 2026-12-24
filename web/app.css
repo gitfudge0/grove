@@ -11,6 +11,8 @@
   --active:light-dark(#d7d7d8,#383837); --surface:light-dark(#efefef,#1b1b1b);
   --accent:light-dark(#3269ae,#79a9e8); --danger:light-dark(#b6384c,#ef7d8e);
   --success:light-dark(#367844,#78d98b); --warning:light-dark(#945b13,#e0ad63);
+  --seam:color-mix(in srgb,var(--ink) 9%,transparent);
+  --glow:light-dark(#416ef529,#2852e752);
   --mono:GroveMono,monospace;
   font:13px/20px Grove,sans-serif;color:var(--ink);background:var(--rail);
 }
@@ -29,7 +31,7 @@ button:enabled:active,.selected {background:var(--active)}
 button:disabled,select:disabled {opacity:.5;cursor:default}
 button.primary {background:var(--ink);color:var(--bg);font-weight:500;padding-inline:10px}
 button.primary:enabled:is(:hover,:active) {background:var(--ink);opacity:.82}
-:focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+:focus-visible {outline:2px solid var(--ink);outline-offset:-2px}
 input,select {border:1px solid var(--line)}
 option {color:var(--ink);background:var(--bg)}
 h1 {font-size:32px;line-height:40px;font-weight:600}
@@ -46,7 +48,7 @@ pre {padding:12px;background:var(--rail);border-radius:6px}
 [data-color="3"] {color:light-dark(#89546c,#d3a9bb)}
 [data-color="4"] {color:light-dark(#61713f,#b6c897)}
 [data-color="5"] {color:var(--muted)}
-#workspace {display:grid;grid-template-columns:var(--sidebar,260px) minmax(0,1fr);height:100dvh}
+#workspace {display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:var(--sidebar,260px) minmax(0,1fr);height:100dvh}
 #workspace.collapsed {grid-template-columns:minmax(0,1fr)}
 .collapsed #rail,#menu {display:none}
 .collapsed #menu {display:flex}
@@ -58,12 +60,12 @@ pre {padding:12px;background:var(--rail);border-radius:6px}
 .brand {padding:0 8px;color:var(--muted);font-size:14px}
 .brand button,#tools button,#menu,#close,.attach {width:24px;padding:0;color:var(--muted)}
 #rail>button,#shortcuts button {
-  justify-content:start;width:100%;height:36px;padding:0 8px;font-size:14px;gap:8px;
+  justify-content:start;width:100%;height:36px;padding:0 8px;font-size:14px;gap:8px;flex:none;
 }
 #rail button .icon:not(.claude,.codex,[data-color],.status-success,.status-working) {color:var(--muted)}
 #shortcuts {display:grid;gap:2px;margin-top:2px}
 .sectionTitle {padding:28px 8px 14px;font-size:14px}
-nav {flex:1;overflow:auto;padding:0 8px}
+nav {flex:1;overflow:auto;padding:0 8px;min-height:0;scrollbar-width:none}
 nav p {font-size:12px}
 nav>small {display:block;font-size:11px;margin:4px 0}
 nav>small:not(:first-child) {margin-top:16px}
@@ -73,38 +75,99 @@ nav>small:not(:first-child) {margin-top:16px}
 .session .meta,.status {font-size:11px;line-height:18px;color:var(--muted);gap:4px}
 .session .meta .icon,.status .icon,#host .icon {width:12px;height:12px}
 .meta .icon:last-child {margin-left:auto}
-.meta span:nth-child(4) {color:var(--ink)}
+.meta span:nth-child(4) {color:var(--ink);flex:none;max-width:32%}
 .status:has(.status-success) {color:var(--success)}
 .status:has(.status-failed) {color:var(--danger)}
-.status .status-working {color:var(--accent)}
-.session .meta span,.title,#placeInfo>span:first-child,#place strong,#host span,#workspaceName,#account span {
+.status:has(.status-working) {color:var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+  .status .status-working {animation:task-spin 1s linear infinite}
+}
+.session .meta span,.title,#host span,#workspaceName,#account span {
   display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;
 }
 #account,#rail #logout {font-size:12px;color:var(--muted);padding:0 8px}
-main,#center {min-width:0;display:flex;flex-direction:column;min-height:0}
-main {container-type:inline-size;background:var(--bg);border-top-left-radius:12px}
-#place,#panelTitle {flex:1}
-#place {color:var(--muted);font-size:12px}
-#place strong {color:var(--ink);font-size:13px;font-weight:500}
-#place .status {flex:none}
-#network {font-size:11px;color:var(--muted);white-space:nowrap}
-#network[data-offline],#notice {color:var(--danger)}
-#tools button {font-size:0;gap:0}
-#tools [aria-pressed=true] {background:var(--hover)}
-#body {display:flex;flex:1;min-height:0}
-#center {flex:1}
-#checkoutPanel {width:280px;padding:0 8px;overflow:auto}
-.checkoutGroup {display:grid;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px 0;font-size:12px}
-.checkoutGroup small {padding:0 12px 4px}
-.checkoutGroup button {justify-content:start;margin:0 6px;height:28px}
-.checkoutGroup .icon {width:14px;height:14px;color:var(--muted)}
-.checkoutGroup hr {border:0;border-top:1px solid var(--line);width:100%;margin:6px 0}
-.hideCheckout #checkoutPanel {display:none}
+main,#sessionCanvas,#center {min-width:0;display:flex;flex-direction:column;min-height:0}
+main {position:relative;background:var(--bg);border-top-left-radius:12px;overflow:hidden}
+#body {display:flex;flex:1;min-height:0;min-width:0}
+#sessionCanvas {position:relative;flex:1;container:canvas / inline-size}
+#center,#panelTitle {flex:1}
+#conversationHeader {border-bottom:1px solid var(--seam);flex-wrap:nowrap}
+#sessionCanvas.home #conversationHeader {
+  position:absolute;inset:0 0 auto;border:0;pointer-events:none;z-index:1
+}
+.home #conversationHeader button {pointer-events:auto}
+#place {flex:1;gap:12px;min-width:0}
+#providerMark {display:flex;flex:none}
+#providerMark .icon {width:20px;height:20px}
+#placeInfo {min-width:0;flex:1}
+#titleLine,#titleEditor,#sessionLocation,#sessionLocation>span,#statusLine,#sessionStatus,#headerMeter {
+  display:flex;align-items:center;min-width:0;gap:8px
+}
+#titleLine {height:22px;gap:4px}
+#titleLine>:is(button,#staticTitle) {
+  display:block;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font-size:14px;font-weight:600;line-height:22px;min-height:22px;padding:0
+}
+#titleLine #sessionTitle {display:flex;align-items:center;gap:4px;min-width:0}
+#sessionTitle span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#sessionTitle:enabled:hover {background:transparent}
+#sessionTitle .icon {opacity:0;color:var(--muted);width:14px;height:14px;margin-inline:4px}
+#sessionTitle:is(:hover,:focus-visible) .icon {opacity:1}
+#sessionTitle:focus-visible .icon {color:var(--ink)}
+#titleEditor {gap:4px}
+#titleEditor input {flex:1;min-width:0;padding:4px 8px;background:var(--rail);font-size:14px}
+#titleEditor button {width:24px;flex:none;padding:0;color:var(--muted)}
+#sessionLocation {
+  max-width:52%;flex:none;color:var(--muted);overflow:hidden;height:18px;font-size:12px;line-height:18px
+}
+#sessionLocation::before {content:'';width:1px;height:12px;background:var(--line);margin-inline:6px 4px;flex:none}
+#sessionLocation>span {gap:4px}
+#sessionLocation .icon {width:14px;height:14px}
+#sessionLocation>span>span,#currentStep {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#statusLine {margin-top:1px;font-size:12px;line-height:18px;height:18px;color:var(--muted)}
+#sessionStatus,#sessionStatus .status {font-size:inherit;flex:none}
+#headerTasks {min-height:18px;height:18px;white-space:nowrap;font-size:inherit;padding:0;gap:4px;color:var(--muted);flex:none}
+#headerTasks:hover {color:var(--ink);background:transparent}
+#headerTasks .icon {width:12px;height:12px}
+#headerMeter {gap:2px;flex:none}
+#currentStep:empty {display:none}
+#headerMeter span {height:4px;width:6px;border-radius:1px;background:var(--line)}
+#headerMeter .done {background:var(--accent)}
+#headerMeter .active {background:color-mix(in srgb,var(--accent) 45%,transparent)}
+#headerMeter.complete span {background:var(--success)}
+#tools {margin-left:auto;flex:none}
+#tools #toggleCheckout {width:auto;min-width:24px;padding:0 6px;font-size:12px}
+#toggleCheckout .count {color:var(--muted)}
+#network {font-size:12px;color:var(--muted)}
+#network[data-offline] {padding:4px 16px;background:var(--rail);color:var(--warning);flex:none}
+#notice {color:var(--danger)}
+#workspace:not(:has(#network[data-offline])) :is(#account,#host)::after {
+  content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--success)
+}
 #termBar,.actions {flex-wrap:wrap}
 #content {flex:1;min-height:0;overflow:auto}
-#center:has(#intro:not([hidden])) {justify-content:center;padding-bottom:56px;overflow:auto}
-#center:has(#intro:not([hidden])) #content {flex:none}
-#intro h1 {font-weight:500}
+#sessionCanvas.home #center {justify-content:safe center;padding-block:56px;overflow:auto}
+#sessionCanvas.home #content {flex:none}
+#intro h1 {font-weight:400}
+@container canvas (width < 555px){
+  #statusLine:has(#sessionLocation:not([hidden])) {height:37px;flex-wrap:wrap;row-gap:1px}
+  #currentStep {flex:1}
+  #titleLine>:is(button,#staticTitle) {max-width:100%}
+  #conversationHeader:has(#sessionLocation:not([hidden])) {height:75px}
+  #place:has(#sessionLocation:not([hidden])) #providerMark {align-self:flex-start;padding-top:1px}
+  #sessionLocation {max-width:100%;order:-1;flex-basis:100%}
+  #sessionLocation::before {display:none}
+}
+@container canvas (width < 531px){#headerMeter {display:none}}
+@container canvas (width < 446px){
+  #conversationHeader {padding-inline:8px;gap:4px}
+  #place {gap:6px}
+  #toggleCheckout .pageName,.sharedLabel {display:none}
+}
+@container canvas (width < 331px){
+  #sessionStatus .status span,#sessionLocation .icon {display:none}
+  #sessionLocation,#statusLine {column-gap:4px}
+}
 #sessionIntro {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:100%;padding:16px 24px 0;text-align:center;overflow-wrap:anywhere}
 #sessionIntro h1 {font-size:20px;line-height:28px;font-weight:400}
 #sessionIntro span {font-size:12px;color:var(--muted);max-width:100%}
@@ -112,18 +175,23 @@ main {container-type:inline-size;background:var(--bg);border-top-left-radius:12p
 #intro {text-align:center;padding:8px 12px 52px}
 #intro p {margin-top:8px}
 #feed,footer {width:min(100% - 48px,760px);margin-inline:auto}
-#feed {padding-top:4px}
 #feed:empty {display:none}
 footer {padding-bottom:16px}
+.home footer {flex:none;padding-bottom:0}
 #notice {overflow-wrap:anywhere}
 #notice:not(:empty) {padding:8px 0}
 /* Reserve the native conversation gutter and lower status line. */
 @media(min-width:820px){
-  #center:has(#intro[hidden]):has(#terminal[hidden]) {padding-left:24px}
+  #sessionCanvas:not(.home,.terminal) #center {padding-inline:36px 12px}
   #center:has(#intro[hidden]) footer {padding-bottom:38px}
+  #center:has(#intro[hidden]) footer:has(#sendHint:not([hidden])) {padding-bottom:32px}
+  #sessionCanvas.home #center {padding:32px 16px 56px 0}
+  #sessionCanvas.home footer {width:min(100% - 40px,760px)}
 }
-@container (width < 820px){
-  #checkoutPanel,#tools #toggleCheckout {display:none}
+@container canvas (width < 600px){
+  #sessionCanvas:not(.home,.terminal) #center {padding-inline:30px 6px}
+  #feed,footer {width:min(760px,100% - 24px)}
+  #intro h1 {font-size:26px}
 }
 @media(max-width:819px){
   #workspace {grid-template-columns:minmax(0,1fr)}
@@ -131,15 +199,13 @@ footer {padding-bottom:16px}
   #workspace #rail.open {display:flex;position:fixed;inset:0 auto 0 0;width:min(300px,92vw);z-index:2;box-shadow:0 0 0 100vw #0005}
   #menu {display:flex}
   header {height:auto;min-height:48px;flex-wrap:wrap;padding:6px 10px;gap:4px}
-  #place {min-width:110px}
-  #place .status {display:none}
   #feed,footer {width:min(760px,100% - 24px)}
   footer {padding-bottom:max(12px,env(safe-area-inset-bottom))}
   #intro h1 {font-size:23px}
   #intro {padding-bottom:24px}
 }
 @media(max-height:520px){
-  #center:has(#intro:not([hidden])) {justify-content:safe center;padding-bottom:0}
+  #sessionCanvas.home #center {padding-bottom:8px}
   #intro {padding-bottom:8px}
 }
 #home[aria-current=true] {background:var(--hover)}
@@ -149,6 +215,8 @@ footer {padding-bottom:16px}
 #railResize:hover::before,#railResize:focus-visible::before {content:'';display:block;margin:auto;background:var(--muted);width:1px;height:100%}
 #rail.open #railResize {display:none}
 #rail [data-shortcut]::after {content:'⌃  ⇧  ' attr(data-shortcut);margin-left:auto;color:var(--muted);font-size:11px}
+.mac #rail [data-shortcut]::after {content:'⌘ ' attr(data-shortcut)}
+#launchTerminal>span {margin-left:auto;display:flex}
 .sectionTitle {display:flex;align-items:center;gap:2px;padding-block:26px 14px}
 .sectionTitle button {padding:0;min-height:20px;width:20px}
 .sectionTitle button:first-child {margin-left:auto}
@@ -157,15 +225,9 @@ footer {padding-bottom:16px}
 .sessionGrid {display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
 .sessionGrid .session {border:1px solid var(--line);padding:12px}
 #network:not([data-offline]) {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
-#tools {margin-left:auto}
-#checkoutPanel {flex:none}
-#workspace:has(#intro:not([hidden])) #checkoutPanel {padding:8px 16px}
-.checkoutGroup {grid-template-columns:minmax(0,1fr)}
-.checkoutGroup button {overflow-wrap:anywhere;height:auto;min-height:28px;text-align:left}
 
 /* History shares the sidebar scroller and leaves the current session mounted. */
-#historyRail:not([hidden])~:is(#sessions,.sectionTitle),
-main:has(#historyCanvas:not([hidden]))>header :is(#place,#tools,#moreTools) {display:none}
+#historyRail:not([hidden])~:is(#sessions,.sectionTitle) {display:none}
 #historyButton[aria-pressed=true] {background:var(--active)}
 #rail:has(#historyRail:not([hidden])) #home {background:transparent}
 #historyRail {display:flex;flex-direction:column;min-height:0;flex:1;padding-top:22px}
@@ -196,23 +258,13 @@ main:has(#historyCanvas:not([hidden]))>header :is(#place,#tools,#moreTools) {dis
 
 #workspaceButton .icon {width:12px;height:12px}
 #shortcuts .plus {margin-left:auto;width:12px;height:12px}
-.category {display:flex;align-items:center;padding-inline:12px 6px;min-width:0}
-.category:not(:has(.categoryToggle)) {padding-left:31px}
-.category.child {padding-left:44px}
-.category button {margin:0;min-width:0}
-.category button:last-child {flex:1;gap:8px;text-align:left}
-.category .categoryToggle {width:19px;padding:0;flex:none}
 .additions,.deletions {font-variant-numeric:tabular-nums;font-size:12px;min-width:38px;text-align:right;flex:none}
 .additions {margin-left:auto;color:var(--success)}
 .deletions {color:var(--danger)}
-@container (width >= 820px) {
-  #workspace:not(.hideCheckout) #tools :is([aria-label=Checkout],[aria-label=Terminal]) {display:none}
-}
 #historyQuery:focus {outline:none}
 #historyQuery::-webkit-search-cancel-button {cursor:pointer}
 #historyClose {width:32px;flex:none}
 @media(max-width:819px) {
-  main:has(#historyCanvas:not([hidden]))>header {display:none}
   #historyBack,#reopen {min-height:40px}
   #historyBack,#historyClose {width:40px}
 }
@@ -224,43 +276,12 @@ main:has(#historyCanvas:not([hidden]))>header :is(#place,#tools,#moreTools) {dis
   #sessions .sessionLink {height:42px}
 }
 
-/* Session activity sits between checkout actions and the context meter. */
-#checkoutPanel .checkoutGroup>.checkoutGroup {border:0;border-radius:0;padding-bottom:0}
-#checkoutPanel .checkoutGroup>.checkoutGroup:not(:first-child) {border-top:1px solid var(--line);margin-top:6px}
-#checkoutPanel .agentGroup:first-child[hidden]+.contextGroup {border-top:0;margin-top:0}
 .agentCommand {font-family:var(--mono)}
 .agentPeek>div:first-child strong {display:flex;align-items:center;gap:6px;min-width:0}
 .agentPeek>div:first-child strong>span:first-of-type {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .agentPeek .status {flex:none}
 .agentPeek .status .icon {width:12px;height:12px}
-.agentRow>.claude {color:#d97757}
-.agentRow>.codex {color:var(--ink)}
-.agentRow .status .icon {color:inherit}
-.agentRow .status .status-working {color:var(--accent)}
-@container (width >= 820px) {
-  #workspace:not(.hideCheckout) #showAgents {display:none}
-}
-.contextGroup {padding:8px 12px;gap:6px}
-.contextGroup small {padding:0;display:flex;align-items:center;justify-content:space-between}
-.contextGroup button {margin:0}
-.contextGroup strong {font-size:18px;font-weight:500;color:var(--ink)}
-.contextGroup>div {color:var(--muted)}
-.contextGroup>div:last-child,.contextMeter {display:flex;justify-content:space-between;gap:2px}
-.contextGroup b {color:var(--ink);font-weight:500}
-.contextMeter span {height:10px;flex:1;background:var(--line)}
-.contextMeter span.filled {background:var(--muted)}
-.agentGroup .agentRow {display:grid;width:calc(100% - 12px);grid-template-columns:auto minmax(0,1fr) auto;gap:0 6px;line-height:18px;font-size:13px;font-weight:400;padding:4px 6px}
-.agentGroup>small,.agentGroup>.agentPrevious {display:flex;align-items:center;height:32px;font-size:11px;color:var(--muted);padding-bottom:0}
-.agentGroup>.agentPrevious::after {content:"";height:1px;flex:1;background:var(--line)}
-.agentGroup>.agentPrevious,.agentGroup>.agentMore {padding:0 6px;gap:4px}
-.agentRow>.icon {grid-row:span 2}
-.agentRow>span,.agentRow small {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.agentRow small {display:block;grid-column:2/-1;font-size:12px;padding:0}
-.agentRow .status {font-size:11px;gap:4px}
-.agentRow[aria-expanded=true] {background:var(--hover)}
-.agentDialog,.agentPeek {padding:12px;width:min(360px,100vw - 16px);max-height:calc(100dvh - 16px);border-radius:12px;background:var(--surface);color:var(--ink);border:1px solid var(--line)}
-.agentDialog>button {margin-left:auto}
-.agentDialog .agentGroup {border:0}
+.agentPeek {padding:12px;width:min(360px,100vw - 16px);max-height:calc(100dvh - 16px);border-radius:12px;background:var(--surface);color:var(--ink);border:1px solid var(--line)}
 .agentPeek {padding:16px;font-size:12px;line-height:18px;position:fixed;inset:auto;margin:0;overflow:auto;overflow-wrap:anywhere;box-shadow:0 8px 26px #0003}
 .agentPeek:popover-open {display:flex;flex-direction:column;gap:8px}
 .agentPeek>div:first-child {display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
@@ -281,7 +302,7 @@ main:has(#historyCanvas:not([hidden]))>header :is(#place,#tools,#moreTools) {dis
 .agentBody .readonly-transcript {padding:4px}
 #historyFeed {padding-top:20px}
 @media(max-width:819px){
-  :is(.contextGroup,.agentDialog,.agentPeek) button {min-height:40px;min-width:40px}
+  :is(.contextGroup,.agentPeek) button {min-height:40px;min-width:40px}
 }
 
 /* Keep the action separate from the primary selection button and reserve its
@@ -299,7 +320,11 @@ main:has(#historyCanvas:not([hidden]))>header :is(#place,#tools,#moreTools) {dis
 .sessionDone {position:absolute;right:8px;bottom:8px;width:24px;padding:0;opacity:0;pointer-events:none}
 .sessionGrid .sessionDone {right:12px;bottom:12px}
 .sessionCard:is(:hover,:focus-within) .sessionDone:enabled {opacity:1;pointer-events:auto}
-.sessionCard:hover .session[aria-current=false] {background:var(--hover)}
+.session:enabled:hover,.sessionLink:enabled:hover {background:transparent}
+#sessions {container:session-list / inline-size}
+@container session-list (width < 224px){
+  .sessionCard .meta>.icon:not(:first-child,:last-child) {display:none}
+}
 .sessionDone:enabled:hover {background:var(--surface)}
 #rail .sessionCard .sessionDone .icon {color:var(--ink);width:14px;height:14px}
 .status:has(.status-disconnected) {color:var(--danger)}

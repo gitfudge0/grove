@@ -1158,7 +1158,21 @@ impl Host {
                     owner_of(&t.checkout).is_some_and(|p| p.path == t.project),
                     "Side chat checkout changed"
                 );
-                let key = side_chat::Key::new(&connection.peer, grant.workspace, &t, parent);
+                if let Some(path) = &t.side_checkout {
+                    ensure!(
+                        path == &t.checkout
+                            || selected.is_some_and(|m| m
+                                .context_roots
+                                .iter()
+                                .any(|r| &r.wt_path == path))
+                                && owner_of(path).is_some_and(|owner| {
+                                    !owner.archived && projects.iter().any(|p| p.path == owner.path)
+                                }),
+                        "Side chat checkout changed"
+                    );
+                }
+                let key = side_chat::Key::new(&connection.peer, grant.workspace, &t, parent)
+                    .selected(&t, parent)?;
                 match req.op {
                     Op::OlderSide(before) => {
                         return Ok(Some(Response::SideHistory(

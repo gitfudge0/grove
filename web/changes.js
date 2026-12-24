@@ -1,12 +1,23 @@
 // The host supplies the category of each file using Grove's checkout classifier.
-export function checkoutChanges({el,button,tool,icon,browse,panelAction,show,diffView,current,checkout}){
-  const summary=tool('View changes','diff',checkout)
-  const categories=el('div',null,'categories')
-  let request=0,files=[]
+export function checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,diffView,current,checkout,
+  worktrees,commits,pullRequest,launch,script,changeAction,target}){
+  const panel=$('changesPage'),summary=button('',()=>changes('Local changes',files),'localSummary')
+  const categories=el('div',null,'categories'),status=el('div',null,'changesStatus')
+  const branch=button('',()=>commits(),'currentBranch')
+  const reload=tool('Refresh status','refresh',refresh)
+  reload.lastChild.remove()
+  const retry=button('Retry',refresh),message=el('span')
+  status.setAttribute('role','status')
+  status.append(message,retry)
+  const local=el('div',null,'changesHeading')
+  local.append(summary)
+  let request=0,files,stamp,menu
   const expanded=new Set()
-  function totals(row,items){
-    const sum=field=>items.reduce((n,f)=>n+f[field],0)
-    row.append(el('span','+'+sum('added'),'additions'),el('span','−'+sum('removed'),'deletions'))
+  function totals(row,items,count=true){
+    const sum=field=>items.reduce((n,f)=>n+(f[field]||0),0)
+    if(count)row.append(el('span',items.length,'fileCount'))
+    const added=sum('added'),removed=sum('removed')
+    row.append(el('span',added?'+'+added:'','additions'),el('span',removed?'−'+removed:'','deletions'))
     return row
   }
   function changes(title,items){
@@ -30,7 +41,7 @@ export function checkoutChanges({el,button,tool,icon,browse,panelAction,show,dif
           pane.append(lines.length?diffView(lines.join('\n')):el('p','No line changes'))
         }catch(error){if(current(version))document.getElementById('pane').append(el('p',error.message))}
       },'file')
-      document.getElementById('pane').append(totals(row,[file]))
+      $('pane').append(totals(row,[file],false))
     }
   }
   function paint(){
@@ -53,34 +64,119 @@ export function checkoutChanges({el,button,tool,icon,browse,panelAction,show,dif
         toggle.append(icon(expanded.has(name)?'chev-down':'chev-right'))
         row.append(toggle)
       }
-      row.append(totals(button(name,()=>changes(name,items)),items))
+      const open=button('',()=>changes(name,items))
+      open.append(el('span',name))
+      row.append(totals(open,items))
       categories.append(row)
       if(expanded.has(name))for(const child of children){
         const subset=items.filter(f=>f.child===child)
         const sub=el('div',null,'category child')
-        sub.append(totals(button(child,()=>changes(child,subset)),subset))
+        const open=button('',()=>changes(child,subset))
+        open.append(el('span',child))
+        sub.append(totals(open,subset))
         categories.append(sub)
       }
     }
   }
+  function renderSummary(){
+    summary.replaceChildren(icon('diff'),el('span','Local changes'))
+    summary.disabled=!files?.length
+    summary.setAttribute('aria-label',files?.length?'View local changes, '+files.length+' files':'Local changes')
+    if(files?.length)totals(summary,files)
+    else summary.append(el('span',files?'Clean':'Loading…','fileState'))
+  }
   async function refresh(){
+    if(!panel.contains(summary))return
     const id=++request
+    reload.disabled=true
+    status.hidden=true
+    renderSummary()
     try{
       const page=await browse('WorkingFiles')
-      if(id!==request||!summary.isConnected)return
-      files=JSON.parse(page.text).map((file,i)=>({...file,group:page.rows[i]?.[0],child:page.rows[i]?.[1]}))
-      summary.replaceChildren(icon('unified'),files.length+(files.length===1?' file':' files'))
-      totals(summary,files)
-      summary.title='View changes'
-      summary.onclick=files.length?()=>changes('Local changes',files):checkout
+      if(id!==request)return
+      files=JSON.parse(page.text).map((file,i)=>({...file,group:page.rows[i]?.[0]||'Uncategorized',child:page.rows[i]?.[1]}))
+      renderSummary()
       paint()
     }catch(error){
-      if(id!==request||!summary.isConnected)return
-      categories.replaceChildren()
-      summary.replaceChildren(icon('diff'),'View changes')
-      summary.onclick=checkout
-      summary.title=error.message
-    }
+      if(id!==request)return
+      message.textContent=(files?'Refresh failed. Showing the last result. ':'')+error.message
+      if(!files)summary.querySelector('.fileState').textContent=''
+      status.hidden=false
+    }finally{if(id===request)reload.disabled=false}
   }
-  return {summary,categories,refresh}
+  function overflow(scope){
+    const title=scope==='local'?'Local changes':'Pull request'
+    const more=tool(title+' actions','more',()=>{
+      if(menu?.matches(':popover-open'))menu.hidePopover()
+      menu=el('div',null,'changeMenu')
+      menu.popover='auto'
+      menu.setAttribute('aria-label',title+' actions')
+      const close=()=>{menu.hidePopover();more.focus({preventScroll:true})}
+      for(const [label,glyph,command] of [['Review changes','eye','/review'],['Describe changes','edit','/describe-changes']]){
+        menu.append(tool(label,glyph,()=>{close();return changeAction(command+' '+scope)}))
+      }
+      const popup=menu
+      popup.ontoggle=()=>{
+        const open=popup.matches(':popover-open')
+        more.setAttribute('aria-expanded',String(open))
+        if(!open)popup.remove()
+      }
+      popup.onkeydown=e=>{
+        if(e.key==='Escape'){e.preventDefault();close()}
+        else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
+          e.preventDefault()
+          const first=popup.firstChild,last=popup.lastChild
+          ;(e.key==='Home'||!['End'].includes(e.key)&&document.activeElement===last?first:last).focus()
+        }
+      }
+      more.after(popup)
+      popup.showPopover()
+      const r=more.getBoundingClientRect()
+      popup.style.left=Math.max(8,r.right-popup.offsetWidth)+'px'
+      popup.style.top=(r.bottom+popup.offsetHeight+8>innerHeight?r.top-popup.offsetHeight-4:r.bottom+4)+'px'
+      popup.firstChild.focus()
+    })
+    more.className='paneMore'
+    more.setAttribute('aria-haspopup','true')
+    more.setAttribute('aria-expanded','false')
+    more.lastChild.remove()
+    return more
+  }
+  function sync(state){
+    const {project,checkout:path,session}=target()
+    const scripts=state.project_scripts?.[project]||[]
+    const name=state.checkouts[project]?.find(([p])=>p===path)?.[1]||state.session_cards[session]?.branch||'Commit history'
+    const next=JSON.stringify([name,scripts,!!state.conversation])
+    if(next===stamp)return
+    stamp=next
+    function section(...items){
+      const block=el('div',null,'checkoutGroup')
+      block.append(...items)
+      return block
+    }
+    const shortcuts=[section(tool('Terminal','terminal',launch),tool('Worktrees','across-worktrees',worktrees))]
+    if(scripts.length)shortcuts.push(section(el('strong','Scripts'),...scripts.map(([id,name])=>tool(name,'play',()=>script(id,name)))))
+    branch.replaceChildren(icon('git-branch'),el('span',name))
+    branch.title='View commit history for '+name
+    const title=el('div',null,'branchLine')
+    title.append(branch,reload)
+    const pull=el('div',null,'branchLine')
+    pull.append(tool('View pull request','git-pull-request',pullRequest))
+    local.replaceChildren(summary)
+    if(state.conversation){
+      local.append(overflow('local'))
+      pull.append(overflow('pr'))
+    }
+    const blocks=[section(title),section(local,status,categories),section(pull),section(tool('Git actions','chev-right',checkout))]
+    panel.replaceChildren(...(session?[...blocks,...shortcuts]:[...shortcuts,...blocks]))
+    refresh()
+  }
+  return {sync,refresh,reset(){
+    request++
+    files=stamp=null
+    expanded.clear()
+    menu?.remove()
+    panel.replaceChildren()
+    categories.replaceChildren()
+  }}
 }

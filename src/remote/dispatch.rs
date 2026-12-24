@@ -134,7 +134,26 @@ impl Host {
         if grant.access >= Access::Agents {
             let key = side_chat::Key::new(&connection.peer, grant.workspace, t, &snap.saved);
             s.draft_identity = key.identity();
-            s.side_chat = Some(self.side_chats.borrow_mut().snapshot(&key));
+            let selected = key.selected(t, &snap.saved).ok().filter(|_| {
+                t.side_checkout.as_ref().is_none_or(|path| {
+                    path == &t.checkout
+                        || s.checkouts.values().flatten().any(|(root, _)| root == path)
+                })
+            });
+            if let Some(side) = selected {
+                if t.side_checkout.is_some() || !snap.saved.roots.is_empty() {
+                    let path = t.side_checkout.as_ref().unwrap_or(&t.checkout);
+                    s.side_scope = Some((path.clone(), side.identity()));
+                }
+                s.side_chat = Some(self.side_chats.borrow_mut().snapshot(&side));
+            } else {
+                // Keep the parent transcript usable while the reader chooses
+                // another worktree. Never substitute a different private chat.
+                s.side_chat = Some(SideChatState {
+                    error: Some("Side chat checkout changed. Choose a worktree again.".into()),
+                    ..Default::default()
+                });
+            }
             s.prompt_receipts = self.submissions.observe(&connection.peer, t.session, snap);
         }
         s.artifact_revision = artifacts::revision(snap);

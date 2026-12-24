@@ -30,6 +30,7 @@ mod tests {
         };
         let target = Target {
             local_workspace: None,
+            side_checkout: None,
             generation: "old".into(),
             project: "repo".into(),
             checkout: "wt".into(),

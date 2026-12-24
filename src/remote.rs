@@ -323,6 +323,10 @@ pub struct Target {
     pub session: u64,
     pub project: String,
     pub checkout: String,
+    /// Side chat can use another worktree already attached to this session.
+    /// The ordinary conversation and every checkout operation stay on checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_checkout: Option<String>,
     pub revision: String,
     pub turn: Option<String>,
 }
@@ -355,6 +359,9 @@ pub struct State {
     pub session_identities: BTreeMap<u64, String>,
     pub workspace_identity: String,
     pub side_chat: Option<SideChatState>,
+    /// Host-confirmed checkout and private history identity for Side chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_scope: Option<(String, String)>,
     pub conversation: Option<Box<ConversationState>>,
     /// Only advertised by hosts that validate scoped first prompts.
     pub scoped_start: bool,

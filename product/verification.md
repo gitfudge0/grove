@@ -31,8 +31,17 @@ Git fixtures checked stale removal reviews, secondary roots in use and
 teardown completion. A blocked PTY reader exercised bounded input handling.
 
 Browser QA covers access approval, workspace navigation, a PTY, reload,
-mobile layout, draft retention and revocation. The separate process tests cover control contention, grant
-levels, stale clients and explicit restart.
+mobile layout, draft retention and revocation. The separate process tests
+cover control contention, grant levels, stale clients and explicit restart.
+
+For the updated browser workspace, Chromium checks the header, task rows,
+message and composer against the connected desktop fixtures. Compare the
+dark Codex session at 100% and the light Claude session at 125%. Exclude
+the browser sidebar when comparing the workspace widths. Scripted Codex
+and Claude processes exercised question review, answers and command
+declines through the installed host in Chromium and macOS WebKit. Repeat
+with authorized live accounts for each provider. Verify keyboard occlusion
+and Back navigation on a physical phone with a draft and a pinned question.
 
 An encrypted native client reconnected over loopback and lost access on
 revocation. Separate Linux network namespaces exercised direct terminal

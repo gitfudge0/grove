@@ -1539,6 +1539,7 @@ fn remote_plan_drafts_are_private_and_approval_is_explicit(cx: &mut gpui::TestAp
             Some(RemotePlan {
                 annotation_draft: Default::default(),
                 metadata: Plan {
+                    controls: None,
                     annotation_token: None,
                     token: Some("revision".into()),
                     revision: "r1".into(),
@@ -1592,6 +1593,7 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
             Some(RemotePlan {
                 annotation_draft: Default::default(),
                 metadata: Plan {
+                    controls: None,
                     annotation_token: None,
                     token: Some("current".into()),
                     revision: "r1".into(),
@@ -1728,6 +1730,7 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
             Some(RemotePlan {
                 annotation_draft: Default::default(),
                 metadata: Plan {
+                    controls: None,
                     annotation_token: Some("a".into()),
                     token: None,
                     revision: "1".into(),
@@ -1884,6 +1887,7 @@ fn annotation_review_native_snapshots() {
                                 annotation_draft: Default::default(),
                                 draft: Default::default(),
                                 metadata: Plan {
+                                    controls: None,
                                     annotation_token: Some("review".into()),
                                     token: None,
                                     revision: "1".into(),

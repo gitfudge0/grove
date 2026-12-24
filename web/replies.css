@@ -1,0 +1,131 @@
+/* The selection toolbar and reply editor share transcript-relative placement. */
+.selection-tools,.inlineReply {
+  position:fixed;inset:auto;margin:0;overflow:auto;overscroll-behavior:contain;
+  border:1px solid var(--line);color:var(--ink);background:var(--rail);
+  border-radius:8px;box-shadow:0 4px 12px #0002;padding:4px;
+}
+.selection-tools:popover-open,.inlineReply:popover-open,.replyHeading,.replyControls {
+  display:flex;align-items:center;gap:4px;
+}
+.selection-tools button,.inlineReply button,.replyChip button,.undoReply {
+  gap:4px;padding:0 4px;color:var(--muted);font-size:12px;
+}
+.selection-tools button.primary,.inlineReply button.primary {
+  height:28px;padding-inline:12px;font-size:13px;white-space:nowrap;
+  color:var(--bg);background:var(--ink);
+}
+.selection-tools .icon,.inlineReply .icon,.replyMarker .icon {width:14px;height:14px}
+.selection-tools .copySelection {width:138px}
+.copySelection .check {color:var(--success)}
+.selection-tools.compact .copySelection span {display:none}
+.selection-tools.compact .copySelection,.dismissSelection,.closeReply {width:24px;flex:none}
+.inlineReply {width:432px;flex-direction:column;padding:8px 12px 12px;border-radius:12px;container-type:inline-size}
+.replyHeading,.replyControls {width:100%;justify-content:end;font-size:12px;color:var(--muted);white-space:nowrap}
+.replyHeading>.reply {color:var(--accent)}
+.replyHeading {justify-content:flex-start}
+.closeReply {margin-left:auto}
+.inlineReply blockquote,.replyQuote {
+  white-space:pre-wrap;overflow-wrap:anywhere;margin:0;border-left:2px solid color-mix(in srgb,var(--ink) 25%,transparent);
+  padding-left:8px;color:var(--muted);text-align:left
+}
+.inlineReply blockquote {width:100%;min-height:18px;max-height:92px;overflow:auto;overscroll-behavior:contain;font:13px/21px Grove,sans-serif}
+.inlineReply textarea {padding:0;border:0;resize:none;width:100%;flex:none;font:14px/20px Grove,sans-serif}
+.inlineReply textarea::placeholder {color:var(--muted)}
+.inlineReply textarea:focus {outline:none}
+.inlineReply:focus-within {border-color:var(--muted)}
+.replyControls small {font-size:11px;margin-right:auto}
+@container (width < 406px) {.replyControls small {display:none}}
+#composer .reference:not(:empty) {
+  display:flex;flex-direction:column;min-width:0;border-bottom:1px solid var(--line);margin:-4px 0 8px;
+}
+.reference:empty,#composer.browsing:not(.editing-queue) .reference {display:none}
+.replyList {max-height:min(265px,calc(var(--available,100dvh) * .32));overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
+.replyChip {display:flex;align-items:flex-start;gap:4px;min-width:0;padding-block:8px}
+.replyChip+.replyChip {border-top:1px solid var(--line)}
+.replyChip .icon,.undoReply .icon {width:14px;height:14px;flex:none}
+.replyChip .editReply {flex:1;padding:0;min-width:0;align-items:flex-start;text-align:left;font:13px/18px Grove,sans-serif}
+.editReply .icon {width:24px;height:24px;padding:5px}
+.editReply>div {min-width:0;flex:1}
+.editReply span {
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;
+  white-space:pre-wrap;overflow-wrap:anywhere
+}
+.editReply .replyAnswer {color:var(--ink);padding-left:10px;margin-top:4px}
+.editReply .replyAnswer.empty {font-size:12px;color:var(--muted)}
+.replyChip .removeReply {width:24px;flex:none}
+.replyChip .editReply:enabled:hover,.undoReply:enabled:hover {color:var(--ink);background:transparent}
+.replyChip .editReply:hover .replyQuote {color:var(--ink)}
+.undoReply {align-self:flex-start;margin-block:4px}
+.reference button:focus-visible {outline-offset:-2px}
+@media(max-height:480px){
+  .replyList {max-height:64px}
+  .editReply span {-webkit-line-clamp:1}
+}
+.replyMarkers {position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.replyMarker {position:absolute;width:24px;height:24px;padding:0;border-radius:6px;pointer-events:auto;color:var(--accent);background:var(--hover)}
+.replyMarker:enabled:hover {background:var(--active)}
+.user .prompt+.prompt {margin-top:6px}
+.user blockquote.prompt {padding-left:12px;margin-bottom:0}
+@media(pointer:coarse){
+  .selection-tools button,.inlineReply button,.replyChip button,.undoReply {min-height:36px}
+  .inlineReply textarea {font-size:16px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .selection-tools:popover-open,.inlineReply:popover-open {animation:showReply 100ms ease-out}
+  @keyframes showReply {from {opacity:0}}
+}
+
+/* Sent replies keep provider quotes literal. Only a verified, unique source
+   cell receives the small table control. */
+.message.user.messageReceipt {width:100%;min-width:0;line-height:22px;font-size:14px}
+.messageReceipt .author,.messageReceipt .author small,.receiptTitle,.receiptDetails summary {
+  display:flex;align-items:center;gap:4px
+}
+.messageReceipt .author {justify-content:space-between}
+:is(#feed,.readonly-transcript) .messageReceipt .author .icon {width:12px;height:12px;color:var(--success)}
+.receiptTitle {gap:10px;font-size:15px;font-weight:500}
+.receiptTitle small {display:block;font-weight:400;line-height:18px;margin-top:2px}
+:is(#feed,.readonly-transcript) .receiptTitle>.icon {width:32px;height:32px;padding:7px;background:var(--bg);border:1px solid var(--line);border-radius:4px;flex:none}
+.messageReceipt .receiptEntries {
+  padding:0 12px;margin:12px 0;list-style:none;background:var(--bg);border:1px solid var(--line);border-radius:4px
+}
+.receiptEntries li {display:flex;align-items:flex-start;gap:10px;padding-block:12px}
+.receiptEntries li+li {margin:0;border-top:1px solid var(--line)}
+.receiptEntries li>span {
+  min-width:20px;height:20px;border:1px solid var(--line);border-radius:12px;background:var(--rail);
+  font-size:11px;line-height:18px;text-align:center;flex:none;padding-inline:3px
+}
+.receiptEntries li>div:first-of-type {flex:1;min-width:0}
+.receiptEntries li>div>small {display:block;line-height:18px;margin-bottom:4px}
+.replyReceipt .receiptEntries li>div>small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.replyOriginal {border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+.replyMap {
+  align-self:center;flex:none;width:52px;height:52px;display:grid;align-items:stretch;justify-content:stretch;
+  gap:0;background:var(--rail);border:1px solid var(--line);border-radius:4px;padding:0
+}
+.replyMap span {display:flex;align-items:center;justify-content:center}
+.replyMap span::before {content:'';width:76%;height:22%;border-radius:2px;background:color-mix(in srgb,var(--ink) 18%,transparent)}
+.replyMap .marked {box-shadow:inset 0 0 0 1.5px var(--accent);background:color-mix(in srgb,var(--accent) 20%,transparent)}
+.replyMap[aria-expanded=true] {border-color:var(--muted)}
+.receiptDetails {margin-top:10px}
+.receiptDetails summary {width:fit-content;font-size:12px;min-height:24px;list-style:none}
+.receiptDetails summary::-webkit-details-marker {display:none}
+:is(#feed,.readonly-transcript) .receiptDetails summary .icon {width:12px;height:12px}
+.receiptDetails[open] summary .icon {transform:rotate(90deg)}
+.receiptDetails summary:hover {color:var(--ink)}
+.receiptDetails>div {margin-top:8px}
+.receiptDetails .prompt {font-size:13px;line-height:20px}
+.receiptTitle>div {min-width:0}
+.receiptEntries li:has(.receiptArea) {flex-wrap:wrap}
+.receiptEntries li:has(.receiptArea)>div:first-of-type {min-width:100px}
+.receiptArea {position:relative;overflow:hidden;flex:none;border:1px solid var(--line);border-radius:4px;background:var(--rail)}
+.receiptArea span {position:absolute;box-shadow:inset 0 0 0 2px var(--accent);background:color-mix(in srgb,var(--accent) 23%,transparent)}
+.approvalDetails {width:24px;min-height:24px;padding:0}
+:is(#feed,.readonly-transcript) .messageReceipt .approvalDetails .icon {color:var(--muted);width:14px;height:14px}
+.approvalDetails[aria-expanded=true] .icon {transform:rotate(90deg)}
+.approvedRevision,.approvedTitle {display:flex;align-items:center;gap:8px}
+.approvedRevision {flex-wrap:wrap;color:var(--success);font-size:12px}
+.approvedTitle {width:100%;margin-top:4px;padding:0;text-align:left;white-space:normal;font-size:14px}
+.approvedTitle strong {flex:1;min-width:0;overflow-wrap:anywhere}
+.approvedTitle small {flex:none}
+.approvalText {padding-top:8px;margin-top:12px;border-top:1px solid var(--line)}

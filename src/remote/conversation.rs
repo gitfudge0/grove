@@ -30,6 +30,10 @@ pub(crate) struct ConversationState {
     pub epoch: u64,
     pub approval: Option<Value>,
     pub question: Option<QuestionRequest>,
+    /// Index in the full history, which can arrive after the browser has
+    /// already displayed (or answered) a newly announced question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_anchor: Option<usize>,
 }
 
 impl ConversationState {
@@ -103,6 +107,10 @@ impl ConversationState {
                         if let Some(receipt) = review {
                             row["grovePlanReview"] = json!(receipt);
                         }
+                        super::history::project_reply_context(
+                            &mut row,
+                            s.saved.thread_id.as_deref(),
+                        );
                         if let Some(receipt) = approval {
                             row["groveApproval"] = receipt;
                         }
@@ -187,6 +195,7 @@ impl ConversationState {
             requests,
             epoch: s.interaction_epoch,
             approval,
+            question_anchor: question.as_ref().map(|_| s.saved.items.len()),
             question,
             error: if needs_host {
                 Some("Review this request on the host computer.".into())
@@ -424,13 +433,43 @@ mod tests {
             .push(json!({"id":2,"params":{"command":"private command"}}));
         let view = ConversationState::capture(&s, Access::View);
         assert!(view.question.is_none() && view.approval.is_none() && view.catalog.is_none());
+        assert!(view.question_anchor.is_none());
         let agent = ConversationState::capture(&s, Access::Agents);
         assert!(agent.question.is_none() && agent.approval.is_some());
+        assert!(agent.question_anchor.is_none());
         s.questions[0].questions[0].secret = false;
         let ordinary = ConversationState::capture(&s, Access::Agents);
         assert_eq!(
             ordinary.question.unwrap().instance(),
             s.questions[0].instance()
         );
+    }
+
+    #[test]
+    fn browser_question_position_uses_full_history_without_exposing_hidden_requests() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut state = session(provider);
+            state.saved.items = (0..171)
+                .map(|id| json!({"type":"userMessage","id":id.to_string(),"content":[{"type":"text","text":"Tree"}]}))
+                .collect::<Vec<_>>()
+                .into();
+            state.questions.push(
+                QuestionRequest::from_codex(
+                    json!(1),
+                    &json!({"questions":[{"id":"tree","question":"Which tree?"}]}),
+                )
+                .unwrap(),
+            );
+            for recent in [false, true] {
+                let c = ConversationState::capture_for_poll(&state, Access::Agents, recent);
+                assert_eq!(c.question_anchor, Some(171));
+                assert_eq!(c.items.len(), if recent { 160 } else { 0 });
+            }
+            let view = ConversationState::capture(&state, Access::View);
+            assert!(serde_json::to_value(view)
+                .unwrap()
+                .get("question_anchor")
+                .is_none());
+        }
     }
 }

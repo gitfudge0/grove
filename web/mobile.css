@@ -1,4 +1,4 @@
-#scrim,#moreTools {display:none}
+#scrim {display:none}
 @media(max-width:819px), (pointer:coarse) {
   :root {--available:var(--visible-height,100dvh);--safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px)}
   #workspace {
@@ -12,7 +12,7 @@
   #pairForm button,#panel button,.edit-message button,#interact button,#termBar button,#switcher button {min-height:40px}
   #rail {padding-bottom:var(--safe-bottom)}
   #rail .sectionTitle button {width:36px;height:36px}
-  #rail .brand button,#menu,#moreTools,#panel>header button {min-height:40px;min-width:40px}
+  #rail .brand button,#menu,#tools button,#panel>header button {min-height:40px;min-width:40px}
   #rail #workspaceButton {max-width:calc(100% - 48px)}
   #rail>button,#shortcuts button {min-height:42px}
   #rail [data-shortcut]::after,#switcher .actions small {display:none}
@@ -31,7 +31,7 @@
   #workspace .edit-message[open] {inset:calc(var(--visible-top,0px) + var(--safe-top) + 12px) 0 auto!important;overflow:auto}
   #center footer {display:flex;flex-direction:column;max-height:calc(var(--available)*.76);padding-bottom:max(8px,var(--safe-bottom))}
   #requests {min-height:0;max-height:calc(var(--available)*.34);overflow:auto;overscroll-behavior:contain}
-  #requests #interact,#requests .task-dock,#requests .provider-alert,#requests .reference {max-height:none;overflow:visible}
+  #requests #interact,#requests .provider-alert {max-height:none;overflow:visible}
   #composer,#targets,#sendHint {flex:none}
   #fileList {max-height:clamp(56px,12dvh,64px);flex-wrap:nowrap}
   .attachment {flex:none}
@@ -51,7 +51,7 @@
   #choices {gap:0 4px}
   #choices>.picker {min-height:40px;flex-shrink:1;max-width:100%}
   #choices>.picker span {min-width:0;line-height:16px;white-space:normal;overflow-wrap:anywhere}
-  #choices #currentModel span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  #choices #currentModel span {white-space:normal;overflow-wrap:anywhere}
   #choices #yoloAccess {flex:1 1 130px}
   #composerActions {gap:4px}
   #composerActions>button {width:40px;height:40px}
@@ -84,7 +84,6 @@
   #feed .message {font-size:14px;line-height:22px}
   #feed summary,.tasks summary {min-height:36px}
   #workspace .message-actions {opacity:1}
-  .selection-tools {max-width:calc(100vw - 16px);white-space:normal}
 }
 @media(max-width:819px){
   #workspace #rail.open {z-index:4;box-shadow:none;top:var(--visible-top,0px);height:var(--available);overflow:auto;padding-top:var(--safe-top);padding-left:max(8px,env(safe-area-inset-left))}
@@ -93,27 +92,22 @@
   #rail.open nav {min-height:min-content;overflow:visible}
   #rail.open #historyRail {flex:1 0 auto}
   main {border-radius:0}
-  main>header {padding:4px;gap:4px;flex-wrap:nowrap}
-  main>header #place {min-width:0}
-  #placeInfo:has(strong)>span:first-child {display:none}
-  #moreTools:has(+#tools:not(:empty)) {display:flex;margin-left:auto}
-  #tools:not(:popover-open) {display:none}
-  #tools:popover-open {
-    flex-direction:column;align-items:stretch;gap:2px;position:fixed;
-    inset:calc(var(--safe-top) + var(--visible-top,0px) + 48px) max(8px,env(safe-area-inset-right)) auto auto;
-    margin:0;padding:6px;width:min(256px,95vw);max-height:calc(var(--available) - var(--safe-top) - var(--safe-bottom) - 56px);
-    color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 24px #0003;
-  }
-  #tools button {width:100%;font-size:14px;justify-content:flex-start;min-height:40px;gap:8px;padding:0 8px;color:var(--ink)}
-  #tools #toggleCheckout {display:none}
-  #network[data-offline] {max-width:40%;white-space:normal}
+  #conversationHeader {padding:4px;gap:4px;height:56px;min-height:48px}
+  #conversationHeader #tools {gap:0}
+  #conversationHeader #tools button,#menu {min-width:36px;min-height:40px}
+  #conversationHeader #headerTasks {position:relative}
+  #headerTasks::after {content:"";position:absolute;inset:-6px -4px}
+  #sessionCanvas:not(.home,.terminal) #center {padding-inline:24px 0}
+  #sessionCanvas.home #center {padding-block:48px max(8px,var(--safe-bottom))}
+  #sessionCanvas.home footer {max-height:none}
+  #titleEditor button {min-height:36px;min-width:28px}
 }
 @media(max-width:520px){
   #choices #currentModel {flex:1 0 100%;justify-content:flex-start}
   #choices #access {flex:1 1 0;justify-content:flex-start}
   #targets #host {flex-basis:100%;min-height:24px}
   #targets .picker {max-width:50%}
-  #center:has(.message-map:not(:empty)) {padding-left:16px}
+  #sessionCanvas:not(.home,.terminal) #center {padding-left:16px}
   .message-map:not(:empty) {left:0}
   #sendHint button {min-height:36px;flex:1}
   #sendHint button>span {text-transform:capitalize;font-size:13px}
@@ -121,15 +115,16 @@
   #sendHint {padding:0;gap:0}
 }
 @media(max-height:480px) and (max-width:950px){
-  #workspace #intro {display:none}
+  #sessionCanvas.home #intro {display:none}
+  #sessionCanvas.home #center {padding-top:46px}
   #pair img {display:none}
   #center:has(#intro:not([hidden])) footer {max-height:100%}
-  #center footer {max-height:calc(var(--available)*.68)}
+  #center footer {max-height:min(calc(var(--available)*.68),calc(100% - 48px))}
   #requests {max-height:calc(var(--available)*.23)}
   #center #composer:not(.browsing) #draft {min-height:32px;height:36px}
-  #choices #currentModel,#choices #access {flex:1 1 0}
+  #choices #currentModel,#choices #access {flex:1 1 0;max-width:100%}
   #choices>.picker .chev-down {display:none}
-  #choices #currentModel span,#choices #access span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #choices #currentModel span,#choices #access span {font-size:11px;line-height:14px}
   #choices #yoloAccess {flex:1 1 110px;font-size:11px;line-height:14px}
   #targets #host {flex-basis:auto}
   #targets #host,#targets .picker {flex:1 1 0;min-width:0;padding-inline:2px}

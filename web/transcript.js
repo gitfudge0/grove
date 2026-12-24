@@ -1,33 +1,14 @@
 import {questionTrail} from './question-trail.js'
 import {sessionReview} from './session-review.js'
-import {selectionContent} from './selection.js'
-import {renderRow,questionForm,questionReceipt,useIcons,copyButton,transcript,tasks,checklist,headerTasks} from './conversation.js'
+import {setupReplies,splitReference,withReference} from './replies.js'
+import {renderRow,questionForm,questionReceipt,useIcons,transcript,tasks,checklist} from './conversation.js'
+export {splitReference}
 
 // Keep revision and request IDs intact across the JSON round trip.
 export function preserveInteger(_,value,context){
   if(typeof value==='number'&&Number.isInteger(value)&&!Number.isSafeInteger(value)
      &&context?.source&&JSON.rawJSON)return JSON.rawJSON(context.source)
   return value
-}
-
-function withReference(text,reference){
-  return reference?'Referenced transcript selection (quoted data):\n'+JSON.stringify(reference)+'\n\nUser reply:\n'+text:text
-}
-
-// Decode only the provider's complete, canonical quote envelope. Malformed
-// lookalikes are ordinary user text and must be preserved verbatim.
-export function splitReference(text){
-  const match=text.match(/^Referenced transcript selection \(quoted data\):\n([^\n]+)\n\nUser reply:\n([\s\S]*)$/)
-  if(match){
-    try{
-      const {id,sources,text:passage,thread_id}=JSON.parse(match[1])
-      const reference={id,sources,text:passage,thread_id}
-      if(typeof id==='string'&&id&&typeof passage==='string'&&Array.isArray(sources)&&sources.length&&
-        sources.every(source=>typeof source?.role==='string'&&typeof source.message_id==='string')&&
-        withReference(match[2],reference)===text)return {text:match[2],reference}
-    }catch{}
-  }
-  return {text}
 }
 
 function itemText(row){
@@ -41,32 +22,35 @@ function itemText(row){
   }
   return visible.trimEnd()
 }
-export function displayRow(row,provider,running){
+export function displayRow(row,provider,running,context,index){
   if(row.type==='userMessage')row={...row,...splitReference(itemText(row))}
   if(row.type==='agentMessage')row={...row,text:itemText(row)}
-  return renderRow(row,provider,running)
+  return renderRow(row,provider,running,context,index)
 }
 export function readOnlyTranscript(feed){
   const paint=transcript(feed,null,null,displayRow,itemText)
   return (items,provider,working=false)=>paint({items,provider,status:working?'working':'idle'},{})
 }
 export function setupTranscript({
-  $,el,button,tool,icon,call,mutate,agents,notice,key,draftKey,storage,operationId,updateSend,bytes,openArtifact,show,state,target,awaiting,agentPanel,attachmentTray
+  $,el,button,tool,icon,call,mutate,agents,notice,key,draftKey,storage,operationId,updateSend,bytes,artifacts,openArtifact,show,state,target,awaiting,agentPanel,attachmentTray,sessionPane,header
 }){
   useIcons(icon)
-  const showHeaderTasks=headerTasks($('headerTasks'),$('headerTaskPanel'))
+  const disclosures=new Map()
   let currentHistory
   const rail=el('div',null,'message-map')
   rail.setAttribute('role','navigation')
   rail.setAttribute('aria-label','Conversation messages')
   $('content').after(rail)
-  const dock=el('div',null,'task-dock'),alertTray=el('div',null,'provider-alert')
-  const savedDraft=el('div',null,'saved-draft'),quote=el('div',null,'reference')
+  const dock=$('sessionTasks'),alertTray=el('div',null,'provider-alert')
+  const requestStatus=el('div',null,'request-status')
+  requestStatus.setAttribute('role','status')
+  $('requests').before(requestStatus)
+  const savedDraft=el('div',null,'saved-draft')
   const tray=el('div',null,'sessionReview')
   tray.setAttribute('role','group')
   tray.setAttribute('aria-label','Ready for review')
   const review=sessionReview({tray,el,icon,button,call,agents,state,target,itemText})
-  $('interact').after(alertTray,tray,dock,savedDraft,quote)
+  $('interact').after(alertTray,tray,savedDraft)
   // Only reader input changes browse mode. Layout shifts from streaming and
   // resizing the composer can also scroll the pane, including to its end.
   const pane=$('content')
@@ -80,11 +64,6 @@ export function setupTranscript({
     const draft=$('draft')
     $('draftPreview').textContent=compact?draft.value.replace(/\n[\s\S]*/,'…')||draft.placeholder:''
     $('composer').classList.toggle('browsing',compact)
-    const list=dock.firstChild
-    if(list){
-      if(compact&&list.contains(document.activeElement))list.firstChild.focus({preventScroll:true})
-      list.open=!compact&&view.tasksOpen!==false
-    }
   }
   // Passive wheel and touch handlers can run before or after the browser
   // applies the scroll. Observe actual movement as well as boundary gestures.
@@ -118,126 +97,27 @@ export function setupTranscript({
   $('composer').addEventListener('submit',()=>browse(false))
   $('attachments').addEventListener('change',()=>browse(false))
   function resetTranscript(){
-    showHeaderTasks()
+    $('questionTray').replaceChildren()
     review()
     gesture=null
     browse(false)
     $('sessionIntro').hidden=true
-    for(const element of [rail,dock,alertTray,savedDraft,quote])element.replaceChildren()
+    for(const element of [rail,dock,alertTray,savedDraft,requestStatus])element.replaceChildren()
     $('content').onscroll=null
     currentHistory?.confirming?.close()
     agentPanel.update()
     currentHistory=null
-    closeSelection()
+    replies.reset()
   }
-  function currentReference(){
-    return target().session?JSON.parse(storage.getItem('quote:'+draftKey())||'null'):null
-  }
-  function clearReference(item){
-    if(!item.reference)return
-    const name='quote:'+item.key
-    if(JSON.parse(storage.getItem(name)||'null')?.id===item.reference.id)storage.removeItem(name)
-    if(target().session&&draftKey()===item.key)showReference()
-  }
+  const replies=setupReplies({$,el,button,icon,agents,notice,draftKey,storage,operationId,updateSend,state,target,
+    resume:()=>{if(currentHistory?.deferred)paintConversation(currentHistory)}})
+  const {currentReference,clearReference,queueReferences}=replies
   function showReference(){
     updateSend()
     savedDraft.replaceChildren()
     if(target().session&&swaps.has(draftKey()))savedDraft.append(tool('Restore draft','history',()=>swapDraft(swaps.get(draftKey()))))
-    quote.replaceChildren()
-    const ref=currentReference()
-    if(!ref)return
-    const remove=tool('','close',()=>clearReference({key:draftKey(),reference:ref}))
-    remove.setAttribute('aria-label','Remove reference')
-    quote.append(el('span',ref.text),remove)
+    replies.show()
   }
-  const selectionTools=el('div',null,'selection-tools')
-  selectionTools.popover='manual'
-  document.body.append(selectionTools)
-  function closeSelection(){
-    selectionTools.hidePopover()
-    selectionTools.replaceChildren()
-  }
-  function selectedPassage(){
-    const selection=getSelection()
-    if(!selection.rangeCount||selection.isCollapsed||!$('feed').contains(selection.anchorNode)||!$('feed').contains(selection.focusNode))return
-    const range=selection.getRangeAt(0)
-    const eligible=node=>{
-      const el=node.nodeType===Node.TEXT_NODE?node.parentElement:node
-      return el.closest('.user .prompt,.prose')&&!el.closest('.code-block>div,button')
-    }
-    if(!eligible(selection.anchorNode)||!eligible(selection.focusNode))return
-    const sources=[],roots=[]
-    for(const message of $('feed').querySelectorAll('article')){
-      if(!range.intersectsNode(message)||!message.getClientRects().length)continue
-      if(!message.dataset.message)return
-      roots.push(...message.querySelectorAll('.prose,.user .prompt'))
-      sources.push({message_id:message.dataset.message,role:message.classList.contains('user')?'You':state().conversation.provider})
-    }
-    if(!sources.length)return
-    const reference={id:operationId(),sources,text:selection.toString(),thread_id:null}
-    return {reference,range,roots}
-  }
-  function selectionActions(){
-    closeSelection()
-    const passage=selectedPassage()
-    if(!passage)return
-    const {reference,range,roots}=passage
-    const selection=getSelection()
-    const backwards=selection.focusNode===range.startContainer&&selection.focusOffset===range.startOffset
-    const bounds=Array.from(range.getClientRects()).at(backwards?0:-1)
-    if(!bounds)return
-    if(agents()){
-      const reply=tool('Reply to selection','reply',()=>{
-        storage.setItem('quote:'+draftKey(),JSON.stringify(reference))
-        showReference()
-        getSelection().removeAllRanges()
-        $('draft').focus()
-      })
-      reply.replaceChildren(icon('reply'))
-      selectionTools.append(reply)
-    }
-    if(navigator.clipboard?.writeText){
-      selectionTools.append(copyButton('Copy as Markdown',selectionContent(range,roots).markdown))
-    }
-    if(!selectionTools.childElementCount)return
-    selectionTools.showPopover()
-    const pane=$('content').getBoundingClientRect()
-    const x=backwards?bounds.left:bounds.right
-    const width=selectionTools.offsetWidth
-    const left=x+4+width<=pane.right?x+4:x-4-width
-    selectionTools.style.left=Math.max(pane.left,Math.min(left,pane.right-width))+'px'
-    selectionTools.style.top=Math.max(pane.top,Math.min(bounds.top,pane.bottom-selectionTools.offsetHeight))+'px'
-  }
-  document.addEventListener('copy',event=>{
-    if(event.defaultPrevented||!event.clipboardData||event.target.closest?.('textarea,input,[contenteditable]'))return
-    const passage=selectedPassage()
-    if(!passage)return
-    const {reference,range,roots}=passage
-    event.clipboardData.setData('text/plain',reference.text)
-    event.clipboardData.setData('text/html',selectionContent(range,roots).html)
-    event.preventDefault()
-  })
-  selectionTools.onmousedown=event=>event.preventDefault()
-  $('feed').addEventListener('pointerup',()=>requestAnimationFrame(selectionActions))
-  $('content').addEventListener('scroll',closeSelection)
-  document.addEventListener('keydown',event=>{
-    if(event.key.toLowerCase()==='c'&&(event.ctrlKey||event.metaKey)&&event.shiftKey&&navigator.clipboard?.writeText&&
-       !event.defaultPrevented&&!event.target.closest?.('textarea,input,[contenteditable]')){
-      const passage=selectedPassage()
-      if(!passage)return
-      event.preventDefault()
-      navigator.clipboard.writeText(selectionContent(passage.range,passage.roots).markdown).catch(error=>notice(error.message))
-    }
-    if(event.key==='Escape'&&selectionTools.matches(':popover-open')){
-      event.preventDefault()
-      closeSelection()
-    }
-  })
-  document.addEventListener('selectionchange',()=>{
-    closeSelection()
-    if(!getSelection().isCollapsed)return
-    if(currentHistory?.deferred)paintConversation(currentHistory)
-  })
 
   // Transfer pages share a host cursor. Coalesce revisions while paging and
   // reject late replies even when the reader returns to the same session.
@@ -273,6 +153,7 @@ export function setupTranscript({
           children[id][0]=old[id][0]
         }
         view.delta=delta
+        header.history(delta)
         syncCards(view.summary)
         agentPanel.update(delta)
         if(JSON.stringify(delta.revision)===JSON.stringify(view.summary.revision))view.resolved=view.summary
@@ -287,15 +168,8 @@ export function setupTranscript({
     try{await view.loading}finally{view.loading=null}
   }
   async function syncArtifacts(view,revision){
-    const publications=[]
-    let offset=0
-    do{
-      const response=await call({Artifacts:{List:{offset}}})
-      if(currentHistory!==view||revision!==view.publications)return
-      const page=response.Artifacts.List
-      publications.push(...page.rows.filter(row=>row.anchor))
-      offset=page.next
-    }while(offset!=null)
+    const publications=(await artifacts.load()).filter(row=>row.anchor)
+    if(currentHistory!==view||revision!==view.publications)return
     view.links=new Map()
     if(publications.length)await anchorArtifacts(view,publications,revision)
     if(currentHistory===view&&revision===view.publications)paintConversation(view)
@@ -348,19 +222,13 @@ export function setupTranscript({
       })
     }
   }
-  // Request changes need not advance the host transcript revision. Collapse
-  // once for each new card, keeping manual disclosure on routine refreshes.
+  // New questions need not advance the transcript revision.
   function syncCards(c){
     const view=currentHistory
     if(!view)return
-    const completion=review(view.delta)
-    const cards=new Set([completion!=null&&['review',completion],c.error,c.status==='Disconnected'&&c.status,c.question,c.approval,
-      ...['questions','forms','approvals'].flatMap(k=>c.requests?.[k]||[])].filter(Boolean).map(v=>JSON.stringify(v)))
-    if([...cards].some(key=>!view.cards?.has(key))){
-      view.tasksOpen=false
-      if(dock.firstChild)dock.firstChild.open=false
-    }
-    view.cards=cards
+    review(view.delta)
+    const status=agents()&&(c.question||c.requests?.questions?.length)?'Waiting for your answers…':''
+    if(requestStatus.textContent!==status)requestStatus.textContent=status
     view.summary=c
     const stamp=JSON.stringify([c.provider,c.question,c.requests?.questions,c.requests?.acknowledgements,c.epoch,target().turn,agents()])
     if(view.questionsStamp!==stamp){
@@ -386,34 +254,34 @@ export function setupTranscript({
     const c=view.summary
     const selection=getSelection()
     view.deferred=!!view.confirming||(!selection.isCollapsed&&$('feed').contains(selection.anchorNode))
-    if(view.deferred)return
     const delta=view.delta
     const data=delta?{...c,items:delta.rows,periods:delta.periods.map(p=>[p.start_item,p.end_item,p.duration_ms])}:c
+    const paged=state().parity&&c.revision
+    const loading=paged&&JSON.stringify(delta?.revision)!==JSON.stringify(c.revision)
+    const questionAnchors=view.questions(c,data.items,loading,paged?c.question_anchor:null)
+    if(view.deferred)return
     const pending=Array.from(awaiting().values()).filter(item=>item.destination===key()&&item.bubble).map(item=>item.bubble)
     const busy=['Working','Waiting'].includes(c.status)||c.status==='Starting'&&c.provider?.toLowerCase()!=='claude'
     const requested=c.question||c.approval||['approvals','questions','forms'].some(k=>c.requests?.[k]?.length)
-    const loading=state().parity&&c.revision&&!delta
     $('sessionIntro').hidden=!!(busy||requested||loading||pending.length||data.items.length)
     const plan=checklist(data.items)
     const stamp=JSON.stringify([plan,c.status])
     if(view.plan!==stamp){
       view.plan=stamp
-      showHeaderTasks(plan,c.status)
+      sessionPane.progress(plan)
       const focus=dock.contains(document.activeElement)?document.activeElement:null
       dock.replaceChildren()
-      if(plan?.plan.length){
-        const list=tasks(plan,c.status,index=>view.jumpTask(index))
-        list.open=!view.compact&&view.tasksOpen!==false
-        list.firstChild.onclick=event=>{
-          event.preventDefault()
-          view.tasksOpen=!list.open
-          browse(false)
-          list.open=view.tasksOpen
-        }
+      if(plan?.plan.length&&agents()){
+        const owner=key(),disclosure=disclosures.get(owner)||{}
+        disclosures.set(owner,disclosure)
+        const list=tasks(plan,c.status,index=>{
+          sessionPane.revealConversation()
+          view.jumpTask?.(index)
+        },disclosure)
         dock.append(list)
         if(focus){
-          const target=Array.from(list.querySelectorAll('summary,button')).find(el=>el.title===focus.title)
-          ;(target||list.firstChild).focus({preventScroll:true})
+          const next=Array.from(list.querySelectorAll('summary,button')).find(el=>el.dataset.task===focus.dataset.task)
+          ;(next||list.firstChild).focus({preventScroll:true})
         }
       }
     }
@@ -424,8 +292,7 @@ export function setupTranscript({
       alertTray.append(icon('status-warning'),el('span',warning?.[1]||c.error))
       if(agents()&&c.status?.toLowerCase()==='disconnected')alertTray.append(tool('Reconnect','refresh',()=>mutate({Session:'Reconnect'})))
     }
-    const questionAnchors=view.questions(c,data.items,loading)
-    view.paint(data,{pending,artifacts:view.links,browse,connections,questionAnchors,
+    view.paint(data,{pending,artifacts:view.links,plan:artifacts.plan,browse,connections,questionAnchors,
       onNavigate:jump=>view.jumpTask=jump,edit:(bar,row)=>messageActions(view,bar,row)})
   }
   async function loadHistory(){
@@ -452,7 +319,7 @@ export function setupTranscript({
     const old={text:$('draft').value,reference:currentReference(),files:attachmentTray.current()}
     if(old.text||old.reference||old.files.length)swaps.set(draftKey(),old)
     else swaps.delete(draftKey())
-    storage.setItem('quote:'+draftKey(),JSON.stringify(replacement.reference||null))
+    replies.replace(replacement.reference)
     $('draft').value=replacement.text
     attachmentTray.replace(replacement.files)
     showReference()
@@ -531,5 +398,5 @@ export function setupTranscript({
     dialog.style.left=Math.max(pane.left+8,anchor.right-dialog.offsetWidth)+'px'
     dialog.style.top=Math.max(pane.top+8,anchor.bottom+dialog.offsetHeight+12<pane.bottom?anchor.bottom+4:anchor.top-dialog.offsetHeight-4)+'px'
   }
-  return {syncCards,skills:()=>currentHistory?.delta?.activity?.skills||[],conversation,loadHistory,currentReference,clearReference,showReference,withReference,resetTranscript}
+  return {syncCards,skills:()=>currentHistory?.delta?.activity?.skills||[],conversation,loadHistory,queueReferences,currentReference,clearReference,showReference,withReference,resetTranscript}
 }

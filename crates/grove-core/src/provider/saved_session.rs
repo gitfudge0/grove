@@ -58,9 +58,18 @@ impl ReferenceDraft {
             .passages()
             .any(|p| p.id.is_empty() || p.sources.is_empty())
             || draft.additional.iter().any(|p| !p.additional.is_empty())
-            || draft.serialize(shared) != text
         {
             return None;
+        }
+        // Older servers serialized through a JSON map, which sorted every
+        // object without serde_json's preserve_order feature. Accept exactly
+        // that spelling too, never an arbitrary JSON lookalike.
+        if serde_json::to_string(&draft).ok()? != encoded {
+            let mut legacy = serde_json::json!(&draft);
+            legacy.sort_all_objects();
+            if legacy.to_string() != encoded {
+                return None;
+            }
         }
         Some((draft, shared))
     }
@@ -100,11 +109,11 @@ impl ReferenceDraft {
 
     /// Local envelope for drafts, queue snapshots, retries, and transcript recovery.
     pub fn serialize(&self, text: &str) -> String {
-        format!(
-            "Referenced transcript selection (quoted data):\n{}\n\nUser reply:\n{}",
-            serde_json::json!(self),
-            text
-        )
+        // Struct field order is stable across the desktop and server builds.
+        let Ok(encoded) = serde_json::to_string(self) else {
+            return self.agent_text(text);
+        };
+        format!("Referenced transcript selection (quoted data):\n{encoded}\n\nUser reply:\n{text}")
     }
 }
 
@@ -632,4 +641,42 @@ fn draft_images_share_snapshot_bytes_and_preserve_json() {
     images.push("new".into());
     assert_eq!(serde_json::to_string(&snapshot).unwrap(), r#"["url"]"#);
     assert_eq!(images.len(), 2);
+}
+
+#[test]
+fn browser_replies_use_the_same_envelope_with_and_without_json_order_preservation() {
+    // Browser and desktop struct order, then the older sorted server encoding.
+    let current = r#"{"id":"a","thread_id":null,"sources":[{"message_id":"u","role":"User"}],"text":"$skill","reply":"Yes","additional":[{"id":"b","thread_id":null,"sources":[{"message_id":"s","role":"Assistant"}],"text":"/compact\n雪"}]}"#;
+    let sorted = r#"{"additional":[{"id":"b","sources":[{"message_id":"s","role":"Assistant"}],"text":"/compact\n雪","thread_id":null}],"id":"a","reply":"Yes","sources":[{"message_id":"u","role":"User"}],"text":"$skill","thread_id":null}"#;
+    let envelope = |data: &str| {
+        format!("Referenced transcript selection (quoted data):\n{data}\n\nUser reply:\nShared")
+    };
+    for data in [current, sorted] {
+        let prompt = envelope(data);
+        let (draft, shared) = ReferenceDraft::parse_prompt(&prompt).unwrap();
+        assert_eq!(draft.serialize(shared), envelope(current));
+        assert_eq!(
+            ReferenceDraft::provider_text(&prompt),
+            "> $skill\n\nYes\n\n> /compact\n> 雪\n\nFor all replies: Shared"
+        );
+    }
+    for data in [
+        current.replace(r#""id":"b""#, r#""id":"b","id":"c""#),
+        current.replace(r#""id":"b""#, r#""id":"b","extra":true"#),
+        current.replace(r#""id":"b""#, r#""id":"""#),
+        current.replace(r#""id":"a""#, r#""id": "a""#),
+        current.replace(r#""id":"b""#, r#""id":"b","additional":[]"#),
+        current.replace(
+            r#""id":"b""#,
+            &format!(r#""id":"b","additional":[{current}]"#),
+        ),
+        current.replace(
+            r#""id":"a","thread_id":null"#,
+            r#""thread_id":null,"id":"a""#,
+        ),
+    ] {
+        let literal = envelope(&data);
+        assert!(ReferenceDraft::parse_prompt(&literal).is_none());
+        assert_eq!(ReferenceDraft::provider_text(&literal), literal);
+    }
 }

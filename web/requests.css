@@ -1,0 +1,80 @@
+/* Active requests are attached to the composer, outside the transcript. */
+#interact {
+  overflow:auto;overscroll-behavior:contain;max-height:min(45dvh,360px);overflow-wrap:anywhere;
+  margin-inline:20px;container:requests / inline-size
+}
+#interact:has(>.commandApproval:only-child) {max-height:min(60dvh,520px)}
+#requests:has(#questionTray:not(:empty)) #interact {max-height:none;overflow:visible}
+.requestCard {
+  padding:12px;display:flex;flex-direction:column;gap:6px;
+  background:var(--rail);border:1px solid var(--seam);border-radius:12px;
+}
+#interact>.requestCard {margin-bottom:6px}
+.requestGroup {padding:8px 12px;border:1px solid var(--seam);border-bottom:0;background:var(--rail)}
+#questionTray:empty+#interact>.requestGroup:first-child {border-radius:12px 12px 0 0}
+.requestGroup>summary {
+  display:flex;align-items:center;gap:6px;min-height:24px;color:var(--warning);font-size:12px;font-weight:500;list-style:none
+}
+.requestGroup>summary .icon {width:12px;height:12px}
+.requestGroup>summary .chev-right {color:var(--muted)}
+.requestGroup[open]>summary .chev-right {transform:rotate(90deg)}
+.requestGroup .requestCard+.requestCard {margin-top:6px}
+.requestGroup .requestHeading strong {color:var(--warning)}
+.requestGroup .requestCard>p {color:var(--ink)}
+.requestCard[aria-busy=true] {opacity:.65}
+.requestCard [hidden],.requestCard :is(.requestError,.requestActions):empty {display:none}
+.requestHeading,.requestHeading small,.requestCard summary,.requestActions {
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap
+}
+.requestCard .icon {width:13px;height:13px;flex:none}
+.requestHeading :is(.lock,.status-attention) {color:var(--warning)}
+.requestHeading strong {flex:1;font-size:14px;min-width:min(140px,100%);font-weight:600}
+.requestCard :is(p,pre) {white-space:pre-wrap;user-select:text}
+.requestCard summary {width:fit-content;max-width:100%;list-style:none;font-size:12px;min-height:24px}
+.requestCard summary::-webkit-details-marker {display:none}
+.requestCard summary:hover {color:var(--ink)}
+.requestCard details[open]>summary .chev-right {transform:rotate(90deg)}
+.requestCard .requestDetails {
+  margin:0;border:1px solid var(--seam);padding:10px;max-height:18dvh;overflow:auto;
+  background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere
+}
+.requestCard :is(textarea,input:not([type=checkbox],[type=radio])) {
+  display:block;width:100%;padding:6px 8px;min-height:32px;background:var(--bg);border:1px solid var(--line)
+}
+.requestCard textarea {max-height:22dvh;resize:vertical}
+.requestCard textarea[spellcheck=false] {font:12px/19px var(--mono)}
+.requestCard button {font-size:12px;min-height:24px;text-align:left}
+.requestCard .requestActions {padding-top:8px;border-top:1px solid var(--seam);gap:4px}
+.requestCard .requestActions .primary {margin-left:auto;order:1}
+.requestCard .otherActions {
+  position:fixed;inset:auto;margin:0;padding:4px;border:1px solid var(--line);border-radius:8px;
+  background:var(--rail);color:var(--ink);box-shadow:0 8px 28px #0002;max-width:calc(100vw - 16px);overflow:auto
+}
+.requestCard .otherActions:popover-open {display:grid}
+.requestCard .otherActions button {justify-content:flex-start;min-height:28px;padding-inline:8px}
+.requestCard .requestHeading button {color:var(--muted)}
+.commandApproval .requestActions {justify-content:flex-end}
+.commandApproval .requestActions .primary {margin-left:0}
+.commandApproval .requestActions button:not(.primary) {color:var(--muted)}
+.commandApproval>p {font-size:12px}
+.commandApproval .requestHeading strong {font-weight:500}
+.commandApproval:has(details+details) details+details {border-top:1px solid var(--seam);padding-top:6px}
+.commandApproval:has(details+details) .requestActions {border:0;padding-top:0}
+.requestCard fieldset {
+  border:0;border-top:1px solid var(--seam);min-width:0;padding:8px 0 0;margin:0
+}
+.requestCard legend {float:left;width:100%;font-weight:500;padding:0 0 4px}
+.requestCard .requestField {display:grid;gap:4px;clear:both}
+.requestCard label {display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:32px;padding:4px 6px;border-radius:6px;cursor:pointer;clear:both}
+.requestCard label:has(:checked),.requestCard label:hover {background:var(--hover)}
+.requestCard label input {flex:none;width:15px;height:15px;margin:0;accent-color:var(--ink)}
+.requestCard .requestError {color:var(--danger);font-size:12px;line-height:18px}
+@container requests (width <= 430px){
+  .requestCard {padding:10px}
+  .requestHeading small {width:100%;padding-left:22px}
+}
+@media(max-width:759px){#interact {margin-inline:12px}}
+@media(max-width:819px),(pointer:coarse){
+  #interact :is(button,label,summary) {min-height:40px}
+  #interact :is(textarea,input:not([type=checkbox],[type=radio])) {font-size:16px}
+}
