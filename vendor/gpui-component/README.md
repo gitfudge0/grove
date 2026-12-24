@@ -292,3 +292,10 @@ Applied to `ui/src` (source, not manifests):
     Preserve the existing scrollbar clipping and continuation indent behavior.
     Load secondary Enter bindings through the active platform rather than the
     static constructor, which requires explicit modifiers.
+
+27. **Keep Markdown selection inside the intended table cells.**
+    Wrapping and horizontally scrolling rows capture cell bounds at prepaint.
+    A drag follows document order across columns and ordinary line selection
+    inside a cell. Plain text separates contributing cells with tabs and rows
+    with newlines. A single cell copies as inline Markdown, while multi-cell
+    selections keep the selected columns and their original alignment.

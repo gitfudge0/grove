@@ -18,6 +18,7 @@ fn projection_key(s: &Snapshot) -> u64 {
     s.saved.visuals.len().hash(&mut h);
     for plan in &s.saved.rich_plans.revisions {
         plan.approval_digest.hash(&mut h);
+        std::mem::discriminant(&plan.review.delivery).hash(&mut h);
         if plan.approval_digest.is_none() {
             std::mem::discriminant(&plan.review.approval).hash(&mut h);
         }
@@ -219,6 +220,14 @@ impl Transfer {
                         .and_then(|text| artifacts::approval(&s.saved, i, text))
                     {
                         row["groveApproval"] = receipt;
+                    }
+                    if row["type"] == "userMessage" {
+                        if let Some(receipt) = row["content"][0]["text"]
+                            .as_str()
+                            .and_then(|text| s.saved.rich_plans.response_receipt(text))
+                        {
+                            row["grovePlanReview"] = json!(receipt);
+                        }
                     }
                     row
                 })
@@ -584,6 +593,52 @@ mod tests {
             assert_eq!(mirror.display.items.len(), 3);
         }
     }
+    #[test]
+    fn plan_review_receipt_uses_only_verified_remote_history() {
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut s = Snapshot::new(SavedSession::empty(
+                "session".into(),
+                provider,
+                "project".into(),
+                "/host".into(),
+            ));
+            let plans = &mut s.saved.rich_plans;
+            plans.revisions.push(serde_json::from_value(json!({
+                "message_id":"answer","source":"plan","assets":[],
+                "document":{"schema_version":1,"plan_id":"task","revision_id":"r1","title":"Example","markdown":"Test"}
+            })).unwrap());
+            // Larger than the ordinary recent-message truncation threshold.
+            let comment = "Please clarify. ".repeat(2100);
+            plans.revisions[0]
+                .review
+                .comments
+                .insert("Document".into(), comment.clone());
+            let (id, text) = plans.prepare_delivery("task", "r1").unwrap().unwrap();
+            for (key, value) in [("exact", text.clone()), ("edited", format!("{text}!"))] {
+                s.saved.items.push(json!({"id":key,"type":"userMessage","grovePlanReview":{"title":"forged"},"content":[{"type":"text","text":value}]}));
+            }
+            let mut transfer = Transfer::default();
+            let mut mirror = Mirror::default();
+            sync(&s, Access::View, &mut transfer, &mut mirror);
+            assert_eq!(mirror.display.items[0]["grovePlanReview"]["sent"], false);
+            s.saved.rich_plans.confirm_delivery(id);
+            assert_eq!(sync(&s, Access::View, &mut transfer, &mut mirror), 0);
+            let recent = ConversationState::capture(&s, Access::View);
+            for (exact, edited) in [
+                (&recent.items[0], &recent.items[1]),
+                (
+                    mirror.display.items[0].as_ref(),
+                    mirror.display.items[1].as_ref(),
+                ),
+            ] {
+                assert_eq!(exact["grovePlanReview"]["sent"], true);
+                assert_eq!(exact["grovePlanReview"]["comments"][0][1], comment);
+                assert_eq!(provider::item_text(exact), text);
+                assert!(edited.get("grovePlanReview").is_none());
+            }
+        }
+    }
+
     #[test]
     fn plan_approval_receipt_requires_exact_journaled_text_in_recent_and_paged_history() {
         for provider in [Provider::Codex, Provider::Claude] {

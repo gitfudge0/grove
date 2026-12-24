@@ -223,6 +223,25 @@ fn main() -> Result<(), String> {
     if count != 1 {
         return Err(format!("Expected one decision delivery, got {count}"));
     }
+    let receipt = finalized
+        .saved
+        .items
+        .iter()
+        .filter(|item| item["type"] == "userMessage")
+        .find_map(|item| {
+            finalized
+                .saved
+                .rich_plans
+                .response_receipt(&codex::item_text(item))
+        })
+        .ok_or("No plan response receipt for the live transcript")?;
+    if !receipt.sent
+        || receipt.answers.len() != 2
+        || !receipt.answers.iter().any(|(_, answer)| answer == custom)
+    {
+        return Err("Live receipt lost the confirmed answers".into());
+    }
+    println!("PASS {provider:?}: verified the sent plan receipt against the original transcript.");
     let mut approval_check = finalized.saved.rich_plans.clone();
     if approval_check
         .prepare_approval("finalization-smoke", &latest.document.revision_id)?

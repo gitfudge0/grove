@@ -1072,7 +1072,6 @@ fn selection_reference_projection_preserves_literal_quote_and_rejects_partial_en
     assert_eq!(restored, quote);
     assert_eq!(reply, "my reply");
     assert!(reference_prompt_copy(&canonical).contains(&quote.text));
-    assert!(reference_prompt_markdown(&canonical).contains(&quote.text));
     assert!(!reference_prompt_copy(&canonical).contains("message_id"));
     let partial = "Referenced transcript selection (quoted data):\n{}\n\nUser reply:\nreply";
     assert_eq!(reference_prompt_copy(partial), partial);
@@ -1395,7 +1394,132 @@ fn selection_reference_multi_reply_edit_remove_undo_and_rewind(cx: &mut gpui::Te
         );
         assert_eq!(restored.reference.as_ref(), Some(draft));
         assert_eq!(restored.text, shared);
-        let rendered = reference_prompt_markdown(&local);
+        let rendered = reference_prompt_copy(&local);
         assert!(rendered.contains("Updated") && !rendered.contains("message_id"));
     });
+}
+
+#[gpui::test]
+fn selection_reply_wrapped_table_drag_stays_in_the_cell(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, px, Modifiers, MouseButton};
+    let (view, cx, _, _) = fixture_with_navigation(cx, true);
+    let excerpt = "Only when the patient has no non-cancelled case and no other active procedure";
+    let table = format!("| Ticket | Description | Code |\n| --- | --- | --- |\n| First unrelated | A | other |\n| LEFT marker | {excerpt} | RIGHT marker |\n| Last unrelated | B | end |");
+    cx.simulate_resize(gpui::size(px(480.), px(850.)));
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, cx| {
+                    let mut state = snapshot();
+                    state.saved.provider = provider;
+                    state.saved.items =
+                        vec![json!({"id":"table","type":"agentMessage","text":table})].into();
+                    session.state = state.into();
+                    cx.notify();
+                })
+            });
+        });
+        draw(cx);
+        let cell = cx.debug_bounds("markdown-table-0-cell-2-1").unwrap();
+        assert!(cell.size.height > px(36.), "{cell:?}");
+        let first = cell.origin + point(px(9.), px(12.));
+        let last = cell.bottom_right() - point(px(10.), px(12.));
+        for (a, b) in [(first, last), (last, first)] {
+            cx.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(b, Some(MouseButton::Left), Modifiers::default());
+            draw(cx);
+            cx.simulate_mouse_up(b, MouseButton::Left, Modifiers::default());
+            draw(cx);
+            let selected = cx
+                .update(|window, cx| window.text_selection_snapshot(cx))
+                .unwrap();
+            let reference = view
+                .read_with(cx, |v, cx| {
+                    v.selection_reference(&selected, &v.session.read(cx).state)
+                })
+                .unwrap();
+            assert_eq!(reference.text, excerpt, "{provider:?} {cell:?}");
+            assert_eq!(reference.agent_text("Why?"), format!("> {excerpt}\n\nWhy?"));
+            cx.update(|window, cx| window.clear_text_selection(cx));
+            draw(cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn reply_receipt_discloses_exact_passages_and_source_cells(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = fixture_with_navigation(cx, true);
+    cx.simulate_resize(gpui::size(gpui::px(680.), gpui::px(900.)));
+    let mut reference = codex::ReferenceDraft {
+        id: "passage".into(),
+        thread_id: Some("thread-ui".into()),
+        sources: vec![codex::ReferenceSource {
+            message_id: "answer".into(),
+            role: "Assistant".into(),
+        }],
+        text: "PR #286".into(),
+        reply: "Confirm?".into(),
+        additional: vec![],
+    };
+    reference.additional.push(codex::ReferenceDraft {
+        id: "other".into(),
+        text: "  /clear\n\n    keep spaces".into(),
+        reply: String::new(),
+        ..reference.clone()
+    });
+    let payload = reference.serialize("Shared");
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            view.update(cx, |view, cx| {
+                view.expanded.clear();
+                view.session.update(cx, |session, cx| {
+                    let mut state = snapshot();
+                    state.saved.provider = provider;
+                    let table = "| Ticket | Notes |\n| --- | --- |\n| A | See PR #286 now |";
+                    state.saved.items = vec![
+                        json!({"id":"answer", "type":"agentMessage", "text":table}),
+                        json!({
+                            "id":"reply", "type":"userMessage",
+                            "content":[{"type":"text", "text":payload}]
+                        }),
+                    ]
+                    .into();
+                    session.state = state.into();
+                    cx.notify();
+                });
+            });
+        });
+        draw(cx);
+        let receipt = cx.debug_bounds("reply-receipt-1").unwrap();
+        assert!(receipt.contains(&cx.debug_bounds("reply-answer-1-1").unwrap().center()));
+        assert!(cx.debug_bounds("reply-map-1-1").is_none());
+        let answer = cx.debug_bounds("reply-answer-1-0").unwrap();
+        let a = answer.origin + gpui::point(gpui::px(1.), gpui::px(8.));
+        let b = a + gpui::point(gpui::px(41.), gpui::px(0.));
+        cx.simulate_mouse_down(a, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_move(b, Some(gpui::MouseButton::Left), gpui::Modifiers::default());
+        draw(cx);
+        cx.simulate_mouse_up(b, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("codex-selection-reply").is_some());
+        cx.update(gpui_component::WindowExt::clear_text_selection);
+        draw(cx);
+        let map = cx.debug_bounds("reply-map-1-0").unwrap();
+        cx.simulate_click(map.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("reply-source-1-0").is_some());
+        let toggle = cx.debug_bounds("reply-toggle-1").unwrap();
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("reply-passages-1").is_some());
+        cx.simulate_keystrokes("space");
+        draw(cx);
+        assert!(cx.debug_bounds("reply-passages-1").is_none());
+        assert_eq!(
+            reference_prompt_copy(&payload),
+            "PR #286\n\nConfirm?\n\n  /clear\n\n    keep spaces\n\nShared"
+        );
+    }
 }

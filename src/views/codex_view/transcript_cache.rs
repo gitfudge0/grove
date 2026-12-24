@@ -14,7 +14,7 @@ pub(super) struct TranscriptRenderCache {
     pub(super) rich_messages: Rc<RichMessageIndex>,
     pub(super) visual_items: HashSet<String>,
     pub(super) work: Rc<WorkIndex>,
-    pub(super) review_display: Rc<std::cell::RefCell<HashMap<usize, Option<String>>>>,
+    pub(super) review_display: super::plan_receipt::ReviewCache,
     pub(super) review_overview: Rc<std::cell::OnceCell<Option<String>>>,
     pub(super) source: Rc<codex::Snapshot>,
     pub(super) optimistic: Vec<serde_json::Value>,
@@ -93,6 +93,7 @@ pub(super) struct PreparedItem {
     pub(super) detail: std::cell::OnceCell<gpui::SharedString>,
     pub(super) detail_markdown: std::cell::OnceCell<gpui::SharedString>,
     pub(super) delivery_links: std::cell::OnceCell<grove_core::artifacts::DeliveryLinks>,
+    pub(super) reply_tables: std::cell::OnceCell<Vec<super::reply_receipt::SourceTable>>,
     pub(super) snippet_source_digest: std::cell::OnceCell<u64>,
     pub(super) label_width:
         std::cell::RefCell<Option<(String, gpui::TextStyle, gpui::Pixels, gpui::Pixels)>>,
@@ -106,6 +107,7 @@ impl PreparedItem {
             detail: std::cell::OnceCell::default(),
             detail_markdown: std::cell::OnceCell::default(),
             delivery_links: Default::default(),
+            reply_tables: Default::default(),
             snippet_source_digest: std::cell::OnceCell::default(),
             label_width: std::cell::RefCell::default(),
         }

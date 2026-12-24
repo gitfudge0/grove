@@ -603,18 +603,33 @@ fn plan_requests_render_human_summaries_for_codex_and_claude(cx: &mut gpui::Test
             });
         });
         draw(cx);
+        assert!(cx.debug_bounds("plan-review-answer-0-0").is_some());
+        assert!(cx.debug_bounds("plan-review-details-0").is_none());
         view.read_with(cx, |view, cx| {
-            let rendered = view
-                .selection_views
-                .values()
-                .map(|owner| owner.read(cx).source().to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(rendered.contains("Change plan decisions"), "{rendered}");
-            assert!(rendered.contains("Who can invite?"));
-            assert!(rendered.contains("Workspace owners and team leads"));
-            assert!(!rendered.contains("```json"));
-            assert!(!rendered.contains("Original decision definitions"));
+            let receipts = view
+                .transcript_cache
+                .as_ref()
+                .unwrap()
+                .review_display
+                .borrow();
+            let receipt = receipts[&0].as_ref().unwrap();
+            assert!(receipt.changing);
+            assert!(
+                !receipt.sent,
+                "A queued request must not show a sent status"
+            );
+            assert_eq!(
+                receipt.answers,
+                vec![(
+                    "Who can invite?".into(),
+                    "Workspace owners and team leads".into()
+                )]
+            );
+            assert!(receipt.comments.is_empty());
+            assert!(view.selection_views.values().all(|owner| {
+                let source = owner.read(cx).source();
+                !source.contains("```json") && !source.contains("Original decision definitions")
+            }));
             assert_eq!(
                 codex::item_text(view.session.read(cx).state.saved.items[0].as_ref()),
                 raw
@@ -1457,4 +1472,100 @@ fn codex_dashboard_feedback_requires_owned_publication(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn claude_canvas_feedback_requires_owned_publication(cx: &mut gpui::TestAppContext) {
     verify_report_feedback_owner(codex::Provider::Claude, "canvas", cx);
+}
+
+pub(super) fn plan_review_fixture(provider: codex::Provider) -> Snapshot {
+    let mut state = decision_plan_snapshot(provider);
+    let store = &mut state.saved.rich_plans;
+    let plan = &mut store.revisions[0];
+    plan.document.title = "Require physician_id when sending a message".into();
+    plan.document.decisions = serde_json::from_value(json!([
+        {"id":"rollout","prompt":"When should the server start requiring physician_id?","options":[{"id":"now","label":"Straight away","description":"Immediate"}]},
+        {"id":"reads","prompt":"Should reading a thread also require physician_id?","options":[{"id":"send","label":"Only sending requires it","description":"Sending only"}]},
+        {"id":"leftovers","prompt":"What should happen to old messages the backfill can’t match to a physician?","options":[{"id":"skip","label":"Skip","description":"Skip them"}]}
+    ])).unwrap();
+    plan.review.answers.insert("rollout".into(), "now".into());
+    plan.review.answers.insert("reads".into(), "send".into());
+    plan.review.own_answers.insert(
+        "leftovers".into(),
+        "Leave them, keep the column nullable".into(),
+    );
+    let recap = concat!(
+        "# Re: Require physician_id when sending a message\n\n",
+        "## Decisions\n1. When should the server start requiring physician_id?\n",
+        "   → **Straight away** `now`  ✎\n\n",
+        "## Comments\n- **Migration**\n  > Check old threads before rollout.\n",
+    );
+    plan.review.comments.insert("Document".into(), recap.into());
+    let (id, payload) = store.prepare_delivery("invites", "r1").unwrap().unwrap();
+    store.confirm_delivery(id);
+    state.saved.items = vec![
+        json!({"type":"userMessage","id":"review","content":[{"type":"text","text":payload}]}),
+    ]
+    .into();
+    state
+}
+
+#[gpui::test]
+fn plan_review_receipt_has_one_row_per_answer_and_preserves_raw_copy(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, _, _) = fixture_with_navigation(cx, true);
+    cx.simulate_resize(gpui::size(gpui::px(680.), gpui::px(1000.)));
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let state = plan_review_fixture(provider);
+        let payload = codex::item_text(&state.saved.items[0]);
+        let receipt = state.saved.rich_plans.response_receipt(&payload).unwrap();
+        assert_eq!(receipt.answers.len(), 3);
+        assert_eq!(receipt.answers[0].1, "Straight away");
+        assert_eq!(
+            receipt.comments,
+            vec![(
+                "Migration".into(),
+                "Check old threads before rollout.".into()
+            )]
+        );
+        assert!(state
+            .saved
+            .rich_plans
+            .response_receipt(&format!("{payload}extra"))
+            .is_none());
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            view.update(cx, |v, cx| {
+                v.expanded.clear();
+                v.session.update(cx, |s, cx| {
+                    s.state = state.into();
+                    cx.notify()
+                });
+            })
+        });
+        draw(cx);
+        let row = cx.debug_bounds("plan-review-0").unwrap();
+        for id in [
+            "plan-review-answer-0-0",
+            "plan-review-answer-0-1",
+            "plan-review-answer-0-2",
+            "plan-review-answer-0-3",
+        ] {
+            assert!(row.contains(&cx.debug_bounds(id).unwrap().center()));
+        }
+        assert!(cx.debug_bounds("plan-review-answer-0-4").is_none());
+        assert!(cx.debug_bounds("plan-review-details-0").is_none());
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+        draw(cx);
+        let copy = cx.debug_bounds("codex-copy").unwrap();
+        cx.simulate_click(copy.center(), gpui::Modifiers::default());
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().unwrap().text()),
+            Some(payload)
+        );
+        let toggle = cx.debug_bounds("plan-review-toggle-0").unwrap();
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("plan-review-details-0").is_some());
+        cx.simulate_keystrokes("space");
+        draw(cx);
+        assert!(cx.debug_bounds("plan-review-details-0").is_none());
+    }
 }

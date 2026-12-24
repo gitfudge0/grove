@@ -3,6 +3,7 @@ use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
     ops::Range,
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 
@@ -23,7 +24,7 @@ use crate::{
     text::{
         CodeBlockActionsFn, CodeBlockInlineActionsFn, MarkdownExtensions, MarkdownNode,
         document::NodeRenderOptions,
-        inline::{Inline, InlineState},
+        inline::{CellBounds, Inline, InlineState},
         inline_flow::{InlineFlow, InlineFlowItem},
     },
     tooltip::Tooltip,
@@ -173,24 +174,24 @@ impl BlockNode {
                 }
             }
             BlockNode::Table(table) => {
-                let mut block_text = String::new();
-                for row in table.children.iter() {
-                    let mut row_texts = vec![];
-                    for cell in row.children.iter() {
-                        row_texts.push(match kind {
-                            BlockTextKind::All => cell.children.text(),
-                            BlockTextKind::Selected => cell.children.selected_text(),
-                        });
+                for row in &table.children {
+                    let mut cells = row.children.iter().filter_map(|cell| match kind {
+                        BlockTextKind::All => Some(cell.children.text()),
+                        BlockTextKind::Selected => {
+                            let value = cell.children.selected_text();
+                            (!value.is_empty()).then_some(value)
+                        }
+                    });
+                    // Emit separators only between contributing cells and one
+                    // terminator per contributing row, as for a paragraph.
+                    if let Some(first) = cells.next() {
+                        text.push_str(&first);
+                        for cell in cells {
+                            text.push('\t');
+                            text.push_str(&cell);
+                        }
+                        text.push('\n');
                     }
-                    if !row_texts.is_empty() {
-                        block_text.push_str(&row_texts.join(" "));
-                        block_text.push('\n');
-                    }
-                }
-
-                if !block_text.is_empty() {
-                    text.push_str(&block_text);
-                    text.push('\n');
                 }
             }
             BlockNode::CodeBlock(code_block) => {
@@ -920,7 +921,13 @@ impl PartialEq for NodeContext {
 }
 
 impl Paragraph {
-    fn render(&self, node_cx: &NodeContext, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn render(
+        &self,
+        cell: Option<CellBounds>,
+        node_cx: &NodeContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let span = self.span;
         let children = &self.children;
 
@@ -958,6 +965,7 @@ impl Paragraph {
                         items,
                         self.flow_states.clone(),
                         self.state.clone(),
+                        cell.clone(),
                     )
                     .into_any_element(),
                 )
@@ -1001,6 +1009,7 @@ impl Paragraph {
                             links.clone(),
                             highlights.clone(),
                         )
+                        .in_cell(cell.clone())
                         .into_any_element(),
                     );
                 }
@@ -1090,8 +1099,11 @@ impl Paragraph {
             if let Ok(mut state) = self.state.lock() {
                 state.set_text(text.into());
             }
-            child_nodes
-                .push(Inline::new(ix, self.state.clone(), links, highlights).into_any_element());
+            child_nodes.push(
+                Inline::new(ix, self.state.clone(), links, highlights)
+                    .in_cell(cell)
+                    .into_any_element(),
+            );
         }
 
         div()
@@ -1662,6 +1674,7 @@ impl BlockNode {
         let mut rows = Vec::with_capacity(row_count);
         for (row_ix, row) in table.children.iter().enumerate() {
             let mut cells = Vec::with_capacity(row.children.len());
+            let bounds = Rc::new(RefCell::new(Vec::new()));
             for (ix, cell) in row.children.iter().enumerate() {
                 let align = table.column_align(ix);
                 let is_last_col = ix == row.children.len() - 1;
@@ -1683,11 +1696,20 @@ impl BlockNode {
                             this.border_r_1().border_color(cx.theme().border)
                         })
                         .refine_style(&style.table_cell)
-                        .child(cell.children.render(node_cx, window, cx)),
+                        .child(cell.children.render(
+                            Some(CellBounds {
+                                row: bounds.clone(),
+                                column: ix,
+                            }),
+                            node_cx,
+                            window,
+                            cx,
+                        )),
                 );
             }
             rows.push(
                 div()
+                    .on_children_prepainted(move |cells, _, _| *bounds.borrow_mut() = cells)
                     .id("row")
                     .w_full()
                     .when(row_ix < row_count - 1, |this| this.border_b_1())
@@ -1759,6 +1781,7 @@ impl BlockNode {
         let mut rows = Vec::with_capacity(row_count);
         for (row_ix, row) in table.children.iter().enumerate() {
             let mut cells = Vec::with_capacity(row.children.len());
+            let bounds = Rc::new(RefCell::new(Vec::new()));
             for (ix, cell) in row.children.iter().enumerate() {
                 let align = table.column_align(ix);
                 let is_last_col = ix == row.children.len() - 1;
@@ -1786,12 +1809,21 @@ impl BlockNode {
                             this.border_r_1().border_color(cx.theme().border)
                         })
                         .refine_style(&style.table_cell)
-                        .child(cell.children.render(node_cx, window, cx)),
+                        .child(cell.children.render(
+                            Some(CellBounds {
+                                row: bounds.clone(),
+                                column: ix,
+                            }),
+                            node_cx,
+                            window,
+                            cx,
+                        )),
                 );
             }
 
             rows.push(
                 div()
+                    .on_children_prepainted(move |cells, _, _| *bounds.borrow_mut() = cells)
                     .id("row")
                     .w_full()
                     .when(row_ix < row_count - 1, |this| this.border_b_1())
@@ -1845,7 +1877,7 @@ impl BlockNode {
             BlockNode::Paragraph(paragraph) => div()
                 .id(("p", ix))
                 .pb(mb)
-                .child(paragraph.render(node_cx, window, cx))
+                .child(paragraph.render(None, node_cx, window, cx))
                 .into_any_element(),
             BlockNode::Heading {
                 level, children, ..
@@ -1871,7 +1903,7 @@ impl BlockNode {
                     .whitespace_normal()
                     .text_size(text_size)
                     .font_weight(font_weight)
-                    .child(children.render(node_cx, window, cx))
+                    .child(children.render(None, node_cx, window, cx))
                     .into_any_element()
             }
             BlockNode::Blockquote { children, .. } => div()

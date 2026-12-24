@@ -195,6 +195,69 @@ impl PlanStore {
                 out
             })
         }
+        let (revision, original) = self.response_revision(text)?;
+        let changing = revision.review.request_decision_revision;
+        let action = if changing {
+            "Change plan decisions"
+        } else if revision.needs_finalization() {
+            "Update plan with decisions"
+        } else {
+            "Plan feedback"
+        };
+        let mut display = format!(
+            "## {action}\n\n**{}** · {}\n\n",
+            literal(&revision.document.title),
+            literal(&revision.document.revision_id)
+        );
+        display.push_str(if changing {
+                "Reopen the decisions below. Previous answers are reference only; implementation remains on hold.\n\n### Previous answers\n"
+            } else {
+                "Incorporate these answers into a new plan revision for review. Implementation is not authorized.\n\n### Answers\n"
+            });
+        let answers = if changing {
+            revision
+                .document
+                .finalized_from
+                .as_ref()
+                .map_or_default(|from| from.answers.clone())
+        } else {
+            revision.resolved_answers()
+        };
+        let definitions = if changing {
+            original.unwrap_or(revision)
+        } else {
+            revision
+        };
+        let mut answers: Vec<_> = answers.iter().collect();
+        answers.sort_by_key(|(id, _)| *id);
+        for (id, answer) in answers {
+            let decisions = definitions.document.all_decisions();
+            let decision = decisions.iter().find(|decision| decision.id == *id);
+            let label = decision.map_or(id.as_str(), |d| d.prompt.as_str());
+            let _ = writeln!(display, "\n**{}**\n", literal(label));
+            for line in literal(answer).lines() {
+                let _ = writeln!(display, "> {line}");
+            }
+        }
+        let mut comments: Vec<_> = revision.review.comments.iter().collect();
+        comments.sort_by_key(|(target, _)| *target);
+        for (target, comment) in comments {
+            if !comment.trim().is_empty() {
+                let _ = writeln!(display, "\n**Comment: {}**\n", literal(target));
+                for line in literal(comment).lines() {
+                    let _ = writeln!(display, "> {line}");
+                }
+            }
+        }
+        display.push_str(if changing {
+                "\nNext: answer the reopened questions, then update the plan before approving implementation.\n"
+            } else {
+                "\nNext: review the updated plan before approving implementation.\n"
+            });
+        Some(display)
+    }
+
+    fn response_revision(&self, text: &str) -> Option<(&PlanRevision, Option<&PlanRevision>)> {
         // JSON object order can change when saved HashMaps are restored.
         // Compare only fenced protocol values structurally; all surrounding
         // prose (including quoted custom answers) must still match exactly.
@@ -257,67 +320,55 @@ impl PlanStore {
             if !same_request(payload.trim(), text.trim()) {
                 continue;
             }
-            let changing = revision.review.request_decision_revision;
-            let action = if changing {
-                "Change plan decisions"
-            } else if revision.needs_finalization() {
-                "Update plan with decisions"
-            } else {
-                "Plan feedback"
-            };
-            let mut display = format!(
-                "## {action}\n\n**{}** · {}\n\n",
-                literal(&revision.document.title),
-                literal(&revision.document.revision_id)
-            );
-            display.push_str(if changing {
-                "Reopen the decisions below. Previous answers are reference only; implementation remains on hold.\n\n### Previous answers\n"
-            } else {
-                "Incorporate these answers into a new plan revision for review. Implementation is not authorized.\n\n### Answers\n"
-            });
-            let answers = if changing {
-                revision
-                    .document
-                    .finalized_from
-                    .as_ref()
-                    .map_or_default(|from| from.answers.clone())
-            } else {
-                revision.resolved_answers()
-            };
-            let definitions = if changing {
-                original.unwrap_or(revision)
-            } else {
-                revision
-            };
-            let mut answers: Vec<_> = answers.iter().collect();
-            answers.sort_by_key(|(id, _)| *id);
-            for (id, answer) in answers {
-                let decisions = definitions.document.all_decisions();
-                let decision = decisions.iter().find(|decision| decision.id == *id);
-                let label = decision.map_or(id.as_str(), |d| d.prompt.as_str());
-                let _ = writeln!(display, "\n**{}**\n", literal(label));
-                for line in literal(answer).lines() {
-                    let _ = writeln!(display, "> {line}");
-                }
-            }
-            let mut comments: Vec<_> = revision.review.comments.iter().collect();
-            comments.sort_by_key(|(target, _)| *target);
-            for (target, comment) in comments {
-                if !comment.trim().is_empty() {
-                    let _ = writeln!(display, "\n**Comment: {}**\n", literal(target));
-                    for line in literal(comment).lines() {
-                        let _ = writeln!(display, "> {line}");
-                    }
-                }
-            }
-            display.push_str(if changing {
-                "\nNext: answer the reopened questions, then update the plan before approving implementation.\n"
-            } else {
-                "\nNext: review the updated plan before approving implementation.\n"
-            });
-            return Some(display);
+            return Some((revision, original));
         }
         None
+    }
+
+    /// A view of a journaled response, never a source of approval or submission data.
+    pub fn response_receipt(&self, text: &str) -> Option<ReviewReceipt> {
+        let (revision, original) = self.response_revision(text)?;
+        let changing = revision.review.request_decision_revision;
+        let mut answers = if changing {
+            revision.document.finalized_from.as_ref()?.answers.clone()
+        } else {
+            revision.resolved_answers()
+        };
+        let definitions = if changing {
+            original.unwrap_or(revision)
+        } else {
+            revision
+        };
+        let mut rows = Vec::new();
+        for decision in definitions.document.all_decisions() {
+            if let Some(value) = answers.remove(&decision.id) {
+                rows.push((decision.prompt.clone(), value));
+            }
+        }
+        // Older plans may no longer have the original definitions.
+        let mut remaining: Vec<_> = answers.into_iter().collect();
+        remaining.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.extend(remaining);
+        let mut comments = Vec::new();
+        let mut notes: Vec<_> = revision.review.comments.iter().collect();
+        notes.sort_by_key(|(key, _)| *key);
+        for (label, value) in notes {
+            if label == "Document"
+                && value.starts_with(&format!("# Re: {}\n\n## ", revision.document.title.trim()))
+            {
+                comments.extend(document_notes(value, !rows.is_empty()));
+            } else if !value.trim().is_empty() {
+                comments.push((label.clone(), value.clone()));
+            }
+        }
+        Some(ReviewReceipt {
+            title: revision.document.title.clone(),
+            revision: revision.document.revision_id.clone(),
+            changing,
+            sent: matches!(revision.review.delivery, ResponseDelivery::Sent { .. }),
+            answers: rows,
+            comments,
+        })
     }
 
     pub fn is_delivery(&self, id: u64) -> bool {
@@ -728,4 +779,86 @@ impl PlanStore {
             }
         }
     }
+}
+
+/// Only sent display fields travel to remote transcript readers.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewReceipt {
+    pub title: String,
+    pub revision: String,
+    pub changing: bool,
+    pub sent: bool,
+    pub answers: Vec<(String, String)>,
+    pub comments: Vec<(String, String)>,
+}
+
+// The artifact viewer includes a Markdown recap of the same radio choices
+// and custom answers. Retain comments and any other sections in reading order.
+fn document_notes(document: &str, has_answers: bool) -> Vec<(String, String)> {
+    let mut output = Vec::new();
+    let mut section = "";
+    let mut lines = Vec::new();
+    let flush = |label: &str, lines: &mut Vec<&str>, output: &mut Vec<(String, String)>| {
+        let body = lines.join("\n");
+        lines.clear();
+        let text = body.trim();
+        if text.is_empty()
+            || (has_answers
+                && label == "Decisions"
+                && text.starts_with("1. ")
+                && text.contains("\n   → "))
+        {
+            return;
+        }
+        if label == "Comments" {
+            let mut entries = Vec::new();
+            let mut lines = text.lines().peekable();
+            while let Some(line) = lines.next() {
+                let Some(target) = line.strip_prefix("- **").and_then(|l| l.strip_suffix("**"))
+                else {
+                    entries.clear();
+                    break;
+                };
+                let mut note = Vec::new();
+                while let Some(line) = lines.next_if(|l| l.starts_with("  > ")) {
+                    note.push(&line[4..]);
+                }
+                if note.is_empty() {
+                    entries.clear();
+                    break;
+                }
+                entries.push((target.to_owned(), note.join("\n")));
+            }
+            if !entries.is_empty() {
+                output.extend(entries);
+                return;
+            }
+        }
+        output.push((
+            if label.is_empty() { "Document" } else { label }.to_owned(),
+            text.to_owned(),
+        ));
+    };
+    for line in document.lines().skip(1) {
+        if let Some(title) = line.strip_prefix("## ") {
+            flush(section, &mut lines, &mut output);
+            section = title;
+        } else if !line.starts_with("_Lines that start with “>” and the diffs") {
+            lines.push(line);
+        }
+    }
+    flush(section, &mut lines, &mut output);
+    output
+}
+
+#[test]
+fn retain_freeform_decisions_and_unmatched_recaps() {
+    let custom = "# Re: Design\n\n## Decisions\nCheck this with the team.";
+    assert_eq!(
+        document_notes(custom, true)[0].1,
+        "Check this with the team."
+    );
+    let recap = "# Re: Design\n\n## Decisions\n1. Roll out?\n   → **Today**\n";
+    assert_eq!(document_notes(recap, false).len(), 1);
+    assert!(document_notes(recap, true).is_empty());
 }

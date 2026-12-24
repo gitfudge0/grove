@@ -124,11 +124,7 @@ fn table_markdown(table: &Table, all: bool, cx: &NodeContext) -> Option<String> 
             let cells: Vec<_> = row
                 .children
                 .iter()
-                .map(|cell| {
-                    paragraph(&cell.children, all, cx)
-                        .replace('|', "\\|")
-                        .replace('\n', " ")
-                })
+                .map(|cell| paragraph(&cell.children, all, cx))
                 .collect();
             cells
                 .iter()
@@ -139,7 +135,32 @@ fn table_markdown(table: &Table, all: bool, cx: &NodeContext) -> Option<String> 
     if rows.is_empty() {
         return None;
     }
-    let columns = rows[0].1.len();
+    let mut first = 0;
+    let mut end = rows.iter().map(|(_, cells)| cells.len()).max()?;
+    if !all {
+        // Preserve the original alignment for multi-cell fragments, but
+        // don't copy a table scaffold around a single inline selection.
+        first = rows
+            .iter()
+            .filter_map(|(_, cells)| cells.iter().position(|s| !s.is_empty()))
+            .min()?;
+        end = rows
+            .iter()
+            .filter_map(|(_, cells)| cells.iter().rposition(|s| !s.is_empty()))
+            .max()?
+            + 1;
+        if rows.len() == 1 && end == first + 1 {
+            return Some(std::mem::take(&mut rows[0].1[first]));
+        }
+    }
+    for (_, cells) in &mut rows {
+        cells.resize_with(end, String::new);
+        cells.drain(..first);
+        for cell in cells {
+            *cell = cell.replace('|', "\\|").replace('\n', " ");
+        }
+    }
+    let columns = end - first;
     if rows[0].0 != 0 {
         // Keep body cells in the body without including the unselected heading.
         rows.insert(0, (0, vec![String::new(); columns]));
@@ -148,7 +169,7 @@ fn table_markdown(table: &Table, all: bool, cx: &NodeContext) -> Option<String> 
         1,
         (
             0,
-            (0..columns)
+            (first..end)
                 .map(|column| {
                     match table.column_align(column) {
                         ColumnumnAlign::Left => "---",
@@ -394,4 +415,40 @@ fn escape_block_start(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_selection_emits_only_contributing_cells_and_preserves_inline_marks() {
+        let mut cx = NodeContext::default();
+        let document = crate::text::format::markdown::parse(
+            "| A | B | C |\n| --- | :---: | ---: |\n| first | **héllo** there | last |\n| other | row | ignored |",
+            &mut cx,
+        ).unwrap();
+        let BlockNode::Table(table) = &document.blocks[0] else {
+            panic!("expected table")
+        };
+        let select = |column: usize, value: &str| {
+            let cell = &table.children[1].children[column].children;
+            let mut state = cell.state.lock().unwrap();
+            state.set_text(cell.text().into());
+            state.selection = Some((0..value.len()).into());
+        };
+        assert_eq!(document.selected_text(), "");
+        select(1, "héllo");
+        assert_eq!(document.selected_text(), "héllo\n");
+        assert_eq!(selected_markdown(&document.blocks, false, &cx), "**héllo**");
+        select(1, "héllo there");
+        select(2, "last");
+        assert_eq!(document.selected_text(), "héllo there\tlast\n");
+        assert_eq!(
+            selected_markdown(&document.blocks, false, &cx),
+            "|  |  |\n| :---: | ---: |\n| **héllo** there | last |"
+        );
+        document.clear_selection();
+        assert_eq!(document.selected_text(), "");
+    }
 }

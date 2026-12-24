@@ -690,16 +690,21 @@ fn approval_tray_native_snapshots() {
 #[ignore = "requires macOS Metal renderer; writes fixture screenshots to /tmp"]
 #[cfg(target_os = "macos")]
 fn plan_approval_receipt_native_snapshots() {
-    receipt_snapshots(false)
+    receipt_snapshots(false, false)
 }
 #[test]
 #[ignore = "requires macOS Metal renderer"]
 #[cfg(target_os = "macos")]
 fn feedback_receipt_native_snapshots() {
-    receipt_snapshots(true)
+    receipt_snapshots(true, false)
+}
+#[test]
+#[ignore = "requires macOS Metal renderer"]
+fn plan_review_native_snapshots() {
+    receipt_snapshots(false, true)
 }
 #[cfg(target_os = "macos")]
-fn receipt_snapshots(feedback: bool) {
+fn receipt_snapshots(feedback: bool, review: bool) {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
         crate::platform::test_text_system(),
@@ -742,7 +747,9 @@ fn receipt_snapshots(feedback: bool) {
                         gpui_component::Theme::global_mut(cx).font_size = gpui::px(rem);
                         let session = cx.new(|cx| {
                             CodexSession::from_connection(
-                                if feedback {
+                                if review {
+                                    super::plans_and_reports::plan_review_fixture(provider)
+                                } else if feedback {
                                     let mut state=snapshot();
                                     state.saved.provider=provider;
                                     state.saved.items=vec![json!({"id":"approval-message","type":"userMessage","content":[{"type":"text","text":super::super::feedback_receipt::example()}]})].into();
@@ -771,7 +778,9 @@ fn receipt_snapshots(feedback: bool) {
                     captured.as_ref().unwrap().update(cx, |view, cx| {
                         if details {
                             view.expanded.insert(
-                                if feedback {
+                                if review {
+                                    "plan-review-details-review"
+                                } else if feedback {
                                     "feedback-details-approval-message"
                                 } else {
                                     "approval-details-approval-message"
@@ -787,7 +796,9 @@ fn receipt_snapshots(feedback: bool) {
                 cx.run_until_parked();
                 let path = format!(
                     "/tmp/grove-{}-{provider:?}-{width:.0}-{rem:.0}-{}.png",
-                    if feedback {
+                    if review {
+                        "plan-review"
+                    } else if feedback {
                         "feedback"
                     } else {
                         "plan-approval"
@@ -957,6 +968,15 @@ fn selection_reference_native_snapshots() {
                 json!({"id":"answer", "type":"agentMessage", "text":"I reproduced the loop with 29 changed files. A second refresh started before the first Git read finished, so the panel kept returning to “Loading changes…”.\n\nThe panel now keeps the last confirmed result while it refreshes. A late reply from an older checkout can’t replace the current one.\n\nI’m checking the slow-read case and a second refresh that finishes out of order."}),
             ].into();
             if sent {
+                quote.text = "Also shows none for patients with only conservative care, or who signed up themselves. PR #286 asks for this to be confirmed".into();
+                quote.reply =
+                    "What question should I send my product manager to confirm this behavior?"
+                        .into();
+                quote.additional[0].text = "The server supports that, but the web portal has no inbox page. PR #102 left it out on purpose".into();
+                quote.additional[0].reply = "Was the inbox deferred, or is it out of scope?".into();
+                let table = format!("| Ticket | Ticket says | Code does |\n| --- | --- | --- |\n| SIPX–113, criterion 1 | No procedure is shown only when the patient has no non-cancelled case | {} |\n| Inbox | One row per patient and physician | {} |",quote.text,quote.additional[0].text);
+                state.saved.items =
+                    vec![json!({"id":"answer","type":"agentMessage","text":table})].into();
                 state.saved.items.push(json!({"id":"reply","type":"userMessage","content":[{"type":"text","text":quote.serialize(DRAFT)}]}));
             } else {
                 state.saved.draft = DRAFT.into();

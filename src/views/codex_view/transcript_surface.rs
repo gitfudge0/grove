@@ -176,6 +176,7 @@ impl CodexView {
         // Only the pending jump needs the first child at or after its item.
         let mut jump_child = None;
         let mut message_child = 0;
+        self.receipt_owners.clear();
         let mut rendered_selection_keys = HashSet::new();
         let mut rendered_slot_keys = HashSet::new();
         let mut rendered_header_keys = HashSet::new();
@@ -668,11 +669,14 @@ impl CodexView {
                 message_id
             );
             let receipt = kind == "userMessage"
-                && (codex::echoed_question_pairs(
-                    &message_frame.prepared.item_data[index].text,
-                    &item["groveAnswerLayout"],
-                )
-                .is_some()
+                && (self.plan_review(&message_frame, index).is_some()
+                    || super::reference_prompt(&message_frame.prepared.item_data[index].text)
+                        .is_some()
+                    || codex::echoed_question_pairs(
+                        &message_frame.prepared.item_data[index].text,
+                        &item["groveAnswerLayout"],
+                    )
+                    .is_some()
                     || self
                         .plan_receipt(state, item, &message_frame.prepared.item_data[index].text)
                         .is_some());

@@ -128,6 +128,89 @@ pub(super) fn parse(text: &str) -> Option<Feedback<'_>> {
 
 const PREVIEW_W: f32 = 100.;
 const PREVIEW_H: f32 = 76.;
+pub(super) fn receipt_list() -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .bg(c::BG())
+        .border_1()
+        .border_color(c::BORDER())
+        .rounded(rpx(RADIUS_CONTROL))
+        .px(rpx(SPACE_2XL))
+}
+pub(super) fn receipt_header(glyph: &'static str, title: String, meta: String) -> Div {
+    div().flex().flex_col().gap(rpx(SPACE_2XL)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(rpx(SPACE_XL))
+            .child(
+                div()
+                    .bg(c::BG())
+                    .p(rpx(SPACE_LG))
+                    .border_1()
+                    .border_color(c::BORDER())
+                    .rounded(rpx(RADIUS_CONTROL))
+                    .child(crate::icons::icon(glyph, ICON_MD, c::FG())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(rpx(TEXT_BRAND))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG_DIM())
+                            .child(meta),
+                    ),
+            ),
+    )
+}
+pub(super) fn numbered_row(
+    i: usize,
+    number: u32,
+    body: Div,
+    preview: Option<gpui::AnyElement>,
+) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(rpx(SPACE_XL))
+        .py(rpx(SPACE_2XL))
+        .when(i > 0, |d| d.border_t_1().border_color(c::BORDER()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .size(rpx(SPACE_20))
+                .rounded(rpx(RADIUS_FULL))
+                .bg(c::BG_RAIL())
+                .border_1()
+                .border_color(c::BORDER())
+                .text_size(rpx(TEXT_MICRO))
+                .child(number.to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(rpx(SPACE_LG))
+                .child(body.min_w(rpx(PREVIEW_W)))
+                .children(preview),
+        )
+}
 impl Feedback<'_> {
     fn content(&self, cx: &gpui::App) -> Div {
         let meta = if self.revision.is_empty() {
@@ -135,15 +218,7 @@ impl Feedback<'_> {
         } else {
             format!("Revision {} · {}", self.revision, self.count)
         };
-        let mut list = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .bg(c::BG())
-            .border_1()
-            .border_color(c::BORDER())
-            .rounded(rpx(RADIUS_CONTROL))
-            .px(rpx(SPACE_2XL));
+        let mut list = receipt_list();
         for (i, t) in self.targets.iter().enumerate() {
             let body = div()
                 .min_w_0()
@@ -162,79 +237,18 @@ impl Feedback<'_> {
                         .iter()
                         .map(|note| div().text_size(rpx(TEXT_TITLE)).child(note.clone())),
                 );
-            list = list.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(rpx(SPACE_XL))
-                    .py(rpx(SPACE_2XL))
-                    .when(i > 0, |d| d.border_t_1().border_color(c::BORDER()))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .flex_shrink_0()
-                            .size(rpx(SPACE_20))
-                            .rounded(rpx(RADIUS_FULL))
-                            .bg(c::BG_RAIL())
-                            .border_1()
-                            .border_color(c::BORDER())
-                            .text_size(rpx(TEXT_MICRO))
-                            .child(t.number.to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(rpx(SPACE_LG))
-                            .child(body.min_w(rpx(PREVIEW_W)))
-                            .children(t.area.as_ref().map(|area| {
-                                area.for_receipt(self.hash, t.number, cx)
-                                    .thumbnail_at(PREVIEW_W, PREVIEW_H)
-                            })),
-                    ),
-            );
+            list = list.child(numbered_row(
+                i,
+                t.number,
+                body,
+                t.area.as_ref().map(|area| {
+                    area.for_receipt(self.hash, t.number, cx)
+                        .thumbnail_at(PREVIEW_W, PREVIEW_H)
+                        .into_any_element()
+                }),
+            ));
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(rpx(SPACE_2XL))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(rpx(SPACE_XL))
-                    .child(
-                        div()
-                            .bg(c::BG())
-                            .p(rpx(SPACE_LG))
-                            .border_1()
-                            .border_color(c::BORDER())
-                            .rounded(rpx(RADIUS_CONTROL))
-                            .child(crate::icons::icon("file", ICON_MD, c::FG())),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(rpx(TEXT_BRAND))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(self.title.to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(rpx(TEXT_SMALL))
-                                    .text_color(c::FG_DIM())
-                                    .child(meta),
-                            ),
-                    ),
-            )
+        receipt_header("file", self.title.to_owned(), meta)
             .child(list)
             .children(
                 self.overall
@@ -250,34 +264,15 @@ impl Feedback<'_> {
     ) -> Div {
         let key = format!("feedback-details-{id}");
         let open = view.expanded.contains(&key);
-        let keyboard = key.clone();
         self.content(cx)
-            .child(
-                components::focusable_inline_disclosure(
-                    ("feedback-details", index),
-                    "Target details",
-                )
-                .debug_selector(move || format!("feedback-toggle-{index}"))
-                .w_auto()
-                .justify_start()
-                .gap(rpx(SPACE_SM))
-                .text_size(rpx(TEXT_SMALL))
-                .aria_expanded(open)
-                .focus_visible(|s| s.bg(c::BG_HOVER()))
-                .child(crate::icons::icon(
-                    if open { "chev-down" } else { "chev-right" },
-                    ICON_SM,
-                    c::FG_DIM(),
-                ))
-                .child("Target details")
-                .on_key_down(cx.listener(move |this, event, _, cx| {
-                    if action_key(event) {
-                        this.toggle_expansion(&keyboard, cx);
-                        cx.stop_propagation()
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_expansion(&key, cx))),
-            )
+            .child(disclosure(
+                "feedback",
+                index,
+                key,
+                "Target details",
+                open,
+                cx,
+            ))
             .when(open, |d| {
                 d.child(
                     div()
@@ -289,7 +284,7 @@ impl Feedback<'_> {
             })
     }
 }
-pub(super) fn status() -> Div {
+pub(super) fn status(label: &'static str) -> Div {
     div()
         .flex()
         .items_center()
@@ -297,7 +292,7 @@ pub(super) fn status() -> Div {
         .text_size(rpx(TEXT_SMALL))
         .text_color(c::FG_DIM())
         .child(crate::icons::icon("check", ICON_SM, c::GREEN()))
-        .child("Feedback sent")
+        .child(label)
 }
 
 #[cfg(test)]
@@ -323,4 +318,36 @@ fn feedback_receipt_preserves_context_and_rejects_invalid_messages() {
     assert!(parse(&text.replace("1278", "0")).is_none());
     assert!(parse(&text.replace("3 comments", "4 comments")).is_none());
     assert!(parse("Feedback on artifact x").is_none());
+}
+
+pub(super) fn disclosure(
+    prefix: &'static str,
+    index: usize,
+    key: String,
+    label: &'static str,
+    open: bool,
+    cx: &Context<CodexView>,
+) -> impl IntoElement {
+    let keyboard = key.clone();
+    components::focusable_inline_disclosure((prefix, index), label)
+        .debug_selector(move || format!("{prefix}-toggle-{index}"))
+        .w_auto()
+        .justify_start()
+        .gap(rpx(SPACE_SM))
+        .text_size(rpx(TEXT_SMALL))
+        .aria_expanded(open)
+        .focus_visible(|s| s.bg(c::BG_HOVER()))
+        .child(crate::icons::icon(
+            if open { "chev-down" } else { "chev-right" },
+            ICON_SM,
+            c::FG_DIM(),
+        ))
+        .child(label)
+        .on_key_down(cx.listener(move |this, event, _, cx| {
+            if action_key(event) {
+                this.toggle_expansion(&keyboard, cx);
+                cx.stop_propagation()
+            }
+        }))
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_expansion(&key, cx)))
 }

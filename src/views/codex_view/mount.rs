@@ -425,6 +425,7 @@ impl CodexView {
             reference_expanded: false,
             reference_disclosure_focus: cx.focus_handle(),
             reference_remove_focus: cx.focus_handle(),
+            receipt_owners: HashMap::new(),
             selection_views: HashMap::new(),
             selection_subscriptions: HashMap::new(),
             focus_subscriptions: HashMap::new(),

@@ -52,41 +52,6 @@ pub(super) fn reference_prompt_copy(text: &str) -> String {
     parts.join("\n\n")
 }
 
-pub(super) fn reference_prompt_markdown(text: &str) -> String {
-    let Some((reference, shared)) = reference_prompt(text) else {
-        return text.to_owned();
-    };
-    let mut parts = Vec::new();
-    for passage in reference.passages() {
-        // Keep simple passages compact. Arbitrary Markdown and multiline code
-        // require a literal fence that cannot be closed by the passage.
-        if !passage.text.contains(['\n', '\r'])
-            && passage
-                .text
-                .chars()
-                .all(|c| c.is_alphanumeric() || " ,.!?…:’'–-".contains(c))
-        {
-            parts.push(format!("> ↩ {}", passage.text));
-        } else {
-            let longest = passage
-                .text
-                .split(|ch| ch != '`')
-                .map(str::len)
-                .max()
-                .unwrap_or(0);
-            let fence = "`".repeat(longest.max(2) + 1);
-            parts.push(format!("{fence}text\n{}\n{fence}", passage.text));
-        }
-        if !passage.reply.is_empty() {
-            parts.push(passage.reply.clone());
-        }
-    }
-    if !shared.is_empty() {
-        parts.push(shared.to_owned());
-    }
-    parts.join("\n\n")
-}
-
 impl CodexView {
     pub(super) fn remove_reference(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dashboard_pending {
@@ -145,8 +110,12 @@ impl CodexView {
                     _ => return None,
                 };
                 let key = format!("{}:{}", state.saved.thread_id.as_deref().unwrap_or(""), id);
-                let owner = self.selection_views.get(&key)?;
-                (owner.entity_id() == span.owner).then(|| codex::ReferenceSource {
+                let owns_span = self.receipt_owners.get(&span.owner) == Some(&key)
+                    || self
+                        .selection_views
+                        .get(&key)
+                        .is_some_and(|owner| owner.entity_id() == span.owner);
+                owns_span.then(|| codex::ReferenceSource {
                     message_id: id.to_owned(),
                     role: role.to_owned(),
                 })

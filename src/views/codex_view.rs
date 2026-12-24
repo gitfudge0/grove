@@ -57,6 +57,7 @@ mod message_rows;
 mod plan_receipt;
 mod question_cards;
 mod queued_prompts;
+mod reply_receipt;
 mod request_anchor;
 mod snippets;
 mod submission;
@@ -102,7 +103,7 @@ use minimap::{
     TranscriptMinimap,
 };
 use optimistic_messages::{project_pending_bubbles, BubbleEntrance};
-use references::{reference_prompt, reference_prompt_copy, reference_prompt_markdown};
+use references::{reference_prompt, reference_prompt_copy};
 use responses::{
     hash_transcript_value, response_groups_from, transcript_content_signature, ResponseGroup,
 };
@@ -743,6 +744,7 @@ pub struct CodexView {
     reference_expanded: bool,
     reference_disclosure_focus: FocusHandle,
     reference_remove_focus: FocusHandle,
+    receipt_owners: HashMap<gpui::EntityId, String>,
     selection_views: HashMap<String, Entity<TextViewState>>,
     selection_subscriptions: HashMap<String, Subscription>,
     focus_subscriptions: HashMap<String, (Subscription, Subscription)>,

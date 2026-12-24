@@ -6,13 +6,30 @@ use super::{
     rpx, CodexView,
 };
 use crate::views::{
-    components::inline_disclosure,
-    tokens::{CHROME_CONTROL_H, ICON_SM, RADIUS_GROUP, SPACE_LG, SPACE_SM, TEXT_SMALL},
+    components::{header_control_frame, inline_disclosure},
+    tokens::{
+        CARD_LINE_SM_H, CHROME_CONTROL_H, ICON_MD, ICON_SM, SPACE_LG, SPACE_SM, SPACE_XL,
+        TEXT_BODY, TEXT_SMALL,
+    },
 };
-use gpui::{div, prelude::*, Context, Focusable, Window};
+use gpui::{div, prelude::*, Context, Focusable, ScrollHandle, Window};
+use std::cell::Cell;
 
-const MAX_ATTACHMENT_WIDTH: f32 = 258.;
-const MAX_ROW_HEIGHT: f32 = 3. * CHROME_CONTROL_H + 2. * SPACE_LG;
+const MAX_REPLY_LIST_HEIGHT: f32 = 265.;
+const REPLY_VIEWPORT_SHARE: f32 = 0.32;
+const PREVIEW_LINES: usize = 3;
+
+// Keep preview shaping bounded. The editor and the submitted draft use the
+// original text, including intentional spacing and line breaks.
+fn excerpt(text: &str) -> String {
+    const LIMIT: usize = 512;
+    let mut chars = text.chars();
+    let mut excerpt: String = chars.by_ref().take(LIMIT).collect();
+    if chars.next().is_some() {
+        excerpt.push('…');
+    }
+    excerpt
+}
 
 impl CodexView {
     pub(super) fn attachment_reference(&self) -> Option<&codex::ReferenceDraft> {
@@ -96,19 +113,13 @@ impl CodexView {
         if self.command_output_only() {
             return None;
         }
-        let labels: Vec<_> = self
+        let previews: Vec<_> = self
             .attachment_reference()
             .into_iter()
             .flat_map(|r| r.passages())
-            .map(|p| {
-                p.text
-                    .split_whitespace()
-                    .take(60)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
+            .map(|p| (excerpt(&p.text), excerpt(&p.reply)))
             .collect();
-        if labels.is_empty() && self.removed_reply.is_none() {
+        if previews.is_empty() && self.removed_reply.is_none() {
             return None;
         }
         let mut row = div()
@@ -117,12 +128,36 @@ impl CodexView {
             .w_full()
             .min_w_0()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(rpx(SPACE_LG))
-            .max_h(rpx(MAX_ROW_HEIGHT))
-            .overflow_y_scroll();
-        for (index, label) in labels.into_iter().enumerate() {
+            .flex_col()
+            .border_b_1()
+            .border_color(c::BORDER());
+        // Reveal new replies and keyboard focus changes once, without fighting
+        // manual scrolling while a row retains focus.
+        let scroll_state = window.use_state(cx, |_, _| {
+            (
+                ScrollHandle::new(),
+                Cell::new(previews.len()),
+                Cell::new(None),
+            )
+        });
+        let (scroll, count, _) = scroll_state.read(cx);
+        let added = previews.len() > count.replace(previews.len());
+        let scroll = scroll.clone();
+        let mut focused = None;
+        let mut list = div()
+            .id("reply-list")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .max_h(
+                rpx(MAX_REPLY_LIST_HEIGHT)
+                    .to_pixels(window.rem_size())
+                    .min(window.viewport_size().height * REPLY_VIEWPORT_SHARE),
+            )
+            .overflow_y_scroll()
+            .track_scroll(&scroll);
+        for (index, (quote, answer)) in previews.into_iter().enumerate() {
             let edit_focus = self.ensure_control_focus(&format!("edit-reply-{index}"), window, cx);
             let remove_focus = if index == 0 {
                 self.reference_remove_focus
@@ -132,23 +167,64 @@ impl CodexView {
             } else {
                 self.ensure_control_focus(&format!("remove-reply-{index}"), window, cx)
             };
-            let edit = inline_disclosure(("edit-reply", index), format!("Edit reply to {label}"))
+            if edit_focus.is_focused(window) || remove_focus.is_focused(window) {
+                focused = Some(index);
+            }
+            let empty = answer.is_empty();
+            let edit = inline_disclosure(("edit-reply", index), format!("Edit reply to {quote}"))
                 .debug_selector(move || format!("codex-edit-reference-{index}"))
                 .track_focus(&edit_focus)
                 .tab_index(0)
                 .w_auto()
+                .h_auto()
                 .min_w_0()
-                .flex_shrink(1.)
+                .flex_1()
+                .items_start()
                 .gap(rpx(SPACE_SM))
                 .focus_visible(|s| s.bg(c::BORDER()))
-                .child(crate::icons::icon("reply", ICON_SM, c::FG_DIM()))
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG())
-                        .child(label),
+                        .flex()
+                        .flex_col()
+                        .gap(rpx(SPACE_SM))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("codex-reply-quote-{index}"))
+                                .border_l_2()
+                                .border_color(c::BORDER_STRONG())
+                                .pl(rpx(SPACE_LG))
+                                .text_size(rpx(TEXT_BODY))
+                                .line_height(rpx(CARD_LINE_SM_H))
+                                .line_clamp(PREVIEW_LINES)
+                                .text_ellipsis()
+                                .child(quote),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(move || format!("codex-reply-answer-{index}"))
+                                .pl(rpx(SPACE_XL))
+                                .text_size(rpx(if empty { TEXT_SMALL } else { TEXT_BODY }))
+                                .line_height(rpx(CARD_LINE_SM_H))
+                                .line_clamp(PREVIEW_LINES)
+                                .text_ellipsis()
+                                .when(!empty, |d| d.text_color(c::FG()))
+                                .child(if empty {
+                                    "Add an answer…".to_owned()
+                                } else {
+                                    answer
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .size(rpx(CHROME_CONTROL_H))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(crate::icons::icon("edit", ICON_MD, c::FG_DIM())),
                 )
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.edit_reference(index, window, cx)),
@@ -162,7 +238,7 @@ impl CodexView {
                     }),
                 );
             let remove =
-                inline_disclosure(("remove-reply", index), "Remove reply")
+                header_control_frame(("remove-reply", index), "Remove reply", c::BG_HOVER())
                     .debug_selector(move || {
                         if index == 0 {
                             "codex-remove-reference".to_string()
@@ -174,7 +250,7 @@ impl CodexView {
                     .tab_stop(true)
                     .tab_index(0)
                     .focus_visible(|s| s.bg(c::BORDER()))
-                    .child(crate::icons::icon("close", ICON_SM, c::FG_DIM()))
+                    .child(crate::icons::icon("close", ICON_MD, c::FG_DIM()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.remove_attachment(index, window, cx)
                     }))
@@ -186,22 +262,28 @@ impl CodexView {
                             }
                         },
                     ));
-            row = row.child(
-                div().min_w_0().max_w_full().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .max_w(rpx(MAX_ATTACHMENT_WIDTH))
-                        .min_w_0()
-                        .rounded(rpx(RADIUS_GROUP))
-                        .bg(c::BG_HOVER())
-                        .px(rpx(SPACE_SM))
-                        .gap(rpx(SPACE_SM))
-                        .child(edit)
-                        .child(remove),
-                ),
+            list = list.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_start()
+                    .py(rpx(SPACE_LG))
+                    .when(index > 0, |d| d.border_t_1().border_color(c::BORDER()))
+                    .gap(rpx(SPACE_SM))
+                    .child(edit)
+                    .child(remove),
             );
         }
+        let previous = scroll_state.read(cx).2.replace(focused);
+        if let Some(index) = focused.filter(|_| focused != previous) {
+            scroll.scroll_to_item(index);
+        } else if added {
+            scroll.scroll_to_bottom();
+        }
+        row = row.child(list);
+        // Keep undo visible even when the removed item was deep in the list.
         if self.removed_reply.is_some() {
             let focus = self.ensure_control_focus("undo-reply-removal", window, cx);
             row = row.child(
@@ -211,6 +293,8 @@ impl CodexView {
                     .tab_index(0)
                     .w_auto()
                     .text_size(rpx(TEXT_SMALL))
+                    .gap(rpx(SPACE_SM))
+                    .child(crate::icons::icon("restore", ICON_SM, c::FG_DIM()))
                     .child("Undo removal")
                     .focus_visible(|s| s.bg(c::BORDER()))
                     .on_click(

@@ -15,7 +15,7 @@ use gpui::{
 use crate::{WindowExt as _, tooltip::Tooltip};
 
 use super::{
-    inline::{Inline, InlineState},
+    inline::{CellBounds, Inline, InlineState},
     node::LinkMark,
 };
 
@@ -29,6 +29,7 @@ pub(super) struct InlineFlow {
     items: Vec<InlineFlowItem>,
     fragment_states: FragmentStates,
     paragraph_state: Arc<Mutex<InlineState>>,
+    cell: Option<CellBounds>,
 }
 
 pub(super) enum InlineFlowItem {
@@ -115,12 +116,14 @@ impl InlineFlow {
         items: Vec<InlineFlowItem>,
         fragment_states: FragmentStates,
         paragraph_state: Arc<Mutex<InlineState>>,
+        cell: Option<CellBounds>,
     ) -> Self {
         Self {
             id: id.into(),
             items,
             fragment_states,
             paragraph_state,
+            cell,
         }
     }
 
@@ -375,8 +378,9 @@ impl Element for InlineFlow {
                         state.set_text(text);
                     }
 
-                    let mut element =
-                        Inline::new(elements.len(), state, links, highlights).into_any_element();
+                    let mut element = Inline::new(elements.len(), state, links, highlights)
+                        .in_cell(self.cell.clone())
+                        .into_any_element();
                     element.prepaint_as_root(
                         bounds.origin + origin,
                         size(

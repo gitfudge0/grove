@@ -60,9 +60,14 @@ impl ConversationState {
                 Some("userMessage" | "agentMessage") => {
                     let text = grove_core::provider::item_text(item);
                     let approval = super::artifacts::approval(&s.saved, item, &text);
+                    let review = if item["type"] == "userMessage" {
+                        s.saved.rich_plans.response_receipt(&text)
+                    } else {
+                        None
+                    };
                     // A receipt must always disclose the exact payload. Larger
                     // messages still obey the total recent-history byte budget.
-                    let mut text = if approval.is_some() {
+                    let mut text = if approval.is_some() || review.is_some() {
                         text
                     } else {
                         text.chars().take(32000).collect::<String>()
@@ -95,6 +100,9 @@ impl ConversationState {
                     } else if item["type"] == "userMessage" {
                         let mut row = json!({"type":"userMessage","id":item["id"],"content":[{"type":"text","text":text}]});
                         super::history::project_answer(item, &text, &mut row);
+                        if let Some(receipt) = review {
+                            row["grovePlanReview"] = json!(receipt);
+                        }
                         if let Some(receipt) = approval {
                             row["groveApproval"] = receipt;
                         }

@@ -9,7 +9,7 @@ use std::cell::RefCell;
 
 pub(super) struct MessageFrame {
     pub rich_messages: Rc<RichMessageIndex>,
-    pub review_display: Rc<RefCell<HashMap<usize, Option<String>>>>,
+    pub review_display: super::plan_receipt::ReviewCache,
     pub state: Rc<codex::Snapshot>,
     pub prepared: Rc<PreparedTranscript>,
     pub initial_transcript: bool,

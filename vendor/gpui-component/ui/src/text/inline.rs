@@ -18,6 +18,34 @@ use crate::{
     text::TextViewMultiClickKind, text::node::LinkMark, text::selection::word_range_at,
 };
 
+/// All columns in a row share vertical space. Compare the row first, then
+/// the column, before applying ordinary per-line hit testing inside a cell.
+/// Row bounds are captured in prepaint, after sizing and horizontal scrolling.
+#[derive(Clone)]
+pub(super) struct CellBounds {
+    pub row: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    pub column: usize,
+}
+
+impl CellBounds {
+    fn project(&self, endpoint: Point<Pixels>) -> Point<Pixels> {
+        let row = self.row.borrow();
+        let Some(cell) = row.get(self.column) else {
+            return endpoint;
+        };
+        if endpoint.y < cell.top() || endpoint.y >= cell.bottom() {
+            return endpoint;
+        }
+        if endpoint.x < cell.left() {
+            return point(endpoint.x, cell.top() - px(1.));
+        }
+        if endpoint.x >= cell.right() {
+            return point(endpoint.x, cell.bottom());
+        }
+        endpoint
+    }
+}
+
 /// All text in TextView (including the CodeBlock) uses this for text rendering.
 pub(super) struct Inline {
     id: ElementId,
@@ -25,6 +53,7 @@ pub(super) struct Inline {
     links: Rc<Vec<(Range<usize>, LinkMark)>>,
     highlights: Arc<[(Range<usize>, HighlightStyle)]>,
     styled_text: Rc<RefCell<StyledText>>,
+    cell: Option<CellBounds>,
     cache_layout: bool,
     cached_extent: Option<gpui::Size<Pixels>>,
     extent: Option<Rc<Cell<Option<gpui::Size<Pixels>>>>>,
@@ -230,6 +259,7 @@ impl Inline {
             highlights: highlights.into(),
             text: text.clone(),
             styled_text: Rc::new(RefCell::new(StyledText::new(text))),
+            cell: None,
             cache_layout: false,
             cached_extent: None,
             extent: None,
@@ -237,6 +267,11 @@ impl Inline {
             code_paint: None,
             state,
         }
+    }
+
+    pub(super) fn in_cell(mut self, cell: Option<CellBounds>) -> Self {
+        self.cell = cell;
+        self
     }
 
     pub(super) fn cache_layout(mut self) -> Self {
@@ -313,6 +348,10 @@ impl Inline {
         let Some((selection_start, selection_end)) = text_view_state.selection_points(window, cx)
         else {
             return (is_selectable, false, None);
+        };
+        let (selection_start, selection_end) = match &self.cell {
+            Some(cell) => (cell.project(selection_start), cell.project(selection_end)),
+            None => (selection_start, selection_end),
         };
         let line_height = window.line_height();
         let mask_bounds = window.content_mask().bounds;
@@ -1469,6 +1508,44 @@ mod tests {
             elapsed < std::time::Duration::from_millis(250),
             "took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn table_selection_follows_cell_order_even_when_dragging_upwards() {
+        let row = std::rc::Rc::new(std::cell::RefCell::new(
+            [0., 100., 200.]
+                .map(|x| Bounds::new(point(px(x), px(0.)), size(px(100.), px(30.))))
+                .to_vec(),
+        ));
+        // Sample one glyph on each of three wrapped lines in each column.
+        let hit = |from, to| {
+            [0, 1, 2].map(|column| {
+                let cell = super::CellBounds {
+                    row: row.clone(),
+                    column,
+                };
+                [0., 10., 20.].map(|y| {
+                    point_in_text_selection(
+                        point(px(column as f32 * 100. + 10.), px(y)),
+                        px(6.),
+                        cell.project(from),
+                        cell.project(to),
+                        px(10.),
+                    )
+                })
+            })
+        };
+        let start = point(px(107.), px(4.));
+        let end = point(px(121.), px(25.));
+        assert_eq!(hit(start, end), [[false; 3], [true; 3], [false; 3]]);
+        assert_eq!(hit(start, end), hit(end, start));
+        let start = point(px(7.), px(22.));
+        let end = point(px(222.), px(7.));
+        assert_eq!(
+            hit(start, end),
+            [[false, false, true], [true; 3], [true, false, false]]
+        );
+        assert_eq!(hit(start, end), hit(end, start));
     }
 
     #[test]

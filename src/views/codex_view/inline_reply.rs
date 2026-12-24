@@ -15,6 +15,7 @@ use gpui_component::WindowExt as _;
 
 const EDITOR_WIDTH: f32 = 432.;
 const EDITOR_HEIGHT: f32 = 122.;
+const QUOTE_MAX_HEIGHT: f32 = 92.;
 const ANCHOR_INDENT: f32 = 48.;
 
 pub(super) fn placement(
@@ -380,7 +381,11 @@ impl CodexView {
             let width = rpx(EDITOR_WIDTH)
                 .to_pixels(window.rem_size())
                 .min(pane.size.width);
-            let height = rpx(EDITOR_HEIGHT).to_pixels(window.rem_size());
+            let quote_height = rpx(QUOTE_MAX_HEIGHT).to_pixels(window.rem_size()).min(
+                (pane.size.height - rpx(EDITOR_HEIGHT + SPACE_SM).to_pixels(window.rem_size()))
+                    .max(gpui::px(0.)),
+            );
+            let height = rpx(EDITOR_HEIGHT + SPACE_SM).to_pixels(window.rem_size()) + quote_height;
             let anchor = self
                 .reply_point(&editor.passage, editor.position.as_ref(), window, cx)
                 .filter(|point| pane.contains(point))
@@ -429,22 +434,12 @@ impl CodexView {
                                     .text_size(rpx(TEXT_SMALL))
                                     .text_color(c::FG_DIM())
                                     .child(crate::icons::icon("reply", ICON_MD, c::BLUE()))
-                                    .child(format!("Replying to {title} ·"))
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_color(c::FG())
-                                            .child(
-                                                editor
-                                                    .passage
-                                                    .text
-                                                    .lines()
-                                                    .next()
-                                                    .unwrap_or_default()
-                                                    .to_owned(),
-                                            ),
+                                            .child(format!("Replying to {title}")),
                                     )
                                     .child(
                                         header_control("inline-reply-close", "Close reply")
@@ -457,6 +452,20 @@ impl CodexView {
                                                 close(this, window, cx)
                                             })),
                                     ),
+                            )
+                            .child(
+                                div()
+                                    .id("inline-reply-quote")
+                                    .debug_selector(|| "inline-reply-quote".into())
+                                    .min_w_0()
+                                    .max_h(quote_height)
+                                    .overflow_y_scroll()
+                                    .border_l_2()
+                                    .border_color(c::BORDER_STRONG())
+                                    .pl(rpx(SPACE_LG))
+                                    .text_size(rpx(crate::views::tokens::TEXT_BODY))
+                                    .text_color(c::FG_DIM())
+                                    .child(editor.passage.text.clone()),
                             )
                             .child(
                                 Input::new(&editor.input)

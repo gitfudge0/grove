@@ -6,6 +6,7 @@ mod chapters;
 pub use chapters::*;
 mod import;
 mod review;
+pub use review::ReviewReceipt;
 
 pub use import::{import_completed, plan_roots, retry_import};
 

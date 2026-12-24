@@ -5,9 +5,9 @@ use super::measured_tool;
 use super::{
     action_key, attachment_preview, c, codex, copy_control, header_control_frame,
     header_control_with_label_tooltip, image_from_url, is_tool_item, markdown_style, measured_slot,
-    reference_prompt_copy, reference_prompt_markdown, relative_message_time, rpx, shimmer_label,
-    snippet_shell_supported, snippets, tool_activity_icon, tool_activity_summary, tool_detail,
-    tool_expansion_key, tool_failed, tool_is_running, tool_summary, tooltip, transcript_action,
+    reference_prompt_copy, relative_message_time, rpx, shimmer_label, snippet_shell_supported,
+    snippets, tool_activity_icon, tool_activity_summary, tool_detail, tool_expansion_key,
+    tool_failed, tool_is_running, tool_summary, tooltip, transcript_action,
     truncation_safe_label_width, Action, CodexView, PreparedItem, Rc, TextView, TextViewState,
     CHAT_MAX_W, TOOL_DETAIL_MAX_H, USER_BUBBLE_MAX_W,
 };
@@ -393,30 +393,11 @@ impl CodexView {
                 })
             });
         let text = if tool { data.detail() } else { text };
-        let text = if kind == "userMessage" && approval.is_none() {
-            frame
-                .review_display
-                .borrow_mut()
-                .entry(index)
-                .or_insert_with(|| state.saved.rich_plans.response_display_text(&text))
-                .clone()
-                .map_or(text.clone(), gpui::SharedString::from)
-        } else {
-            text
-        };
+        let review = self.plan_review(frame, index);
         let copy = if kind == "userMessage" && approval.is_none() {
             gpui::SharedString::from(reference_prompt_copy(&text))
         } else {
             text.clone()
-        };
-        const REPLY_BUBBLE_MAX_W: f32 = 480.;
-        let is_reply =
-            kind == "userMessage" && approval.is_none() && super::reference_prompt(&text).is_some();
-        let text = if is_reply {
-            row = row.max_w(rpx(REPLY_BUBBLE_MAX_W)).ml_auto();
-            gpui::SharedString::from(reference_prompt_markdown(&text))
-        } else {
-            text
         };
         let text = if kind == "agentMessage" && state.status.busy() && !cx.reduce_motion() {
             let key = item["id"]
@@ -468,6 +449,9 @@ impl CodexView {
             }
             text
         };
+        let reply = (kind == "userMessage" && approval.is_none())
+            .then(|| super::reference_prompt(&text))
+            .flatten();
         let toggle = id.clone();
         if let Some(pairs) = &question_pairs {
             row = row.child(
@@ -577,8 +561,30 @@ impl CodexView {
                             )),
                         )
                     })
+                    .when(item["localPending"] != true, |row| {
+                        row.when_some(reply.as_ref(), |row, (draft, _)| {
+                            row.child(super::feedback_receipt::status(
+                                if draft.additional.is_empty() {
+                                    "Reply sent"
+                                } else {
+                                    "Replies sent"
+                                },
+                            ))
+                        })
+                    })
+                    .when_some(review.as_ref(), |row, review| {
+                        row.when(review.sent && item["localPending"] != true, |row| {
+                            row.child(super::feedback_receipt::status(if review.changing {
+                                "Changes requested"
+                            } else if review.answers.is_empty() {
+                                "Feedback sent"
+                            } else {
+                                "Answers sent"
+                            }))
+                        })
+                    })
                     .when(feedback.is_some(), |row| {
-                        row.child(super::feedback_receipt::status())
+                        row.child(super::feedback_receipt::status("Feedback sent"))
                     })
                     .when(kind != "userMessage", |row| {
                         row.child(copy_control("codex-copy", "Copy message", copy.clone()))
@@ -592,8 +598,19 @@ impl CodexView {
             let html_extensions = self
                 .html
                 .update(cx, |html, cx| html.extensions(&html_message, cx));
-            if let Some(feedback) = feedback {
+            if let Some(review) = review {
+                row = row.child(self.render_plan_review(&review, index, &id, &text, cx));
+            } else if let Some(feedback) = feedback {
                 row = row.child(feedback.render(self, index, &id, cx));
+            } else if let Some((draft, shared)) = &reply {
+                row = row.child(self.render_reply_receipt(
+                    frame,
+                    index,
+                    &id,
+                    (draft, shared),
+                    window,
+                    cx,
+                ));
             } else if let Some(receipt) = &approval {
                 row = row.child(self.render_plan_receipt(receipt, index, cx));
                 if self.expanded.contains(&format!("approval-details-{id}")) {
@@ -651,10 +668,7 @@ impl CodexView {
                                 owner
                             };
                             owner.update(cx, |owner, cx| owner.set_text_incremental(&text, cx));
-                            let mut style = markdown_style(window);
-                            if is_reply {
-                                style.paragraph_gap = rpx(SPACE_SM);
-                            }
+                            let style = markdown_style(window);
                             let view = TextView::new(&owner)
                                 .markdown_extensions(html_extensions)
                                 .style(style)

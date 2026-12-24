@@ -252,3 +252,128 @@ impl CodexView {
         cx.notify();
     }
 }
+
+use grove_core::rich_plan::ReviewReceipt;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+pub(super) type ReviewCache = Rc<RefCell<HashMap<usize, Option<Rc<ReviewReceipt>>>>>;
+
+impl CodexView {
+    pub(super) fn plan_review(
+        &self,
+        frame: &super::measured_slot::MessageFrame,
+        index: usize,
+    ) -> Option<Rc<ReviewReceipt>> {
+        let data = &frame.prepared.item_data[index];
+        if data.source["type"] != "userMessage" || !data.text.starts_with("# Plan review: ") {
+            return None;
+        }
+        frame
+            .review_display
+            .borrow_mut()
+            .entry(index)
+            .or_insert_with(|| {
+                if self.remote_target.is_some() {
+                    serde_json::from_value(data.source.get("grovePlanReview")?.clone())
+                        .ok()
+                        .map(Rc::new)
+                } else {
+                    frame
+                        .state
+                        .saved
+                        .rich_plans
+                        .response_receipt(&data.text)
+                        .map(Rc::new)
+                }
+            })
+            .clone()
+    }
+
+    pub(super) fn render_plan_review(
+        &self,
+        review: &ReviewReceipt,
+        index: usize,
+        id: &str,
+        raw: &str,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        use super::feedback_receipt::{disclosure, numbered_row, receipt_header, receipt_list};
+        let mut meta = vec![format!("Revision {}", review.revision)];
+        for (n, label) in [
+            (
+                review.answers.len(),
+                if review.changing {
+                    "previous answer"
+                } else {
+                    "answer"
+                },
+            ),
+            (review.comments.len(), "comment"),
+        ] {
+            if n != 0 {
+                meta.push(format!("{n} {label}{}", if n == 1 { "" } else { "s" }));
+            }
+        }
+        let mut list = receipt_list();
+        for (i, (label, body)) in review.answers.iter().chain(&review.comments).enumerate() {
+            let context = if i < review.answers.len() {
+                label.clone()
+            } else if label == "Document" {
+                "Comment".to_owned()
+            } else {
+                format!("Comment · {label}")
+            };
+            let row = div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(rpx(SPACE_SM))
+                .child(
+                    div()
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(context),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("plan-review-answer-{index}-{i}"))
+                        .text_size(rpx(TEXT_TITLE))
+                        .child(body.clone()),
+                );
+            list = list.child(numbered_row(i, (i + 1) as u32, row, None));
+        }
+        let key = format!("plan-review-details-{id}");
+        let open = self.expanded.contains(&key);
+        receipt_header("file", review.title.clone(), meta.join(" · "))
+            .debug_selector(move || format!("plan-review-{index}"))
+            .when(review.changing, |d| {
+                d.child(
+                    div()
+                        .text_size(rpx(TEXT_SMALL))
+                        .child("Reopen these decisions for review."),
+                )
+            })
+            .when(
+                !review.answers.is_empty() || !review.comments.is_empty(),
+                |d| d.child(list),
+            )
+            .child(disclosure(
+                "plan-review",
+                index,
+                key,
+                "Message details",
+                open,
+                cx,
+            ))
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .debug_selector(move || format!("plan-review-details-{index}"))
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(raw.to_owned()),
+                )
+            })
+    }
+}
