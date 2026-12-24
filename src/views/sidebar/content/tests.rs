@@ -684,15 +684,9 @@ fn title_first_header_fixture(
     }
     let header = bounds(cx, "terminal-header-1");
     let logo = bounds(cx, "session-header-provider-mark");
-    let toggle_space = if cfg!(target_os = "macos") {
-        0.
-    } else {
-        CHROME_CONTROL_H + 2. * SIDEBAR_CONTENT_INSET
-    };
-    assert_eq!(
-        logo.left() - header.left(),
-        gpui::px(SPACE_3XL + toggle_space)
-    );
+    // The open panel gives the session its own row, clear of the toggle.
+    assert_eq!(header.top(), bounds(cx, "session-pane").top());
+    assert_eq!(logo.left() - header.left(), gpui::px(SPACE_3XL));
     let natural_title = bounds(cx, "session-header-title-1").size.width;
     let full_status = bounds(cx, "session-header-status-1").size.width;
 
