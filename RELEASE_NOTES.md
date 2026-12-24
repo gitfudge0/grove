@@ -1,3 +1,22 @@
+# Grove 1.3.0
+
+## Connected computers
+
+- Pair Grove desktops with a six-digit code and host approval. Find nearby computers on your local network or Tailscale, and reconnect to saved computers from Grove.
+- Start agent sessions and terminals on a connected computer. Browse its worktrees, files, changes, and artifacts from the desktop app.
+- Keep agents and terminals running on the Grove host when the desktop window closes. Open the same workspace in a browser after approving access from Grove.
+
+## Workspaces and conversations
+
+- Switch between workspaces horizontally and sessions vertically in the Activity switcher. Select worktrees across projects from the composer.
+- Open tasks, changes, files, and session artifacts in the full-height side pane. See the project and worktree beneath the conversation title.
+- Reply to multiple transcript selections in one message. Review grouped replies and plan answers, and answer longer questions in a panel that adapts to the available space.
+
+## Artifact feedback
+
+- Comment on selected text or areas of a published HTML artifact, review the comments together, and send feedback to the conversation that published it.
+- Open the published revision from the conversation and track whether the provider accepted the feedback.
+
 # Grove 1.2.3
 
 ## Artifacts and plans
