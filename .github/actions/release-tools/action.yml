@@ -6,6 +6,10 @@ runs:
     - id: tool
       shell: bash
       run: |
+        if [ "$RUNNER_OS" = Linux ]; then
+          . /etc/os-release
+          echo "runtime=-${ID}-${VERSION_ID}" >> "$GITHUB_OUTPUT"
+        fi
         if [ "$RUNNER_OS" = Windows ]; then
           echo 'name=cargo-wix' >> "$GITHUB_OUTPUT"
           echo 'version=0.3.9' >> "$GITHUB_OUTPUT"
@@ -19,7 +23,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ~/.cargo/bin/${{ steps.tool.outputs.file }}
-        key: ${{ steps.tool.outputs.name }}-${{ steps.tool.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+        key: ${{ steps.tool.outputs.name }}-${{ steps.tool.outputs.version }}-${{ runner.os }}-${{ runner.arch }}${{ steps.tool.outputs.runtime }}
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
@@ -30,4 +34,4 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: ~/.cargo/bin/${{ steps.tool.outputs.file }}
-        key: ${{ steps.tool.outputs.name }}-${{ steps.tool.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+        key: ${{ steps.tool.outputs.name }}-${{ steps.tool.outputs.version }}-${{ runner.os }}-${{ runner.arch }}${{ steps.tool.outputs.runtime }}

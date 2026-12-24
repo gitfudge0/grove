@@ -5,12 +5,9 @@ $probe = Join-Path ([System.IO.Path]::GetTempPath()) ('grove-inline-html-windows
 New-Item -ItemType Directory -Force (Join-Path $probe 'src') | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'verify-inline-html-windows.rs') (Join-Path $probe 'src/main.rs') -Force
 Copy-Item (Join-Path $repo 'src/platform/inline_html_windows.rs') (Join-Path $probe 'src/inline_html_windows.rs') -Force
-# Probe-only accessors are appended to the copied module. Production's only web
+# A probe-only accessor is appended to the copied module. Production's only web
 # message is the validated integrated-report wheel bridge.
 Add-Content (Join-Path $probe 'src/inline_html_windows.rs') @'
-pub fn probe_focus(document: &Document) {
-    unsafe { document.state.view.borrow().as_ref().unwrap().controller().MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC).unwrap(); }
-}
 pub fn probe_native(document: &Document) -> ICoreWebView2 {
     document.state.view.borrow().as_ref().unwrap().webview()
 }

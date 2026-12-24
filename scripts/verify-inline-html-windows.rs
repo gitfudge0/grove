@@ -343,7 +343,7 @@ fn main() {
     unsafe {
         let _ = DeleteObject(region.into());
     }
-    backend::probe_focus(&document);
+    document.focus();
     eprintln!("WebView2 probe: checking keyboard focus and file chooser");
     evaluate(&document, "document.getElementById('edit').focus()");
     eprintln!("WebView2 probe: sending editor character");
@@ -363,7 +363,7 @@ fn main() {
         parent,
         "composer handoff failed to restore native host focus"
     );
-    backend::probe_focus(&document);
+    document.focus();
     evaluate(&document, "focusFile()");
     // If interception fails, a native chooser can enter a modal loop inside
     // DispatchMessageW, preventing the assertion below from running. Watch
@@ -430,7 +430,7 @@ fn main() {
         !escaped_popup.load(std::sync::atomic::Ordering::Relaxed),
         "closed-shadow file chooser escaped native interception"
     );
-    backend::probe_focus(&document);
+    document.focus();
     evaluate(&document, "focusFrameFile()");
     eprintln!("WebView2 probe: activating same-origin iframe file input");
     unsafe {

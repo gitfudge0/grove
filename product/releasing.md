@@ -46,6 +46,11 @@ before Grove compilation, so cancelling a build does not discard completed tool
 installation. Both macOS jobs use the same host-tool cache. Cold concurrent jobs
 can still compile the same tool if no cache exists yet; warming avoids that cost.
 
+Build the Linux installer and its packaging tool on Ubuntu 24.04. Keep the
+runner pinned in both workflows so an image update cannot silently raise the
+glibc requirement. Compiled Linux caches include the OS version. Bundling
+runs the extracted executable with `--version` before retaining the installer.
+
 ## Publish prepared installers
 
 Publication remains an explicit action:

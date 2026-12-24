@@ -41,8 +41,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Build the .deb on the supported glibc baseline. A newer builder can
+        # link symbols that are missing from an otherwise supported desktop.
         # Recovery runs reuse the tagged sources and leave completed bundles alone.
-        include: ${{ fromJSON(inputs.platform == 'macos-x86_64' && '[{"os":"macos","arch":"x86_64","runner":"macos-latest","format":"osx","target":"x86_64-apple-darwin"}]' || '[{"os":"macos","arch":"arm64","runner":"macos-latest","format":"osx"},{"os":"macos","arch":"x86_64","runner":"macos-latest","format":"osx","target":"x86_64-apple-darwin"},{"os":"linux","arch":"amd64","runner":"ubuntu-latest","format":"deb"},{"os":"windows","arch":"x86_64","runner":"windows-latest"}]') }}
+        include: ${{ fromJSON(inputs.platform == 'macos-x86_64' && '[{"os":"macos","arch":"x86_64","runner":"macos-latest","format":"osx","target":"x86_64-apple-darwin"}]' || '[{"os":"macos","arch":"arm64","runner":"macos-latest","format":"osx"},{"os":"macos","arch":"x86_64","runner":"macos-latest","format":"osx","target":"x86_64-apple-darwin"},{"os":"linux","arch":"amd64","runner":"ubuntu-24.04","format":"deb"},{"os":"windows","arch":"x86_64","runner":"windows-latest"}]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,13 +84,15 @@ jobs:
 
       - name: Cache compiled release artifacts
         uses: actions/cache@v4
+        env:
+          CACHE_PLATFORM: ${{ matrix.os == 'linux' && matrix.runner || matrix.os }}
         with:
           path: target
-          key: release-${{ matrix.os }}-${{ matrix.arch }}-v3-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ github.sha }}-${{ inputs.source_tag }}
+          key: release-${{ env.CACHE_PLATFORM }}-${{ matrix.arch }}-v3-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ github.sha }}-${{ inputs.source_tag }}
           restore-keys: |
-            release-${{ matrix.os }}-${{ matrix.arch }}-v3-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-
-            release-${{ matrix.os }}-${{ matrix.arch }}-v3-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
-            release-${{ matrix.os }}-${{ matrix.arch }}-v2-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}-
+            release-${{ env.CACHE_PLATFORM }}-${{ matrix.arch }}-v3-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-
+            release-${{ env.CACHE_PLATFORM }}-${{ matrix.arch }}-v3-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
+            release-${{ env.CACHE_PLATFORM }}-${{ matrix.arch }}-v2-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}-
           # Cargo validates fingerprints after restoration, including toolchain,
           # profile and dependency changes. Version bumps retain reusable crates.
 
@@ -110,7 +114,7 @@ jobs:
           #                        so a future non-dlopen build does not break
           #   rsvg/ssl/pkg-config  unchanged (bundling + TLS)
           #   dpkg                 cargo-bundle shells out to it for the .deb
-          #                        this job ships; preinstalled on ubuntu-latest
+          #                        this job ships; preinstalled on the runner
           #                        but named explicitly so an image change can't
           #                        silently break the Linux release artifact
           # Vulkan is loaded at runtime by ash; this job never opens a window,
@@ -185,6 +189,8 @@ jobs:
             DEB_TEMP="$(mktemp -d)"
             trap 'rm -rf -- "$DEB_TEMP"' EXIT
             dpkg-deb --raw-extract "$DEB" "$DEB_TEMP/package"
+            # Run the packaged executable so missing symbols also fail the job.
+            "$DEB_TEMP/package/usr/bin/grove" --version | grep -Fx "Grove $VERSION"
             dpkg-deb --build --root-owner-group -Zxz -z6 "$DEB_TEMP/package" "$OUT/Grove-${VERSION}-linux-amd64.deb"
             echo "Built $OUT/Grove-${VERSION}-linux-amd64.deb"
           fi
