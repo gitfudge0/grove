@@ -509,7 +509,7 @@ impl CodexSession {
         });
         self.drain_deferred(cx);
         self.validate_draft_catalog()?;
-        let mut saved = self.state.saved.clone();
+        let mut saved = self.state.dashboard_launch_session();
         saved.project = project;
         saved.cwd = cwd;
         let pending_title = saved

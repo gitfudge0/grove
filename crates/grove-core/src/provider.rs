@@ -469,6 +469,34 @@ impl SavedSession {
     }
 }
 impl Snapshot {
+    /// A selected model can have a different effort from the thread default.
+    /// Carry the displayed choice into that session without changing the draft.
+    pub fn dashboard_launch_session(&self) -> SavedSession {
+        let mut saved = self.saved.clone();
+        if saved.provider != Provider::Codex
+            || saved.composer.model.is_none()
+            || saved.composer.effort.is_some()
+            || saved.composer.reset_to_configured
+        {
+            return saved;
+        }
+        let Some(effort) = self.resolved_effort.as_deref() else {
+            return saved;
+        };
+        if self
+            .speed_model()
+            .and_then(|model| model["supportedReasoningEfforts"].as_array())
+            .is_some_and(|choices| {
+                choices
+                    .iter()
+                    .any(|choice| choice["reasoningEffort"].as_str() == Some(effort))
+            })
+        {
+            saved.composer.effort = Some(effort.to_owned());
+        }
+        saved
+    }
+
     /// Includes requests accepted locally but not yet acknowledged by the provider.
     pub fn provider_work_active(&self) -> bool {
         self.status.busy() || self.turn_id.is_some() || self.compacting || self.compact_requested

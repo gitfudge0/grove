@@ -163,6 +163,66 @@ fn speed_persistence_migration_and_catalog_request_fields() {
 }
 
 #[test]
+fn dashboard_effort_survives_a_different_thread_default() {
+    let mut draft = saved();
+    draft.thread_id = None;
+    draft.composer.model = Some("gpt-6.3-astra".into());
+    let mut draft = Snapshot::new(draft);
+    draft.resolved_effort = Some("medium".into());
+    draft.models = vec![json!({
+        "model":"gpt-6.3-astra",
+        "supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"persistent"}]
+    })]
+    .into();
+    let mut actor = actor();
+    actor.state = Snapshot::new(draft.dashboard_launch_session());
+    actor.pending.insert(
+        1,
+        Request {
+            kind: Pending::Thread,
+            deadline: Instant::now() + Duration::from_secs(30),
+        },
+    );
+    actor
+        .message(json!({"id":1,"result":{
+            "thread":{"id":"new-thread"}, "model":"gpt-6.3-astra","reasoningEffort":"persistent"
+        }}))
+        .unwrap();
+    assert_eq!(actor.turn_params(vec![])["effort"], "medium");
+    assert_eq!(actor.state.effort.as_deref(), Some("medium"));
+    assert!(draft.saved.composer.effort.is_none());
+}
+
+#[test]
+fn dashboard_effort_respects_manual_choices_and_provider_defaults() {
+    let mut draft = Snapshot::new(saved());
+    draft.saved.thread_id = None;
+    draft.resolved_model = Some("astra".into());
+    draft.resolved_effort = Some("medium".into());
+    draft.models = vec![json!({
+        "model":"astra","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]
+    })]
+    .into();
+    assert!(draft.dashboard_launch_session().composer.effort.is_none());
+    draft.model = Some("astra".into());
+    draft.saved.composer.model.clone_from(&draft.model);
+    draft.saved.composer.reset_to_configured = true;
+    assert!(draft.dashboard_launch_session().composer.effort.is_none());
+    draft.saved.composer.reset_to_configured = false;
+    draft.saved.provider = Provider::Claude;
+    assert!(draft.dashboard_launch_session().composer.effort.is_none());
+    draft.saved.provider = Provider::Codex;
+    draft.resolved_effort = Some("unsupported".into());
+    assert!(draft.dashboard_launch_session().composer.effort.is_none());
+    draft.resolved_effort = Some("medium".into());
+    draft.saved.composer.effort = Some("high".into());
+    assert_eq!(
+        draft.dashboard_launch_session().composer.effort.as_deref(),
+        Some("high")
+    );
+}
+
+#[test]
 fn startup_effort_waits_for_config_and_honors_manual_selection() {
     for configured in [Some("persistent"), None] {
         let mut actor = actor();
