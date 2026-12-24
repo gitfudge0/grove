@@ -147,9 +147,23 @@ pub(crate) fn annotation_message(saved: &SavedSession, token: &str, text: &str) 
     let (_, workflow) =
         grove_core::visuals::read_with_provenance(reference).map_err(anyhow::Error::msg)?;
     ensure!(!workflow, "Use the workflow's own feedback controls");
+    let mut title = reference.title.clone();
+    if !title
+        .rsplit_once(" · Revision ")
+        .is_some_and(|(_, n)| n.parse::<usize>().is_ok())
+    {
+        let position = saved
+            .visuals
+            .iter()
+            .filter(|r| r.visual_id == reference.visual_id)
+            .position(|r| r == reference)
+            .unwrap_or_default()
+            + 1;
+        title.push_str(&format!(" · Revision {position}"));
+    }
     let message = format!(
         "Feedback on artifact {} (revision {}):\n\n{}",
-        reference.title,
+        title,
         reference.revision_id,
         text.trim()
     );

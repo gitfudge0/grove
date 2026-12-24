@@ -36,8 +36,33 @@ pub(super) struct Panel {
     fresh: bool,
     pending: Option<(String, Read)>,
     queued_open: Option<String>,
+    destination: Destination,
     download: Option<Download>,
     error: Option<String>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Destination {
+    #[default]
+    Viewer,
+    Browser,
+    Pane,
+}
+
+fn browser_export(mut bytes: Vec<u8>, access: Access, extension: Option<&str>) -> Result<Vec<u8>> {
+    // Only an explicit browser action can move publication bytes out of the
+    // offline viewer. Never use the host's extension, path, or workflow controls.
+    ensure!(
+        access == Access::Development && extension.is_none(),
+        "File access denied"
+    );
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= grove_core::visuals::BUNDLE_LIMIT,
+        "Invalid publication size"
+    );
+    std::str::from_utf8(&bytes).context("Invalid publication encoding")?;
+    bytes.extend_from_slice(crate::views::inline_html::ACTIVATE_VIEW.as_bytes());
+    Ok(bytes)
 }
 
 #[derive(Default)]
@@ -130,12 +155,15 @@ impl Machines {
             }
             _ => return false,
         }
-        let Some(active) = pending.viewer.close(cx) else {
+        let current = pending.session.upgrade().is_some()
+            && self.pending_workspace == self.target.local_workspace;
+        let Some(active) = pending
+            .viewer
+            .close(current.then(|| window.window_handle()), cx)
+        else {
             return false;
         };
-        if pending.session.upgrade().is_none()
-            || self.pending_workspace != self.target.local_workspace
-        {
+        if !current {
             return false;
         }
         if self.narrow_conversation()
@@ -288,11 +316,31 @@ impl Machines {
                 .conversation_view()
                 .is_some_and(|v| v.entity_id() == view)
         {
-            self.start_download(id, false, cx);
+            self.start_download(id, Destination::Viewer, cx);
         }
     }
 
-    fn start_download(&mut self, id: String, from_pane: bool, cx: &mut Context<Self>) {
+    pub(crate) fn can_export_publication(&self) -> bool {
+        self.access == Access::Development && self.artifacts_available()
+    }
+
+    pub(crate) fn open_transcript_browser(
+        &mut self,
+        view: gpui::EntityId,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.can_export_publication()
+            && self
+                .conversation_view()
+                .is_some_and(|v| v.entity_id() == view)
+        {
+            self.start_download(id, Destination::Browser, cx);
+        }
+    }
+
+    fn start_download(&mut self, id: String, destination: Destination, cx: &mut Context<Self>) {
+        let from_pane = destination == Destination::Pane;
         if self.artifacts.opening_id() == Some(&id) {
             if !from_pane {
                 self.artifacts.pane_open = None;
@@ -311,6 +359,7 @@ impl Machines {
         } else {
             return;
         }
+        self.artifacts.destination = destination;
         self.artifacts.pane_open = from_pane.then(Default::default);
         if let Some(view) = self.conversation_view() {
             gpui::App::notify(cx, view.entity_id());
@@ -357,8 +406,8 @@ impl Machines {
                             panel.rows.iter().any(|r| r.id == id),
                             "Artifact unavailable"
                         );
-                        let from_pane = panel.pane_open.is_some();
-                        self.start_download(id, from_pane, cx);
+                        let destination = panel.destination;
+                        self.start_download(id, destination, cx);
                     }
                 }
             }
@@ -386,6 +435,18 @@ impl Machines {
                         .context("Artifact unavailable")?;
                     let bytes = panel.download.take().context("Download canceled")?.bytes;
                     let toast = self.service.read(cx).toast.clone();
+                    if panel.destination == Destination::Browser {
+                        let bytes = browser_export(bytes, self.access, row.extension.as_deref())?;
+                        crate::views::artifact_open::open_remote(
+                            row.title.clone(),
+                            Some("html".into()),
+                            bytes,
+                            std::rc::Rc::downgrade(&panel.lifetime),
+                            toast,
+                            cx,
+                        );
+                        return Ok(());
+                    }
                     if let Some(mut plan) = plan {
                         ensure!(row.extension.is_none(), "Unexpected plan file");
                         if self.access < Access::Agents || !self.state.parity {
@@ -487,7 +548,7 @@ impl Machines {
                 && this.checkout_visible()
                 && this.artifacts_available()
             {
-                this.start_download(id.to_owned(), true, cx);
+                this.start_download(id.to_owned(), Destination::Pane, cx);
             }
         }
     }
@@ -713,6 +774,18 @@ mod tests {
         }
         panel.pending = None;
         assert_eq!(panel.opening_id(), None);
+    }
+
+    #[test]
+    fn browser_handoff_exports_only_full_access_publication_bytes() {
+        let source = b"<html>Revision 2</html>";
+        let result = browser_export(source.to_vec(), Access::Development, None).unwrap();
+        assert!(result.starts_with(source));
+        assert!(result.ends_with(crate::views::inline_html::ACTIVATE_VIEW.as_bytes()));
+        assert!(browser_export(source.to_vec(), Access::Agents, None).is_err());
+        assert!(browser_export(source.to_vec(), Access::Development, Some("html")).is_err());
+        assert!(browser_export(vec![255], Access::Development, None).is_err());
+        assert!(browser_export(vec![], Access::Development, None).is_err());
     }
 
     #[test]

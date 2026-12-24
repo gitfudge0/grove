@@ -1786,6 +1786,15 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
     cx.simulate_click(send.center(), gpui::Modifiers::default());
     cx.run_until_parked();
     assert_eq!(calls.get(), 1);
+    viewer.update(cx, |viewer, _| {
+        assert!(viewer.report_sending && !viewer.report_sent);
+        assert!(
+            viewer.workflow_status.is_empty(),
+            "progress belongs inside the send button"
+        );
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(send, cx.debug_bounds("review-send").unwrap());
     viewer.update(cx, |viewer, cx| viewer.submit_feedback(cx));
     assert_eq!(calls.get(), 1);
 }
@@ -1906,6 +1915,30 @@ fn annotation_review_native_snapshots() {
                 .save(&path)
                 .unwrap();
             eprintln!("Review fixture: {path}");
+            for state in ["sending", "sent"] {
+                cx.update_window(window.into(), |_, window, cx| {
+                    let viewer = gpui_component::Root::read(window, cx)
+                        .view()
+                        .clone()
+                        .downcast::<HtmlArtifact>()
+                        .ok()
+                        .unwrap();
+                    viewer.update(cx, |viewer, cx| {
+                        viewer.report_sending = true;
+                        viewer.report_sent = state == "sent";
+                        cx.notify();
+                    });
+                    let _ = window.draw(cx);
+                })
+                .unwrap();
+                let path =
+                    format!("/tmp/grove-review-{state}-{appearance}-{width:.0}-{zoom:.2}.png");
+                cx.capture_screenshot(window.into())
+                    .unwrap()
+                    .save(&path)
+                    .unwrap();
+                eprintln!("Review fixture: {path}");
+            }
             cx.update_window(window.into(), |_, window, _| window.remove_window())
                 .unwrap();
         }

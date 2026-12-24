@@ -5,11 +5,12 @@ mod session;
 #[cfg(test)]
 use session::{browser_link_label, output_html_link};
 mod annotation_review;
+pub(super) use annotation_review::Area;
 mod comment_history;
 mod native_surface;
-pub(super) use native_surface::attachment;
 #[cfg(all(test, target_os = "macos"))]
 use native_surface::recovery_action;
+pub(super) use native_surface::{attachment, document_action, ACTIVATE_VIEW};
 #[cfg(test)]
 use native_surface::{surface_is_selected, NativeElement};
 
@@ -717,7 +718,11 @@ pub(super) struct RemoteHandoff {
 }
 
 impl RemoteHandoff {
-    pub(super) fn close(self, cx: &mut App) -> Option<bool> {
+    pub(super) fn close(
+        self,
+        return_to: Option<gpui::AnyWindowHandle>,
+        cx: &mut App,
+    ) -> Option<bool> {
         if let Some(mut history) = self.history.clone() {
             if let Err(error) = history.accepted() {
                 self.fail(
@@ -727,6 +732,30 @@ impl RemoteHandoff {
                 );
                 return None;
             }
+            // Keep the sending window visible just long enough to acknowledge
+            // the receipt. A manual close must never dismiss a reopened viewer.
+            self.viewer
+                .update(cx, |viewer, cx| {
+                    viewer.report_sent = true;
+                    cx.notify();
+                })
+                .ok()?;
+            let sender = self.window;
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(600))
+                    .await;
+                let active = sender.update(cx, |_, window, _| {
+                    let active = window.is_window_active();
+                    window.remove_window();
+                    active
+                });
+                if let (Ok(true), Some(destination)) = (active, return_to) {
+                    let _ = destination.update(cx, |_, window, _| window.activate_window());
+                }
+            })
+            .detach();
+            return Some(false);
         }
         self.window
             .update(cx, |_, window, _| {
@@ -786,6 +815,7 @@ struct HtmlArtifact {
     report_input: Option<Entity<gpui_component::input::InputState>>,
     report_response: Option<String>,
     report_sending: bool,
+    report_sent: bool,
     annotations: AnnotationState,
     history: comment_history::History,
     overall_watch: Option<gpui::Subscription>,
@@ -899,6 +929,7 @@ impl HtmlArtifact {
             report_input: None,
             report_response: None,
             report_sending: false,
+            report_sent: false,
             annotations: AnnotationState::default(),
             history: Default::default(),
             overall_watch: None,
@@ -979,6 +1010,16 @@ impl HtmlArtifact {
         if text.is_empty() {
             return;
         }
+        if self.annotations.reviewing {
+            if let Some(revision) = self
+                .remote_plan
+                .as_ref()
+                .map(|(p, _)| p.metadata.revision.as_str())
+                .or_else(|| self.publication.as_ref().map(|r| r.revision_id.as_str()))
+            {
+                annotation_review::remember_layouts(revision, &self.annotations.groups, cx);
+            }
+        }
         if let Some((plan, window)) = &self.remote_plan {
             let handoff = RemoteHandoff {
                 window: *window,
@@ -989,11 +1030,16 @@ impl HtmlArtifact {
             match (plan.dispatch)(command, Some(handoff), cx) {
                 Ok(()) => {
                     self.report_sending = true;
-                    self.workflow_status = "Waiting for the host…".into();
+                    if self.annotations.reviewing {
+                        self.workflow_status.clear();
+                    } else {
+                        self.workflow_status = "Waiting for the host…".into();
+                    }
                 }
                 Err(error) => self.workflow_status = error,
             }
         } else if let Some(reference) = self.publication.clone() {
+            self.workflow_status.clear();
             self.report_sending = true;
             let _ = self
                 .session

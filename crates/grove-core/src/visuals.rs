@@ -42,7 +42,7 @@ impl Presentation {
     }
 }
 /// A document scroll target, or world-space frame for a cooperating canvas.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewRegion {
     pub x: u32,

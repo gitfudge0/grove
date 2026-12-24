@@ -49,6 +49,7 @@ mod approval_cards;
 mod composer_options;
 mod dashboard_status;
 mod elicitation_cards;
+mod feedback_receipt;
 mod history;
 mod measured_slot;
 mod measured_tool;

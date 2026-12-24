@@ -265,7 +265,7 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
                 })
                 .expect("expected a request for the artifact")
         };
-        cx.update(|w, cx| {
+        let (sender, other) = cx.update(|w, cx| {
             let row = Row {
                 anchor: None,
                 delivery_links: vec![],
@@ -364,16 +364,30 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
                 Response::Done("Dispatched to host".into())
             };
             panel.update(cx, |p, cx| p.receive(Update::Reply(response), w, cx));
-            assert!(
-                !cx.windows().contains(&sender),
-                "{provider:?} {action} stayed open"
-            );
+            assert_eq!(cx.windows().contains(&sender), action == "annotation");
+            if action == "annotation" {
+                assert_eq!(act(sender, "inspect", cx), (false, String::new()));
+            }
             assert!(cx.windows().contains(&other));
             assert_eq!(
                 panel.read(cx).target.session,
                 if action == "regenerate" { 2 } else { 1 }
             );
             assert_eq!(panel.read(cx).checkout_visible(), !narrow);
+            (sender, other)
+        });
+        if action == "annotation" {
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(650));
+            cx.run_until_parked();
+        }
+        cx.update(|_, cx| {
+            assert!(
+                !cx.windows().contains(&sender),
+                "{provider:?} {action} stayed open"
+            );
+            assert!(cx.windows().contains(&other));
             other.update(cx, |_, w, _| w.remove_window()).unwrap();
         });
     }

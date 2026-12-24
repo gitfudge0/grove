@@ -347,6 +347,10 @@ impl CodexView {
             text
         };
         let approval = self.plan_receipt(state, item, &text);
+        let feedback =
+            (kind == "userMessage" && approval.is_none() && item["localPending"] != true)
+                .then(|| super::feedback_receipt::parse(&data.text))
+                .flatten();
         let question_pairs = (kind == "userMessage")
             .then(|| codex::echoed_question_pairs(&data.text, &item["groveAnswerLayout"]))
             .flatten();
@@ -569,6 +573,9 @@ impl CodexView {
                             )),
                         )
                     })
+                    .when(feedback.is_some(), |row| {
+                        row.child(super::feedback_receipt::status())
+                    })
                     .when(kind != "userMessage", |row| {
                         row.child(copy_control("codex-copy", "Copy message", copy.clone()))
                     }),
@@ -581,7 +588,9 @@ impl CodexView {
             let html_extensions = self
                 .html
                 .update(cx, |html, cx| html.extensions(&html_message, cx));
-            if let Some(receipt) = &approval {
+            if let Some(feedback) = feedback {
+                row = row.child(feedback.render(self, index, &id, cx));
+            } else if let Some(receipt) = &approval {
                 row = row.child(self.render_plan_receipt(receipt, index, cx));
                 if self.expanded.contains(&format!("approval-details-{id}")) {
                     row = row.child(

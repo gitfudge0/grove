@@ -690,6 +690,16 @@ fn approval_tray_native_snapshots() {
 #[ignore = "requires macOS Metal renderer; writes fixture screenshots to /tmp"]
 #[cfg(target_os = "macos")]
 fn plan_approval_receipt_native_snapshots() {
+    receipt_snapshots(false)
+}
+#[test]
+#[ignore = "requires macOS Metal renderer"]
+#[cfg(target_os = "macos")]
+fn feedback_receipt_native_snapshots() {
+    receipt_snapshots(true)
+}
+#[cfg(target_os = "macos")]
+fn receipt_snapshots(feedback: bool) {
     use gpui::AppContext as _;
     let mut cx = gpui::HeadlessAppContext::with_platform(
         crate::platform::test_text_system(),
@@ -702,6 +712,24 @@ fn plan_approval_receipt_native_snapshots() {
         crate::fonts::register(cx).unwrap();
         cx.set_reduce_motion(true);
     });
+    if feedback {
+        cx.update(|cx| {
+            crate::views::inline_html::Area {
+                selection: [270, 297, 350, 263],
+                viewport: [1278, 757],
+                boxes: vec![
+                    [70, 80, 600, 56],
+                    [70, 173, 840, 32],
+                    [70, 322, 445, 47],
+                    [70, 435, 1060, 34],
+                    [70, 497, 880, 34],
+                    [70, 575, 1040, 34],
+                    [70, 640, 790, 34],
+                ],
+            }
+            .remember(&"a".repeat(64), 2, cx);
+        });
+    }
     for (width, rem) in [(1024.0, 16.0), (400.0, 16.0), (400.0, 20.0)] {
         for provider in [codex::Provider::Codex, codex::Provider::Claude] {
             let (handle, _actions) = Handle::channel();
@@ -714,7 +742,12 @@ fn plan_approval_receipt_native_snapshots() {
                         gpui_component::Theme::global_mut(cx).font_size = gpui::px(rem);
                         let session = cx.new(|cx| {
                             CodexSession::from_connection(
-                                approval_receipt_snapshot(provider),
+                                if feedback {
+                                    let mut state=snapshot();
+                                    state.saved.provider=provider;
+                                    state.saved.items=vec![json!({"id":"approval-message","type":"userMessage","content":[{"type":"text","text":super::super::feedback_receipt::example()}]})].into();
+                                    state
+                                }else{approval_receipt_snapshot(provider)},
                                 Connection {
                                     handle,
                                     updates: receive.into(),
@@ -737,8 +770,14 @@ fn plan_approval_receipt_native_snapshots() {
                 cx.update_window(window.into(), |_, window, cx| {
                     captured.as_ref().unwrap().update(cx, |view, cx| {
                         if details {
-                            view.expanded
-                                .insert("approval-details-approval-message".into());
+                            view.expanded.insert(
+                                if feedback {
+                                    "feedback-details-approval-message"
+                                } else {
+                                    "approval-details-approval-message"
+                                }
+                                .into(),
+                            );
                         }
                         cx.notify();
                     });
@@ -747,14 +786,19 @@ fn plan_approval_receipt_native_snapshots() {
                 .unwrap();
                 cx.run_until_parked();
                 let path = format!(
-                    "/tmp/grove-plan-approval-{provider:?}-{width:.0}-{rem:.0}-{}.png",
+                    "/tmp/grove-{}-{provider:?}-{width:.0}-{rem:.0}-{}.png",
+                    if feedback {
+                        "feedback"
+                    } else {
+                        "plan-approval"
+                    },
                     if details { "details" } else { "receipt" }
                 );
                 cx.capture_screenshot(window.into())
                     .unwrap()
                     .save(&path)
                     .unwrap();
-                eprintln!("Native plan approval receipt: {path}");
+                eprintln!("Native transcript receipt: {path}");
             }
             cx.update_window(window.into(), |_, window, _| window.remove_window())
                 .unwrap();

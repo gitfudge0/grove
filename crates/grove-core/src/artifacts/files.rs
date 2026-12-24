@@ -123,6 +123,28 @@ impl DeliveryLinks {
     }
 }
 
+// An inline publication stores the serialized DOM plus Grove's document
+// layout and viewport script. Compare the same representation without
+// granting any host reads to the linked file or following its resources.
+fn prepared_digest(source: &[u8], mode: &crate::visuals::PresentationOptions) -> Option<String> {
+    use crate::visuals::{self, Input};
+    let html = std::str::from_utf8(source).ok()?;
+    let input = Input {
+        request_id: None,
+        handoff: None,
+        html: Some(html.to_owned()),
+        path: None,
+        title: "Artifact".into(),
+        visual_id: None,
+        width: None,
+        height: None,
+        presentation: Some(mode.mode),
+        preview_region: mode.preview_region,
+    };
+    let prepared = visuals::prepare(&input, Path::new(""), &[], false).ok()?;
+    Some(visuals::digest(prepared.as_bytes()))
+}
+
 pub(super) fn collect(out: &mut Inventory<'_>) {
     let saved = out.saved;
     let roots = Arc::new(crate::rich_plan::plan_roots(saved));
@@ -190,17 +212,30 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         // File writers often append a final line ending to inline HTML.
         let source = html.as_deref().filter(|b| !b.is_empty());
         let digest = source.map(crate::visuals::digest);
-        let without_eol = source
-            .and_then(|bytes| {
-                bytes
-                    .strip_suffix(b"\r\n")
-                    .or_else(|| bytes.strip_suffix(b"\n"))
-            })
-            .map(crate::visuals::digest);
+        let trimmed = source.and_then(|bytes| {
+            bytes
+                .strip_suffix(b"\r\n")
+                .or_else(|| bytes.strip_suffix(b"\n"))
+        });
+        let without_eol = trimmed.map(crate::visuals::digest);
+        let mut prepared = std::collections::HashMap::new();
         if let Some(publication) = saved.visuals.iter().rev().find(|r| {
             published_paths.get(&path).copied() == Some(r.item_id.as_str())
                 || digest.as_ref() == Some(&r.source_digest)
                 || without_eol.as_ref() == Some(&r.source_digest)
+                || [source, trimmed].into_iter().flatten().any(|bytes| {
+                    let mode = &r.presentation;
+                    let key = (
+                        mode.mode == crate::visuals::Presentation::Document,
+                        mode.preview_region,
+                        bytes.len(),
+                    );
+                    prepared
+                        .entry(key)
+                        .or_insert_with(|| prepared_digest(bytes, mode))
+                        .as_ref()
+                        == Some(&r.source_digest)
+                })
         }) {
             if let Some(row) = out
                 .rows

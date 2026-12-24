@@ -1467,3 +1467,43 @@ fn child_approval_draft_survives_parent_turn_and_old_control_expires_on_reconnec
         "a stale approval control must not act on a reused request id"
     );
 }
+
+#[gpui::test]
+fn feedback_receipt_discloses_targets_and_copies_full_prompt(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = fixture(cx);
+    let payload = super::super::feedback_receipt::example();
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        cx.update(|_,cx|{
+            cx.set_reduce_motion(true);
+            view.update(cx,|view,cx|{
+                view.expanded.clear();
+                view.session.update(cx,|session,cx|{
+                    let mut state=snapshot();
+                    state.saved.provider=provider;
+                    state.saved.items=vec![json!({"id":"reply","type":"userMessage","content":[{"type":"text","text":payload}]})].into();
+                    session.state=state.into();
+                    cx.notify();
+                });
+            });
+        });
+        draw(cx);
+        let toggle = cx.debug_bounds("feedback-toggle-0").unwrap();
+        let row = cx.debug_bounds("codex-message-row-0").unwrap();
+        assert!(row.contains(&toggle.center()));
+        assert!(cx.debug_bounds("feedback-targets-0").is_none());
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("feedback-targets-0").is_some());
+        cx.simulate_keystrokes("space");
+        draw(cx);
+        assert!(cx.debug_bounds("feedback-targets-0").is_none());
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+        draw(cx);
+        let copy = cx.debug_bounds("codex-copy").unwrap();
+        cx.simulate_click(copy.center(), gpui::Modifiers::default());
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some(payload.clone())
+        );
+    }
+}

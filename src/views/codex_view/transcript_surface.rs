@@ -43,6 +43,11 @@ impl CodexView {
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         use gpui_component::Disableable;
+        let can_export = self
+            .remote
+            .as_ref()
+            .and_then(|r| r.upgrade())
+            .is_some_and(|panel| panel.read(cx).can_export_publication());
         rows.iter()
             .map(|row| {
                 let loading = opening == Some(row.id.as_str());
@@ -74,6 +79,26 @@ impl CodexView {
                                 });
                             }
                         }));
+                let browser = (row.extension.is_none() && can_export).then(|| {
+                    let id = row.id.clone();
+                    crate::views::inline_html::document_action(
+                        "html-open-browser",
+                        "Open in browser",
+                        "external-link",
+                        window,
+                        cx,
+                    )
+                    .debug_selector(|| "html-artifact-browser".into())
+                    .disabled(loading)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let view = cx.entity_id();
+                        if let Some(remote) = &this.remote {
+                            let _ = remote.update(cx, |panel, cx| {
+                                panel.open_transcript_browser(view, id.clone(), cx)
+                            });
+                        }
+                    }))
+                });
                 div()
                     .id(format!("remote-publication-{}", row.id))
                     .w_full()
@@ -88,7 +113,7 @@ impl CodexView {
                         loading,
                         None,
                         open,
-                        None,
+                        browser,
                     ))
                     .into_any_element()
             })

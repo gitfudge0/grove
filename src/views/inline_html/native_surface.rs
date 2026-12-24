@@ -32,8 +32,11 @@ pub(super) fn recovery_action(
     )
 }
 
+pub(in crate::views) const ACTIVATE_VIEW: &str =
+    "<script>window.dispatchEvent(new Event('grove:activate-view'));</script>";
+
 /// Icon treatment for document toolbar actions, retaining shared button behavior.
-fn document_action(
+pub(in crate::views) fn document_action(
     id: &'static str,
     label: &'static str,
     glyph: &'static str,
@@ -539,11 +542,16 @@ impl Render for HtmlArtifact {
                             .tempfile()
                             .map_err(|e| e.to_string())?;
                         // Browser exports have no native host to signal the initial canvas frame.
-                        let source = format!("{}<script>window.dispatchEvent(new Event('grove:activate-view'));</script>", this.version.active);
-                        file.write_all(source.as_bytes()).map_err(|e| e.to_string())?;
+                        let source = format!("{}{ACTIVATE_VIEW}", this.version.active);
+                        file.write_all(source.as_bytes())
+                            .map_err(|e| e.to_string())?;
                         let (_, path) = file.keep().map_err(|e| e.to_string())?;
                         if let Some(owner) = this.session.upgrade() {
-                            grove_core::visuals::register_export(&owner.read(cx).export_owner, &path, source.as_bytes());
+                            grove_core::visuals::register_export(
+                                &owner.read(cx).export_owner,
+                                &path,
+                                source.as_bytes(),
+                            );
                         }
                         Ok(path)
                     })()

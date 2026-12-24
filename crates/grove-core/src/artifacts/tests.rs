@@ -297,3 +297,40 @@ fn inline_publication_matches_only_identical_deliveries() {
         assert_eq!(conversation_artifacts(&saved).len(), 2);
     }
 }
+
+#[test]
+fn inline_publication_normalizes_delivered_document_before_filtering_links() {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let root = tempfile::tempdir().unwrap();
+        let mut saved = delivered("catalog", "project", root.path(), "board.html");
+        saved.provider = provider;
+        let html =
+            "<!doctype html><html><head><title>Preview</title></head><body>Notes</body></html>";
+        fs_err::write(root.path().join("board.html"), format!("{html}\n")).unwrap();
+        let input: visuals::Input =
+            serde_json::from_value(serde_json::json!({"title":"Board","html":html})).unwrap();
+        let bundle = visuals::prepare(&input, root.path(), &[], false).unwrap();
+        let reference =
+            visuals::publish(root.path(), "catalog", "publish", "turn", &input, bundle).unwrap();
+        saved.visuals.push(reference);
+        for rows in [
+            conversation_artifacts(&saved),
+            remote_artifacts(&saved, true),
+        ] {
+            assert_eq!(rows.len(), 1);
+            let text = "[Open the interactive mock](board.html)\n\n[Other](other.html)";
+            assert_eq!(
+                DeliveryLinks::parse(text, "reply")
+                    .filtered(text, |key| rows[0].delivery_links.iter().any(|v| v == key))
+                    .as_deref(),
+                Some("[Other](other.html)")
+            );
+        }
+        fs_err::write(
+            root.path().join("board.html"),
+            html.replace("Notes", "Updated"),
+        )
+        .unwrap();
+        assert_eq!(remote_artifacts(&saved, true).len(), 2);
+    }
+}

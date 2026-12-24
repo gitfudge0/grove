@@ -23,11 +23,49 @@ pub(super) struct Group {
     notes: Vec<String>,
 }
 
-#[derive(Deserialize)]
-struct Area {
-    viewport: [u32; 2],
-    selection: [u32; 4],
-    boxes: Vec<[i32; 4]>,
+#[derive(Deserialize, Clone)]
+pub(in crate::views) struct Area {
+    pub(in crate::views) viewport: [u32; 2],
+    pub(in crate::views) selection: [u32; 4],
+    pub(in crate::views) boxes: Vec<[i32; 4]>,
+}
+
+// Keep the editor's layout hints on the reviewing computer. Older receipts
+// and other devices can draw the exact selection from the viewport alone.
+#[derive(Default)]
+struct Layouts(std::collections::VecDeque<(String, u32, Area)>);
+impl gpui::Global for Layouts {}
+
+pub(super) fn remember_layouts(revision: &str, groups: &[Group], cx: &mut App) {
+    for group in groups {
+        if let Some(area) = &group.area {
+            area.remember(revision, group.no, cx);
+        }
+    }
+}
+impl Area {
+    pub(in crate::views) fn remember(&self, revision: &str, number: u32, cx: &mut App) {
+        let cache = &mut cx.default_global::<Layouts>().0;
+        cache.push_front((revision.to_owned(), number, self.clone()));
+        cache.truncate(256);
+    }
+    pub(in crate::views) fn for_receipt<'a>(
+        &'a self,
+        revision: &str,
+        number: u32,
+        cx: &'a App,
+    ) -> &'a Area {
+        cx.try_global::<Layouts>()
+            .and_then(|cache| {
+                cache.0.iter().find(|(id, n, a)| {
+                    id == revision
+                        && *n == number
+                        && a.viewport == self.viewport
+                        && a.selection == self.selection
+                })
+            })
+            .map_or(self, |(_, _, a)| a)
+    }
 }
 
 pub(super) fn decode(text: &str) -> Option<Vec<Group>> {
@@ -112,13 +150,17 @@ pub(super) fn message(groups: &[Group]) -> String {
 
 const MAP_WIDTH: f32 = 146.;
 const MAP_HEIGHT: f32 = 104.;
+const SEND_WIDTH: f32 = 132.;
 const REVIEW_WIDTH: f32 = 756.;
 
 impl Area {
     // Match the editor's SVG viewport. Clip boxes crossing the screen edge.
     fn thumbnail(&self) -> Div {
+        self.thumbnail_at(MAP_WIDTH, MAP_HEIGHT)
+    }
+    pub(in crate::views) fn thumbnail_at(&self, max_width: f32, max_height: f32) -> Div {
         let [sw, sh] = self.viewport.map(|x| x as f32);
-        let scale = (MAP_WIDTH / sw).min(MAP_HEIGHT / sh);
+        let scale = (max_width / sw).min(max_height / sh);
         let rect = |[x, y, w, h]: [f32; 4]| {
             let left = (x / sw).clamp(0., 1.);
             let top = (y / sh).clamp(0., 1.);
@@ -282,6 +324,14 @@ impl HtmlArtifact {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         use crate::views::components::{form_action, project_field_well};
+        let sending = self.report_sending && !self.report_sent && self.workflow_status.is_empty();
+        let (label, icon) = if self.report_sent {
+            ("Sent", "icons/check.svg")
+        } else if sending {
+            ("Sending…", "icons/arrow-up.svg")
+        } else {
+            ("Send to session", "icons/arrow-up.svg")
+        };
         let groups = &self.annotations.groups;
         let details = self.annotations.details;
         let rows = groups.iter().map(|group| group.row(details));
@@ -473,10 +523,13 @@ impl HtmlArtifact {
                             .on_click(cx.listener(|this, _, _, cx| this.return_to_comments(cx))),
                     )
                     .child(
-                        form_action("report-send", "Send to session", true, window, cx)
-                            .icon(gpui_component::Icon::default().path("icons/arrow-up.svg"))
+                        form_action("report-send", label, true, window, cx)
+                            .w(rpx(SEND_WIDTH))
+                            .flex_shrink_0()
+                            .icon(gpui_component::Icon::default().path(icon))
                             .debug_selector(|| "review-send".into())
-                            .disabled(self.report_sending)
+                            .loading(sending)
+                            .disabled(self.report_sending && !sending)
                             .on_click(cx.listener(|this, _, _, cx| this.submit_feedback(cx))),
                     ),
             )
