@@ -145,14 +145,29 @@ fn remote_composer_native_qa() {
                         }
                     }
                 });
-                for (step, point) in [("session",None),("expanded",Some((920.,110.))),("viewer",Some((920.,138.))),("back",Some((280.,70.))),("home",None),("home-files",Some((969.,29.))),("revoked",None)] {
+                for step in ["session","expanded","viewer","back","home","home-files","revoked"] {
                     cx.update_window(win.into(),|_,w,cx|{
                         if step=="revoked" {
                             panel.update(cx,|p,cx|{p.access=Access::Agents;cx.notify();});
                             hub.update(cx,|_,cx|cx.notify());
                         }
                         if step=="home" {hub.update(cx,|_,cx|cx.emit(Navigate::Home));}
-                        if let Some((x,y))=point {fixture_click(w,cx,x,y);}
+                        if matches!(step, "expanded" | "viewer") {
+                            let path = if step == "expanded" { "src" } else { "src/main.rs" };
+                            let point = panel.read(cx).remote_files.as_ref().unwrap().browser
+                                .read(cx).explorer_row_bounds(path).center();
+                            fixture_click(w, cx, point.x.into(), point.y.into());
+                        }
+                        if step == "back" {
+                            let keystroke = gpui::Keystroke::parse("escape").unwrap();
+                            w.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                                keystroke: keystroke.clone(), is_held: false, prefer_character_input: false,
+                            }), cx);
+                            w.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+                        }
+                        if step == "home-files" {
+                            sidebar.update(cx, |s, cx| s.open_home_files_for_qa(w, cx));
+                        }
                         w.refresh();
                     }).unwrap();
                     cx.background_executor().timer(std::time::Duration::from_millis(650)).await;
@@ -251,17 +266,20 @@ fn remote_composer_native_qa() {
                     assert!(rx.try_recv().is_err());
                     assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join(format!("{name}.png"))).status().unwrap().success());
                     if name == "search" && !compact {
-                        cx.update_window(win.into(), |_, w, cx| fixture_click(w, cx, 510., 458.)).unwrap();
+                        // The Home composer is centered below the Linux caption row.
+                        // Its project menu moves with it, while dialogs fill the window.
+                        let project_y = 458. + crate::views::tokens::APPBAR_TOTAL_H / 2.;
+                        cx.update_window(win.into(), |_, w, cx| fixture_click(w, cx, 510., project_y)).unwrap();
                         cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
                         assert!(std::process::Command::new("import").arg("-window").arg(title)
                             .arg(out.join("project-picker.png")).status().unwrap().success());
                         if std::env::var_os("GROVE_SCOPE_QA").is_some() {
-                            cx.update_window(win.into(), |_,w,cx| fixture_click(w,cx,510.,620.)).unwrap();
+                            cx.update_window(win.into(), |_,w,cx| fixture_click(w,cx,510.,project_y + 166.)).unwrap();
                             cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
                             assert!(std::process::Command::new("import").arg("-window").arg(title)
                                 .arg(out.join("worktree-scope.png")).status().unwrap().success());
                             cx.update(|cx|assert!(hub.read(cx).scope_picker.is_some()));
-                            for (x,y,file) in [(600.,322., "selected"), (900.,705., "applied"), (510.,458., "scoped-menu"), (510.,661., "registration")] {
+                            for (x,y,file) in [(600.,322., "selected"), (900.,705., "applied"), (510.,project_y, "scoped-menu"), (510.,project_y + 203., "registration")] {
                                 cx.update_window(win.into(), |_,w,cx| fixture_click(w,cx,x,y)).unwrap();
                                 cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
                                 assert!(std::process::Command::new("import").arg("-window").arg(title)
@@ -296,7 +314,7 @@ fn remote_composer_native_qa() {
                                     prompt:"Keep this draft".into(),selection:std::sync::Arc::default(),
                                 };
                                 view.update(cx, |v, cx| v.recover_home_draft(&draft, w, cx));
-                                fixture_click(w, cx, 510., 494.);
+                                fixture_click(w, cx, 510., project_y + 36.);
                             }).unwrap();
                             cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
                             let (_,client::Job::Command(req))=rx.try_recv().expect("No project catalog") else {panic!("expected catalog")};
@@ -347,6 +365,19 @@ fn remote_composer_native_qa() {
                         }
                         cx.update_window(win.into(), |_, w, cx| fixture_click(w, cx, 510., 315.)).unwrap();
                         cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                    }
+                    if name == "session" {
+                        // Connected sessions start on Session. Branch controls
+                        // belong to Changes, unlike the default Home checkout.
+                        use crate::views::session_pane::{Action, Page};
+                        cx.update_window(win.into(), |_, w, cx| {
+                            panel.update(cx, |p, cx| {
+                                p.pane_action(&Action::Select(Page::Changes), w, cx);
+                                assert_eq!(p.pane_page(), Page::Changes);
+                            });
+                            w.refresh();
+                        }).unwrap();
+                        cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
                     }
                     if matches!(name, "search" | "session") && std::env::var_os("GROVE_REMOTE_DIFF_QA").is_some() {
                         cx.update_window(win.into(), |_, w, cx| {
@@ -529,11 +560,12 @@ fn remote_composer_native_qa() {
             if std::env::var_os("GROVE_REMOTE_DONE_QA").is_some() {
                 // Fixed fixture sidebar at 1x scale. Hover the background Claude card.
                 let (tx,rx)=mpsc::sync_channel(2);
+                let done = gpui::point(gpui::px(207.), gpui::px(448.));
                 cx.background_executor().timer(std::time::Duration::from_millis(750)).await;
                 cx.update_window(win.into(),|_,w,cx|{
                     panel.update(cx,|p,_|p.worker=Some(tx));
                     w.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                        position: gpui::point(gpui::px(207.), gpui::px(464.)),
+                        position: done,
                         pressed_button: None, modifiers: gpui::Modifiers::default(),
                     }),cx);
                     w.refresh();
@@ -541,7 +573,7 @@ fn remote_composer_native_qa() {
                 cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                 assert!(std::process::Command::new("import").arg("-window").arg(title).arg(out.join("done.png")).status().unwrap().success());
                 cx.update_window(win.into(),|_,w,cx|{
-                    fixture_click(w,cx,207.,464.);
+                    fixture_click(w, cx, done.x.into(), done.y.into());
                     let (_,client::Job::Command(request))=rx.try_recv().expect("Done must dispatch") else { panic!("Expected command") };
                     assert!(matches!(request.op,Op::FinishSession));
                     assert_eq!(request.target.session,2);
@@ -570,7 +602,10 @@ fn remote_composer_native_qa() {
                     p.access=Access::View;
                     p.state.artifact_support=true;
                     p.sync_conversation(w,cx);
-                    p.sync_artifacts();
+                    // View-only sessions can start with Artifacts visible. Exercise
+                    // opening from the transcript before using the pane's history.
+                    p.pane_action(&crate::views::session_pane::Action::Hide, w, cx);
+                    assert!(!p.checkout_open);
                     assert!(p.pending.is_none());
                     cx.notify();
                 })).unwrap();
@@ -579,7 +614,7 @@ fn remote_composer_native_qa() {
                     // Switch rows before the first reply. Only the new selection may open.
                     if step == 8 || step == 12 {
                         cx.update_window(win.into(),|_,w,cx| {
-                            fixture_click(w,cx,980.,if step == 8 { 470. } else { 328. });
+                            fixture_click(w,cx,980.,if step == 8 { 485. } else { 344. });
                         }).unwrap();
                     }
                     if step == 11 || step == 15 {
@@ -613,8 +648,8 @@ fn remote_composer_native_qa() {
                     // Fixed 1080 × 738 window, 1x scale. Expand the history then open v1.
                     if step == 30 || step == 55 {
                         cx.update_window(win.into(),|_,w,cx|{
-                            if step == 30 { fixture_click(w,cx,1043.,118.); }
-                            else { fixture_click(w,cx,876.,230.); }
+                            if step == 30 { fixture_click(w,cx,1050.,253.); }
+                            else { fixture_click(w,cx,876.,317.); }
                         }).unwrap();
                     }
                     cx.background_executor().timer(std::time::Duration::from_millis(100)).await;

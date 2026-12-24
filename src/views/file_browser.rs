@@ -480,6 +480,21 @@ impl FileBrowser {
             _ => None,
         }
     }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn explorer_row_bounds(&self, path: &str) -> gpui::Bounds<gpui::Pixels> {
+        let index = self
+            .explorer_rows
+            .as_ref()
+            .unwrap()
+            .iter()
+            .position(|row| matches!(row, ExplorerRow::File(entry) if entry.path.ends_with(path)))
+            .unwrap_or_else(|| panic!("missing explorer entry {path}"));
+        let bounds = self.explorer_scroll.bounds_for_item(index).unwrap();
+        assert!(self.explorer_scroll.bounds().contains(&bounds.center()));
+        bounds
+    }
+
     pub fn set_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if self.remote.is_some() || self.root == root {
             return;
