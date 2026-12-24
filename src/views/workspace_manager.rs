@@ -465,6 +465,7 @@ impl WorkspaceManager {
         let popup_bounds = self.popup_bounds.clone();
         let mut panel = div()
             .id("workspace-popup")
+            .block_mouse_except_scroll()
             .debug_selector(|| "workspace-popup".into())
             .relative()
             .w(rpx(width))
@@ -1188,6 +1189,57 @@ mod tests {
             Panel::Manage
         );
     }
+    #[gpui::test]
+    fn workspace_choice_blocks_hover_behind_popup(cx: &mut gpui::TestAppContext) {
+        struct Sidebar {
+            picker: gpui::Entity<WorkspaceManager>,
+            hovered: bool,
+        }
+
+        impl Render for Sidebar {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .absolute()
+                            .size_full()
+                            .id("behind-picker")
+                            .on_hover(cx.listener(|this, hovered: &bool, _, _| {
+                                this.hovered = *hovered;
+                            })),
+                    )
+                    .child(self.picker.clone())
+            }
+        }
+
+        cx.update(gpui_component::init);
+        let (sidebar, cx) = cx.add_window_view(|window, cx| Sidebar {
+            picker: cx.new(|cx| WorkspaceManager::new(window, cx)),
+            hovered: false,
+        });
+        let picker = sidebar.read_with(cx, |sidebar, _| sidebar.picker.clone());
+        draw(cx);
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| {
+                picker.state.create("Second").unwrap();
+                picker.open(Panel::Menu, window, cx);
+            });
+        });
+        draw(cx);
+        let choice = cx.debug_bounds("workspace-choice-1").unwrap().center();
+        cx.simulate_mouse_move(choice, None, gpui::Modifiers::default());
+        draw(cx);
+        assert_eq!(picker.read_with(cx, |picker, _| picker.selected), 0);
+        assert!(!sidebar.read_with(cx, |sidebar, _| sidebar.hovered));
+
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.simulate_mouse_move(choice, None, gpui::Modifiers::default());
+        draw(cx);
+        assert!(sidebar.read_with(cx, |sidebar, _| sidebar.hovered));
+    }
+
     #[gpui::test]
     fn hover_menu_preserves_focus_crossing_and_click_pins(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
