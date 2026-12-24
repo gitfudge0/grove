@@ -206,6 +206,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bundled_ui_faces_have_distinct_static_identities() {
+        use rustybuzz::ttf_parser::{name_id, Face, Tag};
+
+        for spec in FONT_FACES.iter().filter(|face| face.family == UI_FAMILY) {
+            let data = Assets.load(spec.path).unwrap().unwrap();
+            let face = Face::parse(&data, 0).unwrap();
+            let name = |id| {
+                face.names()
+                    .into_iter()
+                    .filter(|n| n.name_id == id)
+                    .find_map(|n| n.to_string())
+                    .unwrap()
+            };
+            let stem = std::path::Path::new(spec.path).file_stem().unwrap();
+            assert_eq!(name(name_id::TYPOGRAPHIC_FAMILY), UI_FAMILY);
+            assert_eq!(name(name_id::POST_SCRIPT_NAME), stem.to_str().unwrap());
+            assert_eq!(face.weight().to_number(), spec.weight);
+            assert_eq!(face.is_bold(), spec.weight == 700);
+            // The inherited optical-size axis made DirectWrite register
+            // these static instances as "DM Sans 14pt" instead of UI_FAMILY.
+            assert!(face.raw_face().table(Tag::from_bytes(b"STAT")).is_none());
+        }
+    }
+
+    #[test]
     fn exact_value_is_ok() {
         assert!(metric_ok(7.5));
     }

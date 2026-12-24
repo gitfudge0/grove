@@ -14,8 +14,13 @@ def check_startup(exe, version, profile):
                GROVE_TELEMETRY='off')
 
     def run(*args, **extra):
-        return subprocess.check_output([exe, *args], env=dict(env, **extra),
-                                       timeout=45, text=True).strip()
+        # The desktop launches a long-lived host. An inherited pipe handle on
+        # Windows can keep communicate() waiting for EOF even after a timeout.
+        with tempfile.TemporaryFile() as output:
+            subprocess.run([exe, *args], env=dict(env, **extra), stdout=output,
+                           timeout=45, check=True)
+            output.seek(0)
+            return output.read().decode('utf-8').strip()
 
     actual = run('--version')
     expected = f'Grove {version}'
@@ -33,12 +38,15 @@ def check_startup(exe, version, profile):
             raise RuntimeError('Expected a private, idle desktop host')
         print('Passed GPUI font and managed host checks', flush=True)
     finally:
-        if started or (profile / 'runtime.sock').exists():
+        # Bootstrap creates the host before GPUI validates fonts. Its socket
+        # may be a Windows reparse point, so check the private identity file.
+        if started or (profile / 'machine-key.json').is_file():
+            print('Stopping the isolated desktop host', flush=True)
             run('server', 'stop')
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
                 result = subprocess.run([exe, 'server', 'status'], env=env, timeout=5,
-                                        capture_output=True)
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if result.returncode:
                     break
                 time.sleep(.1)
@@ -54,6 +62,7 @@ def main(msi, version):
         raise RuntimeError('Refusing to replace an existing Grove installation')
 
     def installer(action):
+        print(f'Running msiexec {action} {msi.name}', flush=True)
         subprocess.run(['msiexec.exe', action, msi, '/qn', '/norestart'],
                        check=True, timeout=120)
 
