@@ -368,6 +368,7 @@ impl CodexView {
             message_slots: rustc_hash::FxHashMap::default(),
             tool_slots: rustc_hash::FxHashMap::default(),
             work_header_slots: rustc_hash::FxHashMap::default(),
+            selection_copy_feedback: None,
             selection_dismissed: None,
             selection_root_observed: false,
             selection_reply_focus: cx.focus_handle(),

@@ -671,7 +671,7 @@ fn transcript_selection_copies_rich_text_and_markdown_for_both_providers(
     const MARKDOWN: &str = "> - [a link](https://example.com) and `make`";
 
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
-        let (_view, cx, _actions, updates) = fixture(cx);
+        let (view, cx, _actions, updates) = fixture(cx);
         cx.update(|_, cx| {
             gpui_component::text::set_rich_clipboard_writer(cx, |html, text| {
                 RICH.with_borrow_mut(|captured| *captured = Some((html.into(), text.into())));
@@ -738,6 +738,18 @@ fn transcript_selection_copies_rich_text_and_markdown_for_both_providers(
         cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("old".into())));
         let copy = cx.debug_bounds("codex-selection-copy-markdown").unwrap();
         cx.simulate_click(copy.center(), gpui::Modifiers::default());
+        assert!(view.read_with(cx, |view, _| view.selection_copy_feedback.is_some()));
+        assert_eq!(cx.debug_bounds("codex-selection-copy-markdown"), Some(copy));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(800));
+        cx.simulate_click(copy.center(), gpui::Modifiers::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(800));
+        assert!(view.read_with(cx, |view, _| view.selection_copy_feedback.is_some()));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.selection_copy_feedback.is_none()));
         assert_eq!(
             cx.update(|_, cx| cx.read_from_clipboard().and_then(|clip| clip.text()))
                 .as_deref(),

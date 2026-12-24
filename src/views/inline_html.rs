@@ -253,6 +253,14 @@ fn document_preferences_script(
     if report {
         script.push(';');
         script.push_str(&report_script(window, expanded));
+    } else {
+        script.push(';');
+        script.push_str(include_str!("inline_html/document_theme.js"));
+        script.push_str(if c::is_dark() {
+            "('dark')"
+        } else {
+            "('light')"
+        });
     }
     script
 }
@@ -266,7 +274,14 @@ pub(super) fn sandboxed(source: &str, reduced: bool) -> String {
     // The first policy is parsed before ANY author bytes, including malformed
     // heads, base tags and author policies. Subsequent CSP policies only tighten it.
     if uses_document_layout(source) {
-        return format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><script>{}</script>{source}", preference_script(reduced));
+        let palette = if source.contains("<meta name=\"grove-document-layout\" content=\"shared\">")
+            && !source.contains("id=\"grove-report-palette\"")
+        {
+            grove_core::visuals::REPORT_PALETTE
+        } else {
+            ""
+        };
+        return format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><style>{palette}</style><script>{}</script>{source}", preference_script(reduced));
     }
     format!(
         "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><style>{}</style><script>{}</script><script>{}</script>{source}",

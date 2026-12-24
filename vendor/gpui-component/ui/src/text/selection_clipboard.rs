@@ -15,7 +15,8 @@ pub fn set_rich_clipboard_writer(cx: &mut App, writer: WriteHtml) {
 }
 
 impl Root {
-    pub(crate) fn copy_text_selection(&self, as_markdown: bool, cx: &mut App) -> bool {
+    /// Returns true when a selection was available and handed to the clipboard.
+    pub fn copy_text_selection(&self, as_markdown: bool, cx: &mut App) -> bool {
         let Some(selection) = self.window_text_selection_snapshot(cx) else {
             return false;
         };

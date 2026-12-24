@@ -194,6 +194,37 @@ impl CodexView {
         self.open_selected_reply(reference, &current, window, cx);
     }
 
+    pub(super) fn copy_selection_markdown(
+        &mut self,
+        expected: &TextSelectionSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.text_selection_snapshot(cx).as_ref() != Some(expected) {
+            return;
+        }
+        let Some(root) = window.root::<gpui_component::Root>().flatten() else {
+            return;
+        };
+        if !root.update(cx, |root, cx| root.copy_text_selection(true, cx)) {
+            return;
+        }
+        // Replacing the task cancels the previous timeout on repeated copies.
+        let reset = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    crate::views::tokens::MOTION_SLOW_MS * 6,
+                ))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.selection_copy_feedback = None;
+                cx.notify();
+            });
+        });
+        self.selection_copy_feedback = Some((expected.clone(), reset));
+        cx.notify();
+    }
+
     pub(super) fn render_selection_actions(
         &mut self,
         state: &codex::Snapshot,
@@ -201,10 +232,18 @@ impl CodexView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         window.set_text_selection_action_bounds(cx.entity_id(), None, cx);
+        let selection = window.text_selection_snapshot(cx);
+        if self
+            .selection_copy_feedback
+            .as_ref()
+            .is_some_and(|(previous, _)| selection.as_ref() != Some(previous))
+        {
+            self.selection_copy_feedback = None;
+        }
         if self.reference_editor.is_some() {
             return None;
         }
-        let Some(snapshot) = window.text_selection_snapshot(cx) else {
+        let Some(snapshot) = selection else {
             self.selection_dismissed = None;
             return None;
         };
@@ -246,9 +285,20 @@ impl CodexView {
         );
         let keyboard = snapshot.clone();
         let action_owner = cx.entity_id();
-        let copy_markdown = |window: &mut Window, cx: &mut gpui::App| {
-            window.dispatch_action(Box::new(gpui_component::text::CopyAsMarkdown), cx);
-        };
+        let copied = self.selection_copy_feedback.is_some();
+        let label = if copied { "Copied" } else { "Copy as Markdown" };
+        let copy_key = snapshot.clone();
+        let copy_click = snapshot.clone();
+        let on_key = cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+            if action_key(event) {
+                this.copy_selection_markdown(&copy_key, window, cx);
+                cx.stop_propagation();
+            }
+        });
+        let on_click = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            this.copy_selection_markdown(&copy_click, window, cx);
+            cx.stop_propagation();
+        });
         let copy_focus = self.ensure_control_focus("transcript-selection:markdown", window, cx);
         let dismiss = snapshot.clone();
         let reply = transcript_action("codex-selection-reply", "Reply", true, window, cx)
@@ -274,51 +324,51 @@ impl CodexView {
                 this.attach_selection(&snapshot, window, cx);
                 cx.stop_propagation();
             }));
-        let copy =
-            header_control_with_label_tooltip("codex-selection-copy-markdown", "Copy as Markdown")
+        let copy = if compact {
+            let button = if copied {
+                super::header_control_frame("codex-selection-copy-markdown", label, c::BG_HOVER())
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(rpx(CHROME_CONTROL_H + SPACE_SM))
+                            .right_0()
+                            .child(super::tooltip(label, window).build(window, cx)),
+                    )
+            } else {
+                header_control_with_label_tooltip("codex-selection-copy-markdown", label)
+            };
+            button
                 .debug_selector(|| "codex-selection-copy-markdown".into())
                 .track_focus(&copy_focus)
                 .tab_index(0)
                 .focus_visible(|style| style.bg(c::BG_HOVER()))
-                .child(crate::icons::icon("copy", ICON_MD, c::FG()))
-                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                    if action_key(event) {
-                        copy_markdown(window, cx);
-                        cx.stop_propagation();
-                    }
-                })
-                .on_click(move |_, window, cx| {
-                    copy_markdown(window, cx);
-                    cx.stop_propagation();
-                });
-        let copy = if compact {
-            copy.into_any_element()
+                .child(crate::icons::icon(
+                    if copied { "check" } else { "copy" },
+                    ICON_MD,
+                    if copied { c::GREEN() } else { c::FG() },
+                ))
+                .on_key_down(on_key)
+                .on_click(on_click)
+                .into_any_element()
         } else {
-            transcript_action(
-                "codex-selection-copy",
-                "Copy as Markdown",
-                false,
-                window,
-                cx,
-            )
-            .debug_selector(|| "codex-selection-copy-markdown".into())
-            .icon(
-                gpui_component::Icon::default()
-                    .path("icons/copy.svg")
-                    .size(rpx(ICON_MD)),
-            )
-            .with_focus_handle(copy_focus)
-            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                if action_key(event) {
-                    copy_markdown(window, cx);
-                    cx.stop_propagation();
-                }
-            })
-            .on_click(move |_, window, cx| {
-                copy_markdown(window, cx);
-                cx.stop_propagation();
-            })
-            .into_any_element()
+            const COPY_WIDTH: f32 = 138.;
+            transcript_action("codex-selection-copy", label, false, window, cx)
+                .w(rpx(COPY_WIDTH))
+                .debug_selector(|| "codex-selection-copy-markdown".into())
+                .icon(
+                    gpui_component::Icon::default()
+                        .path(if copied {
+                            "icons/check.svg"
+                        } else {
+                            "icons/copy.svg"
+                        })
+                        .when(copied, |icon| icon.text_color(c::GREEN()))
+                        .size(rpx(ICON_MD)),
+                )
+                .with_focus_handle(copy_focus)
+                .on_key_down(on_key)
+                .on_click(on_click)
+                .into_any_element()
         };
         let close =
             crate::views::components::header_control("dismiss-selection", "Dismiss selection")

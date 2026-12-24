@@ -1251,6 +1251,17 @@ fn output_detection_uses_markdown_links_not_tool_mentions() {
     assert!(output_html_link("[site](https://example.com/out.html)", cwd).is_none());
 }
 #[test]
+fn saved_shared_reports_get_the_document_palette_once() {
+    let marker = r#"<meta name="grove-document-layout" content="shared">"#;
+    let old = sandboxed(marker, false);
+    let palette = grove_core::visuals::REPORT_PALETTE;
+    assert!(old.contains(palette));
+    let current = format!(r#"{marker}<style id="grove-report-palette">{palette}</style>"#);
+    assert_eq!(sandboxed(&current, false).matches(palette).count(), 1);
+    assert!(!sandboxed("<html></html>", false).contains(palette));
+}
+
+#[test]
 fn sandbox_policy_precedes_author_bytes_and_blocks_nested_and_transport_loads() {
     let hostile = "<html><head><meta http-equiv='Content-Security-Policy' content='default-src *'></head><body><iframe srcdoc=\"<script>fetch('https://example.com')</script>\"></iframe></body></html>";
     let html = sandboxed(hostile, false);

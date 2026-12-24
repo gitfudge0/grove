@@ -1063,6 +1063,15 @@ fn selection_reference_native_snapshots() {
             if !sent {
                 capture(&mut cx, "selection");
                 cx.update_window(window.into(), |_, window, cx| {
+                    let selected = window.text_selection_snapshot(cx).unwrap();
+                    chat.update(cx, |view, cx| {
+                        view.copy_selection_markdown(&selected, window, cx);
+                        assert!(view.selection_copy_feedback.is_some());
+                    });
+                })
+                .unwrap();
+                capture(&mut cx, "copied");
+                cx.update_window(window.into(), |_, window, cx| {
                     let selected = window
                         .text_selection_snapshot(cx)
                         .expect("native drag selected the answer");

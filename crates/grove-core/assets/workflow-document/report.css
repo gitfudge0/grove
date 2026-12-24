@@ -1,0 +1,13 @@
+/* Authored content and the document shell must follow the same palette,
+   including when the reader uses the document's own theme switch. */
+:root {
+  --grove-bg: var(--paper);
+  --grove-fg: var(--ink);
+  --grove-muted: var(--ink-2);
+  --grove-surface: var(--sunk);
+  --grove-border: var(--line);
+  --grove-info: var(--blue);
+  --grove-success: var(--green);
+  --grove-warning: var(--amber);
+  --grove-font: var(--sans);
+}

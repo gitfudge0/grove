@@ -9,6 +9,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Also applied at display time to immutable reports published before the palette bridge.
+pub const REPORT_PALETTE: &str = include_str!("../assets/workflow-document/report.css");
+
 pub const DOCUMENT_LIMIT: usize = 2 * 1024 * 1024;
 pub const BUNDLE_LIMIT: usize = 10 * 1024 * 1024;
 const ASSET_LIMIT: usize = 64;
@@ -705,8 +708,8 @@ pub fn prepare(
             html.insert_str(
                 head,
                 &format!(
-                    "<meta name=\"grove-document-layout\" content=\"shared\"><style>{}</style>",
-                    crate::workflow_document::STYLE
+                    "<meta name=\"grove-document-layout\" content=\"shared\"><style>{}</style><style id=\"grove-report-palette\">{}</style>",
+                    crate::workflow_document::STYLE, REPORT_PALETTE
                 ),
             );
         }
@@ -884,6 +887,7 @@ mod tests {
         let mut i = input("<html><body><h1>Review</h1></body></html>");
         let source = prepare(&i, root.path(), &[], false).unwrap();
         assert!(source.contains("grove-document-layout"));
+        assert!(source.contains(REPORT_PALETTE));
         let reference =
             publish(root.path(), "session", "tool", "turn", &i, source.clone()).unwrap();
         assert_eq!(reference.presentation.mode, Presentation::Document);

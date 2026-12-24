@@ -751,6 +751,7 @@ pub struct CodexView {
     tool_slots: rustc_hash::FxHashMap<String, Rc<std::cell::RefCell<measured_tool::Measurement>>>,
     work_header_slots:
         rustc_hash::FxHashMap<String, Rc<std::cell::RefCell<measured_slot::HeaderMeasurement>>>,
+    selection_copy_feedback: Option<(TextSelectionSnapshot, gpui::Task<()>)>,
     selection_dismissed: Option<TextSelectionSnapshot>,
     selection_root_observed: bool,
     selection_reply_focus: FocusHandle,
