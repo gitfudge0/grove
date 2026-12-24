@@ -907,6 +907,46 @@ fn composer_effort_motion_tracks_pointer_and_settles(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn composer_effort_waits_for_codex_configuration(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = fixture(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.session.update(cx, |session, cx| {
+                session.state.saved.provider = codex::Provider::Codex;
+                session.state.model = Some("astra".into());
+                session.state.effort = None;
+                session.state.resolved_effort = None;
+                session.state.models = vec![json!({
+                    "model":"astra", "defaultReasoningEffort":"medium",
+                    "supportedReasoningEfforts":[
+                        {"reasoningEffort":"medium"}, {"reasoningEffort":"persistent"}
+                    ]
+                })]
+                .into();
+                cx.notify();
+            });
+            view.open_menu(ComposerMenu::Settings, window, cx);
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("codex-effort-thumb").is_none());
+    cx.update(|_, cx| {
+        view.read(cx).session.clone().update(cx, |session, cx| {
+            session.state.resolved_effort = Some("persistent".into());
+            cx.notify();
+        });
+    });
+    draw(cx);
+    view.read_with(cx, |view, cx| {
+        let state = &view.session.read(cx).state;
+        assert_eq!(
+            view.effort_index(state, &CodexView::effort_choices(state)),
+            Some(1)
+        );
+    });
+}
+
+#[gpui::test]
 fn composer_effort_motion_reconciles_async_reset_and_acknowledged_updates(
     cx: &mut gpui::TestAppContext,
 ) {

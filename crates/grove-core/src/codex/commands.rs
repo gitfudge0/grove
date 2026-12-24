@@ -422,7 +422,15 @@ impl Actor {
                 }
                 if let Some(value) = &effort {
                     if ![
-                        "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max",
+                        "ultra",
+                        "persistent",
                     ]
                     .contains(&value.as_str())
                     {

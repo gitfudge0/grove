@@ -498,6 +498,10 @@ impl CodexView {
             .or(state.effort.as_deref())
             .or(state.resolved_effort.as_deref())
             .or_else(|| {
+                // Codex resolves the catalog fallback after reading workspace config.
+                if state.saved.provider == codex::Provider::Codex {
+                    return None;
+                }
                 effective_model(state).and_then(|model| model["defaultReasoningEffort"].as_str())
             });
         value

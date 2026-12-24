@@ -518,7 +518,13 @@ impl CodexSession {
             .map(str::trim)
             .find(|line| !line.is_empty())
             .map(|line| line.chars().take(80).collect::<String>());
-        *self = Self::new_checked(saved, args, validation, cx);
+        let reuse = saved.provider == codex::Provider::Codex
+            && self.catalog_scope.as_ref() == Some(&Scope::new(&saved, &args));
+        let mut launched = Self::new_checked(saved, args, validation, cx);
+        if reuse {
+            self.retain_starting_model(&mut launched.state);
+        }
+        *self = launched;
         self.dashboard_launch = Some(DashboardLaunch::Starting);
         self.dashboard_title_waiting = pending_title;
         if let Some(title) = &self.dashboard_title_waiting {
@@ -765,6 +771,23 @@ impl CodexSession {
     pub(crate) fn dashboard_submission_ready(&self) -> bool {
         self.dashboard_launch == Some(DashboardLaunch::Ready)
     }
+    // Keep the already discovered label on screen while the new actor connects.
+    // Never pin inherited settings in the saved composer or the outgoing turn.
+    fn retain_starting_model(&self, next: &mut Snapshot) {
+        if next.models.is_empty() {
+            next.models = self.state.models.clone();
+        }
+        if next.resolved_model.is_none() {
+            next.resolved_model.clone_from(&self.state.resolved_model);
+        }
+        if next.resolved_effort.is_none()
+            && next.resolved_model == self.state.resolved_model
+            && next.model == self.state.model
+        {
+            next.resolved_effort.clone_from(&self.state.resolved_effort);
+        }
+    }
+
     fn accept_snapshot(&mut self, mut state: Snapshot) {
         if state.status != codex::Status::Starting {
             self.restoring_label = None;
@@ -787,7 +810,13 @@ impl CodexSession {
                     }
                     state.status = codex::Status::Working;
                 }
-                codex::Status::Starting => {}
+                codex::Status::Starting => {
+                    if launch == DashboardLaunch::Starting
+                        && state.saved.provider == codex::Provider::Codex
+                    {
+                        self.retain_starting_model(&mut state);
+                    }
+                }
                 _ => self.dashboard_launch = None,
             }
         }

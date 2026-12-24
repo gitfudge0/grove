@@ -429,6 +429,29 @@ impl Actor {
         Ok(())
     }
 
+    // A cached catalog or model/list can arrive before config/read. Its default
+    // is only a fallback, never a preview of the user's configured effort.
+    fn resolve_catalog_effort(&mut self) {
+        if self.state.resolved_effort.is_some()
+            || self
+                .pending
+                .values()
+                .any(|request| matches!(request.kind, Pending::Config))
+        {
+            return;
+        }
+        let Some(model) = self.state.resolved_model.as_deref() else {
+            return;
+        };
+        self.state.resolved_effort = self
+            .state
+            .models
+            .iter()
+            .find(|entry| entry["model"].as_str() == Some(model))
+            .and_then(|entry| entry["defaultReasoningEffort"].as_str())
+            .map(str::to_owned);
+    }
+
     fn response(&mut self, kind: Pending, result: &Value) -> Result<(), String> {
         match kind {
             Pending::SnapshotHistory(text) => self.finish_snapshot(Ok(text)),
@@ -444,8 +467,6 @@ impl Actor {
                         .find(|model| model["isDefault"] == true)
                     {
                         self.state.resolved_model = model["model"].as_str().map(str::to_owned);
-                        self.state.resolved_effort =
-                            model["defaultReasoningEffort"].as_str().map(str::to_owned);
                     }
                 }
                 if !self.side_chat {
@@ -473,10 +494,9 @@ impl Actor {
                         .find(|model| model["isDefault"] == true)
                     {
                         self.state.resolved_model = model["model"].as_str().map(str::to_owned);
-                        self.state.resolved_effort =
-                            model["defaultReasoningEffort"].as_str().map(str::to_owned);
                     }
                 }
+                self.resolve_catalog_effort();
                 if let Some(cursor) = result["nextCursor"].as_str() {
                     self.request(
                         "model/list",
@@ -530,6 +550,7 @@ impl Actor {
                 if let Some(effort) = result["config"]["model_reasoning_effort"].as_str() {
                     self.state.resolved_effort = Some(effort.into());
                 }
+                self.resolve_catalog_effort();
                 if let Some(model) = &self.state.resolved_model {
                     self.configured_turn["model"] = json!(model);
                 }

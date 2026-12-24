@@ -96,6 +96,42 @@ fn dashboard_view_sends_ready_launch_as_first_turn(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+fn dashboard_launch_keeps_codex_effort_without_waiting_for_transport(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        let saved = saved(codex::Provider::Codex);
+        let draft = cx.new(|cx| CodexSession::draft_pending(saved.clone(), cx));
+        draft.update(cx, |session, _| {
+            session.state.resolved_model = Some("astra".into());
+            session.state.resolved_effort = Some("persistent".into());
+            session.state.models = vec![serde_json::json!({"model":"astra"})].into();
+            let mut starting = Snapshot::new(saved);
+            starting.status = codex::Status::Starting;
+            let mut initial = starting.clone();
+            session.retain_starting_model(&mut initial);
+            assert_eq!(initial.resolved_effort.as_deref(), Some("persistent"));
+            session.state = initial.into();
+            session.dashboard_launch = Some(DashboardLaunch::Starting);
+            session.accept_snapshot(starting.clone());
+            assert_eq!(session.state.resolved_effort.as_deref(), Some("persistent"));
+            assert_eq!(session.state.models.len(), 1);
+            assert!(session.state.saved.composer.effort.is_none());
+            assert!(session.state.effort.is_none());
+
+            starting.resolved_model = Some("astra".into());
+            starting.resolved_effort = Some("medium".into());
+            session.accept_snapshot(starting.clone());
+            assert_eq!(session.state.resolved_effort.as_deref(), Some("medium"));
+            starting.resolved_model = Some("other-model".into());
+            starting.resolved_effort = None;
+            session.accept_snapshot(starting);
+            assert!(session.state.resolved_effort.is_none());
+        });
+    });
+}
+
+#[gpui::test]
 fn dashboard_launch_never_publishes_ready_before_first_prompt(cx: &mut gpui::TestAppContext) {
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
         cx.update(|cx| {

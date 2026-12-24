@@ -163,6 +163,49 @@ fn speed_persistence_migration_and_catalog_request_fields() {
 }
 
 #[test]
+fn startup_effort_waits_for_config_and_honors_manual_selection() {
+    for configured in [Some("persistent"), None] {
+        let mut actor = actor();
+        actor.discovery_only = true;
+        for (id, kind) in [(1, Pending::Models), (2, Pending::Config)] {
+            actor.pending.insert(
+                id,
+                Request {
+                    kind,
+                    deadline: Instant::now() + Duration::from_secs(30),
+                },
+            );
+        }
+        actor
+            .message(json!({"id":1,"result":{"data":[{
+                "model":"gpt-6.3-astra","isDefault":true,"defaultReasoningEffort":"medium"
+            }]}}))
+            .unwrap();
+        assert_eq!(actor.state.resolved_effort, None);
+        actor
+            .message(json!({"id":2,"result":{"config":{
+                "model":"gpt-6.3-astra","model_reasoning_effort":configured
+            }}}))
+            .unwrap();
+        assert_eq!(
+            actor.state.resolved_effort.as_deref(),
+            configured.or(Some("medium"))
+        );
+        for value in ["medium", "persistent", "low"] {
+            actor
+                .action(Action::Configure {
+                    model: None,
+                    effort: Some(value.into()),
+                    access: None,
+                })
+                .unwrap();
+            assert_eq!(actor.turn_params(vec![])["effort"], value);
+            assert_eq!(actor.state.saved.composer.effort.as_deref(), Some(value));
+        }
+    }
+}
+
+#[test]
 fn live_catalog_ultra_effort_is_sent_and_persisted() {
     let mut actor = actor();
     // Codex CLI 0.163.0 model/list advertises these stops for GPT-6.1 Sol.
