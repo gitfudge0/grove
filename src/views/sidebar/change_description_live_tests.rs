@@ -40,6 +40,7 @@ fn press_key(window: &mut Window, cx: &mut App, name: &str) {
 #[test]
 #[ignore = "live Codex call and native window; use empty artifact GROVE_CONFIG_DIR and 16 MiB stack"]
 fn describe_changes_live_native_session_pipeline() {
+    use crate::remote::{artifacts::plan::metadata, Access};
     let config = std::path::PathBuf::from(
         std::env::var("GROVE_CONFIG_DIR").expect("use an empty isolated native QA config"),
     );
@@ -251,7 +252,6 @@ fn describe_changes_live_native_session_pipeline() {
                         cx.background_executor().timer(Duration::from_millis(100)).await;
                     };
                     let (saved,reference)=published;
-                    use crate::remote::{Access,artifacts::plan::metadata};
                     ensure(metadata(&saved,&reference,Access::View).is_none() && metadata(&saved,&reference,Access::Agents).is_none(),"Unexpected change actions for a restricted grant")?;
                     let controls=metadata(&saved,&reference,Access::Development).and_then(|m|m.token.and(m.change)).ok_or("Missing remote controls for a current result")?;
                     ensure(controls.markdown==description.markdown() && controls.preview.is_none(),"Remote Markdown or PR availability differed from the local result")?;

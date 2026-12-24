@@ -30,6 +30,13 @@ Metal run verified that Codex and Claude titles and the single-pane Back
 button clear the macOS controls after the switcher closes. Repeat in a
 windowed macOS build.
 
+For both Codex and Claude, check a new session and one with a reply at
+320×200 and at 400×250 with 125% zoom. Scroll from the introduction to
+Send in the empty session. In the conversation, open Side chat and return
+through Session. The entire Send button must be visible at the end of the
+composer scroll range. Enlarge the window and check the usual insets.
+The GPUI checks use local fixtures and require no provider account.
+
 The Linux desktop check launches a terminal through the GUI, sends a timed
 command through another client, closes the window and checks that the
 command finished while the GUI was absent. It compares the server PID,

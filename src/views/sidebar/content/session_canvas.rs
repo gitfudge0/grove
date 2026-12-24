@@ -812,22 +812,41 @@ impl Sidebar {
         if native_view.is_none() && view.is_some() {
             self.rendered_terminal_ids.insert(id);
         }
+        let has_composer = native_view.is_some();
         let body = native_view
             .map(gpui::IntoElement::into_any_element)
             .or_else(|| view.map(gpui::IntoElement::into_any_element));
         pane = if let Some(terminal) = body {
-            pane.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .when(reserve_composer, |body| {
-                        body.min_h(rpx(CHROME_CONTROL_H + 2. * SPACE_3XL))
-                    })
-                    .p(rpx(SPACE_3XL))
-                    .overflow_hidden()
-                    .child(terminal),
-            )
+            let body = div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .when(reserve_composer, |body| {
+                    body.min_h(rpx(CHROME_CONTROL_H + 2. * SPACE_3XL))
+                })
+                .px(rpx(SPACE_3XL))
+                .overflow_hidden();
+            let body = if has_composer {
+                // Let the vertical insets shrink before the scrollable
+                // composer gets too short to show the entire Send button.
+                let spacer = || div().h(rpx(SPACE_3XL));
+                body.flex()
+                    .flex_col()
+                    .child(spacer())
+                    .child(
+                        div()
+                            .h(rpx(crate::views::codex_view::COMPOSER_MIN_H))
+                            .max_h_full()
+                            .flex_shrink_0()
+                            .flex_grow(1.)
+                            .min_h_0()
+                            .child(terminal),
+                    )
+                    .child(spacer())
+            } else {
+                body.py(rpx(SPACE_3XL)).child(terminal)
+            };
+            pane.child(body)
         } else {
             pane.child(
                 div()

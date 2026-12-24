@@ -32,6 +32,12 @@ expire after 14 days. Record the successful workflow run ID. Documentation-only
 pushes do not automatically prepare candidates; dispatch preparation manually if
 the intended tag includes such a commit.
 
+The disposable Windows runner installs the per-user MSI, compares the installed
+executable with the release build and checks its version. The GPUI font test
+starts a private desktop host without opening a window. The job checks that
+the host is idle and private, stops it and uninstalls the MSI before retaining
+the candidate. Interactive Windows desktop checks remain separate.
+
 Compiled caches prefer the exact dependency inputs, then fall back across version
 and dependency changes within the same platform, architecture, toolchain and Cargo
 configuration. Cargo checks fingerprints and rebuilds invalid outputs; these are

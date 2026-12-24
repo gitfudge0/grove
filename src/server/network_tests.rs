@@ -61,7 +61,7 @@ fn network_control() -> Result<()> {
         for _ in 0..40 {
             match Client::connect(route, &peer, &key, secret) {
                 Err(e) if route.starts_with("relay:") && e.to_string().contains("offline") => {
-                    thread::sleep(Duration::from_millis(100))
+                    thread::sleep(Duration::from_millis(100));
                 }
                 other => return other,
             }

@@ -1310,7 +1310,12 @@ mod tests {
             grove_core::codex::Provider::Codex,
             grove_core::codex::Provider::Claude,
         ] {
-            for (width, height, rem) in [(600., 400., 16.), (320., 200., 16.), (500., 300., 20.)] {
+            for (width, height, rem) in [
+                (600., 400., 16.),
+                (320., 200., 16.),
+                (400., 250., 20.),
+                (500., 300., 20.),
+            ] {
                 cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
                 cx.update(|window, cx| {
                     window.set_rem_size(gpui::px(rem));
@@ -1398,7 +1403,7 @@ mod tests {
                 let send = cx.debug_bounds("codex-send").unwrap();
                 assert!(
                     send.bottom() <= rail.bottom() && send.top() >= rail.top(),
-                    "{provider:?}: main send control must remain reachable: {send:?} vs {rail:?}"
+                    "{provider:?} at {width}×{height}/{rem}: main send control must remain reachable: {send:?} vs {rail:?}"
                 );
             }
         }

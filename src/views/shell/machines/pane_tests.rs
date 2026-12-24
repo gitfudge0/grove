@@ -67,6 +67,7 @@ fn populate(p: &mut Machines, provider: Provider, w: &mut Window, cx: &mut Conte
     cx.notify();
 }
 
+#[cfg(target_os = "macos")]
 fn set_scope(p: &mut Machines, extra: &[&str], w: &mut Window, cx: &mut Context<Machines>) {
     let project = &p.target.project;
     p.target.checkout = if extra.is_empty() {

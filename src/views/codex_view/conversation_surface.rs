@@ -98,8 +98,10 @@ impl CodexView {
                         div()
                             .id("codex-empty-intro")
                             .debug_selector(|| "codex-empty-intro".into())
-                            .flex_1()
-                            .min_h_0()
+                            // Keep both lines in the page's scroll extent.
+                            // Extra space still centers the launch message.
+                            .flex_grow(1.)
+                            .flex_shrink_0()
                             .w_full()
                             .flex()
                             .flex_col()

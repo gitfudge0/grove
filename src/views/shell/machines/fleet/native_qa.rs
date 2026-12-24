@@ -12,6 +12,7 @@ fn remote_composer_native_qa() {
         theme::{DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME},
         zoom::ZoomState,
     };
+    use grove_core::diff::{Hunk, Line, LineKind, Patch};
     let out = std::path::PathBuf::from(std::env::var_os("GROVE_REMOTE_CAPTURE").unwrap());
     let config = out.join("config");
     assert_eq!(
@@ -37,7 +38,7 @@ fn remote_composer_native_qa() {
             .status()
             .unwrap()
             .success());
-        std::fs::write(path.join("local-only.txt"), "local").unwrap();
+        fs_err::write(path.join("local-only.txt"), "local").unwrap();
         store
             .projects
             .push(serde_json::from_value(json!({"name":"Grove","path":path})).unwrap());
@@ -93,7 +94,7 @@ fn remote_composer_native_qa() {
             }
             panel.update(cx,|p,cx|{
                 p.key=key.clone();p.managed=true;p.online=true;p.access=Access::Development;p.target=target.clone();
-                p.state=State{detailed_catalogs:true,attachment_support:true,side_chat:Some(Default::default()),selected:1,computer:"Office Mac".into(),generation:"g".into(),projects:vec![target.project.clone()],agents:vec!["Codex".into(),"Claude".into()],checkouts:[(target.project.clone(),vec![(target.checkout.clone(),"drafts".into())])].into(),conversation:Some(Box::new(ConversationState::capture(&snap,p.access))),..Default::default()};
+                p.state=State{detailed_catalogs:true,attachment_support:true,side_chat:Some(SideChatState::default()),selected:1,computer:"Office Mac".into(),generation:"g".into(),projects:vec![target.project.clone()],agents:vec!["Codex".into(),"Claude".into()],checkouts:[(target.project.clone(),vec![(target.checkout.clone(),"drafts".into())])].into(),conversation:Some(Box::new(ConversationState::capture(&snap,p.access))),..Default::default()};
                 for (id,title,agent,branch) in [(1,"Restore unsent messages",Agent::Codex,"drafts"),(2,"Filter archived sessions",Agent::Claude,"search")]{
                     let agent=if id==1 && (claude || agent_qa && compact) {Agent::Claude} else {agent};
                     let status=if id==1 && steering {"Working"} else {"Done"};
@@ -292,7 +293,7 @@ fn remote_composer_native_qa() {
                             cx.update_window(win.into(), |_, w, cx| {
                                 let draft = RemoteDraft {
                                     destination:None, view:view.downgrade(), text:"Keep this draft".into(),
-                                    prompt:"Keep this draft".into(),selection:Default::default(),
+                                    prompt:"Keep this draft".into(),selection:std::sync::Arc::default(),
                                 };
                                 view.update(cx, |v, cx| v.recover_home_draft(&draft, w, cx));
                                 fixture_click(w, cx, 510., 494.);
@@ -327,7 +328,7 @@ fn remote_composer_native_qa() {
                                 let (_,client::Job::Command(req))=rx.try_recv().expect("session selection") else {panic!("expected inspect")};
                                 assert!(matches!(req.op,Op::Inspect));
                                 assert_eq!(req.target.checkout,"/home/office");
-                                assert!(req.target.project.is_empty());
+                                assert_eq!(req.target.project, "");
                                 panel.update(cx, |p,cx| {
                                     let mut state=p.state.clone();
                                     state.selected=3;
@@ -369,7 +370,6 @@ fn remote_composer_native_qa() {
                         else { panic!("expected a native file patch") };
                         assert!(owner == target);
                         assert_eq!(path, "remote-only.rs");
-                        use grove_core::diff::{Patch, Hunk, Line, LineKind};
                         let patch = Patch::Text {hunks:vec![Hunk {
                             old_start:1, new_start:1, header:"-1 +1".into(),
                             lines:vec![
@@ -431,7 +431,7 @@ fn remote_composer_native_qa() {
                 let image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
                 let draft = cx.update(|cx| RemoteDraft {
                     destination:None,view:panel.read(cx).conversation_view().unwrap().downgrade(),
-                    prompt:text.into(),text:text.into(),selection:Default::default(),
+                    prompt:text.into(),text:text.into(),selection:std::sync::Arc::default(),
                 });
                 cx.update_window(win.into(), |_,_,cx| {
                     panel.update(cx,|p,cx| {
@@ -534,7 +534,7 @@ fn remote_composer_native_qa() {
                     panel.update(cx,|p,_|p.worker=Some(tx));
                     w.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
                         position: gpui::point(gpui::px(207.), gpui::px(464.)),
-                        pressed_button: None, modifiers: Default::default(),
+                        pressed_button: None, modifiers: gpui::Modifiers::default(),
                     }),cx);
                     w.refresh();
                 }).unwrap();
@@ -638,7 +638,7 @@ fn remote_composer_native_qa() {
                 assert!(opened, "expected the older revision to open");
                 cx.update(|cx|{
                     assert!(cx.windows().len() >= 2, "expected a separate viewer");
-                    cx.quit()
+                    cx.quit();
                 });
                 return;
             }
@@ -711,7 +711,7 @@ fn remote_composer_native_qa() {
                     cx.update_window(win.into(),|_,w,cx|{
                         let position=panel.read(cx).fixture_child_center();
                         w.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent{
-                            position,pressed_button:None,modifiers:Default::default(),
+                            position,pressed_button:None,modifiers:gpui::Modifiers::default(),
                         }),cx);
                     }).unwrap();
                 }
@@ -750,7 +750,7 @@ fn history_page(out: &std::path::Path, limit: usize, branch: &str) -> CheckoutPa
                 .unwrap()
                 .success());
         };
-        std::fs::create_dir(&path).unwrap();
+        fs_err::create_dir(&path).unwrap();
         git(&["init", "-q", "-b", branch]);
         for subject in [
             "List shared projects",
@@ -833,7 +833,7 @@ fn fixture_click(w: &mut Window, cx: &mut App, x: f32, y: f32) {
         PlatformInput::MouseMove(MouseMoveEvent {
             position,
             pressed_button: None,
-            modifiers: Default::default(),
+            modifiers: gpui::Modifiers::default(),
         }),
         cx,
     );
@@ -843,7 +843,7 @@ fn fixture_click(w: &mut Window, cx: &mut App, x: f32, y: f32) {
             button: MouseButton::Left,
             click_count: 1,
             first_mouse: false,
-            modifiers: Default::default(),
+            modifiers: gpui::Modifiers::default(),
         }),
         cx,
     );
@@ -852,7 +852,7 @@ fn fixture_click(w: &mut Window, cx: &mut App, x: f32, y: f32) {
             position,
             button: MouseButton::Left,
             click_count: 1,
-            modifiers: Default::default(),
+            modifiers: gpui::Modifiers::default(),
         }),
         cx,
     );

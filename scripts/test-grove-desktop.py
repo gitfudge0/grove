@@ -32,11 +32,28 @@ def launch():
 def capture(name):
     sp.run(['import', '-display', env['DISPLAY'], '-window', 'root', str(out / (name + '.png'))], env=env, timeout=30, check=True)
 
-def click(x, y):
+def open_display():
     lib = c.CDLL('libX11.so.6')
     lib.XOpenDisplay.restype = c.c_void_p
     d = c.c_void_p(lib.XOpenDisplay(env['DISPLAY'].encode()))
     assert d.value
+    return lib, d
+
+def dismiss_walkthrough():
+    # A fresh profile can show the release walkthrough. Escape also works
+    # when the example is still loading and needs no slide-specific bounds.
+    lib, d = open_display()
+    test = c.CDLL('libXtst.so.6')
+    lib.XKeysymToKeycode.restype = c.c_ubyte
+    escape = lib.XKeysymToKeycode(d, 0xff1b)  # XK_Escape
+    assert escape
+    for pressed in (1, 0):
+        test.XTestFakeKeyEvent(d, escape, pressed, 0)
+        lib.XSync(d, 0)
+    lib.XCloseDisplay(d)
+
+def click(x, y):
+    lib, d = open_display()
     test = c.CDLL('libXtst.so.6')
     test.XTestFakeMotionEvent(d, -1, x, y, 0)
     lib.XSync(d, 0)
@@ -49,10 +66,7 @@ def click(x, y):
     time.sleep(1)
 
 def close(gui):
-    lib = c.CDLL('libX11.so.6')
-    lib.XOpenDisplay.restype = c.c_void_p
-    d = c.c_void_p(lib.XOpenDisplay(env['DISPLAY'].encode()))
-    assert d.value
+    lib, d = open_display()
     lib.XDefaultRootWindow.restype = c.c_ulong
     win = lib.XDefaultRootWindow(d)
     ul = c.c_ulong
@@ -72,6 +86,7 @@ def close(gui):
             e = Event(33, 0, 1, d, id, protocols, 32, (ul * 5)(delete, 0, 0, 0, 0))
             lib.XSendEvent(d, id, 0, 0, c.byref(e))
     lib.XFlush(d)
+    lib.XCloseDisplay(d)
     assert gui.wait(timeout=10) == 0
 
 
@@ -153,18 +168,22 @@ try:
     time.sleep(5)
     assert gui.poll() is None
     capture('gui-first')
+    dismiss_walkthrough()
     view = json.loads(cmd('list'))['State']
     t = dict(generation=view['generation'], session=0, checkout=str(repo), project=str(repo), turn=None, revision='')
 
     def request(op, letter):
         return json.loads(cmd('request', body=json.dumps(dict(op=op, target=t, id=letter * 43))))
-    # Home sidebar Add terminal, followed by the host confirmation.
-    click(274, 218)
+    # Open Terminal in the checkout panel. The sidebar + opens a Home shell.
+    click(1052, 150)
+    for _ in range(40):
+        sessions = json.loads(cmd('list'))['State']['sessions']
+        if sessions:
+            break
+        time.sleep(.1)
     capture('gui-launch')
-    click(450, 265)
-    time.sleep(2)
-    capture('gui-launch2')
-    t['session'] = json.loads(cmd('list'))['State']['sessions'][0][0]
+    assert len(sessions) == 1 and sessions[0][2:4] == [str(repo), str(repo)], sessions
+    t['session'] = sessions[0][0]
     # Wait for the GUI control lease to expire before using a second client.
     time.sleep(5.2)
     print('Input', request(dict(Input=list(b'export GROVE_QA_HANDOFF=finished; sleep 6; echo "$GROVE_QA_HANDOFF" > done\r')), 'y'), flush=True)

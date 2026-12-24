@@ -191,6 +191,45 @@ fn transcript_motion_coalesces_display_frames_and_stops_with_reduced_motion(
 }
 
 #[gpui::test]
+fn short_empty_sessions_scroll_as_one_page(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = fixture(cx);
+    // Available space under the window and session headers at 320×200.
+    let height = gpui::px(crate::views::codex_view::COMPOSER_MIN_H);
+    cx.simulate_resize(gpui::size(gpui::px(288.), height));
+    let scroll = |cx: &mut gpui::VisualTestContext, delta| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(120.), gpui::px(42.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(delta))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(cx);
+        draw(cx);
+    };
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        view.update(cx, |view, cx| {
+            view.session.update(cx, |session, cx| {
+                session.state.saved.provider = provider;
+                cx.notify();
+            });
+        });
+        draw(cx);
+        scroll(cx, 600.);
+        let intro = cx.debug_bounds("codex-empty-intro").unwrap();
+        let composer = cx.debug_bounds("codex-composer").unwrap();
+        assert!(intro.top() >= gpui::px(0.) && intro.bottom() <= composer.top());
+        scroll(cx, -600.);
+        let send = cx.debug_bounds("codex-send").unwrap();
+        assert!(
+            send.top() >= gpui::px(0.) && send.bottom() <= height,
+            "{provider:?}: {send:?}"
+        );
+        assert!(cx.debug_bounds("codex-empty-intro").unwrap().bottom() <= gpui::px(0.));
+    }
+}
+
+#[gpui::test]
 fn empty_sessions_show_intro_above_bottom_composer(cx: &mut gpui::TestAppContext) {
     let (view, cx, _, _) = fixture(cx);
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
