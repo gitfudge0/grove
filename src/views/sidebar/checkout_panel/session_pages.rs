@@ -140,6 +140,12 @@ impl Sidebar {
         }
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn open_home_files_for_qa(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(self.dashboard_open);
+        self.pane_action(&pane::Action::Open(pane::Tool::Files), w, cx);
+    }
+
     fn pane_action(&mut self, action: &pane::Action, w: &mut Window, cx: &mut Context<Self>) {
         if !self.has_pane_layout(cx) || self.checkout_confirmation_open() {
             return;

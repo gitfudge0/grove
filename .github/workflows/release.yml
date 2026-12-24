@@ -196,6 +196,7 @@ jobs:
           fi
 
       - name: Package artifacts (Windows)
+        id: windows_package
         if: matrix.os == 'windows'
         shell: bash
         run: |
@@ -207,6 +208,17 @@ jobs:
           # MSI ProductVersion needs a numeric version during a development cycle.
           MSI="dist/Grove-${VERSION}-windows-x86_64-alpha.msi"
           cargo wix -p grove --install-version "${VERSION%-dev}" --no-build --nocapture -o "$MSI"
+          echo "msi=$MSI" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify installed Grove and uninstall (Windows)
+        if: matrix.os == 'windows'
+        timeout-minutes: 6
+        shell: bash
+        env:
+          MSI: ${{ steps.windows_package.outputs.msi }}
+          VERSION: ${{ steps.windows_package.outputs.version }}
+        run: |
           python scripts/test-windows-installer.py "$MSI" "$VERSION"
 
       - name: Record candidate identity and checksums
