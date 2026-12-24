@@ -23,6 +23,7 @@ pub(super) fn inspect(
         .then(|| local::Sidebar {
             workspace: grant.workspace,
             others: BTreeMap::new(),
+            activity: BTreeMap::new(),
             truncated: false,
         }),
         generation: host.generation.clone(),
@@ -144,6 +145,22 @@ pub(super) fn inspect(
             Process::Terminal(_) => continue,
             Process::Agent(agent) => {
                 let snap = &agent.state;
+                if let Some(index) = &mut s.local_sidebar {
+                    let (preview, updated_at) = local::activity_preview(snap);
+                    let completion = snap
+                        .live_review_completion()
+                        .map(|id| (snap.cleared_conversations, id));
+                    if completion.is_some() || updated_at.is_some() || !preview.is_empty() {
+                        index.activity.insert(
+                            id,
+                            local::NavigationActivity {
+                                completion,
+                                preview,
+                                updated_at,
+                            },
+                        );
+                    }
+                }
                 if active && !snap.saved.key.is_empty() {
                     let target = Target {
                         checkout: cwd.clone(),
@@ -283,6 +300,12 @@ fn sidebar_only_previews_visible_local_cards_and_tracks_task_revisions() {
         wt_path: "/one".into(),
     });
     let mixed = rt.restore(second);
+    if let Process::Agent(agent) = &mut rt.sessions.get_mut(&other).unwrap().process {
+        agent
+            .state
+            .approvals
+            .push(json!({"id":1,"params":{"reason":"Check staging","command":"hidden command"}}));
+    }
     let host = crate::remote::tests::host();
     let grant = Grant {
         workspace: 1,
@@ -316,14 +339,20 @@ fn sidebar_only_previews_visible_local_cards_and_tracks_task_revisions() {
         assert_eq!(s.finishable_sessions, [first]);
         assert!(!s.session_identities.contains_key(&other));
         assert!(!s.session_cards.contains_key(&mixed));
-        assert!(!serde_json::to_string(&s)
-            .unwrap()
-            .contains("hidden conversation"));
+        let payload = serde_json::to_string(&s).unwrap();
+        assert!(!payload.contains("hidden conversation"));
+        assert!(!payload.contains("hidden command"));
+        if s.local_sidebar.is_none() {
+            assert!(!payload.contains("Check staging"));
+        }
         s.local_sidebar
     };
     assert!(read(&rt, "paired", Some(1)).is_none());
     assert!(read(&rt, local::KEY, None).is_none());
     let cards = read(&rt, local::KEY, Some(1)).unwrap();
+    assert_eq!(cards.activity[&other].preview, "Check staging");
+    assert!(cards.activity[&other].completion.is_none());
+    assert!(!cards.activity.contains_key(&mixed));
     assert_eq!(cards.others[&2].len(), 1);
     assert_eq!(cards.others[&2][0].session, other);
     assert_eq!(cards.others[&2][0].card.tasks, None);

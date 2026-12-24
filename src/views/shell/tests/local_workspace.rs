@@ -209,18 +209,16 @@ fn local_workspace_sidebar() {
             cx.update_window(window.into(), |_, w, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.open_switcher(w, cx);
-                    shell.switcher_index = shell
-                        .switcher_rows(cx)
-                        .iter()
-                        .position(|row| row.target == SwitchTarget::Workspace(workspace))
-                        .unwrap();
+                    shell.switcher_input.update(cx, |input, cx| {
+                        input.replace_all(if workspace == 1 { "Grove" } else { "Platform" }, w, cx)
+                    });
                 });
             })
             .unwrap();
         }
         let started = Instant::now();
         if step > 0 {
-            press(&mut cx, "enter");
+            press(&mut cx, "ctrl-enter");
             // Check before even giving the dispatcher a chance to deliver a response.
             cx.update(|cx| check_preview(workspace, cx));
             direct.push(started.elapsed());
@@ -358,20 +356,17 @@ fn local_workspace_sidebar() {
     cx.update_window(window.into(), |_, w, cx| {
         shell.update(cx, |s, cx| {
             s.open_switcher(w, cx);
-            s.switcher_index = s
-                .switcher_rows(cx)
-                .iter()
-                .position(|row| row.target == SwitchTarget::Workspace(1))
-                .unwrap();
         });
     })
     .unwrap();
-    press(&mut cx, "tab");
+    press(&mut cx, "right");
     cx.update(|cx| {
         let shell = shell.read(cx);
         let rows = shell.switcher_rows(cx);
-        assert!(rows[shell.switcher_index].target.is_session());
-        assert_eq!(rows[shell.switcher_index].workspace, 1);
+        assert!(rows[shell.selected_index(&rows).unwrap()]
+            .target
+            .is_session());
+        assert_eq!(rows[shell.selected_index(&rows).unwrap()].workspace, 1);
         assert!(rows
             .iter()
             .any(|row| row.title == "Review sidebar shortcuts"));
@@ -382,11 +377,12 @@ fn local_workspace_sidebar() {
     // return to below. Select the fixture explicitly before pressing Enter.
     cx.update_window(window.into(), |_, _, cx| {
         shell.update(cx, |s, cx| {
-            s.switcher_index = s
-                .switcher_rows(cx)
+            let rows = s.switcher_rows(cx);
+            let chosen = rows
                 .iter()
-                .position(|row| row.title == "Review sidebar shortcuts" && row.workspace == 1)
+                .find(|row| row.title == "Review sidebar shortcuts" && row.workspace == 1)
                 .unwrap();
+            s.switcher_selection = Some(chosen.identity());
         });
     })
     .unwrap();
@@ -405,6 +401,20 @@ fn local_workspace_sidebar() {
         assert!(panel.displayed_conversation(cx).is_none());
     };
     cx.update(|cx| check_cold_frame(cx));
+    if compact {
+        // A connected conversation auto-collapses navigation at this width.
+        // Reopen it to exercise the single-pane layout alongside the rail.
+        cx.update_window(window.into(), |_, w, cx| {
+            let sidebar = shell.read(cx).sidebar.clone();
+            sidebar.update(cx, |s, cx| {
+                if s.navigation_collapsed(w, cx) {
+                    s.toggle_sidebar(w, cx);
+                }
+                assert!(width - s.rail_width(w, cx) < crate::views::session_pane::SPLIT_MIN);
+            });
+        })
+        .unwrap();
+    }
     capture(&mut cx, "codex-loading");
     signal("-CONT");
     wait_for(&mut cx, 1, true);
@@ -432,7 +442,7 @@ fn local_workspace_sidebar() {
         shell.update(cx, |s, cx| {
             s.open_switcher(w, cx);
             s.switcher_query = "trace".into();
-            s.switcher_index = 0;
+            s.reset_switcher_selection(cx);
             let rows = s.switcher_rows(cx);
             assert!(rows[0].title.starts_with("Trace workspace"));
             assert_eq!(rows[0].workspace, 2);
@@ -450,7 +460,7 @@ fn local_workspace_sidebar() {
         shell.update(cx, |s, cx| {
             s.open_switcher(w, cx);
             s.switcher_query = "Review sidebar shortcuts".into();
-            s.switcher_index = 0;
+            s.reset_switcher_selection(cx);
             assert_eq!(s.switcher_rows(cx)[0].workspace, 1);
         });
     })
@@ -486,15 +496,17 @@ fn local_workspace_sidebar() {
     };
     assert_eq!(cx.update(checkout_visible), !compact);
     if compact {
-        // With no project, Checkout is the trailing header button.
+        // Open with the trailing toggle, then use the leading Back button.
         for (name, visible) in [("reopened", true), ("dismissed", false)] {
             cx.update_window(window.into(), |_, w, cx| {
-                use crate::views::tokens::{APPBAR_H, CHROME_CONTROL_H, SPACE_20};
+                use crate::views::tokens::{APPBAR_TOTAL_H, ICON_BTN_W, SPACE_LG, SPACE_MD};
                 use gpui::{point, px, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
-                let position = point(
-                    px(width - SPACE_20 - CHROME_CONTROL_H / 2.),
-                    px(APPBAR_H / 2.),
-                );
+                let x = if visible {
+                    width - SPACE_LG - ICON_BTN_W / 2.
+                } else {
+                    shell.read(cx).sidebar.read(cx).rail_width(w, cx) + SPACE_MD + ICON_BTN_W / 2.
+                };
+                let position = point(px(x), px(APPBAR_TOTAL_H / 2.));
                 w.dispatch_event(
                     PlatformInput::MouseDown(MouseDownEvent {
                         position,

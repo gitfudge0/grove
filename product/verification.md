@@ -15,10 +15,18 @@ the selected transcript and checks the saved workspace. Run it with
 `RUST_MIN_STACK=16777216 GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove --bin grove local_workspace_sidebar -- --ignored --nocapture`.
 It requires the unified executable and Metal. Set `GROVE_WORKSPACE_QA_MANY=1`
 for 40 sessions per workspace or `GROVE_WORKSPACE_QA_COMPACT=1` for the narrow
-light appearance. The test reports time to sidebar data during selection
+light appearance. The compact run reopens the sidebar to exercise the
+single-pane session view. The test reports time to sidebar data during selection
 and on the first update. Neither measures display latency. The fixtures
 use no live provider account. Repeat the desktop interaction and managed
 crash recovery checks on Linux and Windows.
+
+For the workspace switcher, repeat the saved-session checks with live Codex
+and Claude requests and completions. Check that previewing leaves the result
+unread and opening the conversation clears only that update. Separately, a
+600-pixel macOS Metal capture with navigation collapsed showed the window
+controls overlapping the conversation title and the single-pane Back button
+after the switcher closed. Verify the header in a windowed macOS build.
 
 The Linux desktop check launches a terminal through the GUI, sends a timed
 command through another client, closes the window and checks that the

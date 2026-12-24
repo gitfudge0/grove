@@ -411,6 +411,19 @@ impl Link {
             return self.put_bytes(&body);
         }
         if let super::Response::State(state) = &mut response {
+            if let Some(index) = state
+                .local_sidebar
+                .as_mut()
+                .filter(|i| !i.activity.is_empty())
+            {
+                index.activity.clear();
+                let body = serde_json::to_vec(&response)?;
+                if body.len() <= MAX_RECORD {
+                    return self.put_bytes(&body);
+                }
+            }
+        }
+        if let super::Response::State(state) = &mut response {
             if let Some(index) = state.local_sidebar.as_mut() {
                 index.others.clear();
                 index.truncated = true;
@@ -556,10 +569,24 @@ mod tests {
                 local_sidebar: Some(local::Sidebar {
                     workspace: 1,
                     others: [(2, vec![row])].into(),
+                    activity: Default::default(),
                     truncated: false,
                 }),
                 ..Default::default()
             };
+            let mut metadata_only = state.clone();
+            let index = metadata_only.local_sidebar.as_mut().unwrap();
+            index.others.get_mut(&2).unwrap()[0].card.title = "Second".into();
+            index.activity.insert(
+                2,
+                local::NavigationActivity {
+                    preview: "x".repeat(MAX_RECORD),
+                    completion: None,
+                    updated_at: None,
+                },
+            );
+            link.put_response(Response::State(Box::new(metadata_only)))
+                .unwrap();
             link.put_response(Response::State(Box::new(state))).unwrap();
             link.put_response(Response::State(Box::new(State {
                 text: "x".repeat(MAX_RECORD),
@@ -570,6 +597,13 @@ mod tests {
         });
         let mut link =
             Link::local_handshake(client, &Identity::generate().unwrap(), Some(&pin)).unwrap();
+        let Response::State(state) = link.get::<Response>().unwrap() else {
+            panic!()
+        };
+        assert_eq!(state.workspace, "First");
+        let index = state.local_sidebar.unwrap();
+        assert!(index.activity.is_empty() && !index.truncated);
+        assert_eq!(index.others[&2][0].card.title, "Second");
         let Response::State(state) = link.get::<Response>().unwrap() else {
             panic!()
         };

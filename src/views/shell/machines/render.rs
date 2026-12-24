@@ -1543,6 +1543,12 @@ impl Render for Machines {
                                         .when_some(
                                             conversation.filter(|_| !viewing && viewer.is_none()),
                                             |d, view| {
+                                                if !loading
+                                                    && self.confirm.is_none()
+                                                    && w.is_window_active()
+                                                {
+                                                    self.acknowledge_local_result(cx);
+                                                }
                                                 d.child(
                                                     div()
                                                         .flex_1()

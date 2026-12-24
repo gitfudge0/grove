@@ -16,8 +16,65 @@ pub const KEY: &str = "local-runtime";
 pub struct Sidebar {
     pub workspace: u64,
     pub others: BTreeMap<u64, Vec<Row>>,
+    /// Trusted local desktop only. Session ids are scoped to State::generation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub activity: BTreeMap<u64, NavigationActivity>,
     #[serde(default)]
     pub truncated: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct NavigationActivity {
+    /// Conversation reset counter and successful result receipt, independent of Review.
+    pub completion: Option<(u64, usize)>,
+    pub preview: String,
+    pub updated_at: Option<u64>,
+}
+
+/// Only the request prompt or persisted brief belongs in navigation. Never
+/// copy raw commands, tool inputs, response options, drafts or transcript text.
+pub(crate) fn activity_preview(state: &grove_core::provider::Snapshot) -> (String, Option<u64>) {
+    // Tool and status rows can follow the last time-stamped message. Do not
+    // walk an unbounded transcript for every session on every desktop poll.
+    let updated_at = state
+        .saved
+        .items
+        .iter()
+        .rev()
+        .take(16)
+        .find_map(|item| item["groveReceivedAt"].as_u64())
+        .map(|ms| ms / 1000);
+    let title;
+    let text: &str = if let Some(approval) = state.approvals.first() {
+        title = grove_core::controls::approval_title(approval);
+        approval["params"]["reason"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&title)
+    } else if let Some(question) = state.questions.first().and_then(|r| r.questions.first()) {
+        if question.secret {
+            "Private input requested"
+        } else {
+            &question.text
+        }
+    } else if let Some(request) = state.elicitations.first() {
+        &request.message
+    } else if state.review_completion().is_some() {
+        state
+            .saved
+            .session_review
+            .summary
+            .lines()
+            .next()
+            .unwrap_or_default()
+    } else {
+        ""
+    };
+    let brief: String = text.chars().take(240).collect();
+    (
+        brief.split_whitespace().collect::<Vec<_>>().join(" "),
+        updated_at,
+    )
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -719,4 +776,44 @@ fn slow_local_inspection_keeps_the_same_connection() {
         assert!(matches!(client.call(&req).unwrap(), Response::Done(s) if s == expected));
     }
     worker.join().unwrap();
+}
+
+#[test]
+fn local_activity_previews_use_briefs_and_safe_request_labels() {
+    use grove_core::provider::{Provider, QuestionRequest, SavedSession, Snapshot};
+    use serde_json::json;
+    for provider in [Provider::Codex, Provider::Claude] {
+        let mut saved = SavedSession::empty(random(), provider, "demo".into(), "/demo".into());
+        saved.thread_id = Some("thread-1".into());
+        let mut state = Snapshot::new(saved);
+        state.apply(&json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"first"}}}));
+        let item = json!({
+            "id":"reply","type":"agentMessage","groveReceivedAt":1700000000123u64,
+            "text":"Private transcript\n<grove-review-summary>Updated two files.\nVerification: Pending</grove-review-summary>"
+        });
+        state.apply(
+            &json!({"method":"item/completed","params":{"threadId":"thread-1","item":item}}),
+        );
+        state.apply(&json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"first","status":"completed"}}}));
+        assert!(state.live_review_completion().is_some());
+        state.saved.items.push(json!({"type":"plan"}));
+        assert_eq!(
+            activity_preview(&state),
+            ("Updated two files.".into(), Some(1700000000))
+        );
+        state.questions.push(
+            QuestionRequest::from_codex(
+                json!(1),
+                &json!({"questions":[{"id":"q","question":"Which\n  file?"}]}),
+            )
+            .unwrap(),
+        );
+        assert_eq!(activity_preview(&state).0, "Which file?");
+        state.questions[0].questions[0].secret = true;
+        assert_eq!(activity_preview(&state).0, "Private input requested");
+        state
+            .approvals
+            .push(json!({"params":{"reason":"✓".repeat(300)}}));
+        assert_eq!(activity_preview(&state).0.chars().count(), 240);
+    }
 }

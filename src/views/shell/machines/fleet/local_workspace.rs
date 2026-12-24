@@ -34,6 +34,34 @@ pub(crate) fn select_workspace(
     Ok(())
 }
 
+pub(crate) fn switcher_activity(cx: &App) -> HashMap<u64, (bool, String, Option<u64>)> {
+    let Some(hub) = fleet(cx) else {
+        return HashMap::new();
+    };
+    let Some(panel) = hub.read(cx).clients.get(local::KEY) else {
+        return HashMap::new();
+    };
+    let client = panel.read(cx);
+    let Some(index) = &client.state.local_sidebar else {
+        return HashMap::new();
+    };
+    index
+        .activity
+        .iter()
+        .map(|(&id, activity)| {
+            let unread = activity.completion.is_some_and(|completion| {
+                client
+                    .seen_local_results
+                    .get(&id)
+                    .is_none_or(|(generation, seen)| {
+                        generation != &client.state.generation || *seen != completion
+                    })
+            });
+            (id, (unread, activity.preview.clone(), activity.updated_at))
+        })
+        .collect()
+}
+
 /// The server owns these sessions. Their ids never enter the legacy registry.
 pub(crate) fn local_sessions(scope: Option<u64>, cx: &App) -> Vec<(RemoteTarget, SessionCard)> {
     let Some(hub) = fleet(cx) else {
@@ -121,6 +149,37 @@ impl Fleet {
 }
 
 impl Machines {
+    /// Only a displayed, confirmed conversation acknowledges an update. Neither
+    /// receiving an inventory nor previewing the workspace reads the result.
+    pub(in crate::views::shell::machines) fn acknowledge_local_result(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key != local::KEY || self.active_conversation().is_none() {
+            return;
+        }
+        let id = self.state.selected;
+        let Some(completion) = self
+            .state
+            .local_sidebar
+            .as_ref()
+            .and_then(|index| index.activity.get(&id)?.completion)
+        else {
+            return;
+        };
+        if !self
+            .seen_local_results
+            .get(&id)
+            .is_some_and(|(generation, seen)| {
+                generation == &self.state.generation && *seen == completion
+            })
+        {
+            self.seen_local_results
+                .insert(id, (self.state.generation.clone(), completion));
+            cx.notify();
+        }
+    }
+
     pub(in crate::views::shell::machines) fn select_local_target(&self, target: &Target) {
         if let (Some(handle), Some(worker)) = (&self.monitor, &self.worker) {
             handle.select_local(target.clone(), worker);
@@ -280,6 +339,7 @@ fn local_navigation_rejects_stale_reads_and_delayed_launches(cx: &mut gpui::Test
             p.state.local_sidebar = Some(local::Sidebar {
                 workspace: 1,
                 others: std::collections::BTreeMap::default(),
+                activity: Default::default(),
                 truncated: false,
             });
             p.state.question = Some((1, serde_json::Value::Null, "first".into()));
@@ -457,5 +517,107 @@ fn local_home_launch_survives_a_full_background_queue(cx: &mut gpui::TestAppCont
             assert!(client.active_launch().is_some());
             assert!(client.draft.as_ref().unwrap().source == target);
         });
+    });
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn local_activity_acknowledges_only_the_displayed_completion(cx: &mut gpui::TestAppContext) {
+    use grove_core::provider::Provider;
+    cx.update(crate::views::shell::tests::init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.run_until_parked();
+    let panel = cx.update(|w, cx| {
+        let hub = fleet(cx).unwrap();
+        let service = hub.read(cx).service.clone();
+        let panel = cx.new(|cx| Machines::new(service, false, w, cx));
+        hub.update(cx, |f, _| {
+            f.clients.insert(local::KEY.into(), panel.clone());
+        });
+        panel.update(cx, |p, cx| {
+            let snap = crate::views::session_pane::tests::example(Provider::Claude, "/demo");
+            p.key = local::KEY.into();
+            p.online = true;
+            p.managed = true;
+            p.access = Access::Development;
+            p.target = Target {
+                session: 1,
+                generation: "a".into(),
+                project: "/demo".into(),
+                checkout: "/demo".into(),
+                local_workspace: Some(1),
+                ..Default::default()
+            };
+            p.state.generation = "a".into();
+            p.state.selected = 1;
+            p.state
+                .sessions
+                .push((1, "Session".into(), "/demo".into(), "/demo".into()));
+            p.state.session_cards.insert(
+                1,
+                SessionCard {
+                    project: "demo".into(),
+                    title: "Session".into(),
+                    branch: "main".into(),
+                    agent: Provider::Claude.agent(),
+                    status: "Review".into(),
+                    identity: ProjectIdentity::for_path("/demo"),
+                    tasks: None,
+                },
+            );
+            p.state.local_sidebar = Some(local::Sidebar {
+                workspace: 1,
+                others: Default::default(),
+                truncated: false,
+                activity: [(
+                    1,
+                    local::NavigationActivity {
+                        completion: Some((0, 1)),
+                        preview: "Done".into(),
+                        updated_at: None,
+                    },
+                )]
+                .into(),
+            });
+            p.state.conversation = Some(Box::new(ConversationState::capture(&snap, p.access)));
+            p.sync_conversation(w, cx);
+        });
+        assert!(switcher_activity(cx)[&1].0);
+        shell.read(cx).sidebar.clone().update(cx, |s, cx| {
+            s.connected = Some(panel.clone());
+            cx.notify();
+        });
+        w.activate_window();
+        panel
+    });
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        let _ = w.draw(cx);
+        assert!(!switcher_activity(cx)[&1].0);
+        assert_eq!(panel.read(cx).state.session_cards[&1].status, "Review");
+        panel.update(cx, |p, _| {
+            let activity = p
+                .state
+                .local_sidebar
+                .as_mut()
+                .unwrap()
+                .activity
+                .get_mut(&1)
+                .unwrap();
+            activity.completion = Some((0, 2));
+        });
+        assert!(switcher_activity(cx)[&1].0);
+        panel.update(cx, |p, _| {
+            p.state
+                .local_sidebar
+                .as_mut()
+                .unwrap()
+                .activity
+                .get_mut(&1)
+                .unwrap()
+                .completion = Some((0, 1));
+            p.state.generation = "b".into();
+        });
+        assert!(switcher_activity(cx)[&1].0);
     });
 }

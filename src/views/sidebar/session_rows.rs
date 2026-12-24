@@ -401,7 +401,7 @@ impl Sidebar {
         )
     }
 
-    pub(super) fn status(&self, meta: &SessionMeta, cx: &App) -> (&'static str, gpui::Hsla) {
+    pub(crate) fn status(&self, meta: &SessionMeta, cx: &App) -> (&'static str, gpui::Hsla) {
         let runtime = self.runtime.read(cx);
         let registry = runtime.registry.read(cx);
         if let Some(session) = registry.codex(meta.id) {

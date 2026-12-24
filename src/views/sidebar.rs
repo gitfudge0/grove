@@ -893,7 +893,7 @@ fn display_task_title(title: Option<String>, fallback: &str) -> String {
 }
 
 /// A short, continuously recomputed age for the current activity state.
-fn elapsed_short(elapsed: std::time::Duration) -> String {
+pub(super) fn elapsed_short(elapsed: std::time::Duration) -> String {
     let seconds = elapsed.as_secs();
     if seconds < 60 {
         format!("{seconds}s")

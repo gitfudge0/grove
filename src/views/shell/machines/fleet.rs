@@ -14,7 +14,7 @@ use crate::views::sidebar::dashboard::worktree_scope::{
 pub(crate) use files::{home_files, FilesSource, RemoteFiles};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use grove_core::storage::identity::ProjectIdentity;
-pub(crate) use local_workspace::{local_sessions, select_workspace};
+pub(crate) use local_workspace::{local_sessions, select_workspace, switcher_activity};
 
 #[derive(Default, Clone)]
 struct Choice {

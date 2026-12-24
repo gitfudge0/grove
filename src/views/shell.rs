@@ -46,39 +46,6 @@ impl SwitchTarget {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum SwitcherSection {
-    MatchingTitles,
-    Workspaces,
-    Sessions,
-}
-
-struct SwitcherRow {
-    section: SwitcherSection,
-    workspace: u64,
-    target: SwitchTarget,
-    title: String,
-    context: Option<String>,
-    icon: &'static str,
-    status: Option<gpui::SharedString>,
-    current: bool,
-}
-
-fn switcher_default_index(rows: &[SwitcherRow]) -> usize {
-    rows.iter()
-        .position(|row| row.target.is_session())
-        .unwrap_or(0)
-}
-
-fn switcher_matches(query: &str, title: &str, context: Option<&str>) -> bool {
-    let title = title.to_lowercase();
-    let context = context.unwrap_or_default().to_lowercase();
-    query.split_whitespace().all(|term| {
-        let term = term.to_lowercase();
-        title.contains(&term) || context.contains(&term)
-    })
-}
-
 actions!(
     shell,
     [
@@ -140,7 +107,9 @@ pub struct Shell {
     _launcher_events: gpui::Subscription,
     _sidebar_events: gpui::Subscription,
     switcher_open: bool,
-    switcher_index: usize,
+    switcher_selection: Option<(u64, SwitchTarget)>,
+    switcher_filter: switcher::Filter,
+    switcher_menu: Option<switcher::PreviousSearch>,
     switcher_return_focus: Option<FocusHandle>,
     switcher_new_session_focus: FocusHandle,
     switcher_input: Entity<InputState>,
@@ -212,14 +181,7 @@ impl Shell {
                         return;
                     }
                     this.switcher_query = query;
-                    this.switcher_index = if this.switcher_query.trim().is_empty() {
-                        switcher_default_index(&this.switcher_rows(cx))
-                    } else {
-                        0
-                    };
-                    this.switcher_scroll.set_offset(gpui::Point::default());
-                    this.switcher_error = None;
-                    cx.notify();
+                    this.reset_switcher_selection(cx);
                 }
             });
         let sidebar = cx.new(|cx| super::sidebar::Sidebar::new(runtime.clone(), window, cx));
@@ -338,7 +300,9 @@ impl Shell {
             _launcher_events: launcher_events,
             _sidebar_events: sidebar_events,
             switcher_open: false,
-            switcher_index: 0,
+            switcher_selection: None,
+            switcher_filter: switcher::Filter::All,
+            switcher_menu: None,
             switcher_return_focus: None,
             switcher_new_session_focus: cx.focus_handle(),
             switcher_input,

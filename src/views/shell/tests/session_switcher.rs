@@ -114,7 +114,7 @@ fn switch_session_uses_visible_order_and_selects_existing_process(cx: &mut gpui:
 }
 
 #[gpui::test]
-fn switcher_groups_workspaces_and_current_workspace_sessions(cx: &mut gpui::TestAppContext) {
+fn switcher_opens_with_sessions_and_workspace_shortcuts(cx: &mut gpui::TestAppContext) {
     cx.update(init);
     let (shell, cx) = cx.add_window_view(Shell::new);
     cx.update(|_, cx| {
@@ -144,13 +144,8 @@ fn switcher_groups_workspaces_and_current_workspace_sessions(cx: &mut gpui::Test
     cx.update(|_, cx| {
         let shell = shell.read(cx);
         let rows = shell.switcher_rows(cx);
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].target, SwitchTarget::Workspace(1));
-        assert!(rows[0].current);
-        assert_eq!(rows[1].target, SwitchTarget::Workspace(2));
-        assert!(!rows[1].current);
-        assert_eq!(rows[2].target, SwitchTarget::Session(session));
-        assert_eq!(switcher_default_index(&rows), 2);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].target, SwitchTarget::Session(session));
     });
 }
 
@@ -189,7 +184,7 @@ fn switcher_search_matches_names_and_session_context_case_insensitively(
             let rows = shell.switcher_rows(cx);
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].target, SwitchTarget::Workspace(2));
-            assert_eq!(switcher_default_index(&rows), 0);
+
             shell.switcher_query = "navigation-test".into();
             let rows = shell.switcher_rows(cx);
             assert_eq!(rows.len(), 1);
@@ -201,7 +196,9 @@ fn switcher_search_matches_names_and_session_context_case_insensitively(
 }
 
 #[gpui::test]
-fn switcher_search_enter_activates_workspace(cx: &mut gpui::TestAppContext) {
+fn switcher_search_enter_previews_and_modified_enter_activates_workspace(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.update(init);
     let (shell, cx) = cx.add_window_view(Shell::new);
     cx.update(|_, cx| {
@@ -231,6 +228,18 @@ fn switcher_search_enter_activates_workspace(cx: &mut gpui::TestAppContext) {
         );
     });
     cx.simulate_keystrokes("enter");
+    draw(cx);
+    cx.update(|_, cx| {
+        assert_eq!(shell.read(cx).switcher_preview_workspace, Some(2));
+        assert_eq!(
+            cx.global::<crate::settings::SettingsState>()
+                .store
+                .workspaces
+                .active,
+            1
+        );
+    });
+    cx.simulate_keystrokes("ctrl-enter");
     draw(cx);
     cx.update(|_, cx| {
         assert_eq!(
@@ -333,7 +342,7 @@ fn grid_workspace_switch_lands_on_dashboard(cx: &mut gpui::TestAppContext) {
     draw(cx);
     cx.simulate_input("Other");
     draw(cx);
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("ctrl-enter");
     draw(cx);
     cx.update(|window, cx| {
         let sidebar = shell.read(cx).sidebar.clone();
@@ -351,7 +360,7 @@ fn grid_workspace_switch_lands_on_dashboard(cx: &mut gpui::TestAppContext) {
     draw(cx);
     cx.simulate_input("Grove");
     draw(cx);
-    cx.simulate_keystrokes("up enter");
+    cx.simulate_keystrokes("ctrl-enter");
     draw(cx);
     cx.update(|_, cx| {
         assert_eq!(
@@ -366,7 +375,7 @@ fn grid_workspace_switch_lands_on_dashboard(cx: &mut gpui::TestAppContext) {
     draw(cx);
     cx.simulate_input("Other");
     draw(cx);
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("ctrl-enter");
     draw(cx);
     assert!(cx.debug_bounds("dashboard-summary").is_some());
     assert!(cx.debug_bounds("codex-composer").is_some());
@@ -396,7 +405,7 @@ fn empty_switcher_keeps_workspace_and_new_session_action_visible(cx: &mut gpui::
         window.dispatch_action(Box::new(k::SwitchSession), cx);
     });
     draw(cx);
-    assert!(cx.debug_bounds("session-switcher-row-0").is_some());
+    assert!(cx.debug_bounds("switcher-workspace-1").is_some());
     cx.update(|_, cx| {
         assert_eq!(
             shell.read(cx).sidebar.read(cx).visible_session_targets(cx),
@@ -406,8 +415,8 @@ fn empty_switcher_keeps_workspace_and_new_session_action_visible(cx: &mut gpui::
     assert!(cx.debug_bounds("session-switcher-new-session").is_some());
     cx.update(|_, cx| {
         let shell = shell.read(cx);
-        assert_eq!(shell.switcher_rows(cx).len(), 1);
-        assert_eq!(shell.switcher_index, 0);
+        assert!(shell.switcher_rows(cx).is_empty());
+        assert!(shell.switcher_selection.is_none());
     });
     cx.simulate_keystrokes("tab");
     cx.update(|window, cx| {
@@ -474,7 +483,7 @@ fn add_duplicate_sessions(shell: &gpui::Entity<Shell>, cx: &mut App) -> [Session
 }
 
 #[gpui::test]
-fn tab_previews_foreign_sessions_and_escape_restores_source_draft(cx: &mut gpui::TestAppContext) {
+fn arrows_preview_foreign_sessions_and_escape_restores_source_draft(cx: &mut gpui::TestAppContext) {
     cx.update(init);
     let (shell, cx) = cx.add_window_view(Shell::new);
     let [local, remote] = cx.update(|_, cx| add_duplicate_sessions(&shell, cx));
@@ -484,13 +493,13 @@ fn tab_previews_foreign_sessions_and_escape_restores_source_draft(cx: &mut gpui:
     cx.simulate_input("Keep the source draft");
     cx.update(|window, cx| window.dispatch_action(Box::new(k::SwitchSession), cx));
     draw(cx);
-    cx.simulate_keystrokes("up tab");
+    cx.simulate_keystrokes("left");
     draw(cx);
     cx.update(|_, cx| {
         let picker = shell.read(cx);
         let rows = picker.switcher_rows(cx);
         assert_eq!(
-            rows[picker.switcher_index].target,
+            rows[picker.selected_index(&rows).unwrap()].target,
             SwitchTarget::Session(remote)
         );
         assert!(!rows
@@ -503,6 +512,14 @@ fn tab_previews_foreign_sessions_and_escape_restores_source_draft(cx: &mut gpui:
                 .active,
             1
         );
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.update(|_, cx| {
+        let picker = shell.read(cx);
+        assert!(picker.switcher_open);
+        assert!(picker.switcher_preview_workspace.is_none());
+        assert_eq!(picker.switcher_rows(cx).len(), 2);
     });
     cx.simulate_keystrokes("escape");
     draw(cx);
@@ -530,11 +547,11 @@ fn tab_previews_foreign_sessions_and_escape_restores_source_draft(cx: &mut gpui:
     cx.update(|_, cx| {
         let picker = shell.read(cx);
         assert_eq!(
-            picker.switcher_rows(cx)[picker.switcher_index].target,
+            picker.switcher_selection.as_ref().unwrap().1,
             SwitchTarget::Session(local)
         );
     });
-    cx.simulate_keystrokes("up tab enter");
+    cx.simulate_keystrokes("left enter");
     draw(cx);
     cx.update(|_, cx| {
         assert!(!shell.read(cx).switcher_open);
@@ -572,11 +589,7 @@ fn global_search_disambiguates_duplicate_titles_and_opens_exact_session(
         assert_eq!(rows[1].target, SwitchTarget::Session(remote));
         assert_eq!(rows[0].icon, "codex");
         assert_eq!(rows[1].icon, "claude");
-        assert!(rows[1]
-            .context
-            .as_deref()
-            .unwrap()
-            .starts_with("Platform / gateway / "));
+        assert!(rows[1].context.starts_with("Platform / gateway / "));
     });
     cx.simulate_keystrokes("down enter");
     draw(cx);
@@ -612,11 +625,24 @@ fn capture_workspace_switcher_states() {
         assert!(grove_core::theme::set_by_name("grove-dark"));
         c::sync_component_theme(cx);
     });
-    let output =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".grove-artifacts/switcher-native");
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".grove-artifacts/switcher-native/activity");
     fs_err::create_dir_all(&output).unwrap();
     let initial_store = cx.update(|cx| cx.global::<crate::settings::SettingsState>().store.clone());
-    for (width, height) in [(1040., 740.), (400., 520.)] {
+    for (width, height) in [(1040., 740.), (400., 520.), (640., 540.)] {
+        cx.update(|cx| {
+            assert!(grove_core::theme::set_by_name(if width == 400. {
+                "grove-light"
+            } else {
+                "grove-dark"
+            }));
+            c::sync_component_theme(cx);
+            cx.set_global(crate::zoom::ZoomState::new(if width == 640. {
+                1.25
+            } else {
+                1.0
+            }));
+        });
         cx.update(|cx| {
             cx.global_mut::<crate::settings::SettingsState>().store = initial_store.clone();
         });
@@ -626,7 +652,19 @@ fn capture_workspace_switcher_states() {
                 gpui::size(gpui::px(width), gpui::px(height)),
                 |window, cx| {
                     let view = cx.new(|cx| Shell::new(window, cx));
-                    add_duplicate_sessions(&view, cx);
+                    let [local, remote] = add_duplicate_sessions(&view, cx);
+                    let runtime = view.read(cx).runtime.clone();
+                    runtime.read(cx).activity.clone().update(cx, |store, _| {
+                        store.set_state_for_test(local, ActivityState::WaitingForInput);
+                        store.set_state_for_test(remote, ActivityState::Done);
+                    });
+                    let workspaces = &mut cx
+                        .global_mut::<crate::settings::SettingsState>()
+                        .store
+                        .workspaces;
+                    workspaces.create("Mobile").unwrap();
+                    workspaces.create("Infrastructure previews").unwrap();
+                    workspaces.select(1);
                     shell = Some(view.clone());
                     cx.new(|cx| {
                         gpui_component::Root::new(view, window, cx)
@@ -637,15 +675,22 @@ fn capture_workspace_switcher_states() {
             )
             .unwrap();
         let shell = shell.unwrap();
-        for state in ["open", "preview", "search"] {
+        for state in ["open", "preview", "search", "workspace", "session"] {
             cx.update_window(window.into(), |_, window, cx| {
                 shell.update(cx, |shell, cx| match state {
                     "open" => shell.open_switcher(window, cx),
-                    "preview" => {
-                        shell.switcher_index = 1;
+                    "workspace" => shell
+                        .switcher_input
+                        .update(cx, |input, cx| input.replace_all("Grove", window, cx)),
+                    "preview" | "session" => {
                         shell.switcher_key(
                             &gpui::KeyDownEvent {
-                                keystroke: gpui::Keystroke::parse("tab").unwrap(),
+                                keystroke: gpui::Keystroke::parse(if state == "preview" {
+                                    "left"
+                                } else {
+                                    "down"
+                                })
+                                .unwrap(),
                                 is_held: false,
                                 prefer_character_input: false,
                             },
@@ -653,9 +698,12 @@ fn capture_workspace_switcher_states() {
                             cx,
                         );
                     }
-                    _ => shell.switcher_input.update(cx, |input, cx| {
-                        input.replace_all("Release checklist", window, cx);
-                    }),
+                    _ => {
+                        shell.switcher_preview_workspace = None;
+                        shell.switcher_input.update(cx, |input, cx| {
+                            input.replace_all("Release checklist", window, cx);
+                        })
+                    }
                 });
             })
             .unwrap();
@@ -733,4 +781,215 @@ fn settings_from_connected_panel_preserves_selection(cx: &mut gpui::TestAppConte
     draw(cx);
     assert!(cx.debug_bounds("settings-heading").is_none());
     cx.update(|_, cx| assert!(shell.read(cx).sidebar.read(cx).connected.as_ref() == Some(&panel)));
+}
+
+#[gpui::test]
+fn vertical_keys_visit_only_sessions_and_horizontal_keys_preview_without_committing(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    let [local, remote] = cx.update(|_, cx| add_duplicate_sessions(&shell, cx));
+    let second = cx.update(|_, cx| {
+        let registry = shell.read(cx).runtime.read(cx).registry.clone();
+        registry.update(cx, |r, cx| {
+            let id = r.insert_meta(
+                "navigation".into(),
+                "/grove-shell-navigation-test".into(),
+                Agent::Claude,
+            );
+            r.set_restored_title(id, Some("Update keyboard bindings".into()));
+            cx.notify();
+            id
+        })
+    });
+    draw(cx);
+    for menu in [false, true] {
+        cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
+        draw(cx);
+        if menu {
+            let more = cx.debug_bounds("switcher-more").unwrap();
+            cx.simulate_click(more.center(), gpui::Modifiers::default());
+            draw(cx);
+        }
+        cx.simulate_input("Grove");
+        draw(cx);
+        let order = cx.update(|_, cx| {
+            let s = shell.read(cx);
+            assert_eq!(s.switcher_menu.is_some(), menu);
+            assert_eq!(s.switcher_selection, Some((1, SwitchTarget::Workspace(1))));
+            let results = s.switcher_rows(cx);
+            let ids = results
+                .iter()
+                .filter_map(|row| match row.target {
+                    SwitchTarget::Session(id) => Some(id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(ids.len(), 2);
+            assert!(ids.contains(&local) && ids.contains(&second));
+            ids
+        });
+        for (key, id) in [
+            ("down", order[0]),
+            ("down", order[1]),
+            ("down", order[1]),
+            ("up", order[0]),
+            ("up", order[0]),
+        ] {
+            cx.simulate_keystrokes(key);
+            draw(cx);
+            cx.update(|w, cx| {
+                let s = shell.read(cx);
+                assert_eq!(s.switcher_selection, Some((1, SwitchTarget::Session(id))));
+                assert!(s.switcher_input.read(cx).focus_handle(cx).is_focused(w));
+            });
+        }
+        cx.simulate_keystrokes("right");
+        draw(cx);
+        cx.update(|_, cx| {
+            let s = shell.read(cx);
+            assert!(s.switcher_query.is_empty());
+            assert!(s.switcher_menu.is_none());
+            assert_eq!(s.switcher_preview_workspace, Some(2));
+            assert_eq!(
+                s.switcher_selection,
+                Some((2, SwitchTarget::Session(remote)))
+            );
+        });
+        cx.simulate_keystrokes("escape escape");
+        draw(cx);
+    }
+    cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
+    draw(cx);
+    cx.simulate_input("release");
+    cx.simulate_keystrokes("right right");
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert_eq!(
+            s.switcher_selection,
+            Some((2, SwitchTarget::Session(remote)))
+        );
+        assert_eq!(s.switcher_query, "release");
+        assert_eq!(
+            cx.global::<crate::settings::SettingsState>()
+                .store
+                .workspaces
+                .active,
+            1
+        );
+    });
+    cx.simulate_keystrokes("left enter");
+    draw(cx);
+    cx.update(|_, cx| {
+        assert_eq!(
+            shell.read(cx).sidebar.read(cx).selected_session(),
+            Some(local)
+        )
+    });
+}
+
+#[gpui::test]
+fn workspace_name_previews_and_arrow_opens_without_activating_a_session(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    let [_, other] = cx.update(|_, cx| add_duplicate_sessions(&shell, cx));
+    draw(cx);
+    cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
+    draw(cx);
+    let ws = cx.debug_bounds("switcher-workspace-2").unwrap();
+    cx.simulate_click(ws.center(), gpui::Modifiers::default());
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert!(s.switcher_open);
+        assert_eq!(s.switcher_preview_workspace, Some(2));
+        assert_eq!(
+            s.switcher_selection,
+            Some((2, SwitchTarget::Session(other)))
+        );
+        assert_eq!(
+            cx.global::<crate::settings::SettingsState>()
+                .store
+                .workspaces
+                .active,
+            1
+        );
+    });
+    cx.simulate_keystrokes("backspace");
+    draw(cx);
+    cx.update(|_, cx| assert_eq!(shell.read(cx).switcher_preview_workspace, None));
+    let arrow = cx.debug_bounds("switcher-open-2").unwrap();
+    cx.simulate_click(arrow.center(), gpui::Modifiers::default());
+    draw(cx);
+    cx.update(|_, cx| {
+        assert!(!shell.read(cx).switcher_open);
+        assert_eq!(
+            cx.global::<crate::settings::SettingsState>()
+                .store
+                .workspaces
+                .active,
+            2
+        );
+    });
+}
+
+#[gpui::test]
+fn incoming_activity_preserves_selection_and_filters_by_attention(cx: &mut gpui::TestAppContext) {
+    cx.update(init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    let [first, other] = cx.update(|_, cx| add_duplicate_sessions(&shell, cx));
+    draw(cx);
+    cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert_eq!(
+            s.switcher_selection,
+            Some((1, SwitchTarget::Session(first)))
+        );
+        let activity = s.runtime.read(cx).activity.clone();
+        activity.update(cx, |store, cx| {
+            store.set_state_for_test(other, ActivityState::Done);
+            cx.notify();
+        });
+        let s = shell.read(cx);
+        let rows = s.switcher_rows(cx);
+        assert_eq!(rows[0].target, SwitchTarget::Session(other));
+        assert_eq!(s.selected_index(&rows), Some(1));
+    });
+    draw(cx);
+    let unread = cx.debug_bounds("switcher-unread").unwrap();
+    cx.simulate_click(unread.center(), gpui::Modifiers::default());
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert_eq!(s.switcher_rows(cx).len(), 1);
+        assert_eq!(
+            s.switcher_selection,
+            Some((2, SwitchTarget::Session(other)))
+        );
+        let registry = s.runtime.read(cx).registry.clone();
+        registry.update(cx, |r, cx| {
+            r.remove(other);
+            cx.notify();
+        });
+    });
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert!(s.switcher_open);
+        assert!(s.switcher_error.is_some());
+        assert_eq!(
+            cx.global::<crate::settings::SettingsState>()
+                .store
+                .workspaces
+                .active,
+            1
+        );
+    });
 }

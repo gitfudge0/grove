@@ -308,6 +308,7 @@ pub(crate) struct Machines {
     connection: u64,
     target: Target,
     state: State,
+    seen_local_results: HashMap<u64, (String, (u64, usize))>,
     trees: Vec<String>,
     result: Option<String>,
     checkout_page: Option<(Browse, usize, CheckoutPage)>,
@@ -488,6 +489,7 @@ impl Machines {
             connection: 0,
             target: Target::default(),
             state: State::default(),
+            seen_local_results: HashMap::new(),
             trees: vec![],
             result: None,
             checkout_page: None,
@@ -1176,6 +1178,15 @@ impl Machines {
                     self.screen = Default::default();
                 }
                 self.check_background_prompt(w, cx);
+                if let Some(index) = s
+                    .local_sidebar
+                    .as_ref()
+                    .filter(|i| !i.truncated && !i.activity.is_empty())
+                {
+                    self.seen_local_results.retain(|id, (generation, _)| {
+                        *generation == s.generation && index.activity.contains_key(id)
+                    });
+                }
                 self.state = *s;
                 self.sync_conversation(w, cx);
                 self.sync_artifacts();
