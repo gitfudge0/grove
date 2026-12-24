@@ -558,6 +558,8 @@ pub(crate) struct Background {
     last: Option<(u64, Vec<u8>, super::saved_session::DraftImages)>,
     #[cfg(test)]
     directory: Option<PathBuf>,
+    #[cfg(test)]
+    test_root: Option<tempfile::TempDir>,
 }
 #[derive(Default)]
 struct Pending {
@@ -568,6 +570,21 @@ struct Pending {
     shutdown: bool,
 }
 impl Background {
+    /// Test actors reuse stable session names. Their disk workers must not
+    /// share an append journal across tests or write to the user's profile.
+    #[cfg(test)]
+    pub(crate) fn isolate(&mut self) {
+        assert!(self.worker.is_none());
+        let root = tempfile::tempdir().unwrap();
+        self.directory = Some(root.path().to_owned());
+        self.test_root = Some(root);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_directory(&self) -> &Path {
+        self.test_root.as_ref().unwrap().path()
+    }
+
     fn shared(&mut self) -> PendingState {
         #[cfg(test)]
         let directory = self.directory.clone();
@@ -593,7 +610,7 @@ impl Background {
                     let result = super::persist(&saved);
                     #[cfg(test)]
                     let result = match &directory {
-                        Some(directory) => persist(&saved, directory),
+                        Some(directory) => super::persist_in_dir(&saved, directory),
                         None => super::persist(&saved),
                     };
                     let mut pending = lock

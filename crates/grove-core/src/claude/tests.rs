@@ -20,14 +20,16 @@ fn actor() -> Actor {
 fn actor_with_saved(saved: SavedSession) -> Actor {
     let (_, input) = mpsc::channel();
     let (updates, _) = crate::latest::channel();
-    Actor::new(
+    let mut actor = Actor::new(
         saved,
         Vec::new(),
         input,
         updates,
         Arc::new(AtomicU32::new(0)),
         Arc::new(AtomicBool::new(false)),
-    )
+    );
+    actor.persistence.isolate();
+    actor
 }
 
 #[test]

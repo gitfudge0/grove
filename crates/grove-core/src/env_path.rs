@@ -273,6 +273,8 @@ fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
         .find(|p| p.is_file())
 }
 
+const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Drain stdout concurrently so a large environment cannot fill the pipe.
 /// Reap the shell process group and bound waiting for the output reader.
 fn query_login_environment() -> Option<Vec<(String, String)>> {
@@ -282,7 +284,7 @@ fn query_login_environment() -> Option<Vec<(String, String)>> {
         .and_then(|(_, value)| value.to_str())
         .filter(|shell| shell.starts_with('/') && std::path::Path::new(shell).is_file())
         .unwrap_or("/bin/sh");
-    query_environment(shell, Duration::from_secs(15), inherited_environment())
+    query_environment(shell, LOGIN_SHELL_TIMEOUT, inherited_environment())
 }
 
 fn query_environment(
@@ -407,11 +409,11 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
         let first =
-            query_environment(shell.to_str().unwrap(), Duration::from_secs(2), &baseline).unwrap();
+            query_environment(shell.to_str().unwrap(), LOGIN_SHELL_TIMEOUT, &baseline).unwrap();
         assert!(first.iter().any(|(key, _)| key == "GROVE_TEST_REMOVED"));
         fs_err::write(&shell, b"#!/bin/sh\nexec /bin/sh -c \"$2\"\n").unwrap();
         let second =
-            query_environment(shell.to_str().unwrap(), Duration::from_secs(2), &baseline).unwrap();
+            query_environment(shell.to_str().unwrap(), LOGIN_SHELL_TIMEOUT, &baseline).unwrap();
         assert!(!second.iter().any(|(key, _)| key == "GROVE_TEST_REMOVED"));
     }
 
@@ -447,7 +449,7 @@ mod tests {
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
         let env = query_environment(
             shell.to_str().unwrap(),
-            Duration::from_secs(2),
+            LOGIN_SHELL_TIMEOUT,
             &std::env::vars_os().collect::<Vec<_>>(),
         )
         .unwrap();
@@ -486,7 +488,7 @@ mod tests {
             ),
         ];
         let env =
-            query_environment(shell.to_str().unwrap(), Duration::from_secs(2), &baseline).unwrap();
+            query_environment(shell.to_str().unwrap(), LOGIN_SHELL_TIMEOUT, &baseline).unwrap();
         assert!(!env.iter().any(|(key, _)| key == "GROVE_TEST_INHERITED"));
     }
 

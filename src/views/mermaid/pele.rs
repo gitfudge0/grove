@@ -449,14 +449,19 @@ mod tests {
     fn engine_interrupts_and_has_no_host_io() {
         let runtime = Runtime::new().unwrap();
         runtime.set_memory_limit(JS_MEMORY_BYTES);
-        let deadline = Instant::now() + Duration::from_millis(20);
-        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
             assert!(ctx.eval::<bool, _>("typeof fetch==='undefined' && typeof document==='undefined' && typeof require==='undefined'").unwrap());
+        });
+
+        // Only the infinite loop should be interrupted. A busy runner can
+        // take the entire budget to initialize the context and check globals.
+        let deadline = Instant::now() + Duration::from_millis(20);
+        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+        context.with(|ctx| {
             assert!(ctx.eval::<(), _>("while(true){}").is_err());
         });
-        assert!(Instant::now() < deadline + Duration::from_secs(1));
+        assert!((deadline..deadline + Duration::from_secs(1)).contains(&Instant::now()));
     }
     #[test]
     fn bundled_metrics_follow_bold_mono_and_subscript_styles() {

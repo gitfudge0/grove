@@ -122,8 +122,9 @@ fn edit_journal_recovers_files_and_only_commits_truncation_after_success() {
     let recovery = crate::checkpoint::capture(std::slice::from_ref(&root)).unwrap();
     let mut actor = actor();
     actor.state.saved.key = format!("test-claude-edit-{}", nonce());
-    let journal = provider::recovery_dir()
-        .unwrap()
+    let journal = actor
+        .persistence
+        .test_directory()
         .join(format!("{}.json", actor.state.saved.key));
     actor.state.saved.thread_id = Some("original".into());
     actor.state.saved.items = vec![
@@ -159,7 +160,7 @@ fn edit_journal_recovers_files_and_only_commits_truncation_after_success() {
     }
     assert!(args.iter().any(|arg| arg == "--fork-session"));
     assert!(!args.iter().any(|arg| arg == "--resume-drops-turn"));
-    provider::persist(&actor.state.saved).unwrap();
+    actor.persistence.flush(&actor.state.saved).unwrap();
     fs_err::write(&file, "pre target snapshot").unwrap();
     actor.recover_edit().unwrap();
     assert_eq!(fs_err::read_to_string(&file).unwrap(), "current workspace");
@@ -237,7 +238,6 @@ fn edit_journal_recovers_files_and_only_commits_truncation_after_success() {
     let durable: SavedSession = provider::load_saved_session(&journal).unwrap();
     assert!(durable.pending_edit.is_none());
     assert!(durable.claude_resume.is_some());
-    fs_err::remove_file(journal).unwrap();
 }
 
 #[test]
@@ -267,8 +267,9 @@ fn rewind_keep_files_handoff_and_recovery_preserve_claude_history_and_drafts() {
         .rewind_files_unavailable(2)
         .unwrap()
         .contains("No workspace checkpoint"));
-    let journal = provider::recovery_dir()
-        .unwrap()
+    let journal = actor
+        .persistence
+        .test_directory()
         .join(format!("{}.json", actor.state.saved.key));
     let pending = PendingEdit {
         remote_rewind: false,
@@ -313,7 +314,6 @@ fn rewind_keep_files_handoff_and_recovery_preserve_claude_history_and_drafts() {
     actor.action(Action::RestoreRewindDraft { id }).unwrap();
     assert_eq!(actor.state.saved.draft, "independent");
     assert_eq!(actor.state.saved.draft_images, ["independent-image"]);
-    fs_err::remove_file(journal).unwrap();
 }
 
 #[test]

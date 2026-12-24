@@ -38,7 +38,7 @@ fn saved() -> SavedSession {
         items: Vec::new().into(),
         work_periods: Vec::new(),
         draft: String::new(),
-        draft_images: Default::default(),
+        draft_images: Vec::new().into(),
         draft_reference: None,
         config_args: Vec::new(),
         native_config_version: 1,
@@ -75,6 +75,7 @@ fn actor() -> Actor {
     let (updates, _) = crate::latest::channel();
     let mut actor = Actor::new(saved(), actions, updates, Vec::new());
     actor.state = state();
+    actor.persistence.isolate();
     actor
 }
 
@@ -242,21 +243,9 @@ struct EditFixture {
     actor: Actor,
     repo: tempfile::TempDir,
     journal: PathBuf,
-    // Reads/writes use the process-wide config override. Keep it stable
-    // against storage/session-meta environment tests for this fixture.
-    _config_lock: std::sync::MutexGuard<'static, ()>,
-}
-#[cfg(unix)]
-impl Drop for EditFixture {
-    fn drop(&mut self) {
-        let _ = fs_err::remove_file(&self.journal);
-    }
 }
 #[cfg(unix)]
 fn edit_fixture() -> EditFixture {
-    let config_lock = crate::storage::tests::CONFIG_DIR_ENV_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let repo = tempfile::tempdir().unwrap();
     assert!(Command::new("git")
         .args(["init", "-q"])
@@ -280,8 +269,9 @@ fn edit_fixture() -> EditFixture {
             .unwrap()
             .as_nanos()
     );
-    let journal = recovery_dir()
-        .unwrap()
+    let journal = actor
+        .persistence
+        .test_directory()
         .join(format!("{}.json", actor.state.saved.key));
     for (start, turn, text) in [
         (0, "earlier-turn", "initial"),
@@ -307,7 +297,6 @@ fn edit_fixture() -> EditFixture {
         actor,
         repo,
         journal,
-        _config_lock: config_lock,
     }
 }
 #[cfg(unix)]
