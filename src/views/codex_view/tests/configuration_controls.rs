@@ -265,6 +265,8 @@ fn provider_picker_dashboard_entry_commit_and_escape_preserve_draft(cx: &mut gpu
         ));
     });
     let reference = codex::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "picker-reference".into(),
         thread_id: None,
         sources: Vec::new(),

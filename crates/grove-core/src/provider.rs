@@ -1576,7 +1576,8 @@ impl Snapshot {
     }
 }
 pub(crate) fn prompt_title(text: &str) -> Option<String> {
-    text.lines()
+    ReferenceDraft::provider_text(text)
+        .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(|line| line.chars().take(80).collect())

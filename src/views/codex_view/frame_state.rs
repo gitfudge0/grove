@@ -152,6 +152,9 @@ impl CodexView {
             }
             self.reference = None;
             self.submitted_reference = None;
+            self.reference_editor = None;
+            self.removed_reply = None;
+            self.reply_positions.clear();
             self.selection_views.clear();
             self.selection_subscriptions.clear();
             self.message_focus.clear();
@@ -340,6 +343,9 @@ impl CodexView {
             self.message_slots.clear();
             self.work_header_slots.clear();
             self.tool_slots.clear();
+            self.reference_editor = None;
+            self.removed_reply = None;
+            self.reply_positions.clear();
             self.selection_views.clear();
             self.selection_dismissed = None;
             if self

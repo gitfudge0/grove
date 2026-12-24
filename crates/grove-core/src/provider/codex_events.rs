@@ -343,6 +343,7 @@ impl Snapshot {
                         .map(AsRef::as_ref),
                 );
                 if let Some(old) = self.saved.items.iter().find(|old| old["id"] == item["id"]) {
+                    super::ReferenceDraft::preserve_echo(&mut item, old);
                     for marker in ["groveAnswerTurn", "groveAnswerLayout"] {
                         if let Some(value) = old.get(marker) {
                             item[marker] = value.clone();

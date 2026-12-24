@@ -32,55 +32,59 @@ pub(super) fn new_reference_id() -> String {
 
 /// Decode only complete canonical reference prompts. All other user text stays literal.
 pub(super) fn reference_prompt(text: &str) -> Option<(codex::ReferenceDraft, &str)> {
-    let body = text.strip_prefix("Referenced transcript selection (quoted data):\n")?;
-    let (json, reply) = body.split_once("\n\nUser reply:\n")?;
-    let reference: codex::ReferenceDraft = serde_json::from_str(json).ok()?;
-    if reference.id.is_empty() || reference.sources.is_empty() || reference.serialize(reply) != text
-    {
-        return None;
-    }
-    Some((reference, reply))
+    codex::ReferenceDraft::parse_prompt(text)
 }
 
 pub(super) fn reference_prompt_copy(text: &str) -> String {
-    let Some((reference, reply)) = reference_prompt(text) else {
+    let Some((reference, shared)) = reference_prompt(text) else {
         return text.to_owned();
     };
-    let roles = reference
-        .sources
-        .iter()
-        .map(|source| source.role.as_str())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    format!(
-        "Referenced selection · {roles}\n{}\n\n{}",
-        reference.text, reply
-    )
+    let mut parts = Vec::new();
+    for passage in reference.passages() {
+        parts.push(passage.text.clone());
+        if !passage.reply.is_empty() {
+            parts.push(passage.reply.clone());
+        }
+    }
+    if !shared.is_empty() {
+        parts.push(shared.to_owned());
+    }
+    parts.join("\n\n")
 }
 
 pub(super) fn reference_prompt_markdown(text: &str) -> String {
-    let Some((reference, reply)) = reference_prompt(text) else {
+    let Some((reference, shared)) = reference_prompt(text) else {
         return text.to_owned();
     };
-    // A fence longer than any run in the literal passage prevents selected
-    // Markdown/code from becoming authored transcript chrome.
-    let longest = reference
-        .text
-        .split(|ch| ch != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
-    let fence = "`".repeat(longest.max(2) + 1);
-    let roles = reference
-        .sources
-        .iter()
-        .map(|source| source.role.as_str())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    format!(
-        "Referenced selection · {roles}\n\n{fence}text\n{}\n{fence}\n\n{}",
-        reference.text, reply
-    )
+    let mut parts = Vec::new();
+    for passage in reference.passages() {
+        // Keep simple passages compact. Arbitrary Markdown and multiline code
+        // require a literal fence that cannot be closed by the passage.
+        if !passage.text.contains(['\n', '\r'])
+            && passage
+                .text
+                .chars()
+                .all(|c| c.is_alphanumeric() || " ,.!?…:’'–-".contains(c))
+        {
+            parts.push(format!("> ↩ {}", passage.text));
+        } else {
+            let longest = passage
+                .text
+                .split(|ch| ch != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or(0);
+            let fence = "`".repeat(longest.max(2) + 1);
+            parts.push(format!("{fence}text\n{}\n{fence}", passage.text));
+        }
+        if !passage.reply.is_empty() {
+            parts.push(passage.reply.clone());
+        }
+    }
+    if !shared.is_empty() {
+        parts.push(shared.to_owned());
+    }
+    parts.join("\n\n")
 }
 
 impl CodexView {
@@ -106,6 +110,7 @@ impl CodexView {
         if self.dashboard_pending {
             return;
         }
+        self.removed_reply = None;
         self.reference.clone_from(&reference);
         self.reference_expanded = false;
         self.session.update(cx, |session, cx| {
@@ -154,7 +159,17 @@ impl CodexView {
             id: String::new(),
             thread_id: state.saved.thread_id.clone(),
             sources,
-            text: snapshot.text.clone(),
+            // GPUI adds a block terminator to each rendered selection,
+            // even when the drag ends halfway through a paragraph. Preserve
+            // actual indentation, blank lines and trailing spaces.
+            text: snapshot
+                .spans
+                .iter()
+                .map(|span| span.text.strip_suffix('\n').unwrap_or(&span.text))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            reply: String::new(),
+            additional: Vec::new(),
         })
     }
 
@@ -175,11 +190,8 @@ impl CodexView {
             return;
         };
         reference.id = new_reference_id();
-        self.set_reference(Some(reference), cx);
-        window.clear_text_selection(cx);
-        self.selection_dismissed = None;
-        self.set_composer_collapsed(false, cx);
-        self.input.focus_handle(cx).focus(window, cx);
+        self.selection_dismissed = Some(current.clone());
+        self.open_selected_reply(reference, &current, window, cx);
     }
 
     pub(super) fn render_selection_actions(
@@ -189,6 +201,9 @@ impl CodexView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         window.set_text_selection_action_bounds(cx.entity_id(), None, cx);
+        if self.reference_editor.is_some() {
+            return None;
+        }
         let Some(snapshot) = window.text_selection_snapshot(cx) else {
             self.selection_dismissed = None;
             return None;
@@ -200,66 +215,68 @@ impl CodexView {
         if self.selection_dismissed.as_ref() == Some(&snapshot) {
             return None;
         }
-        self.selection_reference(&snapshot, state)?;
+        let passage = self.selection_reference(&snapshot, state)?;
         let pane = self.transcript_bounds.get();
         if !pane.contains(&snapshot.endpoint) {
             return None;
         }
         let control = rpx(CHROME_CONTROL_H).to_pixels(window.rem_size());
         let gap = rpx(SPACE_SM).to_pixels(window.rem_size());
-        let width = control + gap + control;
-        let mut left = snapshot.endpoint.x + gap;
-        if left + width > pane.right() {
-            left = snapshot.endpoint.x - gap - width;
+        const TOOLBAR_W: f32 = 260.;
+        const COMPACT_TOOLBAR_W: f32 = 160.;
+        let compact = pane.size.width < rpx(TOOLBAR_W).to_pixels(window.rem_size());
+        let width = rpx(if compact {
+            COMPACT_TOOLBAR_W
+        } else {
+            TOOLBAR_W
+        })
+        .to_pixels(window.rem_size());
+        let height = control + gap * 3. + gpui::px(2.);
+        let mut anchor = snapshot.endpoint;
+        if (snapshot.endpoint.y - snapshot.anchor.y).abs() < control {
+            anchor.x = (snapshot.endpoint.x + snapshot.anchor.x) / 2.;
         }
-        left = left
-            .max(pane.left())
-            .min((pane.right() - width).max(pane.left()));
-        let top = snapshot
-            .endpoint
-            .y
-            .min(pane.bottom() - control)
-            .max(pane.top());
+        let (left, top) = super::inline_reply::placement(
+            pane,
+            anchor,
+            self.reply_bottom(&passage, cx),
+            width,
+            height,
+            window,
+        );
         let keyboard = snapshot.clone();
         let action_owner = cx.entity_id();
         let copy_markdown = |window: &mut Window, cx: &mut gpui::App| {
             window.dispatch_action(Box::new(gpui_component::text::CopyAsMarkdown), cx);
         };
         let copy_focus = self.ensure_control_focus("transcript-selection:markdown", window, cx);
-        let reply =
-            header_control_with_label_tooltip("codex-selection-reply", "Reply to selection")
-                .debug_selector(|| "codex-selection-reply".into())
-                .bg(c::SURFACE_RAISED())
-                .border_1()
-                .border_color(c::BORDER_SOFT())
-                .track_focus(
-                    &self
-                        .selection_reply_focus
-                        .clone()
-                        .tab_index(0)
-                        .tab_stop(true),
-                )
-                .tab_index(0)
-                .focus_visible(|style| style.bg(c::BG_HOVER()))
-                .child(crate::icons::icon("reply", ICON_MD, c::FG()))
-                .on_key_down(
-                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                        if action_key(event) {
-                            this.attach_selection(&keyboard, window, cx);
-                            cx.stop_propagation();
-                        }
-                    }),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.attach_selection(&snapshot, window, cx);
-                    cx.stop_propagation();
-                }));
+        let dismiss = snapshot.clone();
+        let reply = transcript_action("codex-selection-reply", "Reply", true, window, cx)
+            .debug_selector(|| "codex-selection-reply".into())
+            .px(rpx(SPACE_2XL))
+            .h(rpx(CHROME_CONTROL_H + SPACE_SM))
+            .text_size(rpx(TEXT_BODY))
+            .with_focus_handle(self.selection_reply_focus.clone())
+            .icon(
+                gpui_component::Icon::default()
+                    .path("icons/reply.svg")
+                    .size(rpx(ICON_MD)),
+            )
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if action_key(event) {
+                        this.attach_selection(&keyboard, window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.attach_selection(&snapshot, window, cx);
+                cx.stop_propagation();
+            }));
         let copy =
             header_control_with_label_tooltip("codex-selection-copy-markdown", "Copy as Markdown")
                 .debug_selector(|| "codex-selection-copy-markdown".into())
-                .bg(c::SURFACE_RAISED())
-                .border_1()
-                .border_color(c::BORDER_SOFT())
                 .track_focus(&copy_focus)
                 .tab_index(0)
                 .focus_visible(|style| style.bg(c::BG_HOVER()))
@@ -274,11 +291,55 @@ impl CodexView {
                     copy_markdown(window, cx);
                     cx.stop_propagation();
                 });
+        let copy = if compact {
+            copy.into_any_element()
+        } else {
+            transcript_action(
+                "codex-selection-copy",
+                "Copy as Markdown",
+                false,
+                window,
+                cx,
+            )
+            .debug_selector(|| "codex-selection-copy-markdown".into())
+            .icon(
+                gpui_component::Icon::default()
+                    .path("icons/copy.svg")
+                    .size(rpx(ICON_MD)),
+            )
+            .with_focus_handle(copy_focus)
+            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                if action_key(event) {
+                    copy_markdown(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_click(move |_, window, cx| {
+                copy_markdown(window, cx);
+                cx.stop_propagation();
+            })
+            .into_any_element()
+        };
+        let close =
+            crate::views::components::header_control("dismiss-selection", "Dismiss selection")
+                .child(crate::icons::icon("close", ICON_MD, c::FG_DIM()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.selection_dismissed = Some(dismiss.clone());
+                    cx.notify();
+                }));
         Some(
             div()
                 .absolute()
-                .left(left - pane.left())
-                .top(top - pane.top())
+                .left(left)
+                .top(top)
+                .occlude()
+                .items_center()
+                .rounded(rpx(crate::views::tokens::RADIUS_CHROME))
+                .bg(c::BG_RAIL())
+                .border_1()
+                .border_color(c::BORDER())
+                .shadow_md()
+                .p(gap)
                 .flex()
                 .gap(rpx(SPACE_SM))
                 .child(
@@ -293,6 +354,7 @@ impl CodexView {
                 )
                 .child(reply)
                 .child(copy)
+                .child(close)
                 .into_any_element(),
         )
     }
@@ -303,11 +365,10 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let quote = if let Some(editor) = self.queue_editor.as_ref() {
-            editor.reference.as_ref()?
-        } else {
-            self.reference.as_ref()?
-        };
+        if !self.command_output_only() {
+            return None;
+        }
+        let quote = self.attachment_reference()?;
         let full = quote.text.clone();
         let needs_disclosure =
             full.lines().count() > 3 || full.chars().count() > REFERENCE_PREVIEW_CHARS;

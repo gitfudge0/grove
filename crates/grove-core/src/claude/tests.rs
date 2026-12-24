@@ -168,6 +168,8 @@ fn activity_reply_queue_and_steer_preserve_identical_main_draft() {
     actor.state.saved.draft = "same text".into();
     actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor.state.saved.draft_reference = Some(provider::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "reference".into(),
         thread_id: Some("source-thread".into()),
         sources: vec![provider::ReferenceSource {

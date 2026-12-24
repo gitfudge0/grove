@@ -16,9 +16,14 @@ impl CodexView {
     pub(crate) fn remote_message_draft(
         item: &serde_json::Value,
     ) -> grove_core::provider::SavedComposerDraft {
+        let text = codex::item_text(item);
+        let (reference, text) = match codex::ReferenceDraft::parse_prompt(&text) {
+            Some((reference, shared)) => (Some(reference), shared.to_owned()),
+            None => (None, text),
+        };
         grove_core::provider::SavedComposerDraft {
             id: crate::remote::random(),
-            text: codex::item_text(item),
+            text,
             images: item["content"]
                 .as_array()
                 .into_iter()
@@ -30,7 +35,7 @@ impl CodexView {
                         .map(str::to_owned)
                 })
                 .collect(),
-            reference: None,
+            reference,
         }
     }
     pub(crate) fn cancel_remote_rewind(&mut self) {
@@ -60,6 +65,8 @@ impl CodexView {
     ) {
         self.images.clone_from(&state.saved.draft_images);
         self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
+        self.cancel_reference_editor(cx);
+        self.removed_reply = None;
         self.reference.clone_from(&state.saved.draft_reference);
         self.reference_expanded = false;
         self.picked_tokens.clear();

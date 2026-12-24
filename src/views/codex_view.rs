@@ -74,12 +74,14 @@ mod composer_markdown;
 mod composer_rail;
 mod conversation_surface;
 mod frame_state;
+mod inline_reply;
 mod minimap;
 mod mount;
 mod native_commands;
 mod next_reply;
 mod optimistic_messages;
 mod references;
+mod reply_attachments;
 mod responses;
 mod session_status;
 mod task_strip;
@@ -752,6 +754,9 @@ pub struct CodexView {
     selection_dismissed: Option<TextSelectionSnapshot>,
     selection_root_observed: bool,
     selection_reply_focus: FocusHandle,
+    reference_editor: Option<inline_reply::ReferenceEditor>,
+    removed_reply: Option<(usize, codex::ReferenceDraft)>,
+    reply_positions: Vec<inline_reply::ReplyPosition>,
     submitted_images: Vec<String>,
     pub(super) transcript_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) composer_rail_scroll: gpui::ScrollHandle,

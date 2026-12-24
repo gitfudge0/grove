@@ -409,7 +409,11 @@ impl CodexView {
         } else {
             text.clone()
         };
-        let text = if kind == "userMessage" && approval.is_none() {
+        const REPLY_BUBBLE_MAX_W: f32 = 480.;
+        let is_reply =
+            kind == "userMessage" && approval.is_none() && super::reference_prompt(&text).is_some();
+        let text = if is_reply {
+            row = row.max_w(rpx(REPLY_BUBBLE_MAX_W)).ml_auto();
             gpui::SharedString::from(reference_prompt_markdown(&text))
         } else {
             text
@@ -647,9 +651,13 @@ impl CodexView {
                                 owner
                             };
                             owner.update(cx, |owner, cx| owner.set_text_incremental(&text, cx));
+                            let mut style = markdown_style(window);
+                            if is_reply {
+                                style.paragraph_gap = rpx(SPACE_SM);
+                            }
                             let view = TextView::new(&owner)
                                 .markdown_extensions(html_extensions)
-                                .style(markdown_style(window))
+                                .style(style)
                                 .selectable(true);
                             if kind == "agentMessage" {
                                 let owner = cx.entity().downgrade();

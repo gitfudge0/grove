@@ -251,7 +251,7 @@ fn nonce() -> String {
 fn user_content(text: &str, images: &[String]) -> Vec<Value> {
     let mut content = Vec::new();
     if !text.is_empty() {
-        content.push(json!({"type":"text","text":text}));
+        content.push(json!({"type":"text","text":provider::ReferenceDraft::provider_text(text)}));
     }
     for image in images {
         if let Some((media, data)) = image
@@ -1462,7 +1462,7 @@ impl Actor {
             self.state.submission_items.insert(prompt.id, uuid.into());
         }
         if self.state.saved.title.is_none() {
-            self.state.saved.title = Some(prompt.text.chars().take(80).collect());
+            self.state.saved.title = provider::prompt_title(&prompt.text);
         }
         if !inline && !self.state.queued_prompts.iter().any(|p| p.id == prompt.id) {
             self.state

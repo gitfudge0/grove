@@ -51,6 +51,8 @@ fn saved() -> SavedSession {
 
 fn reference(id: &str) -> ReferenceDraft {
     ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: id.into(),
         thread_id: Some("thread-1".into()),
         sources: vec![ReferenceSource {

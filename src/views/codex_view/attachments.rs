@@ -200,9 +200,11 @@ impl CodexView {
             return;
         }
         if let Some(reference) = draft.reference.as_mut() {
-            reference
-                .thread_id
-                .clone_from(&self.session.read(cx).state.saved.thread_id);
+            let thread = &self.session.read(cx).state.saved.thread_id;
+            reference.thread_id.clone_from(thread);
+            for additional in &mut reference.additional {
+                additional.thread_id.clone_from(thread);
+            }
         }
         if !draft.images.is_empty() {
             self.remote_destination = self.attachment_destination(cx);
@@ -284,6 +286,8 @@ impl CodexView {
         self.images.clear();
         self.previews.clear();
         self.reference = None;
+        self.removed_reply = None;
+        self.cancel_reference_editor(cx);
         self.session.update(cx, |s, cx| {
             s.send(Action::Draft(String::new()), cx);
             s.send(Action::DraftImages(Vec::new()), cx);

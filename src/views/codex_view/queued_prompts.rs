@@ -133,6 +133,8 @@ impl CodexView {
         };
         let result = self.queue_action(Action::BeginQueuedEdit(id), cx);
         if result {
+            self.removed_reply = None;
+            self.cancel_reference_editor(cx);
             self.queue_editor = Some(editor);
             self.queue_selected = Some(id);
         }
@@ -177,6 +179,8 @@ impl CodexView {
 
     pub(super) fn restore_queue_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = self.queue_editor.take() {
+            self.removed_reply = None;
+            self.cancel_reference_editor(cx);
             self.images = editor.images;
             self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
             self.picked_tokens = editor.tokens;

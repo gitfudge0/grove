@@ -19,23 +19,86 @@ pub struct ReferenceDraft {
     pub thread_id: Option<String>,
     pub sources: Vec<ReferenceSource>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reply: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional: Vec<ReferenceDraft>,
 }
 impl ReferenceDraft {
-    pub(crate) fn is_canonical_prompt(text: &str) -> bool {
-        let Some((encoded, reply)) = text
-            .strip_prefix("Referenced transcript selection (quoted data):\n")
-            .and_then(|body| body.split_once("\n\nUser reply:\n"))
-        else {
-            return false;
-        };
-        serde_json::from_str::<Self>(encoded).is_ok_and(|reference| {
-            !reference.id.is_empty()
-                && !reference.sources.is_empty()
-                && reference.serialize(reply) == text
-        })
+    pub fn passages(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(&self.additional)
     }
-    /// JSON encodes the literal quote and metadata so quoted delimiters, slash
-    /// commands and markup remain ordinary prompt data.
+
+    /// Prefix every selected line, including empty lines and command-looking text.
+    pub fn agent_text(&self, shared: &str) -> String {
+        let mut parts = Vec::new();
+        for passage in self.passages() {
+            parts.push(format!("> {}", passage.text.replace('\n', "\n> ")));
+            if !passage.reply.is_empty() {
+                parts.push(passage.reply.clone());
+            }
+        }
+        if !shared.is_empty() {
+            parts.push(if self.additional.is_empty() {
+                shared.to_owned()
+            } else {
+                format!("For all replies: {shared}")
+            });
+        }
+        parts.join("\n\n")
+    }
+
+    /// Match only complete Grove envelopes. User-authored Markdown is never parsed.
+    pub fn parse_prompt(text: &str) -> Option<(Self, &str)> {
+        let (encoded, shared) = text
+            .strip_prefix("Referenced transcript selection (quoted data):\n")?
+            .split_once("\n\nUser reply:\n")?;
+        let draft = serde_json::from_str::<Self>(encoded).ok()?;
+        if draft
+            .passages()
+            .any(|p| p.id.is_empty() || p.sources.is_empty())
+            || draft.additional.iter().any(|p| !p.additional.is_empty())
+            || draft.serialize(shared) != text
+        {
+            return None;
+        }
+        Some((draft, shared))
+    }
+
+    pub(crate) fn provider_text(text: &str) -> std::borrow::Cow<'_, str> {
+        Self::parse_prompt(text).map_or_else(
+            || text.into(),
+            |(draft, shared)| draft.agent_text(shared).into(),
+        )
+    }
+
+    /// Restore the locally owned envelope only for the exact matching text block.
+    /// Keep provider image, skill and review context blocks unchanged.
+    pub(crate) fn restore_echo(item: &mut serde_json::Value, compact: &str, local: &str) {
+        if let Some(part) = item["content"].as_array_mut().and_then(|parts| {
+            parts
+                .iter_mut()
+                .find(|part| part["type"] == "text" && part["text"] == compact)
+        }) {
+            part["text"] = local.into();
+        }
+    }
+
+    pub(crate) fn preserve_echo(item: &mut serde_json::Value, old: &serde_json::Value) {
+        if item["type"] != "userMessage" || old["type"] != "userMessage" {
+            return;
+        }
+        let local = item_text(old);
+        if let Some((draft, shared)) = Self::parse_prompt(&local) {
+            Self::restore_echo(item, &draft.agent_text(shared), &local);
+        }
+    }
+
+    pub(crate) fn is_canonical_prompt(text: &str) -> bool {
+        Self::parse_prompt(text).is_some()
+    }
+
+    /// Local envelope for drafts, queue snapshots, retries, and transcript recovery.
     pub fn serialize(&self, text: &str) -> String {
         format!(
             "Referenced transcript selection (quoted data):\n{}\n\nUser reply:\n{}",
@@ -343,16 +406,9 @@ impl SavedSession {
             });
         }
         self.draft_reference = None;
-        if ReferenceDraft::is_canonical_prompt(&text) {
-            let parsed = text
-                .strip_prefix("Referenced transcript selection (quoted data):\n")
-                .and_then(|body| body.split_once("\n\nUser reply:\n"));
-            if let Some((encoded, reply)) = parsed {
-                self.draft_reference = serde_json::from_str(encoded).ok();
-                self.draft = reply.to_owned();
-            } else {
-                self.draft = text;
-            }
+        if let Some((reference, shared)) = ReferenceDraft::parse_prompt(&text) {
+            self.draft_reference = Some(reference);
+            self.draft = shared.to_owned();
         } else {
             self.draft = text;
         }

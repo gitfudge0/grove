@@ -557,11 +557,18 @@ fn selection_reply_pointer_fixture(cx: &mut gpui::TestAppContext, provider: code
         cx.simulate_click(reply.center(), gpui::Modifiers::default());
     }
     draw(cx);
+    assert!(cx.debug_bounds("codex-inline-reply").is_some());
+    cx.simulate_keystrokes("w h y");
+    draw(cx);
+    let save = cx.debug_bounds("codex-save-reply").unwrap();
+    cx.simulate_click(save.center(), gpui::Modifiers::default());
+    draw(cx);
     assert!(cx.debug_bounds("codex-reference-preview").is_some());
     let reference = view.read_with(cx, |view, cx| {
         assert_eq!(view.input.read(cx).value().as_ref(), "my existing draft");
         let quote = view.reference.as_ref().unwrap();
-        assert_eq!(quote.text, selected);
+        assert_eq!(quote.text, selected.strip_suffix('\n').unwrap_or(&selected));
+        assert_eq!(quote.reply, "why");
         assert_eq!(quote.sources[0].message_id, "selection-source");
         quote.clone()
     });

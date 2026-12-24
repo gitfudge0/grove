@@ -152,6 +152,34 @@ impl Actor {
         Ok(())
     }
 
+    // Notifications may precede the turn/start or turn/steer acknowledgement.
+    // Match only accepted prompts for this turn, never arbitrary Markdown quotes.
+    fn accept_reference(&mut self, turn: &str, text: &str) {
+        if let Some((draft, shared)) = ReferenceDraft::parse_prompt(text) {
+            self.reference_echoes
+                .push((turn.into(), draft.agent_text(shared), text.into()));
+            self.reconcile_references(turn);
+        }
+    }
+
+    fn reconcile_references(&mut self, turn: &str) {
+        let items = &mut self.state.saved.items;
+        self.reference_echoes.retain(|(owner, compact, local)| {
+            if owner != turn {
+                return true;
+            }
+            let Some(index) = items.iter().rposition(|item| {
+                item["type"] == "userMessage"
+                    && item["groveTurnId"] == turn
+                    && crate::provider::item_text(item) == *compact
+            }) else {
+                return true;
+            };
+            ReferenceDraft::restore_echo(items.edit_item(index), compact, local);
+            false
+        });
+    }
+
     fn notification(&mut self, m: &Value) -> Result<(), String> {
         let active = self.state.turn_id.clone();
         let completed = m["method"] == "turn/completed"
@@ -191,6 +219,15 @@ impl Actor {
             return Ok(());
         }
         self.state.apply(m);
+        if !self.reference_echoes.is_empty() && m["params"]["item"]["type"] == "userMessage" {
+            if let Some(turn) = m["params"]["turnId"].as_str() {
+                self.reconcile_references(turn);
+            }
+        }
+        if completed {
+            self.reference_echoes
+                .retain(|(turn, _, _)| Some(turn) != active.as_ref());
+        }
         if m["method"] == "turn/started"
             && m["params"]["threadId"].as_str() == self.state.saved.thread_id.as_deref()
             && m["params"]["turn"]["id"].as_str() == self.state.turn_id.as_deref()
@@ -716,6 +753,7 @@ impl Actor {
                                     .iter()
                                     .find(|old| old["id"] == item["id"])
                                 {
+                                    ReferenceDraft::preserve_echo(&mut item, old);
                                     stamp_message_received(&mut item, Some(old));
                                     for marker in
                                         ["groveAnswerTurn", "groveAnswerLayout", "groveTurnId"]
@@ -916,6 +954,9 @@ impl Actor {
                 if self.state.saved.title.is_none() {
                     self.state.saved.title = prompt_title(&text);
                 }
+                if let Some(turn) = result["turn"]["id"].as_str() {
+                    self.accept_reference(turn, &text);
+                }
                 self.state.saved.clear_submitted_draft(&text, &images);
                 if self.state.status == Status::Working {
                     self.state.turn_id = result["turn"]["id"].as_str().map(str::to_owned);
@@ -936,6 +977,7 @@ impl Actor {
                     self.state.error = Some("Codex returned an unexpected steering turn".into());
                 } else {
                     self.state.accept_submission(submission);
+                    self.accept_reference(&turn, &draft.text);
                     if !from_queue {
                         self.state
                             .saved
@@ -977,6 +1019,10 @@ impl Actor {
                     return Ok(());
                 }
                 self.state.submission_turns.insert(id, turn.into());
+                if let Some(prompt) = self.state.queued_prompts.iter().find(|p| p.id == id) {
+                    let text = prompt.text.clone();
+                    self.accept_reference(turn, &text);
+                }
                 self.state.saved.rich_plans.confirm_delivery(id);
                 self.state.queued_prompts.retain(|p| p.id != id);
                 self.state.queue_sending.retain(|sending| *sending != id);

@@ -82,6 +82,8 @@ fn reference_quote_only_interrupt_before_echo_retains_raw_draft_for_retry() {
     actor.initialized = true;
     actor.state.status = Status::Idle;
     let reference = provider::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "quote-only".into(),
         thread_id: None,
         sources: vec![provider::ReferenceSource {
@@ -94,7 +96,10 @@ fn reference_quote_only_interrupt_before_echo_retains_raw_draft_for_retry() {
     let canonical = reference.serialize("");
     actor.submit(91, canonical.clone(), vec![]).unwrap();
     let sent = read(&mut reader);
-    assert_eq!(sent["message"]["content"][0]["text"], canonical);
+    assert_eq!(
+        sent["message"]["content"][0]["text"],
+        reference.agent_text("")
+    );
     actor.interrupting = true;
     actor
         .message(json!({"type":"result","is_error":false}))
@@ -106,7 +111,10 @@ fn reference_quote_only_interrupt_before_echo_retains_raw_draft_for_retry() {
         .submit(92, reference.serialize(&actor.state.saved.draft), vec![])
         .unwrap();
     let retry = read(&mut reader);
-    assert_eq!(retry["message"]["content"][0]["text"], canonical);
+    assert_eq!(
+        retry["message"]["content"][0]["text"],
+        reference.agent_text("")
+    );
 }
 
 #[test]
@@ -116,6 +124,8 @@ fn reference_claude_dispatch_literal_once_and_acknowledgement_owns_identity() {
     actor.initialized = true;
     actor.state.status = Status::Idle;
     let reference = provider::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "old".into(),
         thread_id: None,
         sources: vec![provider::ReferenceSource {
@@ -134,7 +144,10 @@ fn reference_claude_dispatch_literal_once_and_acknowledgement_owns_identity() {
         })
         .unwrap();
     let sent = read(&mut reader);
-    assert_eq!(sent["message"]["content"][0]["text"], canonical);
+    assert_eq!(
+        sent["message"]["content"][0]["text"],
+        reference.agent_text("")
+    );
     let mut replacement = reference.clone();
     replacement.id = "new".into();
     actor
@@ -786,4 +799,30 @@ fn ordinary_prompt_without_echo_still_reports_unacknowledged_finish() {
         .message(json!({"type":"result","is_error":false}))
         .unwrap_err()
         .contains("before acknowledging"));
+}
+
+#[test]
+fn reference_claude_multiple_quotes_keep_each_answer_next_to_its_selection() {
+    let passage = |id: &str, text: &str, reply: &str| provider::ReferenceDraft {
+        id: id.into(),
+        thread_id: None,
+        sources: vec![provider::ReferenceSource {
+            message_id: id.into(),
+            role: "Assistant".into(),
+        }],
+        text: text.into(),
+        reply: reply.into(),
+        additional: vec![],
+    };
+    let mut first = passage("a", "Retry in 30 seconds.", "Why?");
+    first
+        .additional
+        .push(passage("b", "/compact\n$skill", "Skip this."));
+    let content = user_content(&first.serialize("Add tests."), &[]);
+    assert_eq!(
+        content,
+        vec![
+            json!({"type":"text","text":"> Retry in 30 seconds.\n\nWhy?\n\n> /compact\n> $skill\n\nSkip this.\n\nFor all replies: Add tests."})
+        ]
+    );
 }

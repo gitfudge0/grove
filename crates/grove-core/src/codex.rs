@@ -326,6 +326,8 @@ struct Actor {
     process: Option<Process>,
     provider_use: Option<crate::connections::ProviderUse>,
     pending: HashMap<u64, Request>,
+    // (turn, compact text, local envelope) until Codex echoes an accepted user item.
+    reference_echoes: Vec<(String, String, String)>,
     restore_reservation: Option<crate::checkpoint::RestoreReservation>,
     seq: u64,
     args: Vec<String>,
@@ -376,6 +378,7 @@ impl Actor {
             process: None,
             provider_use: None,
             pending: HashMap::new(),
+            reference_echoes: Vec::new(),
             restore_reservation: None,
             seq: 0,
             args,
@@ -682,7 +685,11 @@ impl Actor {
         self.request(method, params, Pending::Thread)
     }
     fn input(&self, text: &str, images: Vec<String>) -> Vec<Value> {
-        let mut input = prompt_input(text, images);
+        let parsed = ReferenceDraft::parse_prompt(text);
+        let compact = parsed
+            .as_ref()
+            .map(|(draft, shared)| draft.agent_text(shared));
+        let mut input = prompt_input(compact.as_deref().unwrap_or(text), images);
         for skill in &self.state.skills {
             let Some(name) = skill["name"].as_str() else {
                 continue;
@@ -690,12 +697,15 @@ impl Actor {
             if skill["enabled"] == false {
                 continue;
             }
-            let command_text = text
-                .strip_prefix("Referenced transcript selection (quoted data):\n")
-                .and_then(|body| body.split_once("\n\nUser reply:\n").map(|(_, reply)| reply))
-                .unwrap_or(text);
-            if command_text
-                .split_whitespace()
+            // Only authored answers can activate skills, never the quoted passages.
+            let commands = parsed
+                .iter()
+                .flat_map(|(draft, _)| draft.passages().map(|p| p.reply.as_str()))
+                .chain(std::iter::once(
+                    parsed.as_ref().map_or(text, |(_, shared)| *shared),
+                ));
+            if commands
+                .flat_map(str::split_whitespace)
                 .any(|word| word.trim_end_matches([',', '.', ';', ')']) == format!("${name}"))
             {
                 if let Some(path) = skill["path"].as_str() {

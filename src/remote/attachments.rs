@@ -892,6 +892,8 @@ mod tests {
             let ids = Submissions::default();
             assert!(ids.may_send("a", 7, &snap));
             snap.saved.draft_reference = Some(ReferenceDraft {
+                reply: String::new(),
+                additional: Vec::new(),
                 id: "r".into(),
                 thread_id: None,
                 sources: vec![],

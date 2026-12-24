@@ -1275,6 +1275,8 @@ fn rewind_without_files_works_without_git_and_preserves_complete_drafts_durably(
     let non_git = tempfile::tempdir().unwrap();
     fixture.actor.state.saved.cwd = non_git.path().to_string_lossy().into_owned();
     let reference = ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "quote".into(),
         thread_id: Some("thread-1".into()),
         sources: vec![ReferenceSource {
@@ -1627,6 +1629,8 @@ fn rewind_durable_recovery_ownership_survives_archiving_and_allows_only_owner_re
 fn rewind_restores_reference_envelope_as_a_literal_composer_reference() {
     let mut saved = saved();
     let reference = ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "r".into(),
         thread_id: Some("old-thread".into()),
         sources: vec![ReferenceSource {

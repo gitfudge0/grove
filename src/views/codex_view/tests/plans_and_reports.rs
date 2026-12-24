@@ -1125,7 +1125,9 @@ fn native_html_multiple_fences_preserve_artifact_identity_during_streaming(
 }
 
 #[gpui::test]
-fn selection_reference_preview_is_bounded_at_narrow_width_and_zoom(cx: &mut gpui::TestAppContext) {
+fn command_output_reference_preview_is_bounded_at_narrow_width_and_zoom(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx, _, updates) = fixture_with_navigation(cx, true);
     let mut response = snapshot();
     response.saved.items.push(
@@ -1139,11 +1141,13 @@ fn selection_reference_preview_is_bounded_at_narrow_width_and_zoom(cx: &mut gpui
         view.update(cx, |view, cx| {
             view.set_reference(
                 Some(codex::ReferenceDraft {
+                    reply: String::new(),
+                    additional: Vec::new(),
                     id: "long".into(),
                     thread_id: Some("thread-ui".into()),
                     sources: vec![codex::ReferenceSource {
                         message_id: "source".into(),
-                        role: "Assistant".into(),
+                        role: "Command output".into(),
                     }],
                     text: "long literal selection ".repeat(200),
                 }),

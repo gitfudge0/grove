@@ -462,6 +462,7 @@ impl CodexView {
                     optimistic: None,
                 });
             }
+            self.removed_reply = None;
             self.submitted_reference = self.reference.as_ref().map(|quote| quote.id.clone());
             self.submitted_images = self.images.clone();
             self.submitted = Some(draft);

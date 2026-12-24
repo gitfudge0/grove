@@ -697,6 +697,8 @@ fn draft_model_switch_preserves_content_and_resets_provider_configuration(
             let session = cx.new(|cx| CodexSession::draft(saved(before), Vec::new(), cx));
             session.update(cx, |session, cx| {
                 let reference = codex::ReferenceDraft {
+                    reply: String::new(),
+                    additional: Vec::new(),
                     id: "quote".into(),
                     thread_id: Some("source".into()),
                     sources: Vec::new(),

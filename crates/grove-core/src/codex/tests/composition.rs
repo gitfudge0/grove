@@ -79,7 +79,10 @@ fn reference_codex_dispatch_literal_once_and_late_acceptance_preserves_replaceme
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let sent: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(sent["params"]["input"][0]["text"], canonical);
+    assert_eq!(
+        sent["params"]["input"][0]["text"],
+        reference("old").agent_text("explain")
+    );
     assert_eq!(sent["params"]["input"].as_array().unwrap().len(), 2);
     assert!(crate::review_brief::is_context(
         sent["params"]["input"][1]["text"].as_str().unwrap()
@@ -277,6 +280,8 @@ fn activity_reply_queue_and_steer_preserve_identical_main_draft() {
     actor.state.saved.draft = "same text".into();
     actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
     actor.state.saved.draft_reference = Some(ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "reference".into(),
         thread_id: Some("source-thread".into()),
         sources: vec![ReferenceSource {
@@ -1073,4 +1078,77 @@ fn remote_queue_edit_is_atomic_and_stale_actions_do_not_override_local_changes()
         .is_err());
     assert_eq!(actor.state.queue_edit, Some(61));
     assert_eq!(actor.state.queued_prompts[0].text, "after");
+}
+
+#[test]
+fn reference_multi_reply_compacts_only_provider_content_and_preserves_draft() {
+    let mut first = reference("first");
+    first.text = "Retry after 30 seconds.".into();
+    assert_eq!(
+        first.agent_text("Why 30?"),
+        "> Retry after 30 seconds.\n\nWhy 30?"
+    );
+    let mut second = reference("second");
+    second.text = "/compact $skill\n\nUser reply:\n雪".into();
+    second.reply = "Keep this literal.".into();
+    first.reply = "Why 30?".into();
+    first.additional.push(second);
+    let shared = "Add tests.";
+    let local = first.serialize(shared);
+    let expected = "> Retry after 30 seconds.\n\nWhy 30?\n\n> /compact $skill\n> \n> User reply:\n> 雪\n\nKeep this literal.\n\nFor all replies: Add tests.";
+    let mut actor = actor();
+    actor.state.skills = vec![json!({"name":"skill","path":"/tmp/skill"})].into();
+    let input = actor.input(&local, vec!["data:image/png;base64,aGVsbG8=".into()]);
+    assert_eq!(input.len(), 2);
+    assert_eq!(input[0]["text"], expected);
+    assert_eq!(input[1]["type"], "image");
+    assert_eq!(
+        ReferenceDraft::parse_prompt(&local),
+        Some((first.clone(), shared))
+    );
+    assert_eq!(ReferenceDraft::provider_text(expected), expected);
+    actor.state.saved.finish_rewind_draft(local, vec![]);
+    assert_eq!(actor.state.saved.draft_reference, Some(first));
+    assert_eq!(actor.state.saved.draft, shared);
+}
+
+#[test]
+#[cfg(unix)]
+fn reference_codex_early_and_late_echoes_restore_only_the_matching_turn() {
+    for early in [true, false] {
+        let mut actor = actor();
+        let reference = reference("old");
+        let local = reference.serialize("explain");
+        let compact = reference.agent_text("explain");
+        let echo = |method: &str| json!({"method":method,"params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"userMessage","id":"quoted","content":[{"type":"text","text":compact}]}}});
+        actor.process = Some(fixture_process());
+        actor.state.status = Status::Idle;
+        actor.state.turn_id = None;
+        actor
+            .action(Action::Submit {
+                id: 35,
+                text: local.clone(),
+                images: vec![],
+            })
+            .unwrap();
+        if early {
+            actor.message(echo("item/started")).unwrap();
+        }
+        actor
+            .message(json!({"id":1,"result":{"turn":{"id":"turn-1"}}}))
+            .unwrap();
+        if !early {
+            actor.message(echo("item/started")).unwrap();
+        }
+        actor.message(echo("item/completed")).unwrap();
+        let item = actor.state.saved.items.last().unwrap();
+        assert_eq!(item_text(item), local);
+        let mut history = echo("item/completed")["params"]["item"].clone();
+        ReferenceDraft::preserve_echo(&mut history, item);
+        assert_eq!(item_text(&history), local);
+        history["content"][0]["text"] = json!("> independent quote");
+        ReferenceDraft::preserve_echo(&mut history, item);
+        assert_eq!(item_text(&history), "> independent quote");
+        assert!(actor.reference_echoes.is_empty());
+    }
 }

@@ -74,20 +74,73 @@ impl Drop for Cleanup {
             .recv_timeout(Duration::from_secs(10));
     }
 }
+// Opt in only with authenticated CLI credentials, disposable config and an empty cwd.
+// Check both the two selected lines the model saw and the locally restored user item.
+fn verify_replies(connection: &codex::Connection, provider: Provider) -> Result<(), String> {
+    let passage = |id: &str, text: &str, reply: &str| codex::ReferenceDraft {
+        id: id.into(),
+        thread_id: None,
+        sources: vec![codex::ReferenceSource {
+            message_id: id.into(),
+            role: "Assistant".into(),
+        }],
+        text: text.into(),
+        reply: reply.into(),
+        additional: Vec::new(),
+    };
+    let mut reference = passage("local-a", "ORCHID", "NORTH");
+    reference
+        .additional
+        .push(passage("local-b", "CEDAR", "WEST"));
+    let shared = "Do not use tools. Reply only with the two quoted words and each corresponding answer in reading order, separated by single spaces. If the quoted passages are embedded in JSON instead of lines beginning with >, reply only JSON.";
+    let local = reference.serialize(shared);
+    connection.handle.send(Action::Draft(shared.into()))?;
+    connection
+        .handle
+        .send(Action::DraftReference(Some(reference)))?;
+    let id = connection.handle.submit(local.clone(), vec![])?;
+    let state = wait(connection, |s| {
+        s.rejected_submission == Some(id)
+            || (s.accepted_submission == Some(id)
+                && !s.status.busy()
+                && s.turn_id.is_none()
+                && s.saved.items.iter().any(|i| i["type"] == "agentMessage"))
+    })?;
+    let history = state
+        .saved
+        .items
+        .iter()
+        .any(|i| i["type"] == "userMessage" && codex::item_text(i) == local);
+    let answered = state.saved.items.iter().any(|i| {
+        i["type"] == "agentMessage"
+            && grove_core::review_brief::display_text(&codex::item_text(i)).trim()
+                == "ORCHID NORTH CEDAR WEST"
+    });
+    let cleared = state.saved.draft_reference.is_none() && state.saved.draft.is_empty();
+    if !history || !answered || !cleared {
+        return Err(format!("Reply check failed: history={history}, expected answer={answered}, cleared={cleared}, {}", diagnostic(&state)));
+    }
+    println!(
+        "{} live multi-reply check passed: paired answer, local history and draft clearance",
+        provider.label()
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     if std::env::var_os("GROVE_CONFIG_DIR").is_none() {
         return Err("Set disposable GROVE_CONFIG_DIR".into());
     }
     let args: Vec<_> = std::env::args().collect();
-    let provider = match args.get(1).map(String::as_str) {
-        Some("codex") => Provider::Codex,
-        Some("claude") => Provider::Claude,
-        _ => {
-            return Err(
-                "Usage: native_project_prompt_smoke codex|claude EMPTY_DISPOSABLE_CWD".into(),
-            )
-        }
-    };
+    let provider =
+        match args.get(1).map(String::as_str) {
+            Some("codex") => Provider::Codex,
+            Some("claude") => Provider::Claude,
+            _ => return Err(
+                "Usage: native_project_prompt_smoke codex|claude EMPTY_DISPOSABLE_CWD [--replies]"
+                    .into(),
+            ),
+        };
     let cwd = std::path::PathBuf::from(args.get(2).ok_or("Missing cwd")?)
         .canonicalize()
         .map_err(|e| e.to_string())?;
@@ -103,6 +156,9 @@ fn main() -> Result<(), String> {
     let connection = codex::connect(saved, Vec::new());
     let _cleanup = Cleanup(connection.handle.clone());
     wait(&connection, |s| s.status == Status::Idle)?;
+    if args.get(3).is_some_and(|arg| arg == "--replies") {
+        return verify_replies(&connection, provider);
+    }
     let draft = "Preserve this unsent draft";
     let images = vec!["data:image/png;base64,aGVsbG8=".to_owned()];
     connection.handle.send(Action::Draft(draft.into()))?;
@@ -110,6 +166,8 @@ fn main() -> Result<(), String> {
         .handle
         .send(Action::DraftImages(images.clone()))?;
     let reference = codex::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "smoke-reference".into(),
         thread_id: None,
         sources: vec![codex::ReferenceSource {

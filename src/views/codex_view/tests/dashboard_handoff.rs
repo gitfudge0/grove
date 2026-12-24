@@ -34,6 +34,8 @@ fn dashboard_pending_handoff_locks_mounted_draft_and_releases_on_failure(
     let (view, cx, actions, _updates) = fixture(cx);
     for provider in [codex::Provider::Codex, codex::Provider::Claude] {
         let reference = codex::ReferenceDraft {
+            reply: String::new(),
+            additional: Vec::new(),
             id: "launch-reference".into(),
             thread_id: None,
             sources: Vec::new(),
@@ -128,6 +130,8 @@ fn dashboard_pending_submit_dispatches_once_when_unmounted_for_both_providers(
         let image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1sAAAAASUVORK5CYII=".to_string();
         state.saved.draft_images = vec![image.clone()].into();
         let reference = codex::ReferenceDraft {
+            reply: String::new(),
+            additional: Vec::new(),
             id: "quoted-source".into(),
             thread_id: Some("source".into()),
             sources: Vec::new(),

@@ -82,7 +82,10 @@ fn context(saved: &SavedSession, assistant: bool) -> Option<(String, Value)> {
         .items
         .iter()
         .find(|item| item["type"] == "userMessage")?;
-    let text: String = item_text(user).chars().take(CONTEXT_CHARS).collect();
+    let text: String = crate::provider::ReferenceDraft::provider_text(&item_text(user))
+        .chars()
+        .take(CONTEXT_CHARS)
+        .collect();
     if text.trim().is_empty() {
         return None;
     }
@@ -196,7 +199,13 @@ fn refresh_context(saved: &SavedSession) -> Value {
             if budget < 100 {
                 break;
             }
-            let mut entry = json!({"role":if role == "userMessage" {"user"} else {"assistant"},"text":byte_excerpt(&item_text(item),budget / 2)});
+            let text = item_text(item);
+            let text = if role == "userMessage" {
+                crate::provider::ReferenceDraft::provider_text(&text)
+            } else {
+                text.into()
+            };
+            let mut entry = json!({"role":if role == "userMessage" {"user"} else {"assistant"},"text":byte_excerpt(&text,budget / 2)});
             // JSON escaping can expand individual bytes; measure the wire packet.
             while entry.to_string().len() > budget {
                 let text = entry["text"].as_str().unwrap_or_default();
@@ -370,13 +379,7 @@ impl Generator {
                 .items
                 .iter()
                 .find(|item| item["type"] == "userMessage")
-                .and_then(|item| {
-                    item_text(item)
-                        .lines()
-                        .map(str::trim)
-                        .find(|line| !line.is_empty())
-                        .map(|line| line.chars().take(80).collect())
-                });
+                .and_then(|item| crate::provider::prompt_title(&item_text(item)));
             changed = true;
         }
         // Do not retitle established legacy conversations on reconnect.

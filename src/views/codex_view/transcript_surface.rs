@@ -227,6 +227,7 @@ impl CodexView {
             message_child += 1;
         }
         let focused_launch = state.saved.items.is_empty()
+            && self.reference_editor.is_none()
             && state.questions.is_empty()
             && self.question_receipts.is_empty()
             && state.approvals.is_empty()
@@ -801,6 +802,7 @@ impl CodexView {
             .retain(|key, _| rendered_header_keys.contains(key));
         let minimap =
             self.render_message_minimap(transcript.prepared.clone(), &minimap_anchors, window, cx);
+        let replies = self.render_inline_replies(window, cx);
         let selection_overlay = self.render_selection_actions(state, window, cx);
         let transcript_bounds = self.transcript_bounds.clone();
         let bounds_owner = cx.entity().downgrade();
@@ -817,6 +819,9 @@ impl CodexView {
                     |_, (), _, _| {},
                 )
                 .absolute()
+                // Overlay coordinates include the minimap gutter.
+                .left_0()
+                .top_0()
                 .size_full(),
             )
             .on_mouse_up(
@@ -825,6 +830,13 @@ impl CodexView {
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
+                    if this.reference_editor.is_some() {
+                        window.clear_text_selection(cx);
+                        this.cancel_reference_editor(cx);
+                        this.input.focus_handle(cx).focus(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     let selection = window.text_selection_snapshot(cx);
                     if selection.is_some() && selection != this.selection_dismissed {
                         this.selection_dismissed = selection;
@@ -843,6 +855,7 @@ impl CodexView {
                 transcript.pl(rpx(CHROME_CONTROL_H))
             })
             .child(messages)
+            .children(replies)
             .children(selection_overlay);
         TranscriptSurface::Interactive(InteractiveTranscript {
             transcript: transcript.into_any_element(),

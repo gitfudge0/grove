@@ -1057,6 +1057,8 @@ fn composer_markdown_newline_preserves_literal_paste_and_selection(cx: &mut gpui
 #[test]
 fn selection_reference_projection_preserves_literal_quote_and_rejects_partial_envelopes() {
     let quote = codex::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: "reference".into(),
         thread_id: Some("thread".into()),
         sources: vec![codex::ReferenceSource {
@@ -1082,6 +1084,8 @@ fn selection_reference_queue_editor_saves_its_quote_and_restores_main_reference(
 ) {
     let (view, cx, actions, _) = fixture(cx);
     let quote = |id: &str| codex::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: id.into(),
         thread_id: Some("thread-ui".into()),
         sources: vec![codex::ReferenceSource {
@@ -1204,6 +1208,8 @@ fn selection_reference_replacement_remove_and_late_accept_preserve_newer_draft(
 ) {
     let (view, cx, _, updates) = fixture_with_navigation(cx, true);
     let quote = |id: &str| codex::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
         id: id.into(),
         thread_id: Some("thread-ui".into()),
         sources: vec![codex::ReferenceSource {
@@ -1288,4 +1294,108 @@ fn screenshot_tiff_paste_is_prepared_before_prompt_and_normalized_to_png(
     }));
     cx.update(|window, cx| view.update(cx, |view, cx| view.submit(window, cx)));
     assert!(actions.try_iter().any(|action| matches!(action, Action::Submit {text,images,..} if text.trim()=="Image 1 inspect screenshot" && images.len()==1 && images[0].starts_with("data:image/png;base64,"))));
+}
+
+#[gpui::test]
+fn selection_reference_multi_reply_edit_remove_undo_and_rewind(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = fixture_with_navigation(cx, true);
+    let passage = |text: &str, answer: &str| codex::ReferenceDraft {
+        id: text.chars().take(6).collect(),
+        thread_id: Some("thread-ui".into()),
+        sources: vec![codex::ReferenceSource {
+            message_id: "source".into(),
+            role: "Assistant".into(),
+        }],
+        text: text.into(),
+        reply: answer.into(),
+        additional: vec![],
+    };
+    let mut first = passage("First passage", "One");
+    first
+        .additional
+        .push(passage(&"Second passage ".repeat(180), "Two"));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.input
+                .update(cx, |input, cx| input.set_value("Shared", window, cx));
+            view.set_reference(Some(first.clone()), cx);
+        })
+    });
+    for (width, rem) in [(684., 16.), (400., 20.)] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(850.)));
+        cx.update(|window, _| window.set_rem_size(gpui::px(rem)));
+        for _ in 0..4 {
+            cx.update(gpui::Window::simulate_next_frame);
+            draw(cx);
+        }
+        let composer = cx.debug_bounds("codex-composer").unwrap();
+        for id in [
+            "codex-edit-reference-0",
+            "codex-remove-reference",
+            "codex-edit-reference-1",
+            "codex-remove-reference-1",
+        ] {
+            let b = cx.debug_bounds(id).unwrap();
+            assert!(
+                b.left() >= composer.left()
+                    && b.right() <= composer.right()
+                    && b.size.width > gpui::px(0.),
+                "{id} {b:?} in {composer:?}"
+            );
+        }
+    }
+    let edit = cx.debug_bounds("codex-edit-reference-1").unwrap();
+    cx.simulate_click(edit.center(), gpui::Modifiers::default());
+    draw(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let editor = view
+                .reference_editor
+                .as_ref()
+                .expect("editor opens on second chip");
+            assert_eq!(editor.input.read(cx).value().as_ref(), "Two");
+            assert!(
+                editor.input.focus_handle(cx).is_focused(window),
+                "inline editor did not acquire focus"
+            );
+            editor
+                .input
+                .update(cx, |input, cx| input.set_value("Updated", window, cx));
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("codex-inline-reply").is_some());
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    view.read_with(cx, |view, cx| {
+        assert!(view.reference_editor.is_none());
+        let draft = view.reference.as_ref().unwrap();
+        assert_ne!(draft.id, first.id);
+        assert_eq!(draft.additional[0].reply, "Updated");
+        assert_eq!(view.input.read(cx).value().as_ref(), "Shared");
+    });
+    let remove = cx.debug_bounds("codex-remove-reference").unwrap();
+    cx.simulate_click(remove.center(), gpui::Modifiers::default());
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.reference.as_ref().unwrap().reply, "Updated")
+    });
+    let undo = cx.debug_bounds("undo-reply-removal").unwrap();
+    cx.simulate_click(undo.center(), gpui::Modifiers::default());
+    draw(cx);
+    view.read_with(cx, |view, cx| {
+        let draft = view.reference.as_ref().unwrap();
+        let shared = view.input.read(cx).value().to_string();
+        assert_eq!(shared, "Shared");
+        assert_eq!(draft.reply, "One");
+        assert_eq!(draft.additional[0].reply, "Updated");
+        let local = draft.serialize(&shared);
+        let restored = CodexView::remote_message_draft(
+            &json!({"type":"userMessage","content":[{"type":"text","text":local}]}),
+        );
+        assert_eq!(restored.reference.as_ref(), Some(draft));
+        assert_eq!(restored.text, shared);
+        let rendered = reference_prompt_markdown(&local);
+        assert!(rendered.contains("Updated") && !rendered.contains("message_id"));
+    });
 }

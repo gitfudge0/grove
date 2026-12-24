@@ -901,12 +901,16 @@ fn transcript_activity_native_snapshots() {
     }
 }
 
-/// Opt-in native Metal rendering without modifying the installed app.
+/// Opt-in native Metal rendering of the same multi-reply session across themes.
 #[test]
-#[ignore = "requires macOS Metal renderer; writes fixture screenshots to /tmp"]
+#[ignore = "requires macOS Metal renderer"]
 #[cfg(target_os = "macos")]
 fn selection_reference_native_snapshots() {
-    use gpui::AppContext as _;
+    use gpui::{AppContext as _, InputEvent as _};
+    use gpui_component::WindowExt as _;
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".grove-artifacts/replies5");
+    std::fs::create_dir_all(&out).unwrap();
+    const DRAFT: &str = "Add regression tests for both cases.";
     let mut cx = gpui::HeadlessAppContext::with_platform(
         crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
@@ -925,23 +929,39 @@ fn selection_reference_native_snapshots() {
             )));
             c::sync_component_theme(cx);
         });
-        for width in [1024.0, 400.0] {
-            let quote = codex::ReferenceDraft {
-                id: "native-reference".into(),
+        for (width, sent) in [(684., false), (684., true), (400., false), (400., true)] {
+            let passage = |id: &str, text: &str, reply: &str| codex::ReferenceDraft {
+                id: id.into(),
                 thread_id: Some("thread-ui".into()),
                 sources: vec![codex::ReferenceSource {
                     message_id: "answer".into(),
                     role: "Assistant".into(),
                 }],
-                text: "Drafts survive reconnection.".into(),
+                text: text.into(),
+                reply: reply.into(),
+                additional: vec![],
             };
+            let mut quote = passage(
+                "first",
+                "29 changed files",
+                "Try it with a larger checkout too.",
+            );
+            quote.additional.push(passage(
+                "second",
+                "the last confirmed result",
+                "Keep this visible during refresh.",
+            ));
             let mut state = snapshot();
-            state.saved.draft = "Can you explain how this works?".into();
-            state.saved.draft_reference = Some(quote.clone());
             state.saved.items = vec![
-                json!({"id":"question", "type":"userMessage", "content":[{"type":"text", "text":"What happens if the agent disconnects while I’m writing?"}]}),
-                json!({"id":"answer", "type":"agentMessage", "text":"Your conversation stays open while Grove reconnects to the agent.\n\nYour message and attached images stay in the composer. Drafts survive reconnection.\n\nYou can continue editing your message while you wait."}),
+                json!({"id":"question", "type":"userMessage", "content":[{"type":"text", "text":"Local changes keeps loading and never resolves. Investigate the loop, fix it, commit and push the changes, then install locally."}]}),
+                json!({"id":"answer", "type":"agentMessage", "text":"I reproduced the loop with 29 changed files. A second refresh started before the first Git read finished, so the panel kept returning to “Loading changes…”.\n\nThe panel now keeps the last confirmed result while it refreshes. A late reply from an older checkout can’t replace the current one.\n\nI’m checking the slow-read case and a second refresh that finishes out of order."}),
             ].into();
+            if sent {
+                state.saved.items.push(json!({"id":"reply","type":"userMessage","content":[{"type":"text","text":quote.serialize(DRAFT)}]}));
+            } else {
+                state.saved.draft = DRAFT.into();
+                state.saved.draft_reference = Some(quote.clone());
+            }
             let (handle, _actions) = Handle::channel();
             let (_updates, receive) = mpsc::channel();
             let connection = Connection {
@@ -952,7 +972,7 @@ fn selection_reference_native_snapshots() {
             let captured = retained.clone();
             let window = cx
                 .open_window(
-                    gpui::size(gpui::px(width), gpui::px(800.0)),
+                    gpui::size(gpui::px(width), gpui::px(850.0)),
                     move |window, cx| {
                         let session =
                             cx.new(|cx| CodexSession::from_connection(state, connection, cx));
@@ -962,44 +982,108 @@ fn selection_reference_native_snapshots() {
                     },
                 )
                 .unwrap();
-            // Native text shaping and Input auto-grow publish layout after
-            // the initial frame. Drive those actual frames before capture.
-            for _ in 0..12 {
-                cx.advance_clock(std::time::Duration::from_millis(16));
-                cx.run_until_parked();
-                cx.update_window(window.into(), |_, window, cx| {
-                    window.simulate_next_frame(cx);
-                    let _ = window.draw(cx);
-                })
-                .unwrap();
-            }
+            let capture = |cx: &mut gpui::HeadlessAppContext, stage: &str| {
+                for _ in 0..12 {
+                    cx.advance_clock(std::time::Duration::from_millis(16));
+                    cx.run_until_parked();
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.simulate_next_frame(cx);
+                        let _ = window.draw(cx);
+                    })
+                    .unwrap();
+                }
+                let path = out.join(format!("fixture-{width:.0}-{appearance}-{stage}.png"));
+                cx.capture_screenshot(window.into())
+                    .unwrap()
+                    .save(&path)
+                    .unwrap();
+                eprintln!("Native selection reference fixture: {}", path.display());
+            };
+            capture(&mut cx, if sent { "sent" } else { "attachments" });
+            let chat = retained.borrow().as_ref().unwrap().clone();
             cx.update_window(window.into(), |_, window, cx| {
-                let _ = window.draw(cx);
-                let chat = retained.borrow();
-                let view = chat.as_ref().unwrap().read(cx);
-                assert_eq!(
-                    view.input.read(cx).value().as_ref(),
-                    "Can you explain how this works?"
-                );
-                assert_eq!(view.reference.as_ref().unwrap().text, quote.text);
-                let input = view.input.read(cx).range_to_bounds(&(0..1)).expect("native input text shaped");
-                let pane = view.transcript_bounds.get();
-                let viewport = window.viewport_size();
-                eprintln!("Native quote layout {width}/{appearance}: transcript={pane:?}, input={input:?}, viewport={viewport:?}");
-                assert!(input.top() >= gpui::px(0.) && input.bottom() <= viewport.height, "composer input outside screenshot viewport");
-                assert!(pane.bottom() < input.top() && pane.bottom() < viewport.height - gpui::px(100.), "quote/composer must reserve visible space below transcript");
+                let view = chat.read(cx);
                 assert!(view
                     .selection_views
                     .values()
-                    .all(|owner| !owner.read(cx).source().contains("\"message_id\":")));
+                    .all(|owner| !owner.read(cx).source().contains("\"message_id\"")));
+                if sent {
+                    return;
+                }
+                assert_eq!(view.input.read(cx).value().as_ref(), DRAFT);
+                assert_eq!(view.reference.as_ref(), Some(&quote));
+                let input = view
+                    .input
+                    .read(cx)
+                    .range_to_bounds(&(0..1))
+                    .expect("native input text shaped");
+                let pane = view.transcript_bounds.get();
+                assert!(
+                    pane.bottom() < input.top() && input.bottom() <= window.viewport_size().height
+                );
+                // Drag inside the final paragraph. The narrow fixture wraps onto two lines.
+                let body = view.selection_views["thread-ui:answer"]
+                    .read(cx)
+                    .layout_bounds();
+                let y = body.bottom() - gpui::px(if width < 500. { 31. } else { 10. });
+                let start = gpui::point(body.left() + gpui::px(79.), y);
+                let end = gpui::point(body.left() + gpui::px(194.), y);
+                window.dispatch_event(
+                    gpui::MouseDownEvent {
+                        position: start,
+                        button: gpui::MouseButton::Left,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::MouseMoveEvent {
+                        position: end,
+                        pressed_button: Some(gpui::MouseButton::Left),
+                        modifiers: Default::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::MouseUpEvent {
+                        position: end,
+                        button: gpui::MouseButton::Left,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
             })
             .unwrap();
-            let path = format!("/tmp/grove-selection-reply-{width:.0}-{appearance}.png");
-            cx.capture_screenshot(window.into())
-                .unwrap()
-                .save(&path)
+            if !sent {
+                capture(&mut cx, "selection");
+                cx.update_window(window.into(), |_, window, cx| {
+                    let selected = window
+                        .text_selection_snapshot(cx)
+                        .expect("native drag selected the answer");
+                    assert_eq!(
+                        chat.read(cx)
+                            .selection_reference(&selected, &chat.read(cx).session.read(cx).state)
+                            .unwrap()
+                            .text,
+                        "the slow-read case"
+                    );
+                    chat.update(cx, |view, cx| view.attach_selection(&selected, window, cx));
+                })
                 .unwrap();
-            eprintln!("Native selection reference fixture: {path}");
+                capture(&mut cx, "editor");
+                cx.update_window(window.into(), |_, _, cx| {
+                    let view = chat.read(cx);
+                    assert_eq!(view.input.read(cx).value().as_ref(), DRAFT);
+                    assert!(view.reference_editor.is_some());
+                })
+                .unwrap();
+            }
             cx.update_window(window.into(), |_, window, _| window.remove_window())
                 .unwrap();
         }

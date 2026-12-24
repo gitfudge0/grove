@@ -629,6 +629,11 @@ impl CodexView {
             None
         };
         let collapsed = self.composer_collapsed;
+        let replies = if !collapsed && !previewing_draft {
+            self.reply_attachments(window, cx)
+        } else {
+            None
+        };
         let composer_min_h = if self.dashboard_tray.is_some() {
             DASHBOARD_COMPOSER_MIN_H
         } else {
@@ -708,6 +713,7 @@ impl CodexView {
                                 || !self.remote_files.is_empty()),
                         |body| body.child(attachments.mb(rpx(SPACE_LG))),
                     )
+                    .children(replies)
                     .child(
                         div()
                             .id("codex-composer-input")

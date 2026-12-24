@@ -123,7 +123,7 @@ pub(super) fn message_minimap_entries_from<T: std::borrow::Borrow<serde_json::Va
             let prompt = if prompt.trim().is_empty() {
                 "Image attachment".into()
             } else {
-                minimap_source_excerpt(&prompt)
+                minimap_source_excerpt(&super::reference_prompt_copy(&prompt))
             };
             MessageMinimapEntry {
                 item_index: index,

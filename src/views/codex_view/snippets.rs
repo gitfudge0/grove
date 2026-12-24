@@ -696,6 +696,8 @@ impl CodexView {
             run.cwd, run.command,
         );
         let reference = codex::ReferenceDraft {
+            reply: String::new(),
+            additional: Vec::new(),
             id: format!("{}{}", run.reference_key, new_reference_id()),
             thread_id,
             sources: vec![codex::ReferenceSource {
