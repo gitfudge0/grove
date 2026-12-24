@@ -429,7 +429,7 @@ fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
     let project = cx.debug_bounds("session-location-project").unwrap();
     let tree = cx.debug_bounds("session-location-worktree").unwrap();
     assert!(project.right() < tree.left());
-    assert!(project.left() > cx.debug_bounds("edit-session-title-1").unwrap().right());
+    assert!(project.left() >= cx.debug_bounds("session-header-step").unwrap().right());
     click(cx, "session-location-worktree");
     assert!(cx.debug_bounds("session-project-menu").is_none());
     assert!(cx.debug_bounds("save-session-title-1").is_none());

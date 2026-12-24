@@ -11,12 +11,13 @@ pub(crate) fn assert_provider_alignment(cx: &mut gpui::VisualTestContext) {
     assert_eq!(activity.left(), lines.left());
     if let Some(location) = cx.debug_bounds("session-location") {
         assert!(location.right() <= lines.right() + tolerance);
-        assert!(location.bottom() <= activity.top() + tolerance);
         if location.left() == lines.left() {
+            assert!(location.bottom() <= activity.top() + tolerance);
             assert!((mark.top() - lines.top()).abs() <= gpui::px(2.));
             assert!(mark.bottom() <= location.top() + tolerance);
             return;
         }
+        assert!((location.center().y - activity.center().y).abs() <= tolerance);
     }
     assert!((mark.center().y - lines.center().y).abs() <= tolerance);
 }

@@ -739,7 +739,8 @@ fn title_first_header_fixture(
         natural_title
     );
     let location = bounds(cx, "session-location");
-    assert!(location.left() >= bounds(cx, "edit-session-title-2").right());
+    assert!(location.top() >= bounds(cx, "session-header-title-2").bottom());
+    assert!(location.left() >= bounds(cx, "session-header-status-2").right());
     assert!(bounds(cx, "session-location-worktree").size.width > gpui::px(24.));
     cx.simulate_resize(gpui::size(gpui::px(434.), gpui::px(500.)));
     draw(cx);

@@ -67,8 +67,7 @@ impl Header {
                     .when(status.is_some(), |d| d.h(rpx(TITLE_HEIGHT)))
                     .text_size(rpx(TEXT_TITLE))
                     .text_color(c::FG())
-                    .child(title)
-                    .children(inline),
+                    .child(title),
             )
             .children(location)
             .when_some(status, |column, status| {
@@ -105,14 +104,15 @@ impl Header {
                                             .debug_selector(|| "session-header-step".into())
                                             .role(gpui::Role::Status)
                                             .aria_label(step.clone())
-                                            .flex_1()
+                                            .when(inline.is_none(), |step| step.flex_1())
                                             .min_w_0()
                                             .truncate()
                                             .child(step),
                                     )
                                 },
                             )
-                        }),
+                        })
+                        .children(inline),
                 )
             });
         div()

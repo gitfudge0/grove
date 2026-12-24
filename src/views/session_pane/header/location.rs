@@ -3,7 +3,7 @@ use super::*;
 use grove_core::storage::identity::ProjectIdentity;
 
 // Leave space for both glyphs, the divider and the slash in the narrowest
-// two-line header. A pair of long labels yields before the title does.
+// two-line header. A pair of long labels yields to keep activity visible.
 const PAIR_TEXT_LIMIT: f32 = 184.;
 const LOCATION_SHARE: f32 = 0.52;
 
