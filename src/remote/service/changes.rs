@@ -339,3 +339,127 @@ impl Analyses {
         Ok(started(id))
     }
 }
+
+#[cfg(not(grove_server))]
+#[test]
+fn change_rows_survive_the_gap_between_publication_and_provider_attachment() {
+    use artifacts::{Reply, Request};
+    use grove_core::provider::Provider;
+    use serde_json::json;
+
+    let _guard = crate::settings::lock_test_config();
+    let dir = tempfile::tempdir().unwrap();
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .status()
+        .unwrap()
+        .success());
+    fs_err::write(dir.path().join("sample.txt"), "maple\n").unwrap();
+    let source = Source {
+        checkout: fs_err::canonicalize(dir.path())
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        scope: Scope::Local,
+    };
+    let connection = Connection {
+        history: Arc::default(),
+        artifacts: Arc::default(),
+        peer: "controller".into(),
+        upload: None,
+        id: random(),
+        enabled: Arc::new(AtomicBool::new(true)),
+        sharing: Arc::new(AtomicBool::new(true)),
+    };
+    for provider in [Provider::Codex, Provider::Claude] {
+        for review in [true, false] {
+            let mut saved =
+                SavedSession::empty(random(), provider, "trees".into(), source.checkout.clone());
+            let request = prepare(&saved.key, &source, review).unwrap();
+            let (kind, body) = if review {
+                (
+                    "grove-review",
+                    json!({"summary":"Reviewed maple.","reviewed_files":["sample.txt"],"findings":[]}),
+                )
+            } else {
+                (
+                    "grove-description",
+                    json!({
+                        "title":"Add maple", "types":["Enhancement"], "summary":["Add maple."],
+                        "diagram":null, "files":[{"path":"sample.txt","title":"Include maple",
+                        "summary":["Add maple."],"category":"Behavior"}]
+                    }),
+                )
+            };
+            let answer = format!("```{kind}\n{body}\n```");
+            saved.items.push(json!({
+                "type":"userMessage", "id":"prompt",
+                "content":[{"type":"text","text":request.prompt}]
+            }));
+            saved.items.push(
+                json!({"type":"agentMessage","id":"answer","text":answer,"groveReceivedAt":42}),
+            );
+            let reference = publish(&saved, &request, review, &answer).unwrap();
+            assert_eq!(reference.item_id, "answer");
+            let serve = |saved: &SavedSession, access, operation| {
+                let scope = artifacts::Scope::new(
+                    &Grant {
+                        workspace: 1,
+                        access,
+                    },
+                    1,
+                    saved,
+                );
+                let Response::Artifacts(reply) =
+                    artifacts::serve(&connection, scope, operation, Some(saved))
+                else {
+                    panic!("Published change was unavailable");
+                };
+                reply
+            };
+            let list = |saved: &SavedSession, access| {
+                let Reply::List { rows, .. } = serve(saved, access, Request::List { offset: 0 })
+                else {
+                    panic!("Expected an artifact list");
+                };
+                rows
+            };
+            // A read-only grant still requires the provider's attached receipt.
+            for access in [Access::View, Access::Agents] {
+                assert_eq!(list(&saved, access), [] as [artifacts::Row; 0]);
+            }
+            let before = list(&saved, Access::Development);
+            assert_eq!(before.len(), 1);
+            let read = |saved: &SavedSession| {
+                serve(
+                    saved,
+                    Access::Development,
+                    Request::Read {
+                        id: before[0].id.clone(),
+                        offset: 0,
+                    },
+                )
+            };
+            let first = read(&saved);
+            assert!(
+                matches!(&first, Reply::Chunk { plan: Some(plan), .. } if plan.change.is_some() && plan.token.is_some())
+            );
+            grove_core::change_artifacts::attach(&mut saved, reference).unwrap();
+            assert_eq!(list(&saved, Access::Development), before);
+            assert_eq!(read(&saved), first);
+            assert_eq!(list(&saved, Access::View), before);
+            let Reply::Chunk { plan, .. } = serve(
+                &saved,
+                Access::View,
+                Request::Read {
+                    id: before[0].id.clone(),
+                    offset: 0,
+                },
+            ) else {
+                panic!("Expected an attached read-only publication");
+            };
+            assert!(plan.is_none());
+        }
+    }
+}

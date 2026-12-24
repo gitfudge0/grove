@@ -47,7 +47,7 @@ pub(super) fn html_identity(html: &str) -> (Option<String>, String) {
     (title, text)
 }
 
-pub(super) fn collect(out: &mut Inventory<'_>) {
+pub(super) fn collect(out: &mut Inventory<'_>, include_retained: bool) {
     let saved = out.saved;
     let indices: std::collections::HashMap<_, _> = saved
         .items
@@ -67,10 +67,7 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         .iter()
         .filter_map(|revision| revision.publication.as_ref().map(|r| &r.publication_id))
         .collect();
-    for (index, reference) in saved.visuals.iter().enumerate() {
-        if plan_publications.contains(&reference.publication_id) {
-            continue;
-        }
+    let insert_visual = |out: &mut Inventory<'_>, index, reference: &visuals::Reference| {
         let (position, received) = indices
             .get(reference.item_id.as_str())
             .copied()
@@ -98,6 +95,12 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         );
         row.series = Some(format!("{}:visual:{}", saved.key, reference.visual_id));
         row.sequence = (position, index);
+    };
+    for (index, reference) in saved.visuals.iter().enumerate() {
+        if plan_publications.contains(&reference.publication_id) {
+            continue;
+        }
+        insert_visual(out, index, reference);
     }
     let roots = crate::rich_plan::plan_roots(saved);
     for (index, revision) in saved.rich_plans.revisions.iter().enumerate() {
@@ -136,6 +139,10 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
         row.series = Some(series);
         row.sequence = (index, 0);
     }
+    // Publication-only grants need a receipt in the session itself.
+    if !include_retained {
+        return;
+    }
     for (id, time, document) in [description(&saved.key), review(&saved.key)]
         .into_iter()
         .flatten()
@@ -145,6 +152,20 @@ pub(super) fn collect(out: &mut Inventory<'_>) {
             reference.item_id == anchor && reference.turn_id.starts_with(document.marker())
         }) {
             continue;
+        }
+        // The host commits the immutable bundle before the provider journals
+        // its receipt. Use that bundle on both sides of attachment, without
+        // creating a new publication while listing older, unbundled results.
+        if indices.contains_key(anchor.as_str()) && document.snapshot().checkout == saved.cwd {
+            if let Some(reference) = directory.as_deref().and_then(|dir| {
+                let revision = document.publication_revision().ok()?;
+                visuals::existing_publication(dir, &saved.key, &anchor, &revision, true)
+                    .ok()
+                    .flatten()
+            }) {
+                insert_visual(out, saved.visuals.len(), &reference);
+                continue;
+            }
         }
         let text = match &document {
             ResultDocument::Review(r) => r.markdown(),

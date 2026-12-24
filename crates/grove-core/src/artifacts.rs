@@ -319,7 +319,7 @@ fn collect(saved: &SavedSession, search_content: bool, allow_files: bool) -> Vec
         search_content,
         rows: HashMap::new(),
     };
-    documents::collect(&mut inventory);
+    documents::collect(&mut inventory, allow_files);
     if allow_files {
         legacy::collect(&mut inventory);
         files::collect(&mut inventory);
