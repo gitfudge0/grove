@@ -461,6 +461,31 @@ fn divider(
         })
 }
 
+/// Let vertical insets shrink before the scrollable conversation gets too
+/// short to show the complete composer controls at the end of its scroll range.
+pub(crate) fn conversation_body(view: impl IntoElement) -> Div {
+    let spacer = || div().h(rpx(SPACE_3XL));
+    div()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .px(rpx(SPACE_3XL))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(spacer())
+        .child(
+            div()
+                .h(rpx(super::codex_view::COMPOSER_MIN_H))
+                .max_h_full()
+                .flex_shrink_0()
+                .flex_grow(1.)
+                .min_h_0()
+                .child(view),
+        )
+        .child(spacer())
+}
+
 pub(crate) fn stack() -> Div {
     div().flex().flex_col().w_full().min_w_0().flex_shrink_0()
 }

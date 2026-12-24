@@ -1549,15 +1549,7 @@ impl Render for Machines {
                                                 {
                                                     self.acknowledge_local_result(cx);
                                                 }
-                                                d.child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_h_0()
-                                                        .min_w_0()
-                                                        .p(rpx(SPACE_3XL))
-                                                        .overflow_hidden()
-                                                        .child(view),
-                                                )
+                                                d.child(pane::conversation_body(view))
                                             },
                                         )
                                         .when(

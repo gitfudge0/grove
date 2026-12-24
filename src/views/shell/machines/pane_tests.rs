@@ -395,6 +395,70 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
     }
 }
 
+#[gpui::test]
+fn short_managed_conversations_scroll_the_full_send_button_into_view(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    cx.update(super::super::tests::init);
+    // The Linux desktop reserves its caption above the managed session panel.
+    let width = crate::WINDOW_MIN_W;
+    let height = crate::WINDOW_MIN_H - crate::views::tokens::APPBAR_TOTAL_H;
+    for provider in [Provider::Codex, Provider::Claude] {
+        let (panel, cx) = cx.add_window_view(|w, cx| {
+            let runtime = cx.new(crate::runtime::Runtime::new);
+            let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+            let mut panel = Machines::new(service, false, w, cx);
+            populate(&mut panel, provider, w, cx);
+            panel.set_session_width(width);
+            panel.checkout_open = false;
+            panel
+        });
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                let _ = w.draw(cx);
+            });
+        };
+        for empty in [false, true] {
+            panel.update(cx, |panel, cx| {
+                panel
+                    .active_conversation()
+                    .unwrap()
+                    .session
+                    .update(cx, |s, cx| {
+                        s.state.status = grove_core::provider::Status::Idle;
+                        if empty {
+                            s.state.saved.items.clear();
+                        }
+                        cx.notify();
+                    });
+            });
+            draw(cx);
+            assert_eq!(cx.debug_bounds("codex-empty-intro").is_some(), empty);
+            let viewport = cx.debug_bounds("codex-conversation").unwrap();
+            cx.simulate_event(gpui::ScrollEvent {
+                position: viewport.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-600.))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            });
+            draw(cx);
+            draw(cx);
+            for name in ["codex-add", "codex-send"] {
+                let button = cx.debug_bounds(name).unwrap();
+                assert!(
+                    button.top() >= viewport.top() && button.bottom() <= viewport.bottom(),
+                    "{provider:?}, empty={empty}: {name} {button:?} in {viewport:?}"
+                );
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn collapsed_rail_keeps_session_identity_and_back_clear_of_window_controls(

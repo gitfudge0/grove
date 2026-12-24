@@ -39,6 +39,7 @@ impl CodexView {
             && !composer.input_locked;
         let mut surface = div()
             .id("codex-conversation")
+            .debug_selector(|| "codex-conversation".into())
             .track_focus(&self.conversation_focus)
             .relative()
             .w_full()
