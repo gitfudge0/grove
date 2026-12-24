@@ -188,6 +188,24 @@ fn identity_origin_expiry_and_exclusion() {
 }
 
 #[cfg(unix)]
+fn wait_for_shell_output(path: &Path, expected: &str) {
+    // Redirection creates the file before the shell writes its contents.
+    let end = Instant::now() + Duration::from_secs(6);
+    loop {
+        let output = fs_err::read_to_string(path);
+        if output.as_deref().is_ok_and(|text| text == expected) {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "expected {expected:?} in {}, got {output:?}",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn detached_work_grants_leases_receipts_and_restart() {
     let mut s = Server::new();
@@ -238,15 +256,7 @@ fn detached_work_grants_leases_receipts_and_restart() {
     drop(second);
     drop(reader);
     drop(agent);
-    let end = Instant::now() + Duration::from_secs(6);
-    while !repo.join("marker").exists() {
-        assert!(Instant::now() < end);
-        std::thread::sleep(Duration::from_millis(40));
-    }
-    assert_eq!(
-        fs_err::read_to_string(repo.join("marker")).unwrap(),
-        "detached"
-    );
+    wait_for_shell_output(&repo.join("marker"), "detached");
     let mut again = s.socket(&full);
     let r = again.call(&t, json!("Inspect"), "");
     assert_eq!(r["State"]["selected"], sid);
@@ -301,17 +311,7 @@ fn multi_root_terminal_is_host_owned_and_scoped() {
         client.call(&t, json!({"Input":bytes.as_slice()}), &"d".repeat(43))["Done"].is_string()
     );
     drop(client);
-    let end = Instant::now() + Duration::from_secs(6);
-    while !secondary.join("result").exists() {
-        assert!(Instant::now() < end);
-        std::thread::sleep(Duration::from_millis(40));
-    }
-    assert_eq!(
-        fs_err::read_to_string(secondary.join("result"))
-            .unwrap()
-            .trim(),
-        "yes"
-    );
+    wait_for_shell_output(&secondary.join("result"), "yes\n");
     let bundle = fs_err::read_to_string(primary.join("bundle")).unwrap();
     assert!(Path::new(&bundle).exists());
     assert_eq!(s.list()["sessions"][0][0], sid);

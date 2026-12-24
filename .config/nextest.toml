@@ -21,3 +21,9 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 # bound so shell deadlocks emit diagnostic output without delaying the suite.
 filter = 'test(closing_only_home_terminal_stays_empty_until_explicitly_opened) | test(closing_nonfinal_home_terminal_does_not_spawn)'
 slow-timeout = { period = "15s", terminate-after = 2 }
+
+[[profile.ci.overrides]]
+# Pele enforces a one-second wall-clock limit per render. Keep CPU-heavy
+# diagram fixtures from competing for that budget on shared CI runners.
+filter = 'test(views::mermaid::)'
+threads-required = "num-test-threads"

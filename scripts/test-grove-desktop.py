@@ -32,6 +32,21 @@ def launch():
 def capture(name):
     sp.run(['import', '-display', env['DISPLAY'], '-window', 'root', str(out / (name + '.png'))], env=env, timeout=30, check=True)
 
+def wait_for_frame(gui, name):
+    # The server socket can be ready well before the renderer, especially
+    # with software rendering. Xvfb starts with a solid root window.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if gui.poll() is not None:
+            raise RuntimeError(f'Grove exited before painting {name} ({gui.returncode})')
+        capture(name)
+        colors = sp.check_output(['identify', '-format', '%k', out / (name + '.png')],
+                                 env=env, timeout=10, text=True)
+        if int(colors) > 1:
+            return
+        time.sleep(.2)
+    raise TimeoutError(f'Grove did not paint {name}')
+
 def open_display():
     lib = c.CDLL('libX11.so.6')
     lib.XOpenDisplay.restype = c.c_void_p
@@ -114,15 +129,14 @@ def check_update(previous, idle):
                 op={'Launch':'Terminal'}, target=target, id='w' * 43))))
             assert 'Started' in event
             gui = launch()
-            time.sleep(3)
-            capture('update-confirm')
+            wait_for_frame(gui, 'update-confirm')
             click(694, 498)  # Later
             capture('update-later')
             assert json.loads(cmd('status'))['generation'] == before['generation']
             assert json.loads(cmd('list'))['State']['sessions'][0][0] == event['Started'][1]
             close(gui)
             gui = launch()
-            time.sleep(3)
+            wait_for_frame(gui, 'restart-confirm')
             click(794, 498)  # Restart and update
         old.wait(timeout=15)
         for _ in range(100):
@@ -138,8 +152,7 @@ def check_update(previous, idle):
         assert after['managed'] and int(after['build']) > int(before['build'])
         assert json.loads(cmd('web-status'))['local']
         assert str(repo) in json.loads(cmd('list'))['State']['projects']
-        time.sleep(1)
-        capture('update-recovered')
+        wait_for_frame(gui, 'update-recovered')
         close(gui)
         print('PASS automatic idle update restored the project and web URL' if idle else
               'PASS Later retained the terminal and restart restored the project and web URL')
@@ -165,9 +178,7 @@ try:
     state = json.loads(cmd('status'))
     print('auto-start', state, flush=True)
     cmd('add', str(repo))
-    time.sleep(5)
-    assert gui.poll() is None
-    capture('gui-first')
+    wait_for_frame(gui, 'gui-first')
     dismiss_walkthrough()
     view = json.loads(cmd('list'))['State']
     t = dict(generation=view['generation'], session=0, checkout=str(repo), project=str(repo), turn=None, revision='')
@@ -204,8 +215,7 @@ try:
         assert (repo / 'browser').read_text().strip() == 'finished'
         cmd('web-stop')
     gui = launch()
-    time.sleep(5)
-    capture('gui-reopen')
+    wait_for_frame(gui, 'gui-reopen')
     # Reopen the running session in the sidebar.
     click(127, 369)
     capture('gui-selection')

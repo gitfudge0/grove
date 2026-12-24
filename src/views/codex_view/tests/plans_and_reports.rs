@@ -355,7 +355,13 @@ fn codex_and_claude_review_control_dispatches_only_current_receipt(cx: &mut gpui
                 });
             });
         draw(cx);
-        for (width, height, rem) in [(1000., 900., 16.), (400., 600., 16.), (400., 600., 20.)] {
+        for (width, height, rem) in [
+            (1000., 900., 16.),
+            (400., 600., 16.),
+            (320., 600., 16.),
+            (320., 600., 20.),
+            (400., 600., 20.),
+        ] {
             cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
             cx.update(|window, _| window.set_rem_size(gpui::px(rem)));
             for _ in 0..4 {
@@ -368,10 +374,24 @@ fn codex_and_claude_review_control_dispatches_only_current_receipt(cx: &mut gpui
                 review.bottom() >= composer.top(),
                 "{provider:?}: review must attach to composer"
             );
+            let summary = cx.debug_bounds("session-review-summary").unwrap();
+            let heading = cx.debug_bounds("session-review-disclosure").unwrap();
+            let action = cx.debug_bounds("session-mark-reviewed").unwrap();
             assert!(
-                cx.debug_bounds("session-review-summary").is_some(),
-                "{provider:?}: completed response is shown"
+                summary.top() >= heading.bottom() && summary.top() >= action.bottom(),
+                "{provider:?}: summary overlaps the controls at {width}px, rem {rem}"
             );
+            if width == 320. && rem == 20. {
+                assert!(
+                    action.top() >= heading.bottom(),
+                    "{provider:?}: narrow review needs its own action row: {heading:?}, {action:?}"
+                );
+            } else if width == 1000. {
+                assert!(
+                    action.left() >= heading.right() && action.top() < heading.bottom(),
+                    "{provider:?}: wide review controls should share a row"
+                );
+            }
             assert!(
                 composer.bottom() <= gpui::px(height),
                 "{provider:?}: composer clipped: {composer:?}"

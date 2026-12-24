@@ -208,7 +208,8 @@ impl CodexView {
         super::super::components::inline_disclosure(key, label)
             .debug_selector(move || key.into())
             .w_full()
-            .h(rpx(CONTROL_H))
+            .h_auto()
+            .min_h(rpx(CONTROL_H))
             .justify_start()
             .gap(rpx(SPACE_SM))
             .text_size(rpx(TEXT_SMALL))
@@ -284,12 +285,16 @@ impl CodexView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
+                        .justify_end()
                         .items_center()
                         .gap(rpx(SPACE_LG))
                         .child(
+                            // Size the row from the full heading before wrapping the action.
                             div()
-                                .flex_1()
+                                .flex_grow(1.)
                                 .min_w_0()
+                                .max_w_full()
                                 .when(summary.is_some(), |header| {
                                     header.child(self.status_card_header(
                                         "session-review-disclosure",
@@ -300,7 +305,7 @@ impl CodexView {
                                 })
                                 .when(summary.is_none(), |header| {
                                     header.child(
-                                        div().h(rpx(CONTROL_H)).flex().items_center().child(
+                                        div().min_h(rpx(CONTROL_H)).flex().items_center().child(
                                             status::label(
                                                 "session-review-status",
                                                 StatusKind::Success,
