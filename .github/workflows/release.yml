@@ -205,8 +205,9 @@ jobs:
           # -p grove: required since the grove-core workspace split — cargo-wix
           # refuses to guess which workspace member to package.
           # MSI ProductVersion needs a numeric version during a development cycle.
-          cargo wix -p grove --install-version "${VERSION%-dev}" --no-build --nocapture -o "dist/Grove-${VERSION}-windows-x86_64-alpha.msi"
-          echo "Built dist/Grove-${VERSION}-windows-x86_64-alpha.msi"
+          MSI="dist/Grove-${VERSION}-windows-x86_64-alpha.msi"
+          cargo wix -p grove --install-version "${VERSION%-dev}" --no-build --nocapture -o "$MSI"
+          python scripts/test-windows-installer.py "$MSI" "$VERSION"
 
       - name: Record candidate identity and checksums
         shell: bash
