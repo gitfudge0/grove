@@ -2005,3 +2005,31 @@ fn zoom_shortcut_persists_the_same_value_as_the_settings_panel(cx: &mut gpui::Te
         );
     });
 }
+
+#[gpui::test]
+fn zoom_keys_resize_the_app_while_settings_has_focus(cx: &mut gpui::TestAppContext) {
+    cx.update(init);
+    cx.update(|cx| cx.bind_keys(k::shell_bindings(cx)));
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    draw(cx);
+    cx.update(|window, cx| {
+        shell
+            .read(cx)
+            .settings
+            .clone()
+            .update(cx, |panel, cx| panel.open(window, cx));
+    });
+    draw(cx);
+    for (key, factor) in [("=", 1.1), ("-", 1.0), ("-", 0.9), ("0", 1.0)] {
+        cx.simulate_keystrokes(&format!("{}{key}", k::platform_mod_prefix()));
+        draw(cx);
+        cx.update(|window, cx| {
+            assert!(shell.read(cx).settings.read(cx).is_open());
+            assert_eq!(window.rem_size(), gpui::px(crate::zoom::REM_BASE * factor));
+            assert_eq!(
+                cx.global::<crate::settings::SettingsState>().store.ui_zoom,
+                Some(factor)
+            );
+        });
+    }
+}

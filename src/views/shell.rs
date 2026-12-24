@@ -1016,7 +1016,7 @@ impl Shell {
     }
 
     fn set_zoom(&self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shortcut_blocked_in(window, cx) {
+        if !self.settings.read(cx).is_open() && self.shortcut_blocked_in(window, cx) {
             return;
         }
         let current = cx.global::<crate::zoom::ZoomState>().zoom;

@@ -557,9 +557,33 @@ mod desktop {
         )?;
         Ok(())
     }
+    // Match the server's to_value(&rt.store) before encoding both sides of
+    // the edit. Direct serialization shortens f32 values like 1.1, which
+    // then compare unequal to the server's widened JSON numbers.
+    fn settings_snapshot(store: &Store) -> serde_json::Result<String> {
+        serde_json::to_string(&serde_json::to_value(store)?)
+    }
+
+    #[test]
+    fn zoom_snapshots_match_server_numbers_at_every_step() {
+        let mut previous = None;
+        for step in 6..=20 {
+            let store = Store {
+                ui_zoom: Some(step as f32 / 10.0),
+                ..Store::default()
+            };
+            let server = serde_json::to_value(&store).unwrap();
+            let wire: serde_json::Value =
+                serde_json::from_str(&settings_snapshot(&store).unwrap()).unwrap();
+            assert_eq!(wire["ui_zoom"], server["ui_zoom"]);
+            assert_ne!(previous.as_ref(), server.get("ui_zoom"));
+            previous = Some(wire["ui_zoom"].clone());
+        }
+    }
+
     pub fn set_base(store: &Store) {
         if enabled() {
-            *BASE.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::to_string(store).ok();
+            *BASE.lock().unwrap_or_else(|e| e.into_inner()) = settings_snapshot(store).ok();
         }
     }
     pub fn save(store: &Store) -> storage::Result<()> {
@@ -567,7 +591,7 @@ mod desktop {
             return storage::save(store);
         };
         let mut base = BASE.lock().unwrap_or_else(|e| e.into_inner());
-        let next = serde_json::to_string(store).map_err(storage::StoreError::Serialize)?;
+        let next = settings_snapshot(store).map_err(storage::StoreError::Serialize)?;
         let before = base
             .as_ref()
             .ok_or_else(|| io::Error::other("Missing settings baseline"))?;
