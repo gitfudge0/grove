@@ -276,7 +276,7 @@ export async function testLayout({send,evaluate,capture,until}) {
   await testWorkflowReceipts({evaluate,capture,send,until})
   await testQuestionOrdering({evaluate,until,capture})
   await testSessionGeometry({send,evaluate,capture,until})
-  await testTranscript({evaluate,capture,send})
+  await testTranscript({evaluate,capture,send,until})
   console.log('PASS native session fixture, both themes, desktop, tablet and mobile geometry')
 }
 
@@ -984,7 +984,14 @@ async function testQueue({send,evaluate,capture}){
 
 // Supply the same two projections the host sends. Include a prefix delta so
 // the test covers the live history path and not just the bounded preview.
-async function testTranscript({evaluate,capture,send}){
+async function testTranscript({evaluate,capture,send,until}){
+  const resize=async(width,height,mobile)=>{
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile})
+    // A resize can arrive between frames. The desktop pane must never consume
+    // the whole canvas, even before its ResizeObserver notification.
+    assert(await evaluate('document.getElementById("sessionCanvas").clientWidth>0'),'visible conversation on resize')
+    await until(`innerWidth===${width}&&document.getElementById("checkoutPanel").classList.contains("single")===${mobile}`)
+  }
   for(const provider of ['codex','claude']){
     const result=await evaluate(`(async()=>{
       const link=testLink
@@ -1136,6 +1143,7 @@ async function testTranscript({evaluate,capture,send}){
     assert.equal(await evaluate('document.querySelectorAll("#feed .user").length'),7)
     assert(await evaluate('document.querySelector(".tasks .task-meter span").style.width==="100%"'))
     const checkTasks=async()=>{
+      await until('document.querySelector(".tasks[open] .task-row")?.getBoundingClientRect().width>0')
       const layout=await evaluate(`(()=>{
         const rect=selector=>document.querySelector(selector).getBoundingClientRect()
         return [rect('.tasks').left-rect('#sessionPage').left,
@@ -1234,10 +1242,11 @@ async function testTranscript({evaluate,capture,send}){
     assert.equal(await evaluate('document.activeElement.className'), 'agentPeek')
     await escape()
     assert(await evaluate('document.activeElement.classList.contains("agentRow")'))
-    await send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true})
+    await resize(320,568,true)
     await send('Emulation.setTouchEmulationEnabled',{enabled:true})
     await evaluate('document.querySelector(".history-controls button:last-child").click()')
     for(const selector of ['#toggleCheckout','.tasks summary','.task-row','#toggleCheckout','.agentRow']){
+      await until(`document.querySelector("${selector}")?.getBoundingClientRect().width>0`)
       const point=await center(selector)
       await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
       await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
@@ -1277,7 +1286,7 @@ async function testTranscript({evaluate,capture,send}){
     await escape()
     await evaluate('document.querySelector("#paneBack").click()')
     await send('Emulation.setTouchEmulationEnabled',{enabled:false})
-    await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
+    await resize(1360,860,false)
     await evaluate('window.groupAgents()')
     const names=()=>evaluate('Array.from(document.querySelectorAll(".agentRow>.agentIcon+span"),node=>node.textContent)')
     const visible=['Regression tests','Earlier','Unconfirmed','One','Two']
@@ -1300,7 +1309,7 @@ async function testTranscript({evaluate,capture,send}){
         !response.innerText.includes('echo amber')&&!response.textContent.includes('report_activity')&&
         !!response.querySelector('.tool-heading.running .file')
     })()`),'active work exposes the latest operation and hides internal reports')
-    await send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true})
+    await resize(320,568,true)
     await evaluate(`document.querySelector('${last}>.activity summary').click();document.querySelector('${last}>.activity').scrollIntoView({block:'end'})`)
     assert(await evaluate('document.documentElement.scrollWidth===320 && document.getElementById("content").scrollWidth<=320'))
     await capture('mobile-active-tools-'+provider)
@@ -1312,7 +1321,7 @@ async function testTranscript({evaluate,capture,send}){
         !work.innerText.includes('echo amber')||!work.querySelector(':scope>.toolGroup + .activity:last-child details[open]')||
         work.querySelectorAll('.activity').length!==3||response.querySelector(':scope>.activity'))return false
       work.querySelector('summary').scrollIntoView({block:'start'})
-      return document.activeElement===work.firstChild&&response.scrollWidth<=response.clientWidth
+      return document.activeElement===work.firstChild&&response.clientWidth>0&&response.scrollWidth<=response.clientWidth
     })()`),'expanded live work keeps commentary and the latest tool in source order')
     await capture('mobile-expanded-live-'+provider)
     await evaluate(`document.querySelector('${last}>.work>summary').click()`)
@@ -1331,7 +1340,7 @@ async function testTranscript({evaluate,capture,send}){
     // The two provider fixtures share the same subscription and item IDs.
     // Close this turn before reusing its IDs for the next provider.
     await evaluate(`document.querySelector('${last}>.work>summary').click()`)
-    await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
+    await resize(1360,860,false)
     console.log('PASS '+provider+' active tool summary, grouped commands and completed output')
     console.log('PASS '+provider+' child grouping, hover, history reuse, scroll following, keyboard, touch and Context ordering')
     await evaluate(`(()=>{
@@ -1488,7 +1497,8 @@ async function testHeaderTasks({send,evaluate,capture}){
       assert(await evaluate(`(()=>{
         const panel=document.getElementById('checkoutPanel'),list=document.getElementById('sessionPage')
         const r=panel.getBoundingClientRect(),header=document.querySelector('#conversationHeader')
-        return r.left>=0&&r.top===0&&r.right<=innerWidth+1&&r.bottom===innerHeight&&
+        const expected=panel.classList.contains('single')?innerWidth:parseFloat(panel.style.getPropertyValue('--pane-width'))
+        return Math.abs(r.width-expected)<1&&r.left>=0&&r.top===0&&r.right<=innerWidth+1&&r.bottom===innerHeight&&
           header.scrollWidth<=header.clientWidth+1&&panel.scrollWidth<=panel.clientWidth+1&&
           list.scrollWidth<=list.clientWidth+1&&list.scrollHeight>list.clientHeight
       })()`),'bounded task page at '+width)

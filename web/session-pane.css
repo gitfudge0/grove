@@ -1,12 +1,18 @@
 /* One full-height pane. Only the page scrolls, so tools and Back remain reachable. */
-#body {position:relative}
+#body {position:relative;container:session-body / inline-size}
 #checkoutPanel {
   width:var(--pane-width,336px);position:relative;display:flex;flex-direction:column;
   min-width:0;flex:none;background:var(--rail);border-left:1px solid var(--seam)
 }
 #checkoutPanel.closed {width:0;border:none;visibility:hidden;overflow:clip}
 #checkoutPanel.closed.single {display:none}
-#checkoutPanel.single {position:absolute;inset:0;width:100%;border:none;z-index:2}
+/* Don't let a desktop pane consume the conversation while ResizeObserver
+   switches modes. In overlay mode the insets fill the frame without tweening
+   a 100% width back to the saved desktop width on rotation. */
+@container session-body (width < 620px) {
+  #checkoutPanel:not(.single) {display:none}
+}
+#checkoutPanel.single {position:absolute;inset:0;width:auto;border:none;z-index:2}
 #sessionCanvas.covered {visibility:hidden}
 #paneResize {position:absolute;top:0;bottom:0;left:-4px;width:8px;z-index:1;cursor:col-resize;touch-action:none}
 #paneResize:is(:hover,:focus-visible),.resizing #paneResize {background:color-mix(in srgb,var(--accent) 35%,transparent)}

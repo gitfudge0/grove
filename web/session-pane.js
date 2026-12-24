@@ -28,7 +28,8 @@ export function setupSessionPane({$,el,icon,agents,full,storage,key,target,agent
   function measure(){
     if(!body.clientWidth)return
     const wasSingle=single
-    single=body.clientWidth<620||landscape.matches
+    // Use the same fractional width as the session-body container query.
+    single=body.getBoundingClientRect().width<620||landscape.matches
     limit=Math.max(minWidth,Math.min(maxWidth,body.clientWidth-330))
     width=split(preferred)
     panel.style.setProperty('--pane-width',width+'px')
