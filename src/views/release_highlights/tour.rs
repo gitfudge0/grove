@@ -222,9 +222,9 @@ impl Tour {
                     |bounds, window, _| bounds.intersect(&window.content_mask().bounds),
                     move |bounds, clip, window, _| {
                         if clip.is_empty() {
-                            native.hide()
+                            native.hide();
                         } else {
-                            native.show(bounds, clip, window)
+                            native.show(bounds, clip, window);
                         }
                     },
                 )
@@ -286,7 +286,7 @@ pub(super) fn captions(release: &ReleaseHighlights, selected: usize, compact: bo
                 .flex()
                 .flex_col()
                 .gap(rpx(SPACE_SM))
-                .when(index != selected, |caption| caption.invisible())
+                .when(index != selected, gpui::Styled::invisible)
                 .child(
                     div()
                         .text_size(rpx(TEXT_DISPLAY))
@@ -339,9 +339,9 @@ mod tests {
     #[test]
     fn bundled_tour_examples_follow_release_order_and_are_self_contained() {
         let manifest = super::super::manifest().unwrap();
-        let release = manifest.release("1.2.4-dev").unwrap();
+        let release = manifest.release("1.3.0").unwrap();
         assert!(matches(release));
-        let mut seen = vec!["1.1.0".to_owned()];
+        let mut seen = vec!["1.1.0".to_owned(), "1.2.4-dev".to_owned()];
         assert!(release.should_auto_open(&release.version, &seen));
         release.mark_seen(&mut seen);
         assert!(!release.should_auto_open(&release.version, &seen));
@@ -368,7 +368,7 @@ mod tests {
         cx.update(gpui_component::init);
         let release = super::super::manifest()
             .unwrap()
-            .release("1.2.4-dev")
+            .release("1.3.0")
             .unwrap()
             .clone();
         let visible = Rc::new(Cell::new(false));

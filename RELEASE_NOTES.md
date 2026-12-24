@@ -11,11 +11,13 @@
 - Switch between workspaces horizontally and sessions vertically in the Activity switcher. Select worktrees across projects from the composer.
 - Open tasks, changes, files, and session artifacts in the full-height side pane. See the project and worktree beneath the conversation title.
 - Reply to multiple transcript selections in one message. Review grouped replies and plan answers, and answer longer questions in a panel that adapts to the available space.
+- Keep the conversation visible when rotating a phone or resizing the browser. On macOS, collapsing the sidebar leaves the session title and Back button clear of the window controls.
 
 ## Artifact feedback
 
 - Comment on selected text or areas of a published HTML artifact, review the comments together, and send feedback to the conversation that published it.
 - Open the published revision from the conversation and track whether the provider accepted the feedback.
+- Open a newly published review or change description from a connected computer without losing the link as the conversation updates.
 
 # Grove 1.2.3
 

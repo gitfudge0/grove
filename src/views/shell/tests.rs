@@ -67,6 +67,47 @@ fn debug_highlights_replay_blocks_commands_without_marking_seen(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn installed_highlights_open_once_and_can_be_replayed(cx: &mut gpui::TestAppContext) {
+    let version = env!("CARGO_PKG_VERSION");
+    let manifest = crate::views::release_highlights::manifest().unwrap();
+    let expected = manifest
+        .release(version)
+        .is_some_and(|release| release.should_auto_open(version, &[]));
+    cx.update(init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    draw(cx);
+    let startup = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            shell.update(cx, |this, cx| {
+                this.highlights_startup_checked = false;
+                this.check_startup_highlights(window, cx);
+            });
+        });
+        draw(cx);
+    };
+    startup(cx);
+    cx.update(|_, cx| {
+        assert_eq!(shell.read(cx).highlights.is_some(), expected);
+        let seen = &cx
+            .global::<crate::settings::SettingsState>()
+            .store
+            .seen_highlights_versions;
+        assert_eq!(seen.iter().any(|v| v == version), expected);
+    });
+    if !expected {
+        return;
+    }
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    startup(cx);
+    cx.update(|window, cx| {
+        assert!(shell.read(cx).highlights.is_none());
+        shell.update(cx, |this, cx| this.open_highlights(false, window, cx));
+        assert!(shell.read(cx).highlights.is_some());
+    });
+}
+
+#[gpui::test]
 fn startup_highlights_wait_for_settings_backend_and_sidebar_panels(cx: &mut gpui::TestAppContext) {
     cx.update(init);
     let (shell, cx) = cx.add_window_view(Shell::new);

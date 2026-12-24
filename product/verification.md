@@ -14,19 +14,21 @@ session cards before an IPC reply, switches with the server paused, opens
 the selected transcript and checks the saved workspace. Run it with
 `RUST_MIN_STACK=16777216 GROVE_QA_EXECUTABLE="$PWD/target/debug/grove" cargo test -p grove --bin grove local_workspace_sidebar -- --ignored --nocapture`.
 It requires the unified executable and Metal. Set `GROVE_WORKSPACE_QA_MANY=1`
-for 40 sessions per workspace or `GROVE_WORKSPACE_QA_COMPACT=1` for the narrow
-light appearance. The compact run reopens the sidebar to exercise the
-single-pane session view. The test reports time to sidebar data during selection
+for 40 sessions per workspace or `GROVE_WORKSPACE_QA_COMPACT=1` for the
+840-pixel light appearance with the sidebar open. Set
+`GROVE_WORKSPACE_QA_NARROW=1` for the 600-pixel light appearance with the
+sidebar closed. Both single-pane runs open the Session page and click Back.
+The test reports time to sidebar data during selection
 and on the first update. Neither measures display latency. The fixtures
 use no live provider account. Repeat the desktop interaction and managed
 crash recovery checks on Linux and Windows.
 
 For the workspace switcher, repeat the saved-session checks with live Codex
 and Claude requests and completions. Check that previewing leaves the result
-unread and opening the conversation clears only that update. Separately, a
-600-pixel macOS Metal capture with navigation collapsed showed the window
-controls overlapping the conversation title and the single-pane Back button
-after the switcher closed. Verify the header in a windowed macOS build.
+unread and opening the conversation clears only that update. The 600-pixel
+Metal run verified that Codex and Claude titles and the single-pane Back
+button clear the macOS controls after the switcher closes. Repeat in a
+windowed macOS build.
 
 The Linux desktop check launches a terminal through the GUI, sends a timed
 command through another client, closes the window and checks that the
@@ -48,8 +50,9 @@ dark Codex session at 100% and the light Claude session at 125%. Exclude
 the browser sidebar when comparing the workspace widths. Scripted Codex
 and Claude processes exercised question review, answers and command
 declines through the installed host in Chromium and macOS WebKit. Repeat
-with authorized live accounts for each provider. Verify keyboard occlusion
-and Back navigation on a physical phone with a draft and a pinned question.
+the live question checks in WebKit and the command decline with live Claude.
+Verify keyboard occlusion and Back navigation on a physical phone with
+a draft and a pinned question.
 
 An encrypted native client reconnected over loopback and lost access on
 revocation. Separate Linux network namespaces exercised direct terminal
@@ -59,11 +62,11 @@ Chromium passed the workflow over HTTPS and WSS across those namespaces
 with a pinned test certificate. These tests share one physical host.
 
 Browser fixtures checked the first question and approval, typed forms and
-serialized replies for Codex and Claude. Live Codex accepted a structured
-choice submitted in Chromium and a follow-up after browser reload. A
-separate live Codex request offered **Decline and stop**. Declining stopped
-the turn, and the same session accepted a new prompt. Both completed
-replies were present after stopping and restarting the server. The
+serialized replies for Codex and Claude. Live Codex and live Claude each
+accepted a structured choice submitted in Chromium and a follow-up after
+browser reload. Both replies reappeared in each session after an explicit
+server restart. A separate live Codex request offered **Decline and stop**.
+Declining stopped the turn, and the same session accepted a new prompt. The
 browser fixtures also check that streaming and complete review metadata
 stay out of transcript text.
 
@@ -73,11 +76,9 @@ before the result was read by another process. Both HTML digests, the shared
 snapshot fingerprint and their distinct action tokens survived a checkout
 edit and server restart. No result was sent to a remote repository.
 
-The available Claude CLI reported a signed-out account. Repeat the Claude
-check with an authorized existing session. Actor fixtures exercise both
-providers but cannot verify live Claude behavior. Outstanding checks include
-macOS and Windows lifecycle, physical cross-machine connections,
-live provider snapshot generation, live permission grants and live Claude interactions.
+Outstanding checks include crash recovery on macOS and Windows, physical
+cross-machine connections, live provider snapshot generation and live
+permission grants.
 See [server QA](server.md#verification) for the commands.
 
 ## Connected computer sessions
