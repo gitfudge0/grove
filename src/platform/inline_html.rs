@@ -76,6 +76,31 @@ impl NativeDocument {
         }
     }
 
+    /// Enter an embedded document from its host's tab order.
+    pub fn focus(&self) {
+        #[cfg(all(any(target_os = "windows", target_os = "linux"), not(test)))]
+        self.backend.focus();
+        #[cfg(all(target_os = "macos", not(test)))]
+        // SAFETY: this foreground-thread owner retains the handle.
+        unsafe {
+            grove_html_focus(self.handle.as_ptr())
+        };
+    }
+
+    // AppKit can offer key equivalents to the host before its first responder.
+    #[cfg(target_os = "macos")]
+    pub fn owns_focus(&self) -> bool {
+        #[cfg(not(test))]
+        // SAFETY: this foreground-thread owner retains the handle.
+        unsafe {
+            grove_html_owns_focus(self.handle.as_ptr())
+        }
+        #[cfg(test)]
+        {
+            false
+        }
+    }
+
     /// Return native keyboard ownership when the host composer is activated.
     pub fn focus_host(window: &gpui::Window) {
         #[cfg(all(any(target_os = "windows", target_os = "linux"), not(test)))]
@@ -348,6 +373,8 @@ extern "C" {
         clip_height: f64,
     );
     fn grove_html_destroy(handle: *mut std::ffi::c_void);
+    fn grove_html_focus(handle: *mut std::ffi::c_void);
+    fn grove_html_owns_focus(handle: *mut std::ffi::c_void) -> bool;
     fn grove_html_focus_host(parent: *mut std::ffi::c_void);
 }
 

@@ -89,6 +89,12 @@ impl Document {
             );
         }
     }
+    pub(super) fn focus(&self) {
+        if let Some(handle) = self.handle.get() {
+            // SAFETY: live foreground-thread-only owner.
+            unsafe { grove_html_linux_focus(handle.as_ptr()) };
+        }
+    }
     pub(super) fn hide(&self) {
         if let Some(handle) = self.handle.get() {
             // SAFETY: live foreground-thread-only owner.
@@ -268,6 +274,7 @@ extern "C" {
         clip_height: f64,
         scale: f64,
     );
+    fn grove_html_linux_focus(handle: *mut c_void);
     fn grove_html_linux_hide(handle: *mut c_void);
     fn grove_html_linux_retire(handle: *mut c_void);
     fn grove_html_linux_destroy(handle: *mut c_void);

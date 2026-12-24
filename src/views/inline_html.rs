@@ -212,7 +212,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 /// App preference reaches ordinary HTML as well as integrated reports. CSS
 /// suppresses author animation/transition effects; matchMedia and an event let
 /// scripts react without replacing the document or losing input state.
-fn preference_script(reduced: bool) -> String {
+pub(super) fn preference_script(reduced: bool) -> String {
     format!(
         r"(()=>{{
 const reduced={reduced};

@@ -442,6 +442,11 @@ impl Document {
     pub fn status(&self) -> LoadStatus {
         self.state.status.get()
     }
+    pub fn focus(&self) {
+        if let Some(view) = self.state.view.borrow().as_ref() {
+            let _ = view.focus();
+        }
+    }
     pub fn hide(&self) {
         hide_state(&self.state);
     }

@@ -323,6 +323,15 @@ static void focus_document(GroveLinuxHtml *doc) {
             current = ancestor;
         }
 }
+void grove_html_linux_focus(void *handle) {
+    GroveLinuxHtml *doc = handle;
+    if (doc->disposed || !doc->visible) return;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    gtk_widget_grab_focus(GTK_WIDGET(doc->web));
+    XSetInputFocus(doc->display, doc->inner, RevertToParent, CurrentTime);
+    XFlush(doc->display);
+    gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+}
 void grove_html_linux_focus_host(unsigned long parent) {
     g_main_context_wakeup(NULL);
     for (GList *item = documents; item; item = item->next) {

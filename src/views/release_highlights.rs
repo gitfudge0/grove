@@ -1,4 +1,6 @@
 //! Release-authored, opt-in highlights. Replays never alter first-run bookkeeping.
+mod tour;
+
 use super::status::{self, StatusKind};
 use super::{rpx, tokens::*};
 use crate::{assets::Assets, theme as c};
@@ -33,6 +35,7 @@ pub struct Closed;
 
 pub struct ReleaseCarousel {
     release: ReleaseHighlights,
+    tour: Option<tour::Tour>,
     index: usize,
     playing: bool,
     focus: FocusHandle,
@@ -48,7 +51,13 @@ impl ReleaseCarousel {
         let return_focus = window.focused(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let tour = if tour::matches(&release) {
+            tour::Tour::new(window, cx)
+        } else {
+            None
+        };
         Self {
+            tour,
             release,
             index: 0,
             playing: true,
@@ -60,6 +69,7 @@ impl ReleaseCarousel {
         }
     }
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tour = None;
         if let Some(focus) = self.return_focus.take() {
             focus.focus(window, cx);
         }
@@ -88,26 +98,43 @@ impl ReleaseCarousel {
     fn animation_enabled(&self, cx: &App) -> bool {
         self.playing && !cx.reduce_motion()
     }
+    fn cycle_focus(&self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        for _ in 0..128 {
+            if reverse {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            if self.focus.contains_focused(window, cx) {
+                break;
+            }
+        }
+        if !self.focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
+        if let Some(tour) = &self.tour {
+            if tour.focus.is_focused(window) {
+                tour.native.focus();
+                tour.native
+                    .report_theme(&format!("window.focusExample({reverse})"), true);
+            }
+        }
+    }
     fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Leave AppKit key equivalents to WebKit while a sample control owns focus.
+        #[cfg(target_os = "macos")]
+        if self
+            .tour
+            .as_ref()
+            .is_some_and(|tour| tour.native.owns_focus())
+        {
+            return;
+        }
         match event.keystroke.key.as_str() {
             "escape" => self.close(window, cx),
             "right" => self.next(window, cx),
             "left" => self.back(cx),
-            "tab" => {
-                for _ in 0..128 {
-                    if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    if self.focus.contains_focused(window, cx) {
-                        break;
-                    }
-                }
-                if !self.focus.contains_focused(window, cx) {
-                    self.focus.focus(window, cx);
-                }
-            }
+            "tab" => self.cycle_focus(event.keystroke.modifiers.shift, window, cx),
             "enter" | "space" => return,
             _ => {
                 cx.stop_propagation();
@@ -209,7 +236,8 @@ impl Render for ReleaseCarousel {
             return div().into_any_element();
         };
         let scale = f32::from(window.rem_size()) / crate::zoom::REM_BASE;
-        let modal_width = if slide.media.is_some() {
+        let interactive = self.tour.is_some();
+        let modal_width = if interactive || slide.media.is_some() {
             MODAL_W_XL
         } else {
             MODAL_W_LG
@@ -217,6 +245,8 @@ impl Render for ReleaseCarousel {
         let width = modal_width
             .min((f32::from(window.viewport_size().width) / scale - SPACE_LG * 2.0).max(0.0));
         let height = (f32::from(window.viewport_size().height) / scale - SPACE_LG * 2.0).max(0.0);
+        let compact = interactive && width < tour::COMPACT_WIDTH;
+        let stacked = interactive && width < tour::STACKED_WIDTH;
         let animated = self.animation_enabled(cx);
         let media = slide.media.as_ref().map(|authored_media| {
             let source = match authored_media.kind {
@@ -327,6 +357,11 @@ impl Render for ReleaseCarousel {
             }
             media
         });
+        let media = media.map(IntoElement::into_any_element).or_else(|| {
+            self.tour
+                .as_mut()
+                .map(|tour| tour.render(self.index, scale, width, height, cx))
+        });
         let mut dots = div().id("highlights-progress").flex().aria_label(format!(
             "Highlight {} of {}",
             self.index + 1,
@@ -342,8 +377,16 @@ impl Render for ReleaseCarousel {
                     .hover(|style| style.bg(c::BG_HOVER()).text_color(c::FG()))
                     .focus_visible(|style| style.bg(c::BG_HOVER()))
                     .tab_index(0)
-                    .aria_label(format!("Go to highlight {}", index + 1))
-                    .w(rpx(CONTROL_H))
+                    .aria_label(format!(
+                        "Highlight {} · {}",
+                        index + 1,
+                        self.release.slides[index].title
+                    ))
+                    .w(rpx(if compact {
+                        tour::COMPACT_STEP_WIDTH
+                    } else {
+                        CONTROL_H
+                    }))
                     .h(rpx(CONTROL_H))
                     .flex()
                     .items_center()
@@ -370,6 +413,21 @@ impl Render for ReleaseCarousel {
                     )),
             );
         }
+        if interactive && width >= tour::COMPACT_WIDTH {
+            dots = dots.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .ml(rpx(SPACE_MD))
+                    .text_size(rpx(TEXT_MICRO))
+                    .text_color(c::FG_DIM())
+                    .child(format!(
+                        "{} of {}",
+                        self.index + 1,
+                        self.release.slides.len()
+                    )),
+            );
+        }
         div()
             .id("release-highlights-overlay")
             .debug_selector(|| "release-highlights-overlay".into())
@@ -381,7 +439,18 @@ impl Render for ReleaseCarousel {
             .items_center()
             .justify_center()
             .capture_key_down(cx.listener(Self::key))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if let Some(tour) = &this.tour {
+                        crate::platform::inline_html::NativeDocument::focus_host(window);
+                        if tour.focus.is_focused(window) {
+                            this.focus.focus(window, cx);
+                        }
+                    }
+                    cx.stop_propagation()
+                }),
+            )
             .child(
                 div()
                     .id("release-highlights")
@@ -389,7 +458,7 @@ impl Render for ReleaseCarousel {
                     .track_focus(&self.focus)
                     .w(rpx(width))
                     .max_h(rpx(height))
-                    .overflow_y_scroll()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .rounded(rpx(RADIUS_PANEL))
@@ -405,57 +474,88 @@ impl Render for ReleaseCarousel {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().text_size(rpx(TEXT_BODY)).child(format!(
-                                "{} · {}",
-                                self.release.title, self.release.version
-                            )))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(rpx(SPACE_MD))
+                                    .items_center()
+                                    .text_size(rpx(TEXT_BODY))
+                                    .when(interactive && width > 300., |row| {
+                                        row.child(img("icon/32x32.png").size(rpx(ICON_MD)))
+                                            .font_weight(FontWeight::MEDIUM)
+                                    })
+                                    .child(self.release.title.clone())
+                                    .when(width >= tour::COMPACT_WIDTH, |row| {
+                                        row.child(
+                                            div()
+                                                .text_size(rpx(TEXT_SMALL))
+                                                .text_color(c::FG_DIM())
+                                                .child(format!("· {}", self.release.version)),
+                                        )
+                                    }),
+                            )
                             .child(button("highlights-close", "Close", window, cx).on_click(
                                 cx.listener(|this, _, window, cx| this.close(window, cx)),
                             )),
                     )
-                    .when_some(media, gpui::ParentElement::child)
                     .child(
                         div()
-                            .debug_selector(|| "highlights-copy".into())
-                            .flex_shrink_0()
-                            .p(rpx(SPACE_2XL))
+                            .id("highlights-content")
+                            .debug_selector(|| "highlights-content".into())
+                            .min_h_0()
+                            .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .gap(rpx(SPACE_SM))
-                            .child(
+                            .when_some(media, gpui::ParentElement::child)
+                            .child(if interactive {
+                                tour::captions(&self.release, self.index, compact)
+                            } else {
                                 div()
-                                    .text_size(rpx(TEXT_DISPLAY))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(slide.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(rpx(TEXT_BODY))
-                                    .text_color(c::FG_DIM())
-                                    .child(slide.description.clone()),
-                            )
-                            .when_some(self.media_error.clone(), |element, error| {
-                                element.child(status::label(
-                                    "release-media-error",
-                                    StatusKind::Failed,
-                                    error,
-                                    ICON_SM,
-                                    cx,
-                                ))
+                                    .debug_selector(|| "highlights-copy".into())
+                                    .flex_shrink_0()
+                                    .p(rpx(SPACE_2XL))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(rpx(SPACE_SM))
+                                    .child(
+                                        div()
+                                            .text_size(rpx(TEXT_DISPLAY))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(slide.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(rpx(TEXT_BODY))
+                                            .text_color(c::FG_DIM())
+                                            .child(slide.description.clone()),
+                                    )
+                                    .when_some(self.media_error.clone(), |element, error| {
+                                        element.child(status::label(
+                                            "release-media-error",
+                                            StatusKind::Failed,
+                                            error,
+                                            ICON_SM,
+                                            cx,
+                                        ))
+                                    })
                             }),
                     )
                     .child(
                         div()
                             .debug_selector(|| "highlights-footer".into())
                             .flex_shrink_0()
-                            .px(rpx(SPACE_2XL))
+                            .px(rpx(if compact { SPACE_LG } else { SPACE_2XL }))
                             .pb(rpx(SPACE_2XL))
                             .flex()
+                            .when(stacked, |row| row.flex_col())
+                            .when(!stacked, |row| row.flex_wrap())
+                            .gap(rpx(SPACE_SM))
                             .items_center()
                             .justify_between()
                             .child(dots)
                             .child(
                                 div()
+                                    .when(!stacked, |row| row.ml_auto())
                                     .flex()
                                     .gap(rpx(SPACE_SM))
                                     .when(self.index > 0, |row| {

@@ -98,6 +98,19 @@ static NSHashTable<GroveHTMLDocument *> *grove_html_documents(void) {
 }
 #include "inline_html_keyboard.inc"
 #include "inline_html_accessibility.inc"
+bool grove_html_owns_focus(void *handle) {
+    GroveHTMLDocument *doc = (__bridge GroveHTMLDocument *)handle;
+    NSResponder *responder = doc.clip.window.firstResponder;
+    return !doc.disposed && !doc.clip.hiddenOrHasHiddenAncestor &&
+        [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:doc.clip];
+}
+
+void grove_html_focus(void *handle) {
+    GroveHTMLDocument *doc = (__bridge GroveHTMLDocument *)handle;
+    if (!doc.disposed && !doc.clip.hiddenOrHasHiddenAncestor)
+        [doc.clip.window makeFirstResponder:doc.web];
+}
+
 void grove_html_focus_host(void *parentPointer) {
     NSView *parent = (__bridge NSView *)parentPointer;
     NSResponder *responder = parent.window.firstResponder;

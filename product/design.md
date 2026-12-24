@@ -146,6 +146,12 @@ Use shared fast/base/slow motion and stable keys tied to meaningful state change
 
 The session's wide right panel uses a shared-duration width transition when opened or closed, and a fast fade when switching between pages and temporary tools. A dismissed panel releases its controls immediately. At narrow widths, entering panel content uses a fast fade and dismissal returns to the conversation. Reduce motion renders the final panel state immediately.
 
+### Release highlights
+
+Show enabled highlights once per installed version, after blocking setup and other overlays close. Settings → About → Changelog → View highlights starts a fresh replay without changing the seen versions. Keep the native title, Close, slide copy, progress, Back and Next or Done available independently of the example renderer. Center the carousel over the real workspace and keep its controls stable between slides.
+
+Interactive examples use local sample data. They never pair devices, grant access, run sessions or send feedback. Tab can enter and leave an example. Let the example handle editing keys and nested Escape first. Left and Right move between slides outside editors. Dismissing the carousel returns focus to the workspace.
+
 ## Navigation and sidebar
 
 Choosing a local workspace shows its known session cards in the same interaction. The picker, keyboard switcher and session list use the same workspace identity. While Grove refreshes the selection, keep the cards usable for navigation and wait for the selected workspace to confirm actions such as Done. Never show the previous workspace’s cards, transcript, approvals or confirmation controls under the new workspace name. A reply from a previous workspace may settle its own draft without changing the current destination.

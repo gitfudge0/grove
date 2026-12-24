@@ -2,6 +2,48 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.4-dev",
+      "enabled": true,
+      "title": "What’s new in Grove",
+      "slides": [
+        {
+          "id": "background-sessions",
+          "title": "Close the window. Work keeps running.",
+          "description": "Agents and terminals keep running on this computer while it’s awake. Reopen Grove to reconnect, or stop a task in its session before you leave."
+        },
+        {
+          "id": "pair-computers",
+          "title": "Connect two computers",
+          "description": "In Settings → Computers, choose Share this computer. On the second computer, enter the code under Connect to a computer. Approve access on the first."
+        },
+        {
+          "id": "session-location",
+          "title": "Choose where your session runs",
+          "description": "Try switching computers below the prompt. Your draft stays put. With Full access, choose Across worktrees in the project menu to work in several checkouts."
+        },
+        {
+          "id": "browser-access",
+          "title": "Check in from a browser",
+          "description": "Choose Settings → Web access → Open in browser on this computer. To pair a phone, set up trusted HTTPS, scan the QR code and confirm the numbers match before approving."
+        },
+        {
+          "id": "session-pane",
+          "title": "Tasks have moved to the right pane",
+          "description": "Open Session for tasks and agents, Changes for diffs and Git, or Artifacts for saved versions. Try the icons on the right to explore Files and Side chat too."
+        },
+        {
+          "id": "inline-replies",
+          "title": "Reply to multiple passages",
+          "description": "Select text or code and choose Reply. Use Add reply to save the quote and your answer in the composer. You can send several replies with one message."
+        },
+        {
+          "id": "artifact-feedback",
+          "title": "Pin feedback to an artifact",
+          "description": "Choose Comment in an HTML artifact to mark text, a component or an area. Select Review feedback, then Send to session. Your conversation draft stays in place."
+        }
+      ]
+    },
+    {
       "version": "1.1.0",
       "enabled": true,
       "title": "What's new in Grove",

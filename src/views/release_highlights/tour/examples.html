@@ -1,0 +1,213 @@
+<div class="gt-scene gt-hero" data-slide="background-sessions" role="img" aria-label="A desktop at dusk. Codex has indexed the trail names and added filters. Search tests are still running in the terminal.">
+ <div class="gt-artboard">
+  [[DESK]]
+  <div class="gt-monitor">
+    <div class="g-row gt-screentitle">[[i:codex]] Add trail search <span class="g-end g-row g-info">[[i:status-working]]Working</span></div>
+    <div class="g-row gt-tasktitle">[[i:chev-down]]Tasks <span class="g-row g-end g-quiet">2/3<span class="gt-meter"></span></span></div>
+    <div class="g-row gt-task g-quiet">[[i:status-success]]Index trail names</div>
+    <div class="g-row gt-task g-quiet">[[i:status-success]]Add distance filters</div>
+    <div class="g-row gt-task">[[i:status-working]]Run search tests</div>
+    <div class="gt-term g-row">[[i:terminal]]npm test <span class="g-end g-quiet">18 tests passed</span></div>
+  </div>
+ </div>
+</div>
+<div class="gt-scene gt-pair" data-slide="pair-computers" hidden>
+ <div class="gt-pair-card gt-paper">
+  <div id="gt-code">
+   <div class="g-row gt-machines">[[DESKTOP]]<span class="gt-join">[[i:connect]]</span>[[LAPTOP]]</div>
+   <div class="gt-pair-heading">Pair with Studio Mac</div>
+   <div class="gt-pinrow" aria-label="Example pairing code, 482 613"><span>4</span><span>8</span><span>2</span><span>6</span><span>1</span><span>3</span></div>
+   <div class="gt-tiny g-row">[[i:lock]]Sample code · Single use</div>
+   <button class="g-action" id="gt-permissions">[[i:shield]]Preview access levels</button>
+  </div>
+  <div id="gt-perm" hidden>
+   <div class="gt-subhead g-row">[[i:shield]]Choose access for Travel Mac</div>
+   <div class="gt-choices" role="group" aria-label="Illustrative access options">
+    <button data-grant="0" aria-pressed="false"><i></i><span><strong>View only</strong>Read shared sessions.</span></button>
+    <button data-grant="1" aria-pressed="false"><i></i><span><strong>Agents</strong>Control agents that can edit files and run commands.</span></button>
+    <button data-grant="2" aria-pressed="true"><i></i><span><strong>Full access</strong>Also use Git and terminals on the sharing computer.</span></button>
+   </div>
+   <div class="g-row gt-perm-footer"><button class="g-action" id="gt-showcode">[[i:arrow-left]]Show code</button><span class="g-quiet g-end gt-note-mini">Preview only</span></div>
+  </div>
+ </div>
+</div>
+<div class="gt-scene gt-launcher" data-slide="session-location" hidden>
+ <div id="gt-place" class="gt-place">
+  <div class="gt-home-heading">Ship fast. Break faster.</div>
+  <div class="gt-mini-composer">
+   <div class="gt-input" aria-hidden="true">
+    <div class="gt-prompt">Add trail search with a distance filter.</div>
+    <div class="g-row gt-tbar"><span class="g-row">[[i:codex]] GPT-6 · Standard [[i:chev-down]]</span><span class="g-row gt-mode">[[i:lock]] Default access [[i:chev-down]]</span><span class="g-row g-end">[[i:paperclip]]<span class="gt-send">[[i:arrow-up]]</span></span></div>
+   </div>
+   <div class="gt-tray g-row">
+    <button class="g-row gt-dropdown" id="gt-dest" aria-expanded="true" aria-controls="gt-pick">[[i:laptop]]<span>Studio Mac</span>[[i:chev-down]]</button>
+    <button class="g-row gt-dropdown" id="gt-project-choice" aria-controls="gt-project-menu" aria-expanded="false"><span id="gt-project-symbol">[[i:project-mountain]]</span><span id="gt-project">Atlas</span>[[i:chev-down]]</button>
+    <button class="g-row g-end gt-dropdown" id="gt-tree-choice" aria-expanded="false" aria-controls="gt-tree-menu">[[i:git-branch]]<span id="gt-branch">search</span>[[i:chev-down]]</button>
+   </div>
+   <div class="gt-menu" id="gt-pick" role="group" aria-label="Choose a sample computer">
+    <button class="g-row" data-place="0" aria-pressed="false">[[i:laptop]]This computer · Online<span class="g-end">[[i:check]]</span></button>
+    <button class="g-row" data-place="1" aria-pressed="true">[[i:laptop]]Studio Mac · Online<span class="g-end">[[i:check]]</span></button>
+    <button class="g-row" id="gt-manage">[[i:cog]]Connect or manage computers…</button>
+   </div>
+   <div class="gt-menu" id="gt-project-menu" role="group" aria-label="Choose a sample project" hidden>
+    <button class="g-row" data-project="Atlas" aria-pressed="true">[[i:project-mountain]]Atlas<span class="g-end">[[i:check]]</span></button>
+    <button class="g-row" data-project="Base" aria-pressed="false">[[i:project-cube]]Base<span class="g-end">[[i:check]]</span></button>
+    <button class="g-row" id="gt-across" aria-pressed="false">[[i:across-worktrees]]Across worktrees…<span class="g-end">[[i:check]]</span></button>
+   </div>
+   <div class="gt-menu" id="gt-tree-menu" role="group" aria-label="Choose a sample worktree" hidden>
+    <button class="g-row" data-tree="main" aria-pressed="false">[[i:git-branch]]main<span class="g-end">[[i:check]]</span></button>
+    <button class="g-row" data-tree="search" aria-pressed="true">[[i:git-branch]]search<span class="g-end">[[i:check]]</span></button>
+    <button class="g-row" data-tree="maps" aria-pressed="false">[[i:git-branch]]maps<span class="g-end">[[i:check]]</span></button>
+   </div>
+  </div>
+ </div>
+ <div class="gt-paper" id="gt-worktrees" role="group" aria-label="Select sample worktrees" hidden>
+  <div class="gt-subhead g-row">Select worktrees</div>
+  <div class="gt-group g-row">[[i:project-mountain]]Atlas</div>
+  <label>[[i:git-branch]]main<input type="checkbox" aria-label="Atlas main" value="Atlas/main"></label>
+  <label>[[i:git-branch]]search<input type="checkbox" aria-label="Atlas search" value="Atlas/search"></label>
+  <div class="gt-group g-row">[[i:project-cube]]Base</div>
+  <label>[[i:git-branch]]main<input type="checkbox" aria-label="Base main" value="Base/main"></label>
+  <label>[[i:git-branch]]maps<input type="checkbox" aria-label="Base maps" value="Base/maps"></label>
+  <div class="g-row gt-context-actions"><span id="gt-selected-count" class="g-quiet" aria-live="polite"></span>
+   <button class="g-action g-end" id="gt-cancel-trees">[[i:close]]Cancel</button>
+   <button class="g-action g-primary" id="gt-apply-trees">[[i:check]]Continue</button>
+  </div>
+ </div>
+</div>
+<div class="gt-scene gt-web" data-slide="browser-access" hidden role="img" aria-label="The trail search session open in a desktop browser and on a paired phone. Both show the same question from Codex.">
+ <div class="gt-web-stage">
+  <div class="gt-browser gt-paper">
+   <div class="gt-address g-row"><span class="gt-lights"><i></i><i></i><i></i></span><span class="gt-url g-row">[[i:lock]]studio.local</span><span>[[i:plus]]</span></div>
+   <div class="gt-window-body">
+    <div class="gt-web-side"><div class="g-row"><img src="[[LOGO]]" alt=""> Grove</div><div class="g-row">[[i:plus]]New session</div><div class="g-row">[[i:history]]History</div><div class="gt-bucket">Sessions</div>
+     <div class="gt-web-focus"><span class="g-row">[[i:project-mountain]]Atlas</span><strong>Add trail search</strong><span class="g-row g-warn">[[i:status-answer]]Answer needed</span></div>
+    </div>
+    <div class="gt-web-conv">
+     <div class="g-row gt-subhead">[[i:codex]]Add trail search</div>
+     <div class="gt-user-question">Add a distance filter to search.</div>
+     <div class="gt-web-reply">The distance filter is ready. I have one question about the default.</div>
+     <div class="g-warn g-row">[[i:status-answer]]Answer needed</div>
+     <div>Which unit should I use?</div>
+    </div>
+   </div>
+  </div>
+  <div class="gt-phone">
+   <div class="gt-notch"></div>
+   <div class="g-row gt-online">[[i:status-success]]Connected</div>
+   <div class="gt-phone-task g-row">[[i:codex]] Add trail search</div>
+   <div class="gt-question">
+    <div class="g-warn g-row">[[i:status-answer]]Answer needed</div>
+    <strong>Which unit should I use?</strong>
+    <div class="g-row gt-option">[[i:toggle-on]]Kilometers</div>
+    <div class="g-row gt-option">[[i:toggle-off]]Miles</div>
+   </div>
+   <span class="gt-phone-in">Ask anything</span>
+   <i></i>
+  </div>
+ </div>
+</div>
+
+<div class="gt-scene gt-rail-example" data-slide="session-pane" hidden>
+ <div class="gt-mini-session gt-paper">
+  <div class="gt-rail-chat" aria-hidden="true">
+   <div class="gt-rail-h"><div class="g-row">[[i:codex]] Add trail search</div><span class="g-row g-info">[[i:status-working]]Working</span></div>
+   <div class="gt-user-question">Check the new search filters.</div>
+   <div class="gt-rail-says">I’m testing the distance filter and checking the results on small screens.</div>
+   <div class="gt-last-prompt">Ask anything<span class="g-end">[[i:paperclip]]</span></div>
+  </div>
+  <div class="gt-rail">
+   <div class="gt-rail-heading"><span id="gt-pageglyph">[[i:list]]</span><span id="gt-rail-name">Session</span><span class="g-end">[[i:panel-right]]</span></div>
+   <div class="gt-pages" aria-live="polite">
+    <div class="gt-page" id="gt-session">
+     <div class="g-row gt-section">[[i:chev-down]]Tasks<span class="g-end g-quiet g-row">2/3<i class="gt-meter"></i></span></div>
+     <div class="g-row gt-task g-quiet">[[i:status-success]]Index trail names</div>
+     <div class="g-row gt-task g-quiet">[[i:status-success]]Add distance filters</div>
+     <div class="g-row gt-task">[[i:status-working]]Run search tests</div>
+     <div class="g-row gt-section gt-break">Agents<span class="g-end g-quiet">1 running</span></div>
+     <div class="g-row gt-child">[[i:codex]]<span>Mobile layout<div class="g-quiet">Checking small screens</div></span><span class="g-end">[[i:status-working]]</span></div>
+    </div>
+    <div class="gt-page" id="gt-changes" hidden>
+     <div class="g-row gt-section">[[i:git-branch]]search<span class="g-end">[[i:more]]</span></div>
+     <div class="g-row gt-section gt-break">[[i:diff]]Local changes<span class="g-end g-count">6<span>+82</span><span>−15</span></span></div>
+     <div class="g-row gt-task g-quiet">[[i:file]]Code<span class="g-end g-count">4<span>+60</span><span>−12</span></span></div>
+     <div class="g-row gt-task g-quiet">[[i:status-success]]Tests<span class="g-end g-count">2<span>+22</span><span>−3</span></span></div>
+     <div class="g-row gt-section gt-break">[[i:git-pull-request]]PR #82 · Trail search</div>
+     <div class="g-row gt-task g-quiet">[[i:chev-right]]Checks passed</div>
+    </div>
+    <div class="gt-page" id="gt-artifacts" hidden>
+     <div class="gt-section g-row">Artifacts<span class="g-quiet g-end">3</span></div>
+     <div class="gt-art-item g-row"><i>[[i:gallery]]</i><span>Trail guide<div class="g-quiet">HTML · 2 versions</div></span> <span class="g-end">[[i:chev-down]]</span></div>
+     <div class="gt-art-item g-row"><i>[[i:list]]</i><span>Search and filters<div class="g-quiet">Plan</div></span></div>
+     <div class="gt-art-item g-row"><i>[[i:diff]]</i><span>Trail search changes<div class="g-quiet">Review</div></span></div>
+    </div>
+    <div class="gt-page" id="gt-files" hidden>
+     <div class="gt-section g-row">[[i:project-mountain]]Atlas<span class="g-quiet g-row"> / [[i:git-branch]]search</span></div>
+     <div class="gt-task g-row">[[i:chev-down]][[i:folder-open]]src</div>
+     <div class="gt-task g-row gt-indent">[[i:file]]search.ts</div>
+     <div class="gt-task g-row gt-indent">[[i:file]]trail-card.tsx</div>
+     <div class="gt-task g-row">[[i:chev-right]][[i:folder]]tests</div>
+     <div class="gt-task g-row">[[i:file]]README.md</div>
+    </div>
+    <div class="gt-page" id="gt-chat" hidden>
+     <div class="gt-user-question">What does the filter use?</div>
+     <div class="gt-rail-says">The filter checks distance in kilometers. It skips trails with no recorded length.</div>
+     <div class="gt-chat-foot g-quiet g-row">[[i:eye]]Read only · [[i:codex]] Codex</div>
+     <div class="gt-last-prompt">Ask a question</div>
+    </div>
+   </div>
+   <div class="gt-rail-actions" role="tablist" aria-orientation="vertical" aria-label="Explore the right pane">
+    <button aria-label="Session" role="tab" id="gt-tab-session" aria-controls="gt-session" aria-selected="true">[[i:list]]</button>
+    <button aria-label="Changes" role="tab" id="gt-tab-changes" aria-controls="gt-changes" aria-selected="false">[[i:git-branch]]</button>
+    <button aria-label="Artifacts" role="tab" id="gt-tab-artifacts" aria-controls="gt-artifacts" aria-selected="false">[[i:gallery]]</button>
+    <div></div>
+    <button aria-label="Files" role="tab" id="gt-tab-files" aria-controls="gt-files" aria-selected="false">[[i:folder]]</button>
+    <button aria-label="Side chat" role="tab" id="gt-tab-chat" aria-controls="gt-chat" aria-selected="false">[[i:message-circle]]</button>
+   </div>
+  </div>
+ </div>
+</div>
+<div class="gt-scene gt-reply-example" data-slide="inline-replies" hidden>
+ <div class="gt-reply-box gt-paper">
+   <div class="gt-commentary"><div class="g-row gt-subhead">[[i:codex]]Codex</div><span>I added </span><span class="gt-quoted">trail search</span><span> and </span><span id="gt-selected">a distance filter</span><span>.</span></div>
+   <div id="gt-editor">
+    <div class="g-row gt-edit-heading">[[i:reply]] Replying to Codex · a distance filter<button class="gt-cancel g-end" aria-label="Close example reply">[[i:close]]</button></div>
+    <input id="gt-reply-text" type="text" maxlength="80" value="Show kilometers by default." aria-label="Edit the example reply" autocomplete="off" spellcheck="false" placeholder="Write a reply…">
+    <div class="g-row gt-edit-actions"><span class="g-quiet">Included in your next message</span><button class="g-action gt-cancel g-end">[[i:close]]Cancel</button><button class="g-action g-primary" id="gt-add-reply">[[i:check]]Add reply</button></div>
+   </div>
+   <div id="gt-replybar" hidden><button class="g-action g-primary" id="gt-reply">[[i:reply]]Reply</button><span class="g-row g-quiet">[[i:copy]]Markdown</span>[[i:close]]</div>
+   <div id="gt-added" class="g-row" hidden>[[i:status-success]]Reply added to your draft</div>
+   <div class="gt-composer-clip">
+    <div class="g-row gt-two-replies"><span class="g-row gt-quoted-chip">[[i:reply]]trail search</span><button id="gt-chip" class="g-row gt-quoted-chip" hidden aria-label="Edit the reply to a distance filter">[[i:reply]]a distance filter [[i:edit]]</button></div>
+    <div class="gt-draft-row">Please update the tests too.</div>
+   </div>
+ </div>
+</div>
+<div class="gt-scene gt-artifact-example" data-slide="artifact-feedback" hidden>
+ <div class="gt-artifact-shell gt-paper" id="gt-art-demo">
+  <div class="g-row gt-doc-top">[[i:gallery]]Trail guide <span class="g-end g-quiet">Preview</span><span class="g-row g-selected">[[i:message-circle]]Comment · 2</span><span class="g-quiet gt-src">Source</span></div>
+  <div class="gt-report">
+   <div class="gt-trail">
+    <div class="gt-trail-logo g-row">[[i:project-mountain]]Atlas<span class="g-end">Field notes</span></div>
+    <svg viewBox="0 60 640 250" preserveAspectRatio="xMidYMid slice" class="gt-postcard" aria-hidden="true"><use href="#gt-range"/></svg>
+    <div class="gt-trail-meta">4.2 km · Easy</div>
+    <div class="gt-trail-title"><span>Moon Lake<button data-pin="1" aria-label="Show comment on Moon Lake" aria-pressed="true">1</button></span></div>
+    <div class="gt-trail-cta">[[i:star]]Save<button data-pin="2" aria-label="Show comment on Save" aria-pressed="false">2</button></div>
+   </div>
+   <div class="gt-feedback">
+    <div class="g-row gt-subhead">Comments <span class="g-quiet">2</span></div>
+    <button class="gt-thread" data-pin="1" aria-pressed="true"><b>1</b><span><span class="g-quiet">Selected text</span>Use “Moon Lake Loop” here.</span></button>
+    <button class="gt-thread" data-pin="2" aria-pressed="false"><b>2</b><span><span class="g-quiet">Component</span>Rename this to “Save trail”.</span></button>
+    <button class="g-action g-primary" id="gt-review">[[i:edit]]Review feedback</button>
+   </div>
+  </div>
+ </div>
+ <div class="gt-artifact-shell gt-paper" id="gt-review-demo" hidden>
+  <div class="g-row gt-doc-top">[[i:message-circle]]Review feedback<span class="g-quiet g-end">2 comments</span></div>
+  <div class="gt-review-lines">
+    <div><b>1</b><span><span class="g-quiet">Selected text · Moon Lake</span>Use “Moon Lake Loop” here.</span></div>
+    <div><b>2</b><span><span class="g-quiet">Component · Save</span>Rename this to “Save trail”.</span></div>
+  </div>
+  <div class="g-row gt-review-actions"><button id="gt-edit-feedback" class="g-action">[[i:arrow-left]]Back to comments</button><button class="g-action g-primary g-end" aria-label="Send to session unavailable in this mock" disabled>[[i:arrow-up]]Send to session</button></div>
+ </div>
+</div>
