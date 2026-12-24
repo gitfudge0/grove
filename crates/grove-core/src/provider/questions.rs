@@ -58,15 +58,21 @@ impl Question {
                     !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
                 })
                 && pieces.next().is_none();
-            let valid = decimal
-                && text.parse::<f64>().is_ok_and(|value| {
-                    value.is_finite() && value >= number.min && value <= number.max
-                });
-            if !valid {
+            let Some(value) = text.parse::<f64>().ok().filter(|value| {
+                decimal && value.is_finite() && *value >= number.min && *value <= number.max
+            }) else {
                 return Err(format!(
                     "Enter a number between {} and {}",
                     number.min, number.max
                 ));
+            };
+            if let Some(step) = number.step {
+                if !number.on_step(value) {
+                    return Err(format!(
+                        "Use increments of {step} starting at {}",
+                        number.min
+                    ));
+                }
             }
         }
         Ok(())
@@ -87,6 +93,57 @@ pub struct QuestionNumber {
     pub default_value: Option<f64>,
     pub unit: Option<String>,
 }
+
+impl QuestionNumber {
+    // A decimal step can land just above or below an integer in binary arithmetic.
+    fn position(&self, value: f64, step: f64) -> f64 {
+        let position = (value - self.min) / step;
+        let nearest = position.round();
+        let tolerance = 8. * f64::EPSILON * (value.abs() + self.min.abs() + step) / step;
+        if (position - nearest).abs() <= tolerance.min(0.000001) {
+            nearest
+        } else {
+            position
+        }
+    }
+
+    fn on_step(&self, value: f64) -> bool {
+        self.step
+            .is_none_or(|step| self.position(value, step).fract() == 0.)
+    }
+
+    /// Move to the next permitted value, including from an empty or off-step draft.
+    pub fn adjusted(&self, draft: &str, increase: bool) -> Option<String> {
+        let step = self.step.unwrap_or(1.);
+        let current = draft.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        let end = self.position(self.max, step).floor();
+        if !end.is_finite() || end < 0. {
+            return None;
+        }
+        let index = match current {
+            Some(value) if increase => self.position(value, step).floor() + 1.,
+            Some(value) => self.position(value, step).ceil() - 1.,
+            None if increase => 0.,
+            None => end,
+        }
+        .clamp(0., end);
+        let decimals = |n: f64| {
+            n.to_string()
+                .split_once('.')
+                .map_or(0, |(_, fraction)| fraction.len())
+        };
+        let precision = decimals(self.min).max(decimals(step));
+        let next = format!("{:.precision$}", self.min + step * index);
+        let value = next.parse::<f64>().ok()?;
+        (value.is_finite()
+            && value >= self.min
+            && value <= self.max
+            && self.on_step(value)
+            && current != Some(value))
+        .then_some(next)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
 pub struct QuestionOption {
     pub label: String,
@@ -370,4 +427,32 @@ pub fn echoed_question_pairs<'a>(text: &'a str, layout: &Value) -> Option<Vec<(&
         rest = tail;
     }
     (!pairs.is_empty() && rest.is_empty()).then_some(pairs)
+}
+
+#[test]
+fn question_steps_follow_the_minimum_and_preserve_decimal_values() {
+    let number = QuestionNumber {
+        min: -0.2,
+        max: 0.35,
+        step: Some(0.1),
+        default_value: None,
+        unit: None,
+    };
+    assert_eq!(number.adjusted("", true).as_deref(), Some("-0.2"));
+    assert_eq!(number.adjusted("", false).as_deref(), Some("0.3"));
+    assert_eq!(number.adjusted("0.2", true).as_deref(), Some("0.3"));
+    assert_eq!(number.adjusted("0.15", false).as_deref(), Some("0.1"));
+    assert_eq!(number.adjusted("0.3", true), None);
+    assert_eq!(number.adjusted("-0.2", false), None);
+    let mut request = QuestionRequest::from_codex(
+        json!("test"),
+        &json!({"questions":[
+            {"id":"delay","question":"Delay?"}
+        ]}),
+    )
+    .unwrap();
+    let q = &mut request.questions[0];
+    q.kind = QuestionKind::Number(number);
+    assert!(q.validate_answer(Some(&["0.3".into()])).is_ok());
+    assert!(q.validate_answer(Some(&["0.25".into()])).is_err());
 }

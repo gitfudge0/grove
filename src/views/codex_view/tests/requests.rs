@@ -94,6 +94,104 @@ fn remote_plan_approval_receipt_uses_host_provenance_without_local_plan_state(
 }
 
 #[gpui::test]
+fn question_grid_reflows_and_preserves_selection_and_context(cx: &mut gpui::TestAppContext) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, _, _) = fixture(cx);
+        cx.simulate_resize(gpui::size(gpui::px(940.), gpui::px(1080.)));
+        let mut request = export_question();
+        let q = &mut request.questions[0];
+        q.options[0].label.push_str(" (Recommended)");
+        q.options[0].description = "Easy to share".to_owned();
+        q.description = Some("Keep the original data available. ".repeat(15));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, cx| {
+                    session.state.saved.provider = provider;
+                    session.state.status = Status::Waiting;
+                    session.state.questions.push(request.clone());
+                    cx.notify();
+                });
+            })
+        });
+        draw(cx);
+        draw(cx);
+        let key = view.read_with(cx, |view, cx| {
+            question_key(&view.session.read(cx).state, &request)
+        });
+        assert!(
+            view.read_with(cx, |v, _| v.question_drafts[&key].questions[0]
+                .selected
+                .is_empty())
+        );
+        let first = cx.debug_bounds("question-option-0-0-0").unwrap();
+        let second = cx.debug_bounds("question-option-0-0-1").unwrap();
+        assert!(
+            first.right() < second.left() && first.top() == second.top(),
+            "{first:?} {second:?}"
+        );
+        cx.simulate_click(first.center(), gpui::Modifiers::default());
+        draw(cx);
+        let context = cx.debug_bounds("question-context-0").unwrap();
+        cx.simulate_click(context.center(), gpui::Modifiers::default());
+        draw(cx);
+        cx.simulate_resize(gpui::size(gpui::px(415.), gpui::px(1060.)));
+        draw(cx);
+        draw(cx);
+        let first = cx.debug_bounds("question-option-0-0-0").unwrap();
+        let second = cx.debug_bounds("question-option-0-0-1").unwrap();
+        assert!(
+            first.bottom() < second.top() && first.left() == second.left(),
+            "{first:?} {second:?}"
+        );
+        view.read_with(cx, |view, _| {
+            let draft = &view.question_drafts[&key].questions[0];
+            assert!(draft.context_expanded);
+            assert!(draft.selected.contains(&0));
+        });
+    }
+}
+
+#[gpui::test]
+fn question_more_moves_the_answer_list_without_moving_the_footer(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(415.), gpui::px(1080.)));
+    let mut request = export_question();
+    let q = &mut request.questions[0];
+    q.options = (0..20)
+        .map(|i| codex::QuestionOption {
+            label: format!("Option {i}"),
+            description: "Read the details first.".into(),
+            preview: None,
+        })
+        .collect();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.session.update(cx, |session, cx| {
+                session.state.status = Status::Waiting;
+                session.state.questions.push(request);
+                cx.notify();
+            });
+        })
+    });
+    draw(cx);
+    draw(cx);
+    let more = cx.debug_bounds("question-more-0").unwrap();
+    let footer = cx.debug_bounds("questions-submit-0").unwrap();
+    cx.simulate_click(more.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert_eq!(footer, cx.debug_bounds("questions-submit-0").unwrap());
+    assert!(view.read_with(cx, |v, _| v
+        .question_drafts
+        .values()
+        .next()
+        .unwrap()
+        .body_scroll
+        .offset()
+        .y
+        < gpui::Pixels::ZERO));
+}
+
+#[gpui::test]
 fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -130,6 +228,25 @@ fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
     draw(cx);
     assert!(cx.debug_bounds("question-input-0-0").is_some());
     assert!(cx.debug_bounds("question-input-0-1").is_none());
+    for (action, value) in [
+        ("question-increase-0-0", "9"),
+        ("question-decrease-0-0", "8"),
+    ] {
+        let control = cx.debug_bounds(action).unwrap();
+        cx.simulate_click(control.center(), gpui::Modifiers::default());
+        draw(cx);
+        view.read_with(cx, |view, cx| {
+            let key = question_key(&view.session.read(cx).state, &request);
+            assert_eq!(
+                view.question_drafts[&key].questions[0]
+                    .input
+                    .read(cx)
+                    .value()
+                    .as_ref(),
+                value
+            );
+        });
+    }
     let next = cx.debug_bounds("questions-forward-0").unwrap();
     cx.simulate_click(next.center(), gpui::Modifiers::default());
     draw(cx);

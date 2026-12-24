@@ -2,12 +2,14 @@
 
 use super::{
     action_key, attached_validation, c, codex, project_field_well, question_answer_values,
-    question_choice, question_has_answer, question_key, request_anchor, rpx, status,
-    transcript_action, Action, CodexView, Disableable, HashMap, HashSet, Input, InputEvent,
-    InputState, QuestionDraft, QuestionGroupDraft, QuestionReceipt, QuestionReceiptAnswer,
-    StatusKind, CHAT_MAX_W,
+    question_has_answer, question_key, request_anchor, rpx, status, transcript_action, Action,
+    CodexView, Disableable, HashMap, HashSet, Input, InputEvent, InputState, QuestionDraft,
+    QuestionGroupDraft, QuestionReceipt, QuestionReceiptAnswer, StatusKind, CHAT_MAX_W,
 };
-use crate::views::components::focusable_inline_disclosure;
+use crate::views::components::{
+    focusable_inline_disclosure,
+    question::{choice, Layout},
+};
 use crate::views::tokens::{
     CONTROL_H, ICON_LG, ICON_SM, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL, SPACE_3XL, SPACE_LG,
     SPACE_MD, SPACE_SM, TEXT_SMALL, TEXT_TITLE,
@@ -20,13 +22,72 @@ use gpui::AppContext as _;
 use gpui::{div, App, Context, Focusable, Window};
 use std::fmt::Write as _;
 
-const QUESTION_NARROW_WIDTH: f32 = 430.;
-const QUESTION_PROMPT_SIZE: f32 = 19.;
+pub(super) const QUESTION_NARROW_WIDTH: f32 = 430.;
+const QUESTION_INSET: f32 = 18.;
 /// Leave a scrollable answer area between a long prompt and the fixed actions.
 const QUESTION_PROMPT_MAX_SHARE: f32 = 0.4;
 const ANSWER_PAIR_LABEL_MIN_W: f32 = 60.;
 const ANSWER_PAIR_LABEL_MAX_W: f32 = 72.;
-pub(super) const QUESTION_ACTION_HEIGHT: f32 = 28.;
+pub(super) const QUESTION_ACTION_HEIGHT: f32 = 32.;
+const NUMBER_FIELD_H: f32 = 34.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScrollHint {
+    More(usize),
+    Top,
+}
+
+impl ScrollHint {
+    fn measure(
+        scroll: &gpui::ScrollHandle,
+        choices: usize,
+        reserved: gpui::Pixels,
+    ) -> Option<Self> {
+        // Ignore the height taken up by the hint itself when deciding whether it is necessary.
+        if scroll.max_offset().y <= reserved {
+            return None;
+        }
+        if scroll.max_offset().y + scroll.offset().y <= gpui::px(1.) {
+            return Some(Self::Top);
+        }
+        let bottom = scroll.bounds().bottom() - scroll.offset().y;
+        let remaining = (0..choices)
+            .filter(|i| {
+                scroll
+                    .bounds_for_item(*i)
+                    .is_some_and(|b| b.bottom() > bottom)
+            })
+            .count();
+        Some(Self::More(remaining))
+    }
+    fn activate(self, scroll: &gpui::ScrollHandle) {
+        let mut offset = scroll.offset();
+        offset.y = match self {
+            Self::Top => gpui::Pixels::ZERO,
+            Self::More(_) => {
+                (offset.y - scroll.bounds().size.height * 0.85).max(-scroll.max_offset().y)
+            }
+        };
+        scroll.set_offset(offset);
+    }
+}
+
+/// Keep provider text intact. Only separate a final question from a very long
+/// preamble when the provider did not already supply a description.
+fn prompt_parts(question: &codex::Question) -> (&str, Option<&str>) {
+    let text = question.text.as_str();
+    if question.description.is_none()
+        && text.chars().count() > 300
+        && text.trim_end().ends_with('?')
+    {
+        if let Some((context, prompt)) = text.rsplit_once(". ") {
+            if prompt.chars().count() <= 150 {
+                return (prompt, Some(&text[..context.len() + 1]));
+            }
+        }
+    }
+    (text, question.description.as_deref())
+}
 
 impl CodexView {
     pub(super) fn sync_questions(
@@ -144,7 +205,7 @@ impl CodexView {
                         } else if matches!(question.kind, codex::QuestionKind::Number(_)) {
                             input
                         } else {
-                            input.auto_grow(1, 4)
+                            input.auto_grow(if question.options.is_empty() { 5 } else { 2 }, 8)
                         }
                     });
                     let input_key = key.clone();
@@ -160,6 +221,7 @@ impl CodexView {
                             cx.notify();
                         });
                     QuestionDraft {
+                        context_expanded: false,
                         selected: HashSet::new(),
                         choice_focus: (0..question.options.len()
                             + usize::from(question.allow_custom))
@@ -176,6 +238,7 @@ impl CodexView {
                 QuestionGroupDraft {
                     collapsed: false,
                     body_scroll: gpui::ScrollHandle::new(),
+                    scroll_hint: Default::default(),
                     activity_anchor: request_anchor::RequestAnchor::new(
                         &self.agent_controls_scroll,
                         cx,
@@ -607,6 +670,135 @@ impl CodexView {
         }
     }
 
+    fn toggle_question_context(&mut self, key: &str, page: usize, cx: &mut Context<Self>) {
+        if let Some(draft) = self
+            .question_drafts
+            .get_mut(key)
+            .and_then(|g| g.questions.get_mut(page))
+        {
+            draft.context_expanded = !draft.context_expanded;
+            cx.notify();
+        }
+    }
+
+    fn answer_field(
+        question: &codex::Question,
+        question_draft: &QuestionDraft,
+        (request_index, question_index): (usize, usize),
+        invalid: bool,
+        submitting: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let focused = question_draft.input.focus_handle(cx).is_focused(window);
+        let numeric = matches!(question.kind, codex::QuestionKind::Number(_));
+        let well = project_field_well(focused, invalid)
+            .when(!focused && !invalid, |well| {
+                well.bg(c::QUESTION_SURFACE())
+                    .border_color(c::BORDER_STRONG())
+            })
+            .when(!numeric && !question.secret, |well| {
+                well.h_auto()
+                    .min_h(rpx(if question.options.is_empty() {
+                        CONTROL_H * 5.0
+                    } else {
+                        CONTROL_H * 2.0 + SPACE_3XL
+                    }))
+                    .py(rpx(SPACE_LG))
+                    .justify_start()
+            })
+            .debug_selector(move || format!("question-input-{request_index}-{question_index}"))
+            .child(
+                Input::new(&question_draft.input)
+                    .file_drop_overlay(crate::views::components::file_drop_overlay())
+                    .disabled(submitting)
+                    .aria_label(format!("Answer: {}", question.text))
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .text_color(c::FG())
+                    .p_0(),
+            );
+        if let codex::QuestionKind::Number(number) = &question.kind {
+            let unit = number.unit.clone().unwrap_or_default();
+            let step = number.step.unwrap_or(1.);
+            let adjust = |increase: bool| {
+                let input = question_draft.input.clone();
+                let next = number.adjusted(&input.read(cx).value(), increase);
+                let (action, icon) = if increase {
+                    ("Increase", "icons/plus.svg")
+                } else {
+                    ("Decrease", "icons/minus.svg")
+                };
+                let id = format!(
+                    "question-{}-{request_index}-{question_index}",
+                    action.to_ascii_lowercase()
+                );
+                transcript_action(
+                    gpui::SharedString::from(id.clone()),
+                    format!("{action} by {step} {unit}"),
+                    false,
+                    window,
+                    cx,
+                )
+                .icon_only()
+                .size(rpx(NUMBER_FIELD_H))
+                .border_1()
+                .border_color(c::BORDER())
+                .icon(
+                    gpui_component::Icon::default()
+                        .path(icon)
+                        .size(rpx(ICON_SM)),
+                )
+                .debug_selector(move || id.clone())
+                .disabled(submitting || next.is_none())
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    if let Some(value) = &next {
+                        input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+                    }
+                }))
+            };
+            let mut hint = format!("Range {} to {}", number.min, number.max);
+            if !unit.is_empty() {
+                let _ = write!(hint, " {unit}");
+            }
+            if let Some(step) = number.step {
+                let _ = write!(hint, " in steps of {step}");
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap(rpx(SPACE_LG))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(rpx(SPACE_MD))
+                        .child(adjust(false))
+                        .child(
+                            well.w(rpx(CONTROL_H * 3.))
+                                .h(rpx(NUMBER_FIELD_H))
+                                .rounded(rpx(RADIUS_GROUP)),
+                        )
+                        .child(adjust(true))
+                        .child(
+                            div()
+                                .text_size(rpx(crate::views::tokens::TEXT_BODY))
+                                .child(unit),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(hint),
+                )
+        } else {
+            well
+        }
+    }
+
     pub(super) fn question_group(
         &self,
         state: &codex::Snapshot,
@@ -632,11 +824,18 @@ impl CodexView {
         let reviewing = draft.reviewing;
         let count = request.questions.len();
         let page = draft.page;
-        let inset = if question_width <= QUESTION_NARROW_WIDTH {
-            crate::views::tokens::SPACE_XL
+        let narrow = question_width <= QUESTION_NARROW_WIDTH;
+        let inset = if narrow {
+            crate::views::tokens::ICON_MD
         } else {
-            SPACE_3XL
+            QUESTION_INSET
         };
+        let layout = Layout::for_options(question_width, &request.questions[page].options);
+        let compact = !reviewing
+            && (narrow
+                || (!request.questions[page].options.is_empty()
+                    && matches!(layout, Layout::Compact | Layout::List)));
+        let padding = if compact { SPACE_SM } else { SPACE_MD };
         let cancel_key = key.clone();
         let cancel_id = request.id.clone();
         let collapsed = draft.collapsed;
@@ -645,6 +844,7 @@ impl CodexView {
         let provider = state
             .interaction_agent(&request.id)
             .unwrap_or(state.saved.provider.label());
+        let provider_icon = state.saved.provider.agent().icon_name();
         let prompt = request
             .questions
             .get(page)
@@ -681,7 +881,7 @@ impl CodexView {
             .child(
                 div()
                     .px(rpx(inset))
-                    .py(rpx(SPACE_LG))
+                    .py(rpx(padding))
                     .flex_shrink_0()
                     .when(!collapsed, |header| {
                         header.border_b_1().border_color(c::BORDER_SOFT())
@@ -734,6 +934,20 @@ impl CodexView {
                                     .text_size(rpx(crate::views::tokens::TEXT_BODY))
                                     .font_weight(gpui::FontWeight::SEMIBOLD),
                                 )
+                                .when(!collapsed, |line| {
+                                    line.child(
+                                        div()
+                                            .ml(rpx(SPACE_SM))
+                                            .pl(rpx(SPACE_LG))
+                                            .border_l_1()
+                                            .border_color(c::BORDER())
+                                            .child(crate::icons::icon(
+                                                provider_icon,
+                                                ICON_SM,
+                                                c::FG_DIM(),
+                                            )),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .min_w_0()
@@ -795,7 +1009,31 @@ impl CodexView {
         if collapsed {
             return group;
         }
+        let hint_state = draft.scroll_hint.clone();
+        let hint = hint_state.get();
+        let scroll = draft.body_scroll.clone();
+        let choices = if reviewing {
+            0
+        } else {
+            request.questions[page].options.len()
+        };
+        let hint_height = rpx(CONTROL_H).to_pixels(window.rem_size());
         let mut body = div()
+            .on_children_prepainted(move |_, window, _| {
+                let reserved = if hint.is_some() {
+                    hint_height
+                } else {
+                    gpui::Pixels::ZERO
+                };
+                let next = if scroll.bounds().size.height + reserved >= hint_height * 4. {
+                    ScrollHint::measure(&scroll, choices, reserved)
+                } else {
+                    None
+                };
+                if hint_state.replace(next) != next {
+                    window.request_animation_frame();
+                }
+            })
             .id(("question-body", request_index))
             .debug_selector(move || format!("question-body-{request_index}"))
             .min_h(rpx(CONTROL_H))
@@ -825,26 +1063,58 @@ impl CodexView {
                         *last = format!("Custom answer\n{last}");
                     }
                 }
+                let impact = (!question.secret && !question.multiple && !question_draft.custom)
+                    .then(|| {
+                        question_draft
+                            .selected
+                            .iter()
+                            .next()
+                            .and_then(|i| question.options.get(*i))
+                    })
+                    .flatten()
+                    .filter(|option| !option.description.is_empty());
+                let heading = if count > 1 {
+                    format!("{}. {}", question_index + 1, question.text)
+                } else {
+                    question.text.clone()
+                };
                 let edit_key = key.clone();
                 body = body.child(
                     div()
                         .flex_shrink_0()
                         .flex()
-                        .items_center()
+                        .items_start()
                         .gap(rpx(SPACE_LG))
-                        .px(rpx(inset))
-                        .py(rpx(SPACE_3XL))
+                        .mx(rpx(inset))
+                        .py(rpx(crate::views::tokens::ICON_MD))
                         .when(question_index > 0, |row| {
                             row.border_t_1().border_color(c::BORDER_SOFT())
                         })
-                        .child(div().flex_1().min_w_0().child(labeled_answer_pair(
-                            question_index,
-                            count,
-                            &question.text,
-                            &values.join("\n"),
-                            false,
-                            None,
-                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(rpx(SPACE_MD))
+                                .text_size(rpx(crate::views::tokens::TEXT_BODY))
+                                .line_height(rpx(crate::views::tokens::CARD_LINE_SM_H))
+                                .child(div().text_color(c::FG_DIM()).child(heading))
+                                .child(
+                                    div()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(c::FG())
+                                        .child(values.join("\n")),
+                                )
+                                .when_some(impact, |copy, option| {
+                                    copy.child(
+                                        div()
+                                            .text_size(rpx(TEXT_SMALL))
+                                            .text_color(c::FG_DIM())
+                                            .child(option.description.clone()),
+                                    )
+                                }),
+                        )
                         .child(
                             transcript_action(
                                 gpui::SharedString::from(format!(
@@ -855,7 +1125,6 @@ impl CodexView {
                                 window,
                                 cx,
                             )
-                            .icon_only()
                             .label("Edit")
                             .icon(
                                 gpui_component::Icon::default()
@@ -882,6 +1151,8 @@ impl CodexView {
             if question_index != page {
                 continue;
             }
+            let (prompt, context) = prompt_parts(question);
+            let expanded = question_draft.context_expanded;
             let field = div()
                 .min_h(rpx(CONTROL_H))
                 .max_h(height * QUESTION_PROMPT_MAX_SHARE)
@@ -896,8 +1167,8 @@ impl CodexView {
                 .flex_col()
                 .gap(rpx(SPACE_SM))
                 .px(rpx(inset))
-                .pt(rpx(SPACE_3XL))
-                .pb(rpx(SPACE_SM))
+                .pt(rpx(if compact { SPACE_2XL } else { SPACE_3XL }))
+                .pb(rpx(if compact { SPACE_LG } else { SPACE_2XL }))
                 .when_some(request.title.as_ref(), |field, title| {
                     field.child(
                         div()
@@ -917,269 +1188,257 @@ impl CodexView {
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(rpx(QUESTION_PROMPT_SIZE))
+                        .text_size(rpx(if prompt.chars().count() > 110 {
+                            TEXT_TITLE
+                        } else {
+                            crate::views::tokens::TEXT_BRAND
+                        }))
+                        .line_height(rpx(crate::views::tokens::TEXT_BRAND + SPACE_MD))
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child(question.text.clone()),
+                        .child(prompt.to_owned()),
                 )
                 .track_focus(&draft.row_focus[question_index])
                 .tab_index(0)
                 .debug_selector(move || format!("question-row-{request_index}-{question_index}"))
                 .focus_visible(|style| style.bg(c::BG_HOVER()))
-                .when_some(question.description.as_ref(), |field, description| {
-                    field.child(
-                        div()
-                            .text_size(rpx(crate::views::tokens::TEXT_BODY))
-                            .text_color(c::FG_DIM())
-                            .child(description.clone()),
-                    )
-                })
-                .when(
-                    !question.header.is_empty() || !question.options.is_empty(),
-                    |field| {
-                        let instruction = if question.options.is_empty() {
-                            ""
-                        } else if question.multiple {
-                            "Select all that apply"
-                        } else {
-                            "Select one"
-                        };
-                        let supporting = if question.header.is_empty() {
-                            instruction.to_owned()
-                        } else if instruction.is_empty() {
-                            question.header.clone()
-                        } else {
-                            format!("{} · {instruction}", question.header)
-                        };
-                        field.child(
+                .when_some(context, |field, description| {
+                    let long = description.chars().count() > 220 || description.lines().count() > 3;
+                    field
+                        .child(
                             div()
+                                .text_size(rpx(crate::views::tokens::TEXT_BODY))
+                                .line_height(rpx(crate::views::tokens::TEXT_BRAND + SPACE_SM))
+                                .text_color(c::FG_DIM())
+                                .when(long && !expanded, |text| text.line_clamp(2))
+                                .child(description.to_owned()),
+                        )
+                        .when(long, |field| {
+                            let label = if expanded {
+                                "Show less"
+                            } else {
+                                "Read full context"
+                            };
+                            let click = key.clone();
+                            let keyboard = key.clone();
+                            field.child(
+                                focusable_inline_disclosure(
+                                    ("question-context", request_index),
+                                    label,
+                                )
+                                .debug_selector(move || format!("question-context-{request_index}"))
+                                .w_auto()
+                                .h(rpx(CONTROL_H))
+                                .self_start()
                                 .text_size(rpx(TEXT_SMALL))
                                 .text_color(c::FG_DIM())
-                                .child(supporting),
-                        )
-                    },
-                );
+                                .underline()
+                                .aria_expanded(expanded)
+                                .child(label)
+                                .focus_visible(|s| s.bg(c::BG_HOVER()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_question_context(&click, page, cx)
+                                }))
+                                .on_key_down(cx.listener(
+                                    move |this, event, _, cx| {
+                                        if action_key(event) {
+                                            this.toggle_question_context(&keyboard, page, cx);
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                )),
+                            )
+                        })
+                })
+                .when(!question.header.is_empty() || question.multiple, |field| {
+                    let instruction = if question.options.is_empty() {
+                        ""
+                    } else if question.multiple {
+                        "Select all that apply"
+                    } else {
+                        "Select one"
+                    };
+                    let mut supporting = if question.header.is_empty() {
+                        instruction.to_owned()
+                    } else if instruction.is_empty() {
+                        question.header.clone()
+                    } else {
+                        format!("{} · {instruction}", question.header)
+                    };
+                    if question.multiple {
+                        let selected = question_draft.selected.len()
+                            + usize::from(
+                                question_draft.custom
+                                    && !question_draft.input.read(cx).value().trim().is_empty(),
+                            );
+                        let _ = write!(supporting, " · {selected} selected");
+                    }
+                    field.child(
+                        div()
+                            .line_height(rpx(crate::views::tokens::SPACE_3XL))
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG_DIM())
+                            .child(supporting),
+                    )
+                });
             group = group.child(field.flex_shrink_0().overflow_y_scroll());
-            body = body.px(rpx(inset)).gap(rpx(SPACE_SM)).pb(rpx(SPACE_LG));
-            if let codex::QuestionKind::Number(number) = &question.kind {
-                let mut hint = format!("{}–{}", number.min, number.max);
-                if let Some(unit) = &number.unit {
-                    let _ = write!(hint, " {unit}");
-                }
-                if let Some(step) = number.step {
-                    let _ = write!(hint, " · increment {step}");
-                }
-                body = body.child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(hint),
-                );
-            }
-            for (option_index, option) in question.options.iter().enumerate() {
+            body = body.px(rpx(inset)).pb(rpx(SPACE_2XL));
+            let multiple = question.multiple;
+            let choice_count = question.options.len();
+            let option_count =
+                choice_count + usize::from(question.allow_custom && choice_count > 0);
+            let plain = question.options.iter().all(|o| {
+                o.description.is_empty() && o.preview.is_none() && o.label.chars().count() < 40
+            });
+            let grid = layout.columns() > 1;
+            body = body
+                .gap(rpx(match layout {
+                    Layout::List => SPACE_SM,
+                    Layout::Compact => SPACE_MD,
+                    Layout::Cards(_) => crate::views::tokens::SPACE_XL,
+                }))
+                .when(grid, |body| body.grid().grid_cols(layout.columns()));
+            for option_index in 0..option_count {
                 let click_key = key.clone();
                 let keyboard_key = key.clone();
-                let multiple = question.multiple;
-                let choice_count = question.options.len();
-                let option_count = choice_count + usize::from(question.allow_custom);
+                let option = question.options.get(option_index);
+                let custom = option.is_none();
+                let selected = if custom {
+                    question_draft.custom
+                } else {
+                    question_draft.selected.contains(&option_index)
+                };
+                let id = if custom {
+                    format!("question-other-{request_index}-{question_index}")
+                } else {
+                    format!("question-option-{request_index}-{question_index}-{option_index}")
+                };
                 body = body.child(
-                    question_choice(
-                        gpui::SharedString::from(format!(
-                            "question-option-{request_index}-{question_index}-{option_index}"
-                        )),
-                        option.label.clone(),
-                        match &option.preview {
-                            Some(preview) if !option.description.is_empty() => {
-                                format!("{}\n{preview}", option.description)
-                            }
-                            Some(preview) => preview.clone(),
-                            None => option.description.clone(),
-                        },
-                        multiple,
-                        question_draft.selected.contains(&option_index),
-                    )
-                    .flex_shrink_0()
-                    .py(rpx(crate::views::tokens::SPACE_XS))
-                    .when(!question_draft.selected.contains(&option_index), |row| {
-                        row.bg(gpui::transparent_black())
-                            .border_color(gpui::transparent_black())
-                    })
-                    .track_focus(&question_draft.choice_focus[option_index])
-                    .debug_selector(move || {
-                        format!("question-option-{request_index}-{question_index}-{option_index}")
-                    })
-                    .when(submitting, |row| {
-                        row.cursor_default().opacity(OPACITY_DISABLED)
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select_question_choice(
-                            &click_key,
-                            question_index,
-                            Some(option_index),
-                            multiple,
-                            window,
-                            cx,
-                        );
-                    }))
-                    .on_key_down(cx.listener(
-                        move |this, event: &gpui::KeyDownEvent, window, cx| {
-                            if event.is_held {
-                                return;
-                            }
-                            let next = match event.keystroke.key.as_str() {
-                                "enter" | "space" => Some(option_index),
-                                "down" | "right" if !multiple => {
-                                    Some((option_index + 1) % option_count)
+                    choice(id.clone().into(), layout, option, plain, multiple, selected)
+                        .when(
+                            grid && custom && !(layout == Layout::Compact && choice_count % 3 == 2),
+                            |row| row.col_span_full(),
+                        )
+                        .track_focus(&question_draft.choice_focus[option_index])
+                        .debug_selector(move || id.clone())
+                        .when(submitting, |row| {
+                            row.cursor_default().opacity(OPACITY_DISABLED)
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select_question_choice(
+                                &click_key,
+                                question_index,
+                                (!custom).then_some(option_index),
+                                multiple,
+                                window,
+                                cx,
+                            );
+                        }))
+                        .on_key_down(cx.listener(
+                            move |this, event: &gpui::KeyDownEvent, window, cx| {
+                                if event.is_held {
+                                    return;
                                 }
-                                "up" | "left" if !multiple => {
-                                    Some((option_index + option_count - 1) % option_count)
+                                let next = match event.keystroke.key.as_str() {
+                                    "enter" | "space" => Some(option_index),
+                                    "down" | "right" if !multiple => {
+                                        Some((option_index + 1) % option_count)
+                                    }
+                                    "up" | "left" if !multiple => {
+                                        Some((option_index + option_count - 1) % option_count)
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(next) = next {
+                                    this.select_question_choice(
+                                        &keyboard_key,
+                                        question_index,
+                                        (next < choice_count).then_some(next),
+                                        multiple,
+                                        window,
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
                                 }
-                                _ => None,
-                            };
-                            if let Some(next) = next {
-                                this.select_question_choice(
-                                    &keyboard_key,
-                                    question_index,
-                                    (next < choice_count).then_some(next),
-                                    multiple,
-                                    window,
-                                    cx,
-                                );
-                                cx.stop_propagation();
-                            }
-                        },
-                    )),
-                );
-            }
-            if question.allow_custom && !question.options.is_empty() {
-                let click_key = key.clone();
-                let keyboard_key = key.clone();
-                let multiple = question.multiple;
-                let choice_count = question.options.len();
-                body = body.child(
-                    question_choice(
-                        gpui::SharedString::from(format!(
-                            "question-other-{request_index}-{question_index}"
+                            },
                         )),
-                        if multiple {
-                            "Add a custom answer"
-                        } else {
-                            "Write my own answer"
-                        }
-                        .to_owned(),
-                        String::new(),
-                        multiple,
-                        question_draft.custom,
-                    )
-                    .flex_shrink_0()
-                    .py(rpx(crate::views::tokens::SPACE_XS))
-                    .when(!question_draft.custom, |row| {
-                        row.bg(gpui::transparent_black())
-                            .border_color(gpui::transparent_black())
-                    })
-                    .track_focus(&question_draft.choice_focus[choice_count])
-                    .when(submitting, |row| {
-                        row.cursor_default().opacity(OPACITY_DISABLED)
-                    })
-                    .debug_selector(move || {
-                        format!("question-other-{request_index}-{question_index}")
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select_question_choice(
-                            &click_key,
-                            question_index,
-                            None,
-                            multiple,
-                            window,
-                            cx,
-                        );
-                    }))
-                    .on_key_down(cx.listener(
-                        move |this, event: &gpui::KeyDownEvent, window, cx| {
-                            if event.is_held {
-                                return;
-                            }
-                            let choice = match event.keystroke.key.as_str() {
-                                "enter" | "space" => Some(None),
-                                "up" | "left" if !multiple => Some(Some(choice_count - 1)),
-                                "down" | "right" if !multiple => Some(Some(0)),
-                                _ => None,
-                            };
-                            if let Some(choice) = choice {
-                                this.select_question_choice(
-                                    &keyboard_key,
-                                    question_index,
-                                    choice,
-                                    multiple,
-                                    window,
-                                    cx,
-                                );
-                                cx.stop_propagation();
-                            }
-                        },
-                    )),
                 );
             }
             if question_draft.custom {
                 let field_error = question_has_answer(question, &answers)
                     .then(|| answer_checks[question_index].as_ref().err())
                     .flatten();
-                let focused = question_draft.input.focus_handle(cx).is_focused(window);
-                let inline_custom = !question.options.is_empty();
+                let well = Self::answer_field(
+                    question,
+                    question_draft,
+                    (request_index, question_index),
+                    field_error.is_some(),
+                    submitting,
+                    window,
+                    cx,
+                );
                 let custom_input = attached_validation(
                     gpui::SharedString::from(format!(
                         "question-validation-field-{request_index}-{question_index}"
                     )),
-                    project_field_well(focused, field_error.is_some())
-                        .when(inline_custom && !question.secret, |well| {
-                            well.h_auto()
-                                .min_h(rpx(CONTROL_H * 2.0 + SPACE_3XL))
-                                .py(rpx(SPACE_LG))
-                                .justify_start()
-                        })
-                        .debug_selector(move || {
-                            format!("question-input-{request_index}-{question_index}")
-                        })
-                        .child(
-                            Input::new(&question_draft.input)
-                                .file_drop_overlay(crate::views::components::file_drop_overlay())
-                                .disabled(submitting)
-                                .aria_label(format!("Answer: {}", question.text))
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .text_color(c::FG())
-                                .p_0(),
-                        ),
+                    well,
                     field_error.map(String::as_str),
                 );
-                body = body.child(div().flex_shrink_0().child(custom_input));
+                body = body.child(
+                    div()
+                        .flex_shrink_0()
+                        .when(grid, |row| row.col_span_full())
+                        .when(field_error.is_some(), |row| {
+                            row.debug_selector(move || {
+                                format!("questions-validation-{request_index}")
+                            })
+                        })
+                        .child(custom_input),
+                );
             }
         }
-        if let Some(error) = request.questions.get(page).and_then(|question| {
-            question_has_answer(question, &answers)
-                .then(|| answer_checks[page].as_ref().err())
-                .flatten()
-        }) {
-            body = body.child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "questions-validation-{request_index}"
-                    )))
-                    .debug_selector(move || format!("questions-validation-{request_index}"))
-                    .role(gpui::Role::Alert)
-                    .px(rpx(SPACE_3XL))
-                    .pt(rpx(SPACE_2XL))
+        group = group.child(body).when_some(hint, |group, hint| {
+            let label = match hint {
+                ScrollHint::More(0) => "Show more".to_owned(),
+                ScrollHint::More(1) => "1 more option".to_owned(),
+                ScrollHint::More(n) => format!("{n} more options"),
+                ScrollHint::Top => "Back to top".to_owned(),
+            };
+            let click = draft.body_scroll.clone();
+            let keyboard = click.clone();
+            group.child(
+                focusable_inline_disclosure(("question-more", request_index), label.clone())
+                    .debug_selector(move || format!("question-more-{request_index}"))
+                    .w_full()
+                    .h(rpx(CONTROL_H))
+                    .gap(rpx(SPACE_MD))
+                    .border_t_1()
+                    .border_color(c::BORDER_SOFT())
                     .text_size(rpx(TEXT_SMALL))
-                    .child(status::label(
-                        format!("question-error-status-{request_index}"),
-                        StatusKind::Failed,
-                        error.clone(),
+                    .text_color(c::FG_DIM())
+                    .focus_visible(|s| s.bg(c::BG_HOVER()))
+                    .child(crate::icons::icon(
+                        if hint == ScrollHint::Top {
+                            "chev-up"
+                        } else {
+                            "chev-down"
+                        },
                         ICON_SM,
-                        cx,
-                    )),
-            );
-        }
-        group = group.child(body);
+                        c::FG_DIM(),
+                    ))
+                    .child(label)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        hint.activate(&click);
+                        cx.notify();
+                    }))
+                    .on_key_down(cx.listener(move |_, event, _, cx| {
+                        if action_key(event) {
+                            hint.activate(&keyboard);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    })),
+            )
+        });
         let show_review = reviewing || (ready && draft.editing_review) || page + 1 >= count;
         let forward_page = if !show_review {
             Some(page + 1)
@@ -1198,7 +1457,11 @@ impl CodexView {
         group = group.child(
             div()
                 .px(rpx(inset))
-                .py(rpx(SPACE_LG))
+                .py(rpx(if compact {
+                    crate::views::tokens::SPACE_XL
+                } else {
+                    SPACE_2XL
+                }))
                 .border_t_1()
                 .border_color(c::BORDER_SOFT())
                 .flex_shrink_0()
@@ -1211,6 +1474,12 @@ impl CodexView {
                     div()
                         .text_size(rpx(TEXT_SMALL))
                         .text_color(c::FG_DIM())
+                        .flex()
+                        .items_center()
+                        .gap(rpx(SPACE_MD))
+                        .when(ready_count == count, |row| {
+                            row.child(crate::icons::icon("check", ICON_SM, c::FG_DIM()))
+                        })
                         .child(if reviewing {
                             answer_count(count)
                         } else {
@@ -1289,7 +1558,11 @@ impl CodexView {
                         )
                         .icon(
                             gpui_component::Icon::default()
-                                .path("icons/check.svg")
+                                .path(if reviewing {
+                                    "icons/send.svg"
+                                } else {
+                                    "icons/arrow-right.svg"
+                                })
                                 .size(rpx(ICON_SM)),
                         )
                         .h(rpx(QUESTION_ACTION_HEIGHT))

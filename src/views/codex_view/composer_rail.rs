@@ -91,15 +91,24 @@ impl CodexView {
             APPROVAL_TRAY_VIEWPORT_SHARE
         };
         let mut agent_controls = if has_controls {
-            let height = rpx(QUESTION_PANEL_MAX_H)
-                .to_pixels(window.rem_size())
-                .min(window.viewport_size().height * controls_viewport_share);
             let inset = composer_tray_inset(window);
             let pane_width = f32::from(self.transcript_bounds.get().size.width)
                 / (f32::from(window.rem_size()) / crate::zoom::REM_BASE);
             let gutter = if has_minimap { CHROME_CONTROL_H } else { 0. };
             let width =
                 (pane_width - gutter - 2. * content_inset).clamp(0., CHAT_MAX_W) - 2. * inset;
+            const QUESTION_FORM_MAX_H: f32 = 450.;
+            const QUESTION_LIST_MAX_H: f32 = 620.;
+            let cap = if !has_questions {
+                QUESTION_PANEL_MAX_H
+            } else if width <= super::question_cards::QUESTION_NARROW_WIDTH {
+                QUESTION_LIST_MAX_H
+            } else {
+                QUESTION_FORM_MAX_H
+            };
+            let height = rpx(cap)
+                .to_pixels(window.rem_size())
+                .min(window.viewport_size().height * controls_viewport_share);
             let questions = (0..state.questions.len())
                 .map(|index| self.question_group(state, index, width, height, window, cx))
                 .collect::<Vec<_>>();

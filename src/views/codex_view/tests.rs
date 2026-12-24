@@ -10,6 +10,8 @@ mod message_rendering;
 #[cfg(target_os = "macos")]
 mod native_snapshots;
 mod plans_and_reports;
+#[cfg(target_os = "macos")]
+mod question_snapshots;
 mod queue_and_stop;
 mod requests;
 mod submission;

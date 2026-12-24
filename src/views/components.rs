@@ -1,5 +1,6 @@
 //! Shared header control geometry and accessible naming.
 mod animation_leaf;
+pub(crate) mod question;
 use super::{motion, rpx, tokens::*};
 use crate::theme as c;
 pub(crate) use animation_leaf::isolated_animation;
@@ -1064,23 +1065,20 @@ impl gpui::RenderOnce for FirstLineMark {
     }
 }
 
-/// Neutral selectable row for native question forms. The owner supplies interaction.
-pub fn question_choice(
+fn choice_target(
     id: impl Into<gpui::ElementId>,
     label: String,
-    description: String,
     multiple: bool,
     selected: bool,
 ) -> Stateful<Div> {
     div()
         .id(id)
-        .cursor_pointer()
         .role(if multiple {
             gpui::Role::CheckBox
         } else {
             gpui::Role::RadioButton
         })
-        .aria_label(label.clone())
+        .aria_label(label)
         .aria_selected(selected)
         .when(multiple, |row| {
             row.aria_toggled(if selected {
@@ -1090,6 +1088,18 @@ pub fn question_choice(
             })
         })
         .tab_index(0)
+}
+
+/// Neutral selectable row for native question forms. The owner supplies interaction.
+pub fn question_choice(
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    description: String,
+    multiple: bool,
+    selected: bool,
+) -> Stateful<Div> {
+    choice_target(id, label.clone(), multiple, selected)
+        .cursor_pointer()
         .w_full()
         .min_w_0()
         .flex()

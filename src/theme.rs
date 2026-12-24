@@ -815,6 +815,14 @@ pub fn CODE_FILL() -> Hsla {
 pub fn FIELD_FILL() -> Hsla {
     chrome(ChromeRole::Field)
 }
+/// Keep an unselected question choice distinct from the neutral selection wash.
+pub fn QUESTION_SURFACE() -> Hsla {
+    if is_dark() {
+        FIELD_FILL()
+    } else {
+        BG()
+    }
+}
 pub fn SURFACE_RAISED() -> Hsla {
     chrome(ChromeRole::Field)
 }

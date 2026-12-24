@@ -407,6 +407,7 @@ struct ApprovalDraft {
 }
 
 struct QuestionDraft {
+    context_expanded: bool,
     selected: HashSet<usize>,
     choice_focus: Vec<FocusHandle>,
     custom: bool,
@@ -434,6 +435,7 @@ struct QuestionReceiptAnswer {
 struct QuestionGroupDraft {
     collapsed: bool,
     body_scroll: gpui::ScrollHandle,
+    scroll_hint: Rc<std::cell::Cell<Option<question_cards::ScrollHint>>>,
     activity_anchor: request_anchor::RequestAnchor,
     request_instance: u64,
     reviewing: bool,
