@@ -590,6 +590,10 @@ impl Actor {
                 }
             }
             Action::ProjectPrompt { id, text } => {
+                if self.queue_paused {
+                    self.state.check_paused_project_prompt(id)?;
+                    self.queue_paused = false;
+                }
                 let draft = self.state.saved.draft.clone();
                 let images = self.state.saved.draft_images.clone();
                 let reference = self.state.saved.draft_reference.clone();

@@ -350,6 +350,10 @@ impl Actor {
                     self.state.rejected_submission = Some(id);
                     return Err("Reconnect before sending a prompt".into());
                 }
+                if !self.queue_ready {
+                    self.state.check_paused_project_prompt(id)?;
+                    self.queue_ready = true;
+                }
                 self.state.queued_prompts.push(QueuedPrompt {
                     id,
                     text,

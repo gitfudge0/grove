@@ -9,7 +9,58 @@ use crate::views::inline_html::PublicationView;
 use gpui::AppContext as _;
 use gpui::{Context, Entity, Window};
 
+pub(super) struct PendingFeedback {
+    id: u64,
+    reference: grove_core::visuals::Reference,
+    viewer: PublicationView,
+}
+
 impl CodexView {
+    fn check_feedback(
+        &mut self,
+        expired: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending_feedback.is_empty() {
+            return;
+        }
+        for pending in std::mem::take(&mut self.pending_feedback) {
+            let state = &self.session.read(cx).state;
+            let id = pending.id;
+            // Queue acceptance precedes the Codex turn or Claude input receipt.
+            let result = if state.submission_turns.contains_key(&id)
+                || state.submission_items.contains_key(&id)
+            {
+                Ok(())
+            } else if state.rejected_submission == Some(id) {
+                Err(state.error.clone().unwrap_or_else(|| {
+                    "Feedback rejected. Check the queue before retrying.".into()
+                }))
+            } else if expired == Some(id)
+                || state.queue_uncertain.contains(&id)
+                || state.status == grove_core::provider::Status::Disconnected
+                || (state.submission_accepted(id)
+                    && !state.queued_prompts.iter().any(|p| p.id == id))
+            {
+                Err(
+                    "Delivery unconfirmed. Check the conversation and queue before retrying."
+                        .into(),
+                )
+            } else {
+                self.pending_feedback.push(pending);
+                continue;
+            };
+            let delivered = result.is_ok();
+            self.html.update(cx, |html, cx| {
+                html.finish_report_feedback(&pending.reference, result, cx)
+            });
+            if delivered && pending.viewer.dismiss(window, cx) {
+                cx.emit(CodexViewEvent::ArtifactHandoff);
+            }
+        }
+    }
+
     pub(in crate::views) fn child_preview(
         session: Entity<CodexSession>,
         child: String,
@@ -75,6 +126,7 @@ impl CodexView {
                 }
                 this.validate_stop_confirmation(cx);
                 this.flush_dashboard_submission(window, cx);
+                this.check_feedback(None, window, cx);
                 if this.menu.is_some() && !this.composer_menu_valid(cx) {
                     this.close_menu(cx);
                 }
@@ -292,28 +344,42 @@ impl CodexView {
                 let saved = &this.session.read(cx).state.saved;
                 let reference = &feedback.reference;
                 let viewer = PublicationView::current(html, reference, cx);
-                let valid = viewer.is_some()
-                    && !feedback.text.trim().is_empty()
+                let valid = !feedback.text.trim().is_empty()
                     && !this.transcript_only()
                     && reference.scope == grove_core::visuals::digest(saved.key.as_bytes())
                     && saved.visuals.contains(reference);
-                let result = if valid {
+                let result = if let Some(viewer) = viewer.filter(|_| valid) {
                     let message = format!(
                         "Feedback on report {} (revision {}):\n\n{}",
                         reference.title, reference.revision_id, feedback.text
                     );
                     this.session
                         .update(cx, |session, cx| session.project_prompt(message, cx))
-                        .map(|_| ())
+                        .map(|id| PendingFeedback {
+                            id,
+                            viewer,
+                            reference: reference.clone(),
+                        })
                 } else {
                     Err("Reopen this report in its owning conversation to send feedback.".into())
                 };
-                let submitted = result.is_ok();
-                html.update(cx, |html, cx| {
-                    html.finish_report_feedback(reference, result, cx);
-                });
-                if submitted && viewer.is_some_and(|viewer| viewer.dismiss(window, cx)) {
-                    cx.emit(CodexViewEvent::ArtifactHandoff);
+                match result {
+                    Err(error) => html.update(cx, |html, cx| {
+                        html.finish_report_feedback(reference, Err(error), cx)
+                    }),
+                    Ok(pending) => {
+                        let id = pending.id;
+                        this.pending_feedback.push(pending);
+                        cx.spawn_in(window, async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_secs(60))
+                                .await;
+                            let _ = this.update_in(cx, |this, window, cx| {
+                                this.check_feedback(Some(id), window, cx)
+                            });
+                        })
+                        .detach();
+                    }
                 }
             },
         ));
@@ -488,6 +554,7 @@ impl CodexView {
             remote_failure: None,
             recovered_home_drafts: Vec::new(),
             remote_rejected: None,
+            pending_feedback: Vec::new(),
             remote_submission: None,
             dashboard_pending: false,
             dashboard_catalog_validation: None,

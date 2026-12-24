@@ -359,6 +359,49 @@ fn activity_reply_rejects_a_changed_turn_without_queuing() {
 
 #[test]
 #[cfg(unix)]
+fn project_prompt_after_interruption_dispatches_when_queue_is_empty() {
+    let mut actor = actor();
+    actor.process = Some(fixture_process());
+    actor.message(json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"interrupted"}}})).unwrap();
+    assert!(actor.state.turn_id.is_none() && actor.queue_paused);
+    actor
+        .action(Action::ProjectPrompt {
+            id: 42,
+            text: "Whole artifact feedback".into(),
+        })
+        .unwrap();
+    assert_eq!(actor.state.queue_sending, vec![42]);
+    actor
+        .message(json!({"id":1,"result":{"turn":{"id":"feedback-turn"}}}))
+        .unwrap();
+    assert_eq!(actor.state.submission_turns[&42], "feedback-turn");
+}
+
+#[test]
+#[cfg(unix)]
+fn project_prompt_does_not_resume_paused_backlog() {
+    let mut actor = actor();
+    actor.process = Some(fixture_process());
+    actor.message(json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"interrupted"}}})).unwrap();
+    assert!(actor.state.turn_id.is_none() && actor.queue_paused);
+    actor.state.queued_prompts.push(QueuedPrompt {
+        id: 40,
+        text: "older".into(),
+        images: vec![],
+    });
+    assert!(actor
+        .action(Action::ProjectPrompt {
+            id: 42,
+            text: "feedback".into()
+        })
+        .is_err());
+    assert_eq!(actor.state.rejected_submission, Some(42));
+    assert!(actor.queue_paused && actor.state.queue_sending.is_empty());
+    assert_eq!(actor.state.queued_prompts.len(), 1);
+}
+
+#[test]
+#[cfg(unix)]
 fn project_prompt_preserves_composer_and_uses_native_queue() {
     let mut actor = actor();
     actor.process = Some(fixture_process());

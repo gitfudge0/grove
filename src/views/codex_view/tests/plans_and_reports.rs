@@ -1346,7 +1346,7 @@ fn verify_report_feedback_owner(
     }))
     .unwrap();
     response.saved.visuals.push(reference.clone());
-    updates.send(response).unwrap();
+    updates.send(response.clone()).unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(40));
     draw(cx);
@@ -1370,7 +1370,57 @@ fn verify_report_feedback_owner(
         .try_iter()
         .any(|a| matches!(a, Action::ProjectPrompt { .. })));
     emit(reference.clone(), cx);
-    assert!(actions.try_iter().any(|a| matches!(a,Action::ProjectPrompt{text,..} if text.contains("Clarify the third result.") && text.contains("Delivery report"))));
+    let rejected = actions
+        .try_iter()
+        .find_map(|a| match a {
+            Action::ProjectPrompt { id, .. } => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    response.rejected_submission = Some(rejected);
+    updates.send(response.clone()).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(40));
+    assert!(artifact_open(cx), "rejection must preserve the viewer");
+    assert!(view.read_with(cx, |view, _| view.pending_feedback.is_empty()));
+    response.rejected_submission = None;
+    emit(reference.clone(), cx);
+    let id = actions
+        .try_iter()
+        .find_map(|a| match a {
+            Action::ProjectPrompt { id, text }
+                if text.contains("Clarify the third result.")
+                    && text.contains("Delivery report") =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(artifact_open(cx), "dispatch is not delivery");
+    response.accept_submission(id);
+    response
+        .queued_prompts
+        .push(grove_core::provider::QueuedPrompt {
+            id,
+            text: "Feedback".into(),
+            images: vec![],
+        });
+    updates.send(response.clone()).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(40));
+    assert!(artifact_open(cx), "queue acceptance is not delivery");
+    response.queued_prompts.clear();
+    if provider == codex::Provider::Codex {
+        response.submission_turns.insert(id, "turn-feedback".into());
+    } else {
+        response
+            .submission_items
+            .insert(id, "input-feedback".into());
+    }
+    updates.send(response).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(40));
     assert!(
         !artifact_open(cx),
         "{provider:?} report feedback left the viewer open"

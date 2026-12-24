@@ -704,6 +704,7 @@ pub struct CodexView {
     remote_failure: Option<String>,
     recovered_home_drafts: Vec<crate::views::shell::machines::RemoteDraft>,
     remote_rejected: Option<Box<attachments::RejectedDraft>>,
+    pending_feedback: Vec<mount::PendingFeedback>,
     remote_submission: Option<SubmissionMode>,
     pub(crate) dashboard_tray: Option<Entity<super::sidebar::dashboard::DestinationTray>>,
     dashboard_pending: bool,

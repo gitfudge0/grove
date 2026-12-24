@@ -554,6 +554,19 @@ impl Snapshot {
                 .is_none_or(|generation| !generation.generated)
     }
 
+    // An interruption pauses existing work. A new prompt must not silently
+    // stall behind an empty queue or resume older inputs.
+    pub(crate) fn check_paused_project_prompt(&mut self, id: u64) -> Result<(), String> {
+        if !self.queued_prompts.is_empty()
+            || !self.queue_uncertain.is_empty()
+            || !self.queue_sending.is_empty()
+        {
+            self.rejected_submission = Some(id);
+            return Err("Review the paused queue before sending another prompt.".into());
+        }
+        Ok(())
+    }
+
     pub fn accept_submission(&mut self, id: u64) {
         self.accepted_submission = Some(id);
         self.accepted_submissions.insert(id);

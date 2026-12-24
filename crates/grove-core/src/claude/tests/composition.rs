@@ -441,6 +441,34 @@ fn activity_reply_rejects_a_changed_turn_without_queuing() {
 }
 
 #[test]
+fn project_prompt_after_interruption_dispatches_when_queue_is_empty() {
+    let mut actor = actor();
+    actor.state.saved.key = "claude-interrupted-feedback".into();
+    let mut reader = transport(&mut actor);
+    actor.initialized = true;
+    actor.state.status = Status::Working;
+    actor.state.turn_id = Some("active".into());
+    actor.state.saved.thread_id = Some("primary".into());
+    actor.action(Action::Interrupt).unwrap();
+    assert_eq!(read(&mut reader)["request"]["subtype"], "interrupt");
+    actor
+        .message(json!({"type":"result","session_id":"primary","is_error":false}))
+        .unwrap();
+    assert!(!actor.queue_ready);
+    actor
+        .action(Action::ProjectPrompt {
+            id: 42,
+            text: "Whole artifact feedback".into(),
+        })
+        .unwrap();
+    assert!(actor.drain_queue());
+    assert!(actor.in_flight.is_some(), "{:?}", actor.state.error);
+    let sent = read(&mut reader);
+    actor.acknowledge_input(&sent["uuid"]);
+    assert_eq!(actor.state.submission_items[&42], sent["uuid"]);
+}
+
+#[test]
 fn project_prompt_preserves_composer_and_uses_native_queue() {
     let mut actor = actor();
     let _reader = transport(&mut actor);
