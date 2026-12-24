@@ -134,7 +134,7 @@ fn codex_and_claude_resolution_handoff_only_drafts_in_fresh_checkout(
             items: Vec::new().into(),
             work_periods: Vec::new(),
             draft: String::new(),
-            draft_images: Default::default(),
+            draft_images: Vec::new().into(),
             draft_reference: None,
             config_args: Vec::new(),
             native_config_version: 1,

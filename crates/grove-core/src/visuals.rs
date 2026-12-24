@@ -799,14 +799,14 @@ mod tests {
     fn exports_are_scoped_and_immutable() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("grove-document-test.html");
-        std::fs::write(&path, "original").unwrap();
+        fs_err::write(&path, "original").unwrap();
         register_export("owner", &path, b"original");
         assert_eq!(
             export_source("owner", &path).unwrap().as_deref(),
             Some("original")
         );
         assert!(export_source("other", &path).unwrap().is_none());
-        std::fs::write(&path, "changed").unwrap();
+        fs_err::write(&path, "changed").unwrap();
         assert!(export_source("owner", &path).is_err());
     }
 

@@ -97,22 +97,22 @@ impl CodexView {
                     .into_any_element()
             }
             Some(Destination::Remote(id)) => {
-                let available =
-                    self.remote
-                        .as_ref()
-                        .and_then(|r| r.upgrade())
-                        .is_some_and(|remote| {
-                            let (rows, opening) = remote.read(cx).transcript_artifacts(view);
-                            opening.as_deref() != Some(id)
-                                && rows.values().flatten().any(|r| r.id == id)
-                        });
+                let available = self
+                    .remote
+                    .as_ref()
+                    .and_then(gpui::WeakEntity::upgrade)
+                    .is_some_and(|remote| {
+                        let (rows, opening) = remote.read(cx).transcript_artifacts(view);
+                        opening.as_deref() != Some(id)
+                            && rows.values().flatten().any(|r| r.id == id)
+                    });
                 if available {
                     let id = id.to_owned();
                     open()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(remote) = &this.remote {
                                 let _ = remote.update(cx, |panel, cx| {
-                                    panel.open_transcript_artifact(view, id.clone(), cx)
+                                    panel.open_transcript_artifact(view, id.clone(), cx);
                                 });
                             }
                         }))
@@ -201,7 +201,7 @@ impl CodexView {
             .open(menu.is_some())
             .on_open_change(move |open, window, cx| {
                 let _ = owner.update(cx, |view, cx| {
-                    view.set_receipt_menu(&pointer_id, *open, window, cx)
+                    view.set_receipt_menu(&pointer_id, *open, window, cx);
                 });
             })
             .trigger(trigger)

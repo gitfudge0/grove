@@ -53,7 +53,7 @@ impl CodexView {
             };
             let delivered = result.is_ok();
             self.html.update(cx, |html, cx| {
-                html.finish_report_feedback(&pending.reference, result, cx)
+                html.finish_report_feedback(&pending.reference, result, cx);
             });
             if delivered && pending.viewer.dismiss(window, cx) {
                 cx.emit(CodexViewEvent::ArtifactHandoff);
@@ -365,7 +365,7 @@ impl CodexView {
                 };
                 match result {
                     Err(error) => html.update(cx, |html, cx| {
-                        html.finish_report_feedback(reference, Err(error), cx)
+                        html.finish_report_feedback(reference, Err(error), cx);
                     }),
                     Ok(pending) => {
                         let id = pending.id;
@@ -375,7 +375,7 @@ impl CodexView {
                                 .timer(std::time::Duration::from_secs(60))
                                 .await;
                             let _ = this.update_in(cx, |this, window, cx| {
-                                this.check_feedback(Some(id), window, cx)
+                                this.check_feedback(Some(id), window, cx);
                             });
                         })
                         .detach();

@@ -178,7 +178,9 @@ impl CodexSession {
                             cx.notify();
                             return;
                         }
-                        let restore = this.restored.take().unwrap();
+                        let Some(restore) = this.restored.take() else {
+                            return;
+                        };
                         let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                         let validated = ready.clone();
                         let validation = std::sync::Arc::new(move || {

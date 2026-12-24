@@ -216,8 +216,9 @@ fn fresh_then_healthy_then_recently_failed() {
         health.candidates(&saved, vec!["new".into()], Some(&saved[0])),
         ["new", "good", "old"]
     );
-    health
-        .failures
-        .insert("old".into(), Instant::now() - Duration::from_secs(31));
+    health.failures.insert(
+        "old".into(),
+        Instant::now().checked_sub(Duration::from_secs(31)).unwrap(),
+    );
     assert_eq!(health.candidates(&saved, vec![], Some(&saved[0])), saved);
 }

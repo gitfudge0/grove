@@ -127,7 +127,7 @@ pub(super) fn round(
     bucket: Option<u8>,
     adapters: bool,
 ) -> bool {
-    let query = bucket.map(code_query).unwrap_or_else(|| QUERY.to_vec());
+    let query = bucket.map_or_else(|| QUERY.to_vec(), code_query);
     let start = Instant::now();
     let mut results = Results::default();
     let mut buf = [0; 512];

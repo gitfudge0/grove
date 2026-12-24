@@ -53,7 +53,7 @@ pub fn computer_name() -> String {
         std::env::var("COMPUTERNAME")
             .or_else(|_| std::env::var("HOSTNAME"))
             .ok()
-            .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+            .or_else(|| fs_err::read_to_string("/etc/hostname").ok())
             .map(|s| {
                 s.trim()
                     .chars()
@@ -120,17 +120,17 @@ impl Book {
     pub fn saved() -> Result<Self> {
         let path = config_dir()?.join("machines.json");
         if path.try_exists()? {
-            Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+            Ok(serde_json::from_slice(&fs_err::read(path)?)?)
         } else {
             Ok(Self::default())
         }
     }
     pub fn load() -> Result<(Self, Identity)> {
         let root = config_dir()?;
-        std::fs::create_dir_all(&root)?;
+        fs_err::create_dir_all(&root)?;
         let path = root.join("machine-key.json");
         let id = if path.try_exists()? {
-            serde_json::from_slice(&std::fs::read(path)?)?
+            serde_json::from_slice(&fs_err::read(path)?)?
         } else {
             let id = Identity::generate()?;
             write_atomic_private(&path, &serde_json::to_vec(&id)?)?;
@@ -492,7 +492,7 @@ pub enum Event {
 pub struct Listener(Arc<AtomicBool>, u16);
 impl Drop for Listener {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release)
+        self.0.store(false, Ordering::Release);
     }
 }
 impl Listener {
@@ -585,8 +585,8 @@ fn serve_authenticated(
 ) -> Result<()> {
     let (reply, rx) = mpsc::channel();
     let connection = Connection {
-        history: Default::default(),
-        artifacts: Default::default(),
+        history: Arc::default(),
+        artifacts: Arc::default(),
         peer: link.peer.clone(),
         upload: None,
         id: random(),
@@ -871,22 +871,22 @@ impl Host {
         let (book, identity) = Book::load()?;
         let path = config_dir()?.join("machine-activity.json");
         let receipts = if path.try_exists()? {
-            serde_json::from_slice(&std::fs::read(path)?)?
+            serde_json::from_slice(&fs_err::read(path)?)?
         } else {
-            Default::default()
+            std::collections::VecDeque::default()
         };
         Ok(Self {
             listener: None,
             identity,
             book,
             invitation: None,
-            connections: Default::default(),
+            connections: BTreeMap::default(),
             generation: random(),
             receipts,
-            catalogs: Default::default(),
-            side_chats: Default::default(),
-            submissions: Default::default(),
-            launches: Default::default(),
+            catalogs: Arc::default(),
+            side_chats: std::cell::RefCell::default(),
+            submissions: attachments::Submissions::default(),
+            launches: BTreeMap::default(),
             controller: None,
         })
     }
@@ -927,7 +927,7 @@ impl Host {
     }
     pub fn release(&mut self) {
         if self.listener.is_none() {
-            *self.side_chats.get_mut() = Default::default();
+            *self.side_chats.get_mut() = side_chat::Chats::default();
         }
         self.controller = None;
     }
@@ -999,13 +999,13 @@ mod tests {
             identity: Identity::generate().unwrap(),
             book: Book::default(),
             invitation: None,
-            connections: Default::default(),
+            connections: BTreeMap::default(),
             generation: random(),
-            receipts: Default::default(),
-            catalogs: Default::default(),
-            side_chats: Default::default(),
-            submissions: Default::default(),
-            launches: Default::default(),
+            receipts: std::collections::VecDeque::default(),
+            catalogs: Arc::default(),
+            side_chats: std::cell::RefCell::default(),
+            submissions: attachments::Submissions::default(),
+            launches: BTreeMap::default(),
             controller: None,
         }
     }
@@ -1100,7 +1100,7 @@ mod tests {
         assert!(h.authorize("client", "link", &req).is_err());
         req.op = Op::Start {
             roots: Vec::new(),
-            settings: Default::default(),
+            settings: ModelSettings::default(),
             agent: "Claude".into(),
             model: None,
             prompt: "hello".into(),
@@ -1148,7 +1148,7 @@ mod tests {
                     assert_eq!(peer, key);
                     reply.send(Response::Done("ok".into())).unwrap();
                 }
-            })
+            });
         });
         for route in ["127.0.0.1:47219", "ssh:grove-local-qa"] {
             let mut client = Client::connect(route, &id, &host.public, "").unwrap();

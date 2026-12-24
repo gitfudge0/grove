@@ -17,7 +17,7 @@ impl CodexView {
     pub(super) fn attachment_error(&self, message: &str, cx: &mut Context<Self>) {
         self.session.update(cx, |session, cx| {
             session.state.error = Some(message.to_owned());
-            cx.notify()
+            cx.notify();
         });
         cx.notify();
     }
@@ -55,14 +55,14 @@ impl CodexView {
         cx.notify();
     }
     fn check_destination(&self, cx: &mut Context<Self>) -> bool {
-        if !self.images.is_empty() || !self.remote_files.is_empty() {
-            if self.remote_destination != self.attachment_destination(cx) {
-                self.attachment_error(
-                    "The destination changed. Return to it or remove and reattach your files.",
-                    cx,
-                );
-                return false;
-            }
+        if (!self.images.is_empty() || !self.remote_files.is_empty())
+            && self.remote_destination != self.attachment_destination(cx)
+        {
+            self.attachment_error(
+                "The destination changed. Return to it or remove and reattach your files.",
+                cx,
+            );
+            return false;
         }
         true
     }
@@ -131,7 +131,7 @@ impl CodexView {
             || self
                 .remote
                 .as_ref()
-                .and_then(|p| p.upgrade())
+                .and_then(gpui::WeakEntity::upgrade)
                 .zip(self.remote_target.as_ref())
                 .is_some_and(|(panel, target)| {
                     let panel = panel.read(cx);
@@ -213,7 +213,7 @@ impl CodexView {
         self.reference.clone_from(&draft.reference);
         self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
         self.input.update(cx, |input, cx| {
-            input.set_value(draft.text.clone(), window, cx)
+            input.set_value(draft.text.clone(), window, cx);
         });
         self.restore_image_tokens(window, cx);
         self.session.update(cx, |s, cx| {
@@ -241,7 +241,7 @@ impl CodexView {
         self.remote_destination.clone_from(&draft.destination);
         self.previews = self.images.iter().map(|url| image_from_url(url)).collect();
         self.input.update(cx, |input, cx| {
-            input.set_value(draft.text.clone(), window, cx)
+            input.set_value(draft.text.clone(), window, cx);
         });
         self.restore_image_tokens(window, cx);
         self.session.update(cx, |s, cx| {
@@ -293,7 +293,7 @@ impl CodexView {
             s.send(Action::DraftImages(Vec::new()), cx);
             s.send(Action::DraftReference(None), cx);
         });
-        cx.notify()
+        cx.notify();
     }
     pub(super) fn attach_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dashboard_pending
@@ -416,7 +416,7 @@ impl CodexView {
                             }
                         }
                         if remote {
-                            files.push(path)
+                            files.push(path);
                         } else {
                             references.push(format!("@{}", path.display()));
                         }

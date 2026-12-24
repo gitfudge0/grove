@@ -519,7 +519,7 @@ fn project_hierarchy_spaces_worktree_groups_more_than_sibling_sessions(
             .into(),
             work_periods: Vec::new(),
             draft: String::new(),
-            draft_images: Default::default(),
+            draft_images: Vec::new().into(),
             draft_reference: None,
             config_args: Vec::new(),
             native_config_version: 1,

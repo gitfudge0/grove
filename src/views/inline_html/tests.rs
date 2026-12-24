@@ -1537,7 +1537,7 @@ fn remote_plan_drafts_are_private_and_approval_is_explicit(cx: &mut gpui::TestAp
             "Plan".into(),
             "<html>Plan</html>".into(),
             Some(RemotePlan {
-                annotation_draft: Default::default(),
+                annotation_draft: None,
                 metadata: Plan {
                     controls: None,
                     annotation_token: None,
@@ -1591,7 +1591,7 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
             "Description".into(),
             "<html>PR</html>".into(),
             Some(RemotePlan {
-                annotation_draft: Default::default(),
+                annotation_draft: None,
                 metadata: Plan {
                     controls: None,
                     annotation_token: None,
@@ -1605,7 +1605,7 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
                         )),
                     }),
                 },
-                draft: Rc::default(),
+                draft: std::rc::Rc::default(),
                 dispatch: Rc::new(move |command, handoff, _| {
                     assert!(handoff.is_some());
                     assert!(matches!(command, Command::Change(ChangeAction::Regenerate)));
@@ -1622,7 +1622,7 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
             let event = |name: &str| DocumentResponse {
                 action: name.into(),
                 response: "replace".into(),
-                answers: Default::default(),
+                answers: std::collections::BTreeMap::default(),
             };
             for name in [
                 "publish",
@@ -1637,7 +1637,7 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
             doc.remote_response(event("regenerate"), cx);
             doc.remote_response(event("regenerate"), cx);
             assert_eq!(calls.get(), 1);
-        })
+        });
     });
 }
 
@@ -1666,7 +1666,7 @@ fn annotation_review_stays_with_its_publication_until_accepted(cx: &mut gpui::Te
         html.artifacts.insert(key, artifact.clone());
         artifact
     });
-    assert!(!artifact.read_with(cx, |a, cx| a.accepts_feedback(cx)));
+    assert!(!artifact.read_with(cx, super::HtmlArtifact::accepts_feedback));
     session.update(cx, |html, _| html.report_readonly = false);
     artifact.update(cx, |a, cx| {
         assert!(a.accepts_feedback(cx));
@@ -1707,7 +1707,7 @@ fn annotation_review_stays_with_its_publication_until_accepted(cx: &mut gpui::Te
             "Edited"
         );
         session.update(cx, |html, cx| {
-            html.finish_report_feedback(&reference, Ok(()), cx)
+            html.finish_report_feedback(&reference, Ok(()), cx);
         });
         let a = artifact.read(cx);
         assert!(a.report_input.is_none());
@@ -1728,7 +1728,7 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
             "Guide".into(),
             "<html><body>Guide</body></html>".into(),
             Some(RemotePlan {
-                annotation_draft: Default::default(),
+                annotation_draft: None,
                 metadata: Plan {
                     controls: None,
                     annotation_token: Some("a".into()),
@@ -1736,7 +1736,7 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
                     revision: "1".into(),
                     change: None,
                 },
-                draft: Default::default(),
+                draft: std::rc::Rc::default(),
                 dispatch: Rc::new(move |command, handoff, _| {
                     assert!(handoff.is_some());
                     assert!(matches!(command,Command::Annotation(ref s) if s.contains("Region at (243, 301)") && s.contains("offset 35") && s.ends_with("\n\nOverall note\nEdited review")));
@@ -1809,7 +1809,7 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(send, cx.debug_bounds("review-send").unwrap());
-    viewer.update(cx, |viewer, cx| viewer.submit_feedback(cx));
+    viewer.update(cx, super::HtmlArtifact::submit_feedback);
     assert_eq!(calls.get(), 1);
 }
 
@@ -1884,8 +1884,8 @@ fn annotation_review_native_snapshots() {
                         view.remote_title = Some("A morning at low tide".into());
                         view.remote_plan = Some((
                             RemotePlan {
-                                annotation_draft: Default::default(),
-                                draft: Default::default(),
+                                annotation_draft: None,
+                                draft: std::rc::Rc::default(),
                                 metadata: Plan {
                                     controls: None,
                                     annotation_token: Some("review".into()),

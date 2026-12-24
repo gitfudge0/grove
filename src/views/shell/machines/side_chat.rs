@@ -46,7 +46,7 @@ impl SideChat {
         Self {
             input,
             _subscription: subscription,
-            scroll: Default::default(),
+            scroll: gpui::ScrollHandle::default(),
             pending: None,
             error: None,
             before: 0,
@@ -312,7 +312,7 @@ impl Machines {
                     .w_full()
                     .flex()
                     .flex_shrink_0()
-                    .when(user, |d| d.justify_end())
+                    .when(user, gpui::Styled::justify_end)
                     .child(row),
             );
         }

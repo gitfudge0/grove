@@ -117,7 +117,7 @@ impl Manager {
         let p = panel.read(cx);
         manager.epoch = p.epoch;
         manager.connection = p.connection;
-        manager.workspace = p.state.workspace_identity.clone();
+        manager.workspace.clone_from(&p.state.workspace_identity);
         manager.projects = inventory(&p.state, &manager.current);
         manager
     }
@@ -128,10 +128,10 @@ impl Manager {
         for (ix, field) in [&search, &filter, &name].into_iter().enumerate() {
             cx.subscribe(field, move |this, _, e: &InputEvent, cx| {
                 if ix == 0 && matches!(e, InputEvent::Change) {
-                    this.scroll = Default::default();
+                    this.scroll = gpui::UniformListScrollHandle::default();
                 }
                 if matches!(e, InputEvent::Change | InputEvent::Focus | InputEvent::Blur) {
-                    cx.notify()
+                    cx.notify();
                 }
             })
             .detach();
@@ -151,9 +151,9 @@ impl Manager {
             short_hints: false,
             name,
             selected: None,
-            scroll: Default::default(),
+            scroll: gpui::UniformListScrollHandle::default(),
             sheet: None,
-            stats: Default::default(),
+            stats: HashMap::default(),
             loading: None,
             review: None,
             revision: None,
@@ -201,7 +201,7 @@ impl Manager {
         }
         if self.waiting && p.pending.is_none() {
             self.waiting = false;
-            self.notice = p.status.clone();
+            self.notice.clone_from(&p.status);
             self.sheet = None;
             self.revision = None;
             self.stats.clear();
@@ -273,7 +273,7 @@ impl Manager {
             let _ = this.update(cx, |s, cx| {
                 s.loading = None;
                 s.stats.insert(tree, result);
-                cx.notify()
+                cx.notify();
             });
         });
         self.loading = Some((t.clone(), task));

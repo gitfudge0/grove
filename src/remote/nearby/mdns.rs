@@ -88,7 +88,7 @@ fn endpoint(ip: IpAddr, index: u32) -> Option<SocketAddr> {
     match ip {
         IpAddr::V4(addr) => Some(SocketAddr::from((addr, PORT))),
         IpAddr::V6(addr) if index != 0 => Some(SocketAddrV6::new(addr, PORT, 0, index).into()),
-        _ => None,
+        IpAddr::V6(_) => None,
     }
 }
 
@@ -192,10 +192,16 @@ mod tests {
                 format!("10.0.0.1:{PORT}").parse().unwrap()
             )]
         );
-        assert!(candidates(&service, &service_type(None).unwrap()).is_empty());
-        assert!(candidates(&service, &service_type(Some(b'2')).unwrap()).is_empty());
-        assert!(candidates(&resolve("bad", PORT), &ty).is_empty());
-        assert!(candidates(&resolve(&key, 22), &ty).is_empty());
+        assert_eq!(
+            candidates(&service, &service_type(None).unwrap()),
+            [] as [Candidate; 0]
+        );
+        assert_eq!(
+            candidates(&service, &service_type(Some(b'2')).unwrap()),
+            [] as [Candidate; 0]
+        );
+        assert_eq!(candidates(&resolve("bad", PORT), &ty), [] as [Candidate; 0]);
+        assert_eq!(candidates(&resolve(&key, 22), &ty), [] as [Candidate; 0]);
         assert!(service_type(Some(b'/')).is_none());
     }
 

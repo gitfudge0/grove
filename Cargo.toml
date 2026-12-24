@@ -97,6 +97,8 @@ unnecessary_wraps = "allow"           # Result kept for forward compatibility
 case_sensitive_file_extension_comparisons = "allow"
 
 [workspace.dependencies]
+# Both pairing peers use the same SPAKE2 release with curve25519-dalek 5.1.
+spake2 = { version = "=0.5.0-pre.0", features = ["getrandom"] }
 # Pinned by exact rev (gpui rewrite plan 02): never a branch or version range.
 alacritty_terminal = { git = "https://github.com/zed-industries/alacritty", rev = "4c129667ce56611becdc82de6e28218c80e2e88f" }
 # Pinned by exact rev (gpui rewrite plan 03): never a branch or version range.
@@ -174,10 +176,9 @@ deb_depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libx11-6", "libxext6", "xwa
 grove-runtime = { path = "crates/grove-runtime" }
 tungstenite = "0.24"
 httparse = "1"
-rustls-pemfile = "2"
 sha2 = "0.10.9"
 snow = "0.10.3"
-spake2 = "0.4.0"
+spake2.workspace = true
 if-addrs = "0.15"
 mdns-sd = { version = "0.23", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
@@ -222,7 +223,7 @@ gpui-component.workspace = true
 # Offline Mermaid-syntax diagrams use Pele; rasterize with GPUI's SVG stack.
 markdown = "1.0.0"
 # Offline Pele execution; QuickJS has no host IO bindings or module loader.
-rquickjs = "=0.14.0"
+rquickjs = "=0.15.0"
 # Already used by resvg; share shaping and XML/color types with its SVG stack.
 rustybuzz = "0.20.1"
 roxmltree = "0.21.1"

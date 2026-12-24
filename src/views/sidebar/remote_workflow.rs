@@ -28,7 +28,7 @@ pub(crate) fn start(
             owners
                 .0
                 .iter()
-                .filter_map(|o| o.upgrade())
+                .filter_map(gpui::WeakEntity::upgrade)
                 .find(|sidebar| sidebar.read(cx).runtime == *runtime)
         })
         .ok_or("No host workspace window available")?;

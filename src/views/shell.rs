@@ -1386,7 +1386,7 @@ impl Render for Shell {
                     cx.notify();
                 }),
                 cx.on_focus_out(&self.caption_focus.clone(), window, |this, _, _, cx| {
-                    this.dismiss_caption(cx)
+                    this.dismiss_caption(cx);
                 }),
                 cx.observe_window_activation(window, move |this, window, cx| {
                     if !window.is_window_active() {

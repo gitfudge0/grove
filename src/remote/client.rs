@@ -298,13 +298,16 @@ pub fn monitor(
                     Err(_) if on_relay => {
                         // Only switch between requests. An old, queued mutation is
                         // rejected by the generation check below, never replayed.
-                        if probe.as_ref().is_some_and(|p| p.is_finished()) {
+                        if probe
+                            .as_ref()
+                            .is_some_and(std::thread::JoinHandle::is_finished)
+                        {
                             if let Some((addr, direct, token)) =
                                 probe.take().and_then(|p| p.join().ok()).flatten()
                             {
                                 socket.cancel();
                                 socket = token;
-                                current_route = addr.clone();
+                                current_route.clone_from(&addr);
                                 healthy_since = None;
                                 candidates.retain(|r| r != &addr);
                                 candidates.push(route.clone());
@@ -339,16 +342,14 @@ pub fn monitor(
                                 dial::connect(&mut direct, &identity, &key, "", &control, None).ok()
                             }));
                         }
-                        continue;
                     }
-                    Err(_) => continue,
+                    Err(_) => {}
                     Ok((generation, Job::Check(reply))) => {
                         // Let the next authenticated poll prove liveness without
                         // retargeting the session or issuing a second request.
                         if generation == connection {
                             check = Some(reply);
                         }
-                        continue;
                     }
                     // A background receipt read must not redirect the foreground history mirror.
                     Ok((generation, Job::PromptReceipt(source, operation))) => {
@@ -628,7 +629,7 @@ mod tests {
             .status()
             .unwrap()
             .success());
-        std::fs::write(path.join("remote-only.txt"), "remote").unwrap();
+        fs_err::write(path.join("remote-only.txt"), "remote").unwrap();
         let project: grove_core::storage::Project =
             serde_json::from_value(serde_json::json!({"name":"Grove","path":path})).unwrap();
         let target = Target {
@@ -667,7 +668,7 @@ mod tests {
                 rx,
                 events,
                 Arc::default(),
-            )
+            );
         });
         let mut link = Link::handshake(listener.accept().unwrap().0, &host, None).unwrap();
         let _: String = link.get().unwrap();
@@ -696,7 +697,7 @@ mod tests {
         assert!(review.target == target && matches!(review.op, Op::Repository(Repo::Status)));
         link.put(&checkout::run(&project, &target, Repo::Status).unwrap())
             .unwrap();
-        assert!(!block_on(revision).unwrap().unwrap().is_empty());
+        assert_ne!(block_on(revision).unwrap().unwrap(), "");
         let mut read_page = |query, offset| {
             let (reply, result) = futures::channel::oneshot::channel();
             tx.send((1, Job::Files(target.clone(), query, offset, reply)))
@@ -797,7 +798,7 @@ mod tests {
                 rx,
                 events,
                 Arc::default(),
-            )
+            );
         });
         tx.send((
             1,

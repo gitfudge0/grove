@@ -1,6 +1,7 @@
 //! Self-contained transcript documents. A surface lease follows GPUI element
 //! lifetime; the retained document follows session lifetime, never streaming text.
 
+use std::fmt::Write as _;
 mod session;
 #[cfg(test)]
 use session::{browser_link_label, output_html_link};
@@ -589,8 +590,8 @@ fn attach_annotations(source: &mut String) {
     // Only augment the native preview. Keep the publication, source and export untouched.
     source.push_str("<script>window.__groveAnnotationCSS=");
     source.push_str(
-        &serde_json::to_string(include_str!("inline_html/annotations.css"))
-            .expect("CSS serializes as a string")
+        &serde_json::Value::from(include_str!("inline_html/annotations.css"))
+            .to_string()
             .replace('<', "\\u003c"),
     );
     source.push_str(";</script><script>");
@@ -946,7 +947,7 @@ impl HtmlArtifact {
             report_sending: false,
             report_sent: false,
             annotations: AnnotationState::default(),
-            history: Default::default(),
+            history: comment_history::History::default(),
             overall_watch: None,
             workflow_actions_enabled: true,
             last_plan_view: None,
@@ -1397,9 +1398,10 @@ impl HtmlArtifact {
                 let encoded = serde_json::Value::String(self.history.snapshot().into())
                     .to_string()
                     .replace('<', "\\u003c");
-                source.push_str(&format!(
+                let _ = write!(
+                    source,
                     "<script>window.__groveAnnotationDraft={encoded};</script>"
-                ));
+                );
             }
             attach_annotations(&mut source);
         }

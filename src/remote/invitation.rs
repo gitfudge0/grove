@@ -27,7 +27,9 @@ pub fn create(identity: &Identity, code: &str) -> Result<String> {
                 .map(|s| *s.ip())
         })
         .collect::<Vec<_>>();
-    let relay = relay::configured().then(|| relay::key(identity));
+    let relay = relay::configured()
+        .then(|| relay::key(identity))
+        .transpose()?;
     ensure!(
         !lan.is_empty() || relay.is_some(),
         "Connect to a private network to share this computer"

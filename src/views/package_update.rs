@@ -122,7 +122,7 @@ impl Render for Update {
                         cx,
                     ),
                     "enter" | "space" if this.restart.is_focused(window) => {
-                        this.confirm(window, cx)
+                        this.confirm(window, cx);
                     }
                     "enter" | "space" if this.later.is_focused(window) => this.later(window, cx),
                     _ => return,

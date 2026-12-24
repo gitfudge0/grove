@@ -28,7 +28,9 @@ struct CancelState {
 
 impl Cancellation {
     fn state(&self) -> std::sync::MutexGuard<'_, CancelState> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub(super) fn cancel(&self) {
         let mut state = self.state();
@@ -88,17 +90,18 @@ impl Write for TimedSocket {
     }
 }
 
-fn builder() -> snow::Builder<'static> {
-    snow::Builder::new(
-        "Noise_IK_25519_ChaChaPoly_BLAKE2s"
-            .parse()
-            .expect("fixed Noise suite"),
-    )
+fn builder() -> Result<snow::Builder<'static>> {
+    Ok(snow::Builder::new(
+        "Noise_IK_25519_ChaChaPoly_BLAKE2s".parse()?,
+    ))
 }
 pub fn random() -> String {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut bytes = [0; 32];
-    SystemRandom::new().fill(&mut bytes).expect("OS randomness");
+    // Never issue predictable invitation or operation tokens if the OS RNG fails.
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .unwrap_or_else(|_| panic!("OS randomness unavailable"));
     B64.encode(bytes)
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -108,9 +111,9 @@ pub struct Identity {
 }
 impl Identity {
     pub fn generate() -> Result<Self> {
-        let pair = builder().generate_keypair()?;
+        let pair = builder()?.generate_keypair()?;
         Ok(Self {
-            secret: pair.private.to_vec(),
+            secret: pair.private.clone(),
             public: B64.encode(pair.public),
         })
     }
@@ -157,7 +160,7 @@ pub struct Link {
     state: snow::TransportState,
     pub peer: String,
     pub(super) binding: Vec<u8>,
-    _tunnel: Option<Tunnel>,
+    tunnel: Option<Tunnel>,
 }
 fn receive(s: &mut impl Read) -> Result<Vec<u8>> {
     let mut len = [0; 2];
@@ -264,7 +267,7 @@ impl Link {
             (socket, None)
         };
         let mut link = Self::handshake(cancel.attach(socket)?, local, Some(host))?;
-        link._tunnel = tunnel;
+        link.tunnel = tunnel;
         Ok(link)
     }
     pub(super) fn handshake(
@@ -295,7 +298,7 @@ impl Link {
         if host.is_some() {
             socket.deadline(Some(Instant::now() + READ_TIMEOUT))?;
         }
-        let b = builder()
+        let b = builder()?
             .prologue(domain)?
             .local_private_key(&local.secret)?;
         let key;
@@ -305,11 +308,11 @@ impl Link {
         } else {
             b.build_responder()?
         };
-        let mut buf = [0; 65535];
+        let mut buf = vec![0; u16::MAX as usize];
         while !h.is_handshake_finished() {
             if h.is_my_turn() {
                 let n = h.write_message(&[], &mut buf)?;
-                send(&mut socket, &buf[..n])?
+                send(&mut socket, &buf[..n])?;
             } else {
                 h.read_message(&receive(&mut socket)?, &mut buf)?;
             }
@@ -326,7 +329,7 @@ impl Link {
             binding: h.get_handshake_hash().to_vec(),
             state: h.into_transport_mode()?,
             peer,
-            _tunnel: None,
+            tunnel: None,
         })
     }
     // Commit before revealing either nonce so a relay cannot choose its
@@ -441,14 +444,14 @@ impl Link {
 
     fn put_bytes(&mut self, body: &[u8]) -> Result<()> {
         ensure!(body.len() <= MAX_RECORD, "Response too large");
-        let mut output = [0; 65535];
+        let mut output = vec![0; u16::MAX as usize];
         for chunk in body.chunks(60000) {
             let n = self.state.write_message(chunk, &mut output)?;
             send(&mut self.socket, &output[..n])?;
         }
-        if body.len() % 60000 == 0 {
+        if body.len().is_multiple_of(60000) {
             let n = self.state.write_message(&[], &mut output)?;
-            send(&mut self.socket, &output[..n])?
+            send(&mut self.socket, &output[..n])?;
         }
         Ok(())
     }
@@ -488,7 +491,7 @@ impl Link {
         reader: &mut impl Read,
     ) -> Result<T> {
         let mut body = Vec::new();
-        let mut buf = [0; 65535];
+        let mut buf = vec![0; u16::MAX as usize];
         loop {
             let n = state.read_message(&receive(reader)?, &mut buf)?;
             ensure!(
@@ -569,7 +572,7 @@ mod tests {
                 local_sidebar: Some(local::Sidebar {
                     workspace: 1,
                     others: [(2, vec![row])].into(),
-                    activity: Default::default(),
+                    activity: std::collections::BTreeMap::default(),
                     truncated: false,
                 }),
                 ..Default::default()
@@ -722,7 +725,7 @@ mod tests {
                 &Identity::generate().unwrap(),
                 None
             )
-            .is_err())
+            .is_err());
         });
         assert!(Link::connect(
             &addr.to_string(),

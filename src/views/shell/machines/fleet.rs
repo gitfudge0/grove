@@ -56,18 +56,18 @@ impl Choice {
         }
         if self.target.generation != s.generation {
             self.agent.clear();
-            self.clear_catalogs()
+            self.clear_catalogs();
         }
         if !self.available(s) {
             self.catalogs.clear();
         }
         self.catalogs.retain(|k, _| s.agents.contains(k));
-        self.target.generation = s.generation.clone();
+        self.target.generation.clone_from(&s.generation);
         // A nonempty checkout with an empty project is an explicit host Home
         // choice. Never substitute a project if support or the home path changes.
         if self.target.project.is_empty() && self.target.checkout.is_empty() {
             if let Some(p) = s.projects.first() {
-                self.project(p.clone())
+                self.project(p.clone());
             } else if let Some(home) = &s.projectless_home {
                 self.target.checkout.clone_from(home);
             }
@@ -81,7 +81,7 @@ impl Choice {
                 .into();
                 self.model = Some(default.model.clone());
             } else {
-                self.agent = s.agents.first().cloned().unwrap_or_default()
+                self.agent = s.agents.first().cloned().unwrap_or_default();
             }
         }
     }
@@ -128,7 +128,7 @@ impl Choice {
                     .iter()
                     .any(|v| v["model"].as_str() == Some(m)),
                 "Choose an available model"
-            )
+            );
         }
         Ok(())
     }
@@ -179,7 +179,7 @@ enum Navigate {
     Diff(RemoteCheckout),
     Home,
     Local,
-    LocalLaunch(RemoteCheckout, Op),
+    LocalLaunch(Box<RemoteCheckout>, Op),
     AddProject,
     Manage,
 }
@@ -193,7 +193,7 @@ pub(super) fn use_computer(key: String, w: &mut Window, cx: &mut App) {
                     let routes = this.service.read(cx).host.book.hosts.get(&key).cloned();
                     if let Some(routes) = routes {
                         panel.update(cx, |p, cx| {
-                            p.connect(key.clone(), routes, String::new(), w, cx)
+                            p.connect(key.clone(), routes, String::new(), w, cx);
                         });
                     }
                 }
@@ -202,7 +202,7 @@ pub(super) fn use_computer(key: String, w: &mut Window, cx: &mut App) {
             this.prepare_models(cx);
             this.note.clear();
             cx.emit(Navigate::Home);
-            cx.notify()
+            cx.notify();
         });
     }
 }
@@ -284,7 +284,7 @@ impl Shell {
                 .detach();
             Fleet {
                 service,
-                clients: Default::default(),
+                clients: std::collections::BTreeMap::default(),
                 offline_since: HashMap::new(),
                 choices: HashMap::new(),
                 local_choices: HashMap::new(),
@@ -299,16 +299,16 @@ impl Shell {
         cx.set_global(Computers(fleet.clone()));
         let toast = runtime.read(cx).toast.clone();
         cx.subscribe(&fleet, move |_, _, event: &Attention, cx| {
-            toast.update(cx, |t, cx| t.set_toast(event.0.clone(), cx))
+            toast.update(cx, |t, cx| t.set_toast(event.0.clone(), cx));
         })
         .detach();
         sidebar.update(cx, |_, cx| {
-            cx.observe(&fleet, |_, _, cx| cx.notify()).detach()
+            cx.observe(&fleet, |_, _, cx| cx.notify()).detach();
         });
         cx.subscribe_in(&fleet, window, |this, _, event: &Navigate, w, cx| {
             match event {
                 Navigate::Worktrees(page) => {
-                    this.worktrees = page.clone();
+                    this.worktrees.clone_from(page);
                     cx.notify();
                     return;
                 }
@@ -365,7 +365,7 @@ impl Shell {
                     this.sidebar.update(cx, |s, cx| {
                         s.connected = None;
                         s.open_dashboard(w, cx);
-                        cx.notify()
+                        cx.notify();
                     });
                     this.machines_open = false;
                     this.focus.focus(w, cx);
@@ -382,7 +382,7 @@ impl Shell {
                     });
                 }
             }
-            cx.notify()
+            cx.notify();
         })
         .detach();
         fleet.update(cx, |f, cx| f.sync(window, cx));
@@ -432,7 +432,7 @@ impl Fleet {
                         } else {
                             p.connect(key, routes, String::new(), w, cx);
                         }
-                        cx.notify()
+                        cx.notify();
                     });
                 }
                 continue;
@@ -478,13 +478,13 @@ impl Fleet {
                     choice.target.local_workspace = client.target.local_workspace;
                     choice.reconcile(&client.state);
                     if this.selected.as_ref() == Some(&id) {
-                        this.prepare_models(cx)
+                        this.prepare_models(cx);
                     }
                 }
                 for n in notices {
-                    cx.emit(n)
+                    cx.emit(n);
                 }
-                cx.notify()
+                cx.notify();
             })
             .detach();
             cx.subscribe(&panel, |_, _, _: &Back, cx| cx.emit(Navigate::Home))
@@ -495,7 +495,7 @@ impl Fleet {
             });
             self.clients.insert(key, panel);
         }
-        cx.notify()
+        cx.notify();
     }
     fn name(&self, key: &str, cx: &App) -> String {
         if key == local::KEY {
@@ -666,7 +666,7 @@ impl Fleet {
             Ok(())
         })();
         let accepted = result.is_ok();
-        self.note = result.err().map(|e| e.to_string()).unwrap_or_default();
+        self.note = result.err().map_or_default(|e| e.to_string());
         cx.notify();
         accepted
     }
@@ -1065,7 +1065,7 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
                 .text_size(rpx(TEXT_SMALL))
                 .child(note)
                 .into_any_element(),
-        )
+        );
     }
     controls
 }
@@ -1103,7 +1103,7 @@ fn open_target(
             }
         });
     if opened {
-        hub.update(cx, |_, cx| cx.emit(Navigate::Open(panel.clone())))
+        hub.update(cx, |_, cx| cx.emit(Navigate::Open(panel.clone())));
     }
 }
 
@@ -1468,7 +1468,7 @@ mod tests {
             panel.update(cx, |p, cx| {
                 p.target.turn = Some("first".into());
                 cx.notify();
-            })
+            });
         });
         draw(cx);
         assert!(
@@ -1488,7 +1488,7 @@ mod tests {
             panel.update(cx, |p, cx| {
                 p.target.turn = None;
                 cx.notify();
-            })
+            });
         });
         draw(cx);
         assert!(
@@ -1500,7 +1500,7 @@ mod tests {
             panel.update(cx, |p, cx| {
                 p.target.checkout = "/linked".into();
                 cx.notify();
-            })
+            });
         });
         draw(cx);
         assert!(cx.debug_bounds("Code").is_none());
@@ -1551,14 +1551,14 @@ mod tests {
         assert!(choice.projectless());
         choice
             .catalogs
-            .insert("Codex".into(), Ok(Default::default()));
+            .insert("Codex".into(), Ok(std::rc::Rc::default()));
         s.projects.push("/repo".into());
         choice.reconcile(&s);
         choice.validate(&s).unwrap();
         for path in [None, Some("/elsewhere".into())] {
             s.projectless_home = path;
             choice.reconcile(&s);
-            assert!(choice.target.project.is_empty());
+            assert_eq!(choice.target.project, "");
             assert_eq!(choice.target.checkout, "/home/host");
             assert!(!choice.available(&s));
             assert!(choice.validate(&s).is_err());
@@ -1587,7 +1587,7 @@ mod tests {
         choice.reconcile(&s);
         choice
             .catalogs
-            .insert("Claude".into(), Ok(Default::default()));
+            .insert("Claude".into(), Ok(std::rc::Rc::default()));
         choice.validate(&s).unwrap();
         choice.target.checkout = "branch".into();
         choice.model = Some("host-model".into());
@@ -1690,7 +1690,9 @@ pub(crate) fn local_launch(
     };
     let source = checkout_source(panel, &target, f.name(local::KEY, cx), false, cx)
         .map_err(anyhow::Error::msg)?;
-    hub.update(cx, |_, cx| cx.emit(Navigate::LocalLaunch(source, op)));
+    hub.update(cx, |_, cx| {
+        cx.emit(Navigate::LocalLaunch(Box::new(source), op));
+    });
     Ok(())
 }
 
@@ -1909,7 +1911,7 @@ impl RemoteCheckout {
         }
         let Some(hub) = fleet(cx) else { return };
         hub.update(cx, |_, cx| {
-            open_checkout(&self.panel, &self.target, destination, w, cx)
+            open_checkout(&self.panel, &self.target, destination, w, cx);
         });
     }
 }
@@ -1933,7 +1935,7 @@ fn open_checkout(
         );
         match destination {
             Destination::Browse(query) => {
-                p.action(Ui::OpenCheckoutBrowse(target.clone(), query), w, cx)?
+                p.action(Ui::OpenCheckoutBrowse(target.clone(), query), w, cx)?;
             }
             Destination::Git => {
                 ensure!(

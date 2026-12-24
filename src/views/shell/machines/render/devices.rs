@@ -395,40 +395,39 @@ pub(super) fn hub(this: &Machines, w: &Window, cx: &Context<Machines>) -> Div {
         } else {
             Ui::Open(key.clone())
         };
-        saved =
-            saved.child(
-                device_row(index == 0)
-                    .pr(rpx(SPACE_3XL))
-                    .child(
-                        device_row(true)
-                            .id(SharedString::from(format!("machine-laptop:{key}")))
-                            .when(index == 0, |row| row.rounded_tl(rpx(RADIUS_PREFERENCE)))
-                            .when(index + 1 == host.book.hosts.len(), |row| {
-                                row.rounded_bl(rpx(RADIUS_PREFERENCE))
-                            })
-                            .role(gpui::Role::Button)
-                            .aria_label(name.clone())
-                            .aria_description(label.clone())
-                            .tab_index(0)
-                            .flex_1()
-                            .min_w_0()
-                            .pl(rpx(SPACE_3XL))
-                            .py(rpx(ROW_INSET_Y))
-                            .group("neutral-control")
-                            .cursor_pointer()
-                            .hover(|r| r.text_color(c::FG()))
-                            .focus_visible(|r| r.bg(c::BG_HOVER()).text_color(c::FG()))
-                            .child(mark("laptop"))
-                            .child(identity(
-                                name.clone(),
-                                status::label(format!("computer-{key}"), state, label, ICON_SM, cx),
-                            ))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                activate(this, action.clone(), w, cx)
-                            })),
-                    )
-                    .child(menu(key, &name, None, w, cx)),
-            );
+        saved = saved.child(
+            device_row(index == 0)
+                .pr(rpx(SPACE_3XL))
+                .child(
+                    device_row(true)
+                        .id(SharedString::from(format!("machine-laptop:{key}")))
+                        .when(index == 0, |row| row.rounded_tl(rpx(RADIUS_PREFERENCE)))
+                        .when(index + 1 == host.book.hosts.len(), |row| {
+                            row.rounded_bl(rpx(RADIUS_PREFERENCE))
+                        })
+                        .role(gpui::Role::Button)
+                        .aria_label(name.clone())
+                        .aria_description(label.clone())
+                        .tab_index(0)
+                        .flex_1()
+                        .min_w_0()
+                        .pl(rpx(SPACE_3XL))
+                        .py(rpx(ROW_INSET_Y))
+                        .group("neutral-control")
+                        .cursor_pointer()
+                        .hover(|r| r.text_color(c::FG()))
+                        .focus_visible(|r| r.bg(c::BG_HOVER()).text_color(c::FG()))
+                        .child(mark("laptop"))
+                        .child(identity(
+                            name.clone(),
+                            status::label(format!("computer-{key}"), state, label, ICON_SM, cx),
+                        ))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            activate(this, action.clone(), w, cx);
+                        })),
+                )
+                .child(menu(key, &name, None, w, cx)),
+        );
     }
     page.child(saved)
 }

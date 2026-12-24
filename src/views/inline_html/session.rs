@@ -53,7 +53,7 @@ impl HtmlSession {
             scroll,
             paused: Rc::default(),
             auto: AutoOpen::default(),
-            delivery_links: Default::default(),
+            delivery_links: std::collections::HashSet::default(),
             delivery_scan: None,
             identity: None,
         }
@@ -763,13 +763,12 @@ impl HtmlSession {
                         let overall = artifact
                             .report_input
                             .as_ref()
-                            .map(|i| i.read(cx).value().to_string())
-                            .unwrap_or_default();
+                            .map_or_default(|i| i.read(cx).value().to_string());
                         artifact.annotation_script(&format!(
                             "window.__groveAnnotations?.accepted?.({})",
                             serde_json::Value::String(overall)
                         ));
-                        artifact.annotations = Default::default();
+                        artifact.annotations = super::AnnotationState::default();
                     }
                     artifact.report_input = None;
                     artifact.workflow_status.clear();

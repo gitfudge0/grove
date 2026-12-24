@@ -103,7 +103,7 @@ impl Machines {
             || !self.keyboard.is_focused(w)
             || !self.state.terminal
             || self.access != Access::Development
-            || !self.screen.controls().is_some_and(|c| c.0 == 0)
+            || self.screen.controls().is_none_or(|c| c.0 != 0)
         {
             return;
         }

@@ -36,10 +36,14 @@ pub(super) struct Gateway {
 }
 
 fn tls(cert: &str, key: &str) -> Result<Arc<rustls::ServerConfig>> {
-    let certificates = rustls_pemfile::certs(&mut io::BufReader::new(fs_err::File::open(cert)?))
-        .collect::<io::Result<Vec<_>>>()?;
-    let key = rustls_pemfile::private_key(&mut io::BufReader::new(fs_err::File::open(key)?))?
-        .context("Missing private key")?;
+    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+
+    let certificates = CertificateDer::pem_file_iter(cert)
+        .with_context(|| format!("Opening TLS certificate chain {cert}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .context("Reading TLS certificate chain")?;
+    let key = PrivateKeyDer::from_pem_file(key)
+        .with_context(|| format!("Reading TLS private key {key}"))?;
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
@@ -161,10 +165,7 @@ impl Gateway {
         Ok(gateway)
     }
     pub(super) fn in_use(&self) -> bool {
-        self.auth
-            .lock()
-            .map(|mut auth| auth.in_use())
-            .unwrap_or(true)
+        self.auth.lock().map_or(true, |mut auth| auth.in_use())
     }
 
     pub fn admin(&self, args: &[String], workspace: u64) -> Result<String> {
@@ -199,7 +200,7 @@ impl Gateway {
                 );
                 Ok(format!("{}/#open={}", self.origin, auth.launch(workspace)))
             }
-            ["web-invite"] | ["web-invite-details"] => {
+            ["web-invite" | "web-invite-details"] => {
                 ensure!(
                     self.network,
                     "Pairing links require a network HTTPS address"
@@ -463,7 +464,7 @@ mod tests {
     fn one_click_login_requires_exact_local_listener_and_expected_workspace() {
         let start = |extra: &[&str]| {
             let mut args = vec!["--web".into(), "127.0.0.1:0".into()];
-            args.extend(extra.iter().map(|s| s.to_string()));
+            args.extend(extra.iter().map(std::string::ToString::to_string));
             Gateway::start(&args, mpsc::sync_channel(1).0).unwrap()
         };
         let local = start(&[]);

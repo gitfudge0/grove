@@ -106,8 +106,8 @@ impl PreparedItem {
             source,
             detail: std::cell::OnceCell::default(),
             detail_markdown: std::cell::OnceCell::default(),
-            delivery_links: Default::default(),
-            reply_tables: Default::default(),
+            delivery_links: std::cell::OnceCell::default(),
+            reply_tables: std::cell::OnceCell::default(),
             snippet_source_digest: std::cell::OnceCell::default(),
             label_width: std::cell::RefCell::default(),
         }

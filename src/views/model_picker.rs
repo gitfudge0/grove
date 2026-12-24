@@ -228,7 +228,7 @@ pub(super) struct ModelPicker {
     catalog_checked_at: [Instant; 2],
     request_subscriptions: [Option<Subscription>; 2],
     availability: Option<Entity<Availability>>,
-    _availability_subscription: Option<Subscription>,
+    availability_subscription: Option<Subscription>,
     refresh_focus: FocusHandle,
     search: Entity<InputState>,
     cursor: usize,
@@ -356,7 +356,7 @@ impl ModelPicker {
             catalog_checked_at: [Instant::now(); 2],
             request_subscriptions: [None, None],
             availability,
-            _availability_subscription: availability_subscription,
+            availability_subscription,
             refresh_focus: cx.focus_handle(),
             search,
             cursor: 0,
@@ -397,12 +397,12 @@ impl ModelPicker {
     pub(super) fn use_remote(&mut self, session: &Entity<CodexSession>, cx: &mut Context<Self>) {
         self.remote = true;
         self.availability = None;
-        self._availability_subscription = if self.allow_switch {
+        self.availability_subscription = if self.allow_switch {
             fleet::fleet(cx).map(|f| {
                 cx.observe(&f, |this, _, cx| {
                     if !this.passive {
                         this.discover(cx);
-                        cx.notify()
+                        cx.notify();
                     }
                 })
             })
@@ -421,7 +421,7 @@ impl ModelPicker {
     fn remote_models(&mut self, refresh: bool, cx: &mut Context<Self>) {
         if !self.allow_switch {
             if refresh {
-                cx.emit(PickerEvent::RefreshRemote)
+                cx.emit(PickerEvent::RefreshRemote);
             }
             return;
         }
@@ -433,9 +433,9 @@ impl ModelPicker {
         for provider in PROVIDERS {
             let row = &mut self.catalogs[index(provider)];
             if !fleet::catalog::available(provider, cx) {
-                *row = Catalog::Missing
+                *row = Catalog::Missing;
             } else if matches!(row, Catalog::Missing) {
-                *row = Catalog::Unloaded
+                *row = Catalog::Unloaded;
             }
         }
         self.update_provider_groups(cx);
@@ -1593,7 +1593,7 @@ mod tests {
             assert!(!picker.shows_provider(codex::Provider::Claude, cx));
             session.update(cx, |s, cx| {
                 s.state.models = vec![serde_json::json!({"model":"remote-2"})].into();
-                cx.notify()
+                cx.notify();
             });
         });
         draw(cx);
@@ -1794,7 +1794,7 @@ mod tests {
         for delay in [15, 30, 60, 120, 240, 300, 300] {
             schedule.record_failure(now);
             now += Duration::from_secs(delay);
-            assert!(!schedule.due(now - Duration::from_millis(1)));
+            assert!(!schedule.due(now.checked_sub(Duration::from_millis(1)).unwrap()));
             assert!(schedule.due(now));
         }
     }
@@ -2157,7 +2157,7 @@ mod tests {
             picker.update(cx, |picker, cx| {
                 seed(picker);
                 cx.notify();
-            })
+            });
         });
         draw(cx);
         // Pointer favorite activation must not bubble into the enclosing model row.

@@ -210,7 +210,7 @@ fn local_workspace_sidebar() {
                 shell.update(cx, |shell, cx| {
                     shell.open_switcher(w, cx);
                     shell.switcher_input.update(cx, |input, cx| {
-                        input.replace_all(if workspace == 1 { "Grove" } else { "Platform" }, w, cx)
+                        input.replace_all(if workspace == 1 { "Grove" } else { "Platform" }, w, cx);
                     });
                 });
             })

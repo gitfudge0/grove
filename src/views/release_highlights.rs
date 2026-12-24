@@ -448,7 +448,7 @@ impl Render for ReleaseCarousel {
                             this.focus.focus(window, cx);
                         }
                     }
-                    cx.stop_propagation()
+                    cx.stop_propagation();
                 }),
             )
             .child(
@@ -547,15 +547,15 @@ impl Render for ReleaseCarousel {
                             .px(rpx(if compact { SPACE_LG } else { SPACE_2XL }))
                             .pb(rpx(SPACE_2XL))
                             .flex()
-                            .when(stacked, |row| row.flex_col())
-                            .when(!stacked, |row| row.flex_wrap())
+                            .when(stacked, gpui::Styled::flex_col)
+                            .when(!stacked, gpui::Styled::flex_wrap)
                             .gap(rpx(SPACE_SM))
                             .items_center()
                             .justify_between()
                             .child(dots)
                             .child(
                                 div()
-                                    .when(!stacked, |row| row.ml_auto())
+                                    .when(!stacked, gpui::Styled::ml_auto)
                                     .flex()
                                     .gap(rpx(SPACE_SM))
                                     .when(self.index > 0, |row| {

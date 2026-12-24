@@ -55,23 +55,20 @@ impl Removals {
         jobs: &[Job],
     ) -> Result<String> {
         let args = command.iter().map(String::as_str).collect::<Vec<_>>();
-        match args.as_slice() {
-            ["tree-result", id] | ["tree-skip", id] => {
-                if let Some(job) = self.running.get(*id) {
-                    if args[0] == "tree-skip" {
-                        job.skip.store(true, Ordering::Release);
-                    }
-                    return Ok("running".into());
+        if let ["tree-result" | "tree-skip", id] = args.as_slice() {
+            if let Some(job) = self.running.get(*id) {
+                if args[0] == "tree-skip" {
+                    job.skip.store(true, Ordering::Release);
                 }
-                let (_, result) = self
-                    .finished
-                    .iter()
-                    .find(|(key, _)| key == id)
-                    .context("Worktree outcome unknown. Refresh before retrying.")?;
-                result.clone().map_err(anyhow::Error::msg)?;
-                return Ok("done".into());
+                return Ok("running".into());
             }
-            _ => {}
+            let (_, result) = self
+                .finished
+                .iter()
+                .find(|(key, _)| key == id)
+                .context("Worktree outcome unknown. Refresh before retrying.")?;
+            result.clone().map_err(anyhow::Error::msg)?;
+            return Ok("done".into());
         }
         let path = args.get(1).context("Missing repository")?;
         let project = rt
@@ -240,7 +237,7 @@ mod tests {
             (Access::Development, grant.workspace + 1),
         ] {
             assert!(
-                sessions::checked_roots(&rt, &Grant { access, workspace }, &target, &roots)
+                sessions::checked_roots(&rt, &Grant { workspace, access }, &target, &roots)
                     .is_err()
             );
         }

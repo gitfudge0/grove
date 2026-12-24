@@ -34,17 +34,18 @@ pub fn configured() -> bool {
     endpoint().is_some()
 }
 
-fn signing_key(identity: &Identity) -> Ed25519KeyPair {
+fn signing_key(identity: &Identity) -> Result<Ed25519KeyPair> {
     use sha2::{Digest, Sha256};
     let seed = Sha256::new()
         .chain_update(b"grove/relay/registration/1")
         .chain_update(&identity.secret)
         .finalize();
-    Ed25519KeyPair::from_seed_unchecked(&seed).expect("32 byte seed")
+    Ed25519KeyPair::from_seed_unchecked(&seed)
+        .map_err(|_| anyhow::anyhow!("Invalid relay signing key"))
 }
 
-pub fn key(identity: &Identity) -> String {
-    B64.encode(signing_key(identity).public_key().as_ref())
+pub fn key(identity: &Identity) -> Result<String> {
+    Ok(B64.encode(signing_key(identity)?.public_key().as_ref()))
 }
 
 fn open(cancel: &wire::Cancellation) -> Result<(Socket, [u8; 32])> {
@@ -54,7 +55,7 @@ fn open(cancel: &wire::Cancellation) -> Result<(Socket, [u8; 32])> {
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     #[cfg(test)]
     if let Ok(path) = std::env::var("GROVE_TEST_RELAY_CA") {
-        roots.add(std::fs::read(path)?.into())?;
+        roots.add(fs_err::read(path)?.into())?;
     }
     let config =
         ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
@@ -128,7 +129,8 @@ pub(super) fn lookup(bucket: u8) -> Result<Vec<(String, String)>> {
 
 fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Socket> {
     let (mut stream, challenge) = open(&wire::Cancellation::default())?;
-    let signer = signing_key(id);
+    let signer = signing_key(id)?;
+    let public = B64.encode(signer.public_key().as_ref());
     if let Some(bucket) = bucket {
         let hint = format!("{}{}", char::from(bucket), id.public);
         let signature = B64.encode(
@@ -141,11 +143,11 @@ fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Sock
             "B {} {} {} {signature}",
             char::from(bucket),
             id.public,
-            key(id)
+            public
         )?;
     } else {
         let signature = B64.encode(signer.sign(&challenge).as_ref());
-        writeln!(stream, "H {} {signature}", key(id))?;
+        writeln!(stream, "H {public} {signature}")?;
     }
     stream.flush()?;
     expect(&mut stream, b'R')?;
@@ -158,7 +160,7 @@ fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Sock
     while live.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(65) {
         let mut marker = [0];
         match stream.read_exact(&mut marker) {
-            Ok(()) if marker == [b'P'] => return Ok(stream),
+            Ok(()) if marker == *b"P" => return Ok(stream),
             Err(e)
                 if matches!(
                     e.kind(),
@@ -168,7 +170,6 @@ fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Sock
                 if network.changed() {
                     break;
                 }
-                continue;
             }
             _ => break,
         }
@@ -177,7 +178,7 @@ fn register(id: &Identity, live: &AtomicBool, bucket: Option<u8>) -> Result<Sock
 }
 
 pub(super) fn listen(id: Identity, tx: channel::Sender<Event>, live: Arc<AtomicBool>) {
-    run(id, tx, live, None)
+    run(id, tx, live, None);
 }
 pub(super) fn listen_code(
     id: Identity,
@@ -186,7 +187,7 @@ pub(super) fn listen_code(
     bucket: u8,
     generation: String,
 ) {
-    run(id, tx, live, Some((bucket, generation)))
+    run(id, tx, live, Some((bucket, generation)));
 }
 fn run(
     id: Identity,
@@ -228,7 +229,7 @@ fn run(
                     if recovery::generation() != before
                         || started.elapsed() >= Duration::from_secs(50) =>
                 {
-                    delay = 1
+                    delay = 1;
                 }
                 Err(_) => {
                     let mut network = recovery::Network::new();

@@ -12,7 +12,9 @@ struct Sample {
 static SAMPLE: Mutex<Option<Sample>> = Mutex::new(None);
 
 pub(super) fn generation() -> u64 {
-    let mut sample = SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut sample = SAMPLE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let now = SystemTime::now();
     if let Some(previous) = sample.as_ref() {
         if now
@@ -27,7 +29,7 @@ pub(super) fn generation() -> u64 {
     };
     let mut addresses: Vec<_> = interfaces
         .into_iter()
-        .filter(|i| i.is_oper_up())
+        .filter(if_addrs::Interface::is_oper_up)
         .map(|i| i.ip())
         .collect();
     addresses.sort_unstable();

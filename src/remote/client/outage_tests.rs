@@ -4,7 +4,7 @@ use futures::StreamExt;
 fn accept(listener: &TcpListener, host: &Identity) -> Link {
     let mut link = Link::handshake(listener.accept().unwrap().0, host, None).unwrap();
     let code: String = link.get().unwrap();
-    assert!(code.is_empty());
+    assert_eq!(code, "");
     link.put(&Some(Grant {
         workspace: 1,
         access: Access::Development,
@@ -39,7 +39,7 @@ fn repeated_disconnects() {
             rx,
             events,
             control,
-        )
+        );
     });
     let mut times = vec![];
     let mut dropped = None;
@@ -95,7 +95,7 @@ fn retry_during_backoff_retains_monitor() {
             rx,
             events,
             control,
-        )
+        );
     });
     drop(accept(&listener, &host));
     while let Some(update) = block_on(updates.next()) {
@@ -155,7 +155,7 @@ fn remote_history_pending_errors_and_recovery_publish_once_per_poll() {
             rx,
             events,
             Arc::default(),
-        )
+        );
     });
     let mut link = accept(&listener, &host);
     link.put(&Response::State(Box::default())).unwrap();
@@ -258,7 +258,7 @@ fn fresh_route_interrupts_silent_saved_handshake() {
             rx,
             events,
             control,
-        )
+        );
     });
     let _silent = stale.accept().unwrap();
     let start = Instant::now();
@@ -271,7 +271,7 @@ fn fresh_route_interrupts_silent_saved_handshake() {
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     && start.elapsed() < Duration::from_secs(16) =>
             {
-                thread::sleep(Duration::from_millis(2))
+                thread::sleep(Duration::from_millis(2));
             }
             Err(e) => panic!("fresh route unavailable after {:?}: {e}", start.elapsed()),
         }
@@ -348,7 +348,7 @@ fn connection_check_waits_for_a_new_authenticated_snapshot() {
             rx,
             events,
             control,
-        )
+        );
     });
     let mut link = accept(&listener, &host);
     let (reply, mut checked) = futures::channel::oneshot::channel();
@@ -400,7 +400,7 @@ fn background_prompt_receipt_preserves_foreground_poll() {
             rx,
             events,
             Arc::default(),
-        )
+        );
     });
     let mut link = accept(&listener, &host);
     link.put(&Response::State(Box::default())).unwrap();

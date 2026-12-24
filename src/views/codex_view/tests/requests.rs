@@ -111,7 +111,7 @@ fn question_grid_reflows_and_preserves_selection_and_context(cx: &mut gpui::Test
                     session.state.questions.push(request.clone());
                     cx.notify();
                 });
-            })
+            });
         });
         draw(cx);
         draw(cx);
@@ -171,7 +171,7 @@ fn question_more_moves_the_answer_list_without_moving_the_footer(cx: &mut gpui::
                 session.state.questions.push(request);
                 cx.notify();
             });
-        })
+        });
     });
     draw(cx);
     draw(cx);

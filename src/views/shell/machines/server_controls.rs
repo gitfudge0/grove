@@ -12,15 +12,13 @@ impl Machines {
         self.service.update(cx, |service, cx| {
             service.direct = state.direct;
             service.host.book = std::mem::take(&mut state.book);
-            service.host.invitation = state.invitation.take().map(|(token, g, seconds)| {
-                (
-                    token,
-                    g,
-                    Instant::now() - std::time::Duration::from_secs(seconds),
-                )
+            service.host.invitation = state.invitation.take().and_then(|(token, g, seconds)| {
+                let created =
+                    Instant::now().checked_sub(std::time::Duration::from_secs(seconds))?;
+                Some((token, g, created))
             });
             service.server = state;
-            cx.notify()
+            cx.notify();
         });
         cx.notify();
     }

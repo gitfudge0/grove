@@ -82,7 +82,7 @@ impl Shell {
                 .child(label(format!("Open {name}")))
         })
         .on_click(cx.listener(move |this, _, w, cx| {
-            this.open_switcher_target(SwitchTarget::Workspace(id), id, w, cx)
+            this.open_switcher_target(SwitchTarget::Workspace(id), id, w, cx);
         }))
     }
 
@@ -156,11 +156,11 @@ impl Shell {
                                 .px(rpx(SPACE_MD))
                                 .child(icon("folder", ICON_SM, c::FG_DIM()))
                                 .child(label(ws.name.clone()))
-                                .on_click(
-                                    cx.listener(move |this, _, w, cx| {
-                                        this.preview(Some(id), w, cx)
-                                    }),
-                                ),
+                                .on_click(cx.listener(
+                                    move |this, _, w, cx| {
+                                        this.preview(Some(id), w, cx);
+                                    },
+                                )),
                             )
                             .when(width >= MODAL_W_LG, |pair| {
                                 pair.child(self.open_workspace_button(id, false, cx))
@@ -288,7 +288,7 @@ impl Shell {
             .child(label(name))
             .on_click(cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
-                this.preview(Some(id), w, cx)
+                this.preview(Some(id), w, cx);
             }));
             top = top.child(ws);
             if let Some(age) = row.age {
@@ -526,7 +526,7 @@ impl Shell {
             .px(rpx(SPACE_LG))
             .pb(rpx(SPACE_LG));
         if rows.is_empty() {
-            list = list.child(self.empty_results(results.empty_workspace, cx))
+            list = list.child(self.empty_results(results.empty_workspace, cx));
         }
         let mut last = None;
         for (i, row) in rows.into_iter().enumerate() {
@@ -613,7 +613,7 @@ impl Shell {
                             .when(!narrow, |el| el.child("Computers"))
                             .on_click(cx.listener(|this, _, w, cx| {
                                 this.close_switcher(w, cx);
-                                this.open_machines(w, cx)
+                                this.open_machines(w, cx);
                             })),
                     )
                     .child(

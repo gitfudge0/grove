@@ -1192,6 +1192,6 @@ fn reference_codex_early_and_late_echoes_restore_only_the_matching_turn() {
         history["content"][0]["text"] = json!("> independent quote");
         ReferenceDraft::preserve_echo(&mut history, item);
         assert_eq!(item_text(&history), "> independent quote");
-        assert!(actor.reference_echoes.is_empty());
+        assert_eq!(actor.reference_echoes, [] as [(String, String, String); 0]);
     }
 }

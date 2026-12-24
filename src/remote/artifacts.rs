@@ -58,7 +58,7 @@ pub enum Reply {
     },
     Chunk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        plan: Option<plan::Plan>,
+        plan: Option<Box<plan::Plan>>,
         id: String,
         offset: usize,
         data: String,
@@ -316,7 +316,7 @@ impl Transfer {
                 download.next = (offset + CHUNK).min(total);
                 let reply = Reply::Chunk {
                     plan: if download.next == total {
-                        download.plan.take()
+                        download.plan.take().map(Box::new)
                     } else {
                         None
                     },
@@ -448,7 +448,7 @@ mod tests {
         );
         saved.items.push(json!({"id":"msg","type":"agentMessage","text":"<grove-review-summary>Done\nDeliverable: [Sample](sample.txt)</grove-review-summary>"}));
         let bytes = vec![42; CHUNK + 13];
-        std::fs::write(&path, &bytes).unwrap();
+        fs_err::write(&path, &bytes).unwrap();
         let mut transfer = Transfer::default();
         let full = Access::Development;
         let Reply::List { rows, .. } = transfer
@@ -484,7 +484,7 @@ mod tests {
         };
         assert_eq!(total, bytes.len());
         assert_eq!(sha256, <[u8; 32]>::from(Sha256::digest(&bytes)));
-        std::fs::remove_file(&path).unwrap();
+        fs_err::remove_file(&path).unwrap();
         assert!(read(full, usize::MAX).is_err());
         let Reply::Chunk { data, .. } = read(full, CHUNK).unwrap() else {
             panic!()

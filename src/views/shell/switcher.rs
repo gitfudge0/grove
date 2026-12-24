@@ -313,7 +313,7 @@ impl Shell {
             "escape" if self.switcher_preview_workspace.is_some() => self.preview(None, window, cx),
             "escape" => self.close_switcher(window, cx),
             "backspace" if !modified && !event.is_held && self.can_clear_scope() => {
-                self.preview(None, window, cx)
+                self.preview(None, window, cx);
             }
             "left" | "right" if !modified => self.step_workspace(key.key == "right", window, cx),
             "up" | "down" if !modified => {

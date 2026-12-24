@@ -54,11 +54,11 @@ fn development_version(base: &str) -> Option<String> {
 }
 
 pub fn emit() {
-    let base = std::env::var("CARGO_PKG_VERSION").expect("Cargo package version");
+    let base = env!("CARGO_PKG_VERSION");
     let version = if base.ends_with("-dev") {
-        development_version(&base).unwrap_or_else(|| format!("{base} (revision unknown)"))
+        development_version(base).unwrap_or_else(|| format!("{base} (revision unknown)"))
     } else {
-        base
+        base.to_owned()
     };
     println!("cargo:rustc-env=GROVE_BUILD_VERSION={version}");
 }

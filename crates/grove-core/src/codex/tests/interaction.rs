@@ -361,7 +361,10 @@ fn async_question_metadata_survives_completion_and_history_without_duplicates() 
         .questions
         .iter()
         .all(|question| question.allow_custom));
-    assert!(request.questions[1].options.is_empty());
+    assert_eq!(
+        request.questions[1].options,
+        [] as [crate::provider::QuestionOption; 0]
+    );
     state.apply(&json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}));
     assert_eq!(state.status, Status::Waiting);
     assert_eq!(state.questions.len(), 1);
@@ -371,7 +374,7 @@ fn async_question_metadata_survives_completion_and_history_without_duplicates() 
     state.resolve_async_question(&json!("async-question"));
     state.apply(&message);
     state.restore_async_questions();
-    assert!(state.questions.is_empty());
+    assert_eq!(state.questions, [] as [crate::provider::QuestionRequest; 0]);
 }
 
 #[test]
@@ -380,7 +383,7 @@ fn async_questions_reject_invalid_metadata_and_survive_unrelated_user_reply() {
     let mut message = async_question_message();
     message["params"]["item"]["questions"][0]["options"] = json!(["All", "All"]);
     state.apply(&message);
-    assert!(state.questions.is_empty());
+    assert_eq!(state.questions, [] as [crate::provider::QuestionRequest; 0]);
     state.apply(&async_question_message());
     state.apply(&json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"userMessage","id":"reply","content":[{"type":"text","text":"All"}]}}}));
     assert_eq!(state.questions.len(), 1);
@@ -468,7 +471,10 @@ fn async_question_answers_use_user_input_preserve_draft_and_retry() {
     actor
         .message(json!({"id":retry["id"],"result":{"turn":{"id":"turn-2"}}}))
         .unwrap();
-    assert!(actor.state.questions.is_empty());
+    assert_eq!(
+        actor.state.questions,
+        [] as [crate::provider::QuestionRequest; 0]
+    );
     assert_eq!(actor.state.turn_id.as_deref(), Some("turn-2"));
     // Responses are displayed with their roles intact, including after a saved-session reload.
     let echo = sent["params"]["input"][0]["text"].as_str().unwrap();
@@ -506,7 +512,10 @@ fn async_question_answers_use_user_input_preserve_draft_and_retry() {
         .action(Action::AnswerQuestions(json!("dismiss"), None))
         .unwrap();
     actor.message(new_question).unwrap();
-    assert!(actor.state.questions.is_empty());
+    assert_eq!(
+        actor.state.questions,
+        [] as [crate::provider::QuestionRequest; 0]
+    );
     assert!(
         actor.pending.is_empty(),
         "dismissal must not send a provider RPC"
@@ -615,7 +624,10 @@ fn question_requests_roundtrip_grouped_answers_and_expire() {
     assert!(!serde_json::to_string(&actor.state.saved)
         .unwrap()
         .contains("question_answer_acks"));
-    assert!(actor.state.questions.is_empty());
+    assert_eq!(
+        actor.state.questions,
+        [] as [crate::provider::QuestionRequest; 0]
+    );
     assert!(actor
         .action(Action::AnswerQuestions(json!(81), None))
         .is_err());
@@ -641,7 +653,10 @@ fn question_requests_roundtrip_grouped_answers_and_expire() {
         .is_err());
     actor.message(json!({"id":84,"method":"item/tool/requestUserInput","params":{"threadId":"thread-1","turnId":"turn-1","questions":[{"id":"q","question":"Continue?"}]}})).unwrap();
     actor.message(json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}})).unwrap();
-    assert!(actor.state.questions.is_empty());
+    assert_eq!(
+        actor.state.questions,
+        [] as [crate::provider::QuestionRequest; 0]
+    );
     assert!(actor
         .action(Action::AnswerQuestions(json!(84), None))
         .is_err());

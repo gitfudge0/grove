@@ -154,7 +154,7 @@ impl Manager {
             .group("neutral-control")
             .cursor_pointer()
             .gap(rpx(SPACE_SM))
-            .when(compact, |d| d.w_full())
+            .when(compact, gpui::Styled::w_full)
             .when(!compact, |d| {
                 let reserved = rpx(SEARCH_AND_GUTTERS).to_pixels(w.rem_size());
                 d.max_w(
@@ -171,7 +171,7 @@ impl Manager {
                 div()
                     .min_w_0()
                     .truncate()
-                    .when(compact, |d| d.flex_1())
+                    .when(compact, gpui::Styled::flex_1)
                     .child(selected.to_owned()),
             )
             .child(icon("chev-down", ICON_SM, c::FG_DIM()).flex_shrink_0())
@@ -179,12 +179,12 @@ impl Manager {
         div()
             .flex()
             .flex_shrink_0()
-            .when(compact, |d| d.flex_col())
+            .when(compact, gpui::Styled::flex_col)
             .gap(rpx(SPACE_LG))
             .child(
                 search(&self.search, "Search worktrees", w, cx)
                     .debug_selector(|| "worktree-search".into())
-                    .when(!compact, |d| d.flex_1()),
+                    .when(!compact, gpui::Styled::flex_1),
             )
             .child(picker)
     }
@@ -232,8 +232,8 @@ impl Manager {
             .flex()
             .items_center()
             .gap(rpx(SPACE_LG))
-            .when(stacked(w), |d| d.w_full())
-            .when(!stacked(w), |d| d.flex_1())
+            .when(stacked(w), gpui::Styled::w_full)
+            .when(!stacked(w), gpui::Styled::flex_1)
             .child(icon("folder", ICON_MD, c::FG_DIM()).flex_shrink_0())
             .child(
                 div()
@@ -295,7 +295,7 @@ impl Manager {
                 .disabled(main.is_none() || self.waiting)
                 .on_click(cx.listener(move |s, _, w, cx| {
                     if let Some(t) = main.clone() {
-                        s.review(Sheet::Create(t), w, cx)
+                        s.review(Sheet::Create(t), w, cx);
                     }
                 })),
             )
@@ -353,7 +353,7 @@ impl Manager {
                     .child(count(format!("+{}", change_count(a)), c::STATUS_SUCCESS()))
                     .child(count(format!("−{}", change_count(d)), c::STATUS_ERROR()))
                     .on_click(cx.listener(move |s, _, w, cx| {
-                        s.show(Sheet::Files(tree.clone(), files.clone()), w, cx)
+                        s.show(Sheet::Files(tree.clone(), files.clone()), w, cx);
                     })),
                 )
             }
@@ -390,7 +390,7 @@ impl Manager {
         let status = self.changes(index, &t, narrow, cx);
         let mut identity = div()
             .when(stacked(w), |d| d.w_full().flex_none())
-            .when(!stacked(w), |d| d.flex_1())
+            .when(!stacked(w), gpui::Styled::flex_1)
             .min_w_0()
             .flex()
             .flex_col()
@@ -484,11 +484,9 @@ impl Manager {
                         .tab_index(0)
                         .focus_visible(|s| s.bg(c::BG_HOVER()))
                         .child(icon("trash", ICON_MD, c::FG_DIM()))
-                        .on_click(
-                            cx.listener(move |s, _, w, cx| {
-                                s.review(Sheet::Remove(t.clone()), w, cx)
-                            }),
-                        ),
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.review(Sheet::Remove(t.clone()), w, cx);
+                        })),
                     )
                 }),
         )
@@ -543,7 +541,7 @@ impl Render for Manager {
             self.short_hints = stacked(w);
             for (input, hint) in [(&self.search, SEARCH_HINT), (&self.filter, PROJECT_HINT)] {
                 input.update(cx, |i, cx| {
-                    i.set_placeholder(if self.short_hints { "Search" } else { hint }, w, cx)
+                    i.set_placeholder(if self.short_hints { "Search" } else { hint }, w, cx);
                 });
             }
         }
@@ -611,10 +609,12 @@ impl Render for Manager {
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
                 if e.keystroke.key == "escape" {
                     s.cancel(w, cx);
-                    cx.stop_propagation()
+                    cx.stop_propagation();
                 }
             }))
             .child(body)
-            .when(self.sheet.is_some(), |d| d.child(self.overlay(w, cx)))
+            .when_some(self.sheet.as_ref(), |d, sheet| {
+                d.child(self.overlay(sheet, w, cx))
+            })
     }
 }

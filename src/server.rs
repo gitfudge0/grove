@@ -348,7 +348,7 @@ mod tests {
         let inspect = Request {
             op: Op::Inspect,
             id: String::new(),
-            target: Default::default(),
+            target: crate::remote::Target::default(),
         };
         let mut first = connect(code).unwrap();
         let Response::State(state) = first.call(&inspect).unwrap() else {
@@ -378,7 +378,7 @@ mod tests {
             second.call(&Request {
                 op: Op::Launch("Terminal".into()),
                 id: super::remote::random(),
-                target: Default::default()
+                target: crate::remote::Target::default()
             }),
             Ok(Response::Error(_))
         ));

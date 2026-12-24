@@ -860,5 +860,5 @@ fn retain_freeform_decisions_and_unmatched_recaps() {
     );
     let recap = "# Re: Design\n\n## Decisions\n1. Roll out?\n   → **Today**\n";
     assert_eq!(document_notes(recap, false).len(), 1);
-    assert!(document_notes(recap, true).is_empty());
+    assert_eq!(document_notes(recap, true), [] as [(String, String); 0]);
 }

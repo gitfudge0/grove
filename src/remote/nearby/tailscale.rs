@@ -50,7 +50,11 @@ pub(super) fn peers() -> Vec<Ipv4Addr> {
             continue;
         };
         // Drain stdout concurrently so a large status cannot fill the pipe.
-        let stdout = child.stdout.take().unwrap();
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            continue;
+        };
         let reader = std::thread::spawn(move || {
             use std::io::Read;
             let mut buf = Vec::new();
@@ -114,15 +118,19 @@ pub(super) fn current() -> Vec<Ipv4Addr> {
         updated: None,
         busy: false,
     });
-    let mut cache = CACHE.lock().unwrap();
-    let age = cache.updated.map(|t| t.elapsed()).unwrap_or(Duration::MAX);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let age = cache.updated.map_or(Duration::MAX, |t| t.elapsed());
     if !cache.busy && age >= Duration::from_secs(5) {
         cache.busy = true;
         if std::thread::Builder::new()
             .name("grove-peer-refresh".into())
             .spawn(|| {
                 let value = peers();
-                *CACHE.lock().unwrap() = Cache {
+                *CACHE
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Cache {
                     value,
                     updated: Some(Instant::now()),
                     busy: false,

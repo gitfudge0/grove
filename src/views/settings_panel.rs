@@ -312,7 +312,7 @@ impl SettingsPanel {
             open: false,
             page: Page::Settings,
             category: Category::General,
-            web: Default::default(),
+            web: web_access::State::default(),
             canvas_width: Rc::new(Cell::new(None)),
             category_rail_focus: Category::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             category_rail_scroll: ScrollHandle::new(),
@@ -505,7 +505,7 @@ impl SettingsPanel {
         self.category_menu = None;
         self.category_menu_subscription = None;
         self.project_action_return = None;
-        self.web = Default::default();
+        self.web = web_access::State::default();
         self.open = false;
         self.clear_creation();
         self.project_reveal = None;
@@ -598,7 +598,7 @@ impl SettingsPanel {
             cx.emit(SettingsPanelEvent::Machines);
             return;
         }
-        self.web = Default::default();
+        self.web = web_access::State::default();
         self.category = category;
         self.watch_web(cx);
         self.nested_return_focus = None;

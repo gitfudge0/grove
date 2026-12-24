@@ -5,6 +5,7 @@ use grove_core::{
     agent::Agent,
     provider::{self, Action},
 };
+use std::fmt::Write as _;
 
 fn can_finish(access: Access, native: bool) -> bool {
     access == Access::Development || (native && access == Access::Agents)
@@ -78,8 +79,8 @@ impl Host {
             project, checkout, ..
         } = &req.op
         {
-            t.project = project.clone();
-            t.checkout = checkout.clone();
+            t.project.clone_from(project);
+            t.checkout.clone_from(checkout);
             t.session = 0;
         }
         let rt = runtime.read(cx);
@@ -155,10 +156,10 @@ impl Host {
                 for wt in rt.tree.read(cx).worktrees_for_project(idx, active) {
                     if wt.path == p.path {
                         if !wt.branch.is_empty() {
-                            trees[0].1 = wt.branch.clone()
+                            trees[0].1.clone_from(&wt.branch);
                         }
                     } else {
-                        trees.push((wt.path.clone(), wt.branch.clone()))
+                        trees.push((wt.path.clone(), wt.branch.clone()));
                     }
                 }
                 s.checkouts.insert(p.path.clone(), trees);
@@ -188,7 +189,7 @@ impl Host {
             if grant.access >= Access::Agents && crate::runtime::native_codex_enabled(store, None) {
                 for (agent, name) in [(Agent::Codex, "Codex"), (Agent::Claude, "Claude")] {
                     if agent.available() && !rt.provider_updates.read(cx).is_updating(agent) {
-                        s.agents.push(name.into())
+                        s.agents.push(name.into());
                     }
                 }
             }
@@ -229,7 +230,7 @@ impl Host {
                             .take(100)
                         {
                             if !models.iter().any(|v| v == name) {
-                                models.push(name.to_owned())
+                                models.push(name.to_owned());
                             }
                         }
                     }
@@ -237,9 +238,7 @@ impl Host {
                 let title = session
                     .and_then(|s| s.saved.title.clone())
                     .unwrap_or_else(|| m.label.clone());
-                let project = owner_of(&m.wt_path)
-                    .map(|p| p.path.clone())
-                    .unwrap_or_default();
+                let project = owner_of(&m.wt_path).map_or_default(|p| p.path.clone());
                 let branch = s
                     .checkouts
                     .get(&project)
@@ -323,7 +322,10 @@ impl Host {
                 let history_allowed = owner_of(&t.checkout).is_some_and(|p| p.path == t.project)
                     && native.read(cx).state.saved.cwd == t.checkout;
                 if history_allowed && !native.read(cx).history_ready() {
-                    native.update(cx, |session, cx| session.load_remote_history(cx));
+                    native.update(
+                        cx,
+                        super::super::entities::codex_session::CodexSession::load_remote_history,
+                    );
                 }
                 let session = native.read(cx);
                 let snap = &session.state;
@@ -385,15 +387,16 @@ impl Host {
                 lines.reverse();
                 s.text = format!("{}\n\n{}", snap.session_status(), lines.join("\n\n"));
                 if let Some(error) = &snap.error {
-                    s.text.push_str(&format!("\n{error}"));
+                    let _ = write!(s.text, "\n{error}");
                 }
                 if let Some(tasks) = grove_core::tasks::current(&snap.saved.items) {
                     for task in tasks.tasks.iter().take(64) {
-                        s.text.push_str(&format!(
+                        let _ = write!(
+                            s.text,
                             "\n{} · {}",
                             task.status.as_str(),
                             task.step.chars().take(256).collect::<String>()
-                        ));
+                        );
                     }
                 }
                 if grant.access >= Access::Agents {
@@ -405,9 +408,9 @@ impl Host {
                         };
                         let detail = serde_json::to_string_pretty(details)?;
                         if detail.len() <= 16384 && !details.is_null() {
-                            s.approval = Some((snap.interaction_epoch, a["id"].clone(), detail))
+                            s.approval = Some((snap.interaction_epoch, a["id"].clone(), detail));
                         } else {
-                            s.text.push_str("\nReview approval on host.")
+                            s.text.push_str("\nReview approval on host.");
                         }
                     }
                     if let Some(q) = snap.questions.first() {
@@ -428,7 +431,7 @@ impl Host {
                                 ),
                             ));
                         } else {
-                            s.text.push_str("\nAnswer this request on the host.")
+                            s.text.push_str("\nAnswer this request on the host.");
                         }
                     }
                 }
@@ -472,7 +475,7 @@ impl Host {
                         let response = connection
                             .history
                             .lock()
-                            .unwrap_or_else(|e| e.into_inner())
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .serve(scope, access, base, offset, child_deltas, snapshot.as_ref())
                             .unwrap_or_else(|e| Response::Error(e.to_string()));
                         let _ = reply.send(response);
@@ -543,7 +546,7 @@ impl Host {
                             reservation,
                         },
                         cx,
-                    )
+                    );
                 });
             }
             Op::Plan(token, artifacts::plan::Command::Change(action)) => {
@@ -767,7 +770,12 @@ impl Host {
                         && owner_of(&t.checkout).is_some_and(|p| p.path == t.project),
                     "Checkout unavailable"
                 );
-                archive::dispatch(runtime, grant, connection, t, req.id, request, reply, cx);
+                let query = archive::Query {
+                    target: t,
+                    operation: req.id,
+                    request,
+                };
+                archive::dispatch(runtime, grant, connection, query, reply, cx);
                 return Ok(None);
             }
             Op::Artifacts(request) => {
@@ -827,7 +835,7 @@ impl Host {
                             let active = rt.state.read(cx).proj_idx();
                             rt.tree.update(cx, |tree, cx| {
                                 tree.register_project_worktrees(idx, active, inventory);
-                                cx.notify()
+                                cx.notify();
                             });
                         });
                     }
@@ -937,7 +945,7 @@ impl Host {
                                         .collect();
                                     if let Ok(mut catalogs) = catalogs.lock() {
                                         if catalogs.len() >= 32 {
-                                            catalogs.clear()
+                                            catalogs.clear();
                                         }
                                         catalogs.insert(key, names);
                                     }
@@ -1054,7 +1062,7 @@ impl Host {
                                         }
                                         Err(error)=>{
                                             session.state.error = Some(error);
-                                            cx.notify()
+                                            cx.notify();
                                         }
                                     }
                                     true
@@ -1108,7 +1116,7 @@ impl Host {
                         owner_of(checkout).is_some_and(|owner| owner.path == p.path),
                         "Checkout unavailable"
                     );
-                    t.checkout = checkout.clone();
+                    t.checkout.clone_from(checkout);
                 }
                 let terminal = matches!(&req.op,Op::Launch(name) if name=="Terminal")
                     || matches!(&req.op, Op::Snippet { .. });
@@ -1240,10 +1248,10 @@ impl Host {
                     cx.background_executor()
                         .spawn(async move {
                             let response = TerminalFrame::tmux(&name, rows, cols, offset)
-                                .map(Response::TerminalPage)
-                                .unwrap_or_else(|| {
-                                    Response::Error("No earlier tmux output available.".into())
-                                });
+                                .map_or_else(
+                                    || Response::Error("No earlier tmux output available.".into()),
+                                    Response::TerminalPage,
+                                );
                             if connection.active() {
                                 let _ = reply.send(response);
                             }

@@ -171,7 +171,7 @@ fn worktree_manager_snapshots() {
                         "remove" => {
                             s.cancel(w, cx);
                             s.show(Sheet::Remove(s.projects[1].trees[1].clone()), w, cx);
-                            s.revision = Some("revision".into())
+                            s.revision = Some("revision".into());
                         }
                         "long" => {
                             s.cancel(w, cx);
@@ -187,7 +187,7 @@ fn worktree_manager_snapshots() {
                         }
                         _ => {}
                     }
-                    cx.notify()
+                    cx.notify();
                 });
             })
             .unwrap();
@@ -547,7 +547,7 @@ fn worktrees_check_one_visible_row_at_a_time_and_keep_project_actions(
             m.scroll
                 .scroll_to_item_strict(10, gpui::ScrollStrategy::Top);
             cx.notify();
-        })
+        });
     });
     draw(cx);
     assert_eq!(cx.debug_bounds("worktree-new-1-true"), Some(heading));
@@ -581,7 +581,7 @@ fn manager_preserves_current_choice_until_use(cx: &mut gpui::TestAppContext) {
         page.update(cx, |s, cx| {
             let target = s.projects[1].trees[0].clone();
             s.review(Sheet::Create(target), w, cx);
-        })
+        });
     });
     let (_, client::Job::WorktreeRevision(target, tx)) = rx.try_recv().unwrap() else {
         panic!("expected revision read")
@@ -598,7 +598,7 @@ fn manager_preserves_current_choice_until_use(cx: &mut gpui::TestAppContext) {
             assert!(hub.read(cx).choices["test"].target == s.current);
             let target = s.projects[1].trees[2].clone();
             s.review(Sheet::Remove(target), w, cx);
-        })
+        });
     });
     let (_, client::Job::WorktreeRevision(checkout, send)) = rx.try_recv().unwrap() else {
         panic!("missing removal review")
@@ -610,7 +610,7 @@ fn manager_preserves_current_choice_until_use(cx: &mut gpui::TestAppContext) {
         page.update(cx, |s, cx| {
             s.submit(cx);
             s.submit(cx);
-        })
+        });
     });
     let (_, client::Job::Command(request)) = rx.try_recv().unwrap() else {
         panic!("missing removal request")
@@ -627,7 +627,7 @@ fn manager_preserves_current_choice_until_use(cx: &mut gpui::TestAppContext) {
                 w,
                 cx,
             );
-            cx.notify()
+            cx.notify();
         });
     });
     cx.run_until_parked();
@@ -638,7 +638,7 @@ fn manager_preserves_current_choice_until_use(cx: &mut gpui::TestAppContext) {
             let target = s.projects[1].trees[2].clone();
             s.choose(&target, w, cx);
             assert!(target.matches(&hub.read(cx).choices["test"].target));
-        })
+        });
     });
     cx.run_until_parked();
 }

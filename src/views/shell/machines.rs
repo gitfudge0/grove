@@ -87,7 +87,7 @@ impl Service {
         Self {
             toast,
             host,
-            server: Default::default(),
+            server: local::Sharing::default(),
             tx,
             beacon: None,
             code: None,
@@ -100,7 +100,7 @@ impl Shell {
     pub(super) fn open_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar.update(cx, |s, cx| {
             s.connected = None;
-            cx.notify()
+            cx.notify();
         });
         if self.machines.is_none() {
             let service = if let Some(f) = fleet::fleet(cx) {
@@ -134,7 +134,7 @@ impl Shell {
         self.machine_return = window.focused(cx);
         self.machines_open = true;
         if let Some(panel) = &self.machines {
-            panel.read(cx).focus.clone().focus(window, cx)
+            panel.read(cx).focus.clone().focus(window, cx);
         }
         cx.notify();
     }
@@ -334,13 +334,13 @@ impl Machines {
     ) -> Self {
         cx.observe(&service, |this: &mut Self, _, cx| {
             this.refresh_countdown(cx);
-            cx.notify()
+            cx.notify();
         })
         .detach();
         if let Some(fleet) = fleet::fleet(cx) {
             cx.observe(&fleet, |this: &mut Self, _, cx| {
                 if !this.managed && this.page == Page::Hub && this.key.is_empty() {
-                    cx.notify()
+                    cx.notify();
                 }
             })
             .detach();
@@ -405,11 +405,11 @@ impl Machines {
                         Op::Prompt(text)
                     };
                     if let Err(err) = this.action(Ui::Call(op), w, cx) {
-                        this.status = err.to_string()
+                        this.status = err.to_string();
                     }
                 }
             }
-            cx.notify()
+            cx.notify();
         })
         .detach();
         // Never reuse a draft as a different operation's argument.
@@ -431,9 +431,9 @@ impl Machines {
             header_insets: None,
             side_chat_open: false,
             artifact_navigation: None,
-            artifacts: Default::default(),
+            artifacts: artifact_panel::Panel::default(),
             archive: None,
-            agent_panel: Default::default(),
+            agent_panel: agent_panel::AgentPanel::default(),
             checkout_open: false,
             session_width: None,
             checkout_width_override: false,
@@ -494,12 +494,12 @@ impl Machines {
             result: None,
             checkout_page: None,
             awaiting_checkout: false,
-            screen: Default::default(),
+            screen: terminal_panel::Screen::default(),
             pending: None,
             pending_artifact: None,
             pending_workspace: None,
             closing_session: None,
-            comment_roots: Default::default(),
+            comment_roots: HashMap::default(),
             closing_comments: None,
             confirm: None,
             drafts: HashMap::new(),
@@ -617,7 +617,7 @@ impl Machines {
         self.phase = LinkPhase::Connecting;
         self.worker = None;
         self.archive = None;
-        self.artifacts = Default::default();
+        self.artifacts = artifact_panel::Panel::default();
         self.conversations.clear();
         if let Some(d) = self
             .draft
@@ -639,7 +639,7 @@ impl Machines {
         self.show_diagnostic = false;
         self.online = false;
         self.state = State::default();
-        self.screen = Default::default();
+        self.screen = terminal_panel::Screen::default();
         self.target = Target::default();
         self.awaiting_checkout = false;
         self.checkout_page = None;
@@ -663,8 +663,8 @@ impl Machines {
         cx: &mut Context<Self>,
     ) {
         self.disconnect(w, cx);
-        self.routes = routes.clone();
-        self.key = key.clone();
+        self.routes.clone_from(&routes);
+        self.key.clone_from(&key);
         self.target = self.positions.get(&key).cloned().unwrap_or_default();
         if key == local::KEY {
             self.target.local_workspace = Some(
@@ -852,7 +852,7 @@ impl Machines {
             Update::Artifact(id, reply) => self.artifact_reply(id, reply, cx),
             Update::Connected(route, access, connection) => {
                 self.archive = None;
-                self.artifacts = Default::default();
+                self.artifacts = artifact_panel::Panel::default();
                 self.online = false;
                 self.phase = LinkPhase::Syncing;
                 self.connection = connection;
@@ -861,7 +861,7 @@ impl Machines {
                 self.route = route;
                 self.diagnostic = None;
                 self.show_diagnostic = false;
-                self.screen = Default::default();
+                self.screen = terminal_panel::Screen::default();
                 if self.access != access {
                     self.checkout_page = None;
                     self.result = None;
@@ -918,7 +918,7 @@ impl Machines {
                     cx.notify();
                     Ok::<_, anyhow::Error>(())
                 }) {
-                    self.status = e.to_string()
+                    self.status = e.to_string();
                 } else if !self.separate {
                     let key = self.key.clone();
                     self.disconnect(w, cx);
@@ -948,7 +948,7 @@ impl Machines {
                     fleet::registration::reply(&self.key, &Response::Denied, w, cx);
                 }
                 self.archive = None;
-                self.artifacts = Default::default();
+                self.artifacts = artifact_panel::Panel::default();
                 self.buffer.clear();
                 self.pending_context = None;
                 self.interrupt_artifact_handoff(cx);
@@ -1081,7 +1081,7 @@ impl Machines {
                 }) {
                     self.target.project = path.clone();
                     self.target.checkout = path.clone();
-                    self.restore(w, cx)
+                    self.restore(w, cx);
                 }
                 if self.target.turn != s.turn {
                     self.confirm = None;
@@ -1099,7 +1099,7 @@ impl Machines {
                     }
                     let _ = self.send(Op::Inspect);
                 }
-                self.target.turn = s.turn.clone();
+                self.target.turn.clone_from(&s.turn);
                 if self.key != local::KEY
                     && !s.computer.is_empty()
                     && self.service.read(cx).host.book.names.get(&self.key) != Some(&s.computer)
@@ -1108,7 +1108,7 @@ impl Machines {
                     self.service.update(cx, |service, cx| {
                         service.host.book.names.insert(key, s.computer.clone());
                         let _ = service.host.book.save();
-                        cx.notify()
+                        cx.notify();
                     });
                 }
                 if let Some(d) = self
@@ -1147,7 +1147,7 @@ impl Machines {
                                     && s.session_cards.contains_key(&s.selected)
                                 {
                                     conversation.view.update(cx, |v, cx| {
-                                        v.confirm_remote_target(self.target.clone(), cx)
+                                        v.confirm_remote_target(self.target.clone(), cx);
                                     });
                                     self.conversations
                                         .insert((s.generation.clone(), s.selected), conversation);
@@ -1175,7 +1175,7 @@ impl Machines {
                 {
                     self.screen.sync(s.terminal_frame.as_ref());
                 } else {
-                    self.screen = Default::default();
+                    self.screen = terminal_panel::Screen::default();
                 }
                 self.check_background_prompt(w, cx);
                 if let Some(index) = s
@@ -1200,7 +1200,7 @@ impl Machines {
                     let confirmed = matches!(&response, Response::Done(msg) if !msg.starts_with("Previous action"));
                     if let Some(root) = self.closing_comments.take().filter(|_| confirmed) {
                         self.comment_roots.retain(|_, path| path != &root);
-                        if let Err(error) = std::fs::remove_dir_all(root) {
+                        if let Err(error) = fs_err::remove_dir_all(root) {
                             if error.kind() != std::io::ErrorKind::NotFound {
                                 eprintln!("Could not remove closed session comments: {error}");
                             }
@@ -1280,7 +1280,7 @@ impl Machines {
                     self.status.clear();
                     if let Some(hub) = fleet::fleet(cx) {
                         hub.update(cx, |f, cx| {
-                            f.receive_catalog(&self.key, &self.target.generation, op, result, cx)
+                            f.receive_catalog(&self.key, &self.target.generation, op, result, cx);
                         });
                     }
                     return;
@@ -1337,13 +1337,13 @@ impl Machines {
                                 self.checkout_width_override = false;
                             }
                             self.archive = None;
-                            self.artifacts = Default::default();
+                            self.artifacts = artifact_panel::Panel::default();
                             self.files_open = false;
                             self.checkout_page = None;
                             self.result = None;
                             self.trees.clear();
                             if let Some(Op::Snippet { checkout, .. }) = &sent {
-                                self.target.checkout = checkout.clone();
+                                self.target.checkout.clone_from(checkout);
                                 self.target.revision.clear();
                             }
                             self.target.session = session;
@@ -1351,10 +1351,10 @@ impl Machines {
                             self.state.approval = None;
                             self.state.question = None;
                             self.state.terminal = false;
-                            self.screen = Default::default();
+                            self.screen = terminal_panel::Screen::default();
                             self.restore(w, cx);
                             if let Some(d) = &mut self.draft {
-                                d.session = Some(session)
+                                d.session = Some(session);
                             }
                             self.status.clear();
                             self.online = true;
@@ -1371,9 +1371,9 @@ impl Machines {
                         if matches!(sent, Some(Op::Catalog { .. } | Op::Start { .. })) {
                             if let Some(h) = fleet::fleet(cx) {
                                 h.update(cx, |f, cx| {
-                                    f.note = e.clone();
-                                    cx.notify()
-                                })
+                                    f.note.clone_from(&e);
+                                    cx.notify();
+                                });
                             }
                         }
                         self.buffer.clear();
@@ -1463,7 +1463,7 @@ impl Machines {
                         if !self.buffer.is_empty() {
                             let bytes = std::mem::take(&mut self.buffer);
                             if let Err(error) = self.send(Op::Input(bytes)) {
-                                self.status = error.to_string()
+                                self.status = error.to_string();
                             }
                         }
                         if self
@@ -1481,10 +1481,10 @@ impl Machines {
         }
     }
     fn type_key(&mut self, event: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        use crate::terminal::{clipboard, keys};
         if !self.keyboard.is_focused(w) || !self.online || !self.state.terminal {
             return;
         }
-        use crate::terminal::{clipboard, keys};
         let key = &event.keystroke;
         if key.key == "escape" && key.modifiers.shift {
             self.focus.focus(w, cx);
@@ -1525,16 +1525,16 @@ impl Machines {
             }
             if matches!(self.pending, Some(Op::Input(_))) {
                 if self.buffer.len() + bytes.len() <= 16384 {
-                    self.buffer.extend(bytes)
+                    self.buffer.extend(bytes);
                 } else {
                     self.status = "Input buffer full".into();
                 }
             } else if let Err(e) = self.send(Op::Input(bytes)) {
-                self.status = e.to_string()
+                self.status = e.to_string();
             }
         }
         cx.stop_propagation();
-        cx.notify()
+        cx.notify();
     }
     pub(crate) fn snippet_enabled(&self, target: &Target) -> bool {
         self.matches_session(target) && self.state.parity && self.access == Access::Development
@@ -1609,11 +1609,11 @@ impl Machines {
         mode: grove_core::codex::SubmissionMode,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        use grove_core::codex::SubmissionMode;
         ensure!(
             self.matches_session(target) && self.access >= Access::Agents,
             "Session changed or unavailable"
         );
-        use grove_core::codex::SubmissionMode;
         let op = match mode {
             SubmissionMode::Send => Op::Prompt(draft.prompt.clone()),
             SubmissionMode::Queue | SubmissionMode::Steer => {
@@ -1824,11 +1824,11 @@ impl Machines {
                 self.status.clear();
                 self.number = None;
                 if page == Page::Connect {
-                    self.code_input.read(cx).focus_handle(cx).focus(w, cx)
+                    self.code_input.read(cx).focus_handle(cx).focus(w, cx);
                 }
             }
             Ui::ShowCode => {
-                self.service.update(cx, |s, cx| s.show_code(cx))?;
+                self.service.update(cx, Service::show_code)?;
                 self.status.clear();
                 self.alternatives = false;
             }
@@ -1838,13 +1838,13 @@ impl Machines {
                 if self.page == Page::Connect {
                     if self.alternatives {
                         self.scan(cx);
-                        self.invitation.read(cx).focus_handle(cx).focus(w, cx)
+                        self.invitation.read(cx).focus_handle(cx).focus(w, cx);
                     } else {
                         self.epoch += 1;
                         self.discovery = None;
                         self.found.clear();
                         self.status.clear();
-                        self.code_input.read(cx).focus_handle(cx).focus(w, cx)
+                        self.code_input.read(cx).focus_handle(cx).focus(w, cx);
                     }
                 }
             }
@@ -1946,7 +1946,7 @@ impl Machines {
                 self.status =
                     "Link copied. Paste it on the other computer, then compare numbers.".into();
             }
-            Ui::Advertise => self.service.update(cx, |s, cx| s.advertise(cx))?,
+            Ui::Advertise => self.service.update(cx, Service::advertise)?,
             Ui::Nearby(key, route) => {
                 let computer = self
                     .found
@@ -2001,9 +2001,9 @@ impl Machines {
                     self.disconnect(w, cx);
                 }
                 if self.separate {
-                    w.remove_window()
+                    w.remove_window();
                 } else {
-                    cx.emit(Back)
+                    cx.emit(Back);
                 }
             }
             Ui::Window => {
@@ -2100,7 +2100,7 @@ impl Machines {
                     s.host.book = book;
                     cx.notify();
                     Ok(())
-                })?
+                })?;
             }
             Ui::Route(key) => {
                 let route = self.address.read(cx).value().trim().to_owned();
@@ -2150,7 +2150,7 @@ impl Machines {
                     "Choose another Grove instance"
                 );
                 self.invitation.update(cx, |i, cx| i.set_value("", w, cx));
-                self.connect(key.into(), vec![route], token.into(), w, cx)
+                self.connect(key.into(), vec![route], token.into(), w, cx);
             }
             Ui::Open(key) => {
                 let routes = self
@@ -2209,7 +2209,7 @@ impl Machines {
                     _ => None,
                 };
                 if let Some(field) = field {
-                    field.read(cx).focus_handle(cx).focus(w, cx)
+                    field.read(cx).focus_handle(cx).focus(w, cx);
                 } else {
                     self.focus.focus(w, cx);
                 }
@@ -2267,7 +2267,7 @@ impl Machines {
                 self.checkout_open =
                     checkout_on_selection(&self.target, &target, self.checkout_open);
                 self.archive = None;
-                self.artifacts = Default::default();
+                self.artifacts = artifact_panel::Panel::default();
                 self.files_open = false;
                 if self.key == local::KEY && target.session != self.target.session {
                     // Returning to the previous row before the next poll must
@@ -2286,14 +2286,14 @@ impl Machines {
                 self.state.approval = None;
                 self.state.question = None;
                 self.state.terminal = false;
-                self.screen = Default::default();
+                self.screen = terminal_panel::Screen::default();
             }
             Ui::Call(op) => {
                 if can_send_directly(&op) {
-                    self.send(op)?
+                    self.send(op)?;
                 } else {
                     self.focus.focus(w, cx);
-                    self.confirm = Some(op)
+                    self.confirm = Some(op);
                 }
             }
             Ui::Confirm => {
@@ -2554,7 +2554,7 @@ fn remote_selection_during_send_keeps_receipt_on_source(cx: &mut gpui::TestAppCo
                 view: view.downgrade(),
                 text: "hello".into(),
                 prompt: "hello".into(),
-                selection: Default::default(),
+                selection: std::sync::Arc::default(),
             };
             p.send_draft(draft.clone(), Op::Prompt("hello".into()))
                 .unwrap();
@@ -2608,7 +2608,7 @@ fn remote_selection_during_send_keeps_receipt_on_source(cx: &mut gpui::TestAppCo
                 draft,
                 Op::Start {
                     roots: vec![],
-                    settings: Default::default(),
+                    settings: ModelSettings::default(),
                     agent: "Claude".into(),
                     model: None,
                     prompt: "hello".into(),

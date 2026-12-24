@@ -2,6 +2,7 @@
 //! from the current host checkout before acting on an explicit confirmation.
 use super::*;
 use grove_core::{checkout_git as local, checkout_pr as pr, diff, history};
+use std::fmt::Write as _;
 use std::io::{Seek, SeekFrom};
 
 const ROWS: usize = 50;
@@ -75,7 +76,7 @@ fn relative(root: &Path, name: &str) -> Result<std::path::PathBuf> {
 
 fn directory(root: &Path, name: &str) -> Result<Vec<(String, String)>> {
     let mut rows = Vec::new();
-    for entry in std::fs::read_dir(relative(root, name)?)? {
+    for entry in fs_err::read_dir(relative(root, name)?)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         if !(kind.is_dir() || kind.is_file()) {
@@ -159,7 +160,7 @@ impl Browse {
                     page.text = format!("{width} × {height}");
                     return Ok(page);
                 }
-                let mut file = std::fs::File::open(path)?;
+                let mut file = fs_err::File::open(path)?;
                 ensure!(
                     offset as u64 <= file.metadata()?.len(),
                     "File changed. Reopen it."
@@ -381,7 +382,7 @@ impl Browse {
                         .or_else(|| check["state"].as_str())
                         .filter(|s| !s.is_empty())
                         .unwrap_or("Pending");
-                    page.text.push_str(&format!("\n{name} · {status}"));
+                    let _ = write!(page.text, "\n{name} · {status}");
                 }
                 return Ok(page);
             }
@@ -517,7 +518,7 @@ mod tests {
             let Response::Repository(data, revision, _) = run(&project, &target, op)? else {
                 bail!("Expected a repository response")
             };
-            assert!(revision.is_empty());
+            assert_eq!(revision, "");
             Ok(serde_json::from_str::<CheckoutPage>(&data)?.text)
         })
     }
@@ -532,7 +533,7 @@ mod tests {
         let read = passive_reader(cwd)?;
         assert!(read(Browse::BranchHistory(501)).is_err());
         let name = "one[1]";
-        std::fs::write(root.join(name), "added content")?;
+        fs_err::write(root.join(name), "added content")?;
         git_output(cwd, &["add", "-A"])?;
         git_output(cwd, &["commit", "-m", "first"])?;
         git_output(cwd, &["commit", "--allow-empty", "-m", "second"])?;
@@ -568,16 +569,16 @@ mod tests {
     fn working_files_include_only_checkout_scoped_categories() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().join("repo");
-        std::fs::create_dir(&root)?;
+        fs_err::create_dir(&root)?;
         let _reader = passive_reader(root.to_str().unwrap())?;
-        std::fs::create_dir(root.join(".grove"))?;
+        fs_err::create_dir(root.join(".grove"))?;
         let config = root.join(".grove/change-categories.json");
-        std::fs::write(
+        fs_err::write(
             &config,
             r#"{"rules":[{"path":"src/","category":"docs","subcategory":"Examples"}]}"#,
         )?;
-        std::fs::create_dir(root.join("src"))?;
-        std::fs::write(root.join("src/main.rs"), "fn main() {}")?;
+        fs_err::create_dir(root.join("src"))?;
+        fs_err::write(root.join("src/main.rs"), "fn main() {}")?;
         let page = Browse::WorkingFiles.read(&root, 0)?;
         let decoded: CheckoutPage = serde_json::from_str(&serde_json::to_string(&page)?)?;
         let files: Vec<diff::FileChange> = serde_json::from_str(&decoded.text)?;
@@ -595,7 +596,7 @@ mod tests {
         #[cfg(unix)]
         {
             let outside = temp.path().join("outside");
-            std::fs::rename(&config, &outside)?;
+            fs_err::rename(&config, &outside)?;
             std::os::unix::fs::symlink(outside, config)?;
             assert!(Browse::WorkingFiles.read(&root, 0)?.classifier.is_none());
         }
@@ -609,13 +610,13 @@ mod tests {
         let cwd = root.to_str().unwrap();
         let read = passive_reader(cwd)?;
         for name in ["one[1]", "one1", "untouched"] {
-            std::fs::write(root.join(name), "original\n")?;
+            fs_err::write(root.join(name), "original\n")?;
         }
         git_output(cwd, &["add", "-A"])?;
         git_output(cwd, &["commit", "-m", "first"])?;
-        std::fs::write(root.join("one[1]"), "literal\n")?;
-        std::fs::write(root.join("one1"), "unrelated\n")?;
-        std::fs::write(root.join("new file"), "first\nsecond\n")?;
+        fs_err::write(root.join("one[1]"), "literal\n")?;
+        fs_err::write(root.join("one1"), "unrelated\n")?;
+        fs_err::write(root.join("new file"), "first\nsecond\n")?;
         let files: Vec<diff::FileChange> = serde_json::from_str(&read(Browse::WorkingFiles)?)?;
         assert_eq!(files.len(), 3);
         assert_eq!(files.iter().map(|f| f.added).sum::<u32>(), 4);
@@ -629,7 +630,7 @@ mod tests {
         assert_eq!(hunks[0].lines.last().unwrap().text, "literal");
         assert!(read(Browse::WorkingPatch("untouched".into())).is_err());
         assert!(read(Browse::WorkingPatch("../outside".into())).is_err());
-        std::fs::write(root.join("one[1]"), "original\n")?;
+        fs_err::write(root.join("one[1]"), "original\n")?;
         assert!(read(Browse::WorkingPatch("one[1]".into())).is_err());
         #[cfg(unix)]
         {
@@ -645,7 +646,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         for i in 0..=ROWS {
-            std::fs::write(root.join(format!("file-{i:02}")), "")?;
+            fs_err::write(root.join(format!("file-{i:02}")), "")?;
         }
         let query = Browse::Directory(String::new());
         let first = query.read(root, 0)?;
@@ -654,7 +655,7 @@ mod tests {
         assert_eq!(last.rows.len(), 1);
         assert!(last.next.is_none());
         let full = format!("{}🪵more", "x".repeat(BYTES - 1));
-        std::fs::write(root.join("data"), &full)?;
+        fs_err::write(root.join("data"), &full)?;
         let q = Browse::File("data".into());
         let start = q.read(root, 0)?;
         let end = q.read(root, start.next.unwrap())?;
@@ -676,10 +677,10 @@ mod tests {
         git_output(cwd, &["init", "-b", "main"])?;
         let name = "one[1]";
         for path in [name, "one1"] {
-            std::fs::write(root.join(path), "hello")?;
+            fs_err::write(root.join(path), "hello")?;
         }
         let state = status(cwd)?.1;
-        std::fs::write(root.join(name), "changed")?;
+        fs_err::write(root.join(name), "changed")?;
         assert!(Edit::Stage(name.into()).apply(root, &state).is_err());
         let state = status(cwd)?.1;
         Edit::Stage(name.into()).apply(root, &state)?;
@@ -687,7 +688,10 @@ mod tests {
         let undo = Edit::Unstage(name.into());
         assert!(undo.apply(root, &state).is_err());
         undo.apply(root, &status(cwd)?.1)?;
-        assert!(git_result(local::inspect(root))?.staged_files.is_empty());
+        assert_eq!(
+            git_result(local::inspect(root))?.staged_files,
+            [] as [String; 0]
+        );
         assert!(Edit::Stage(".".into())
             .apply(root, &status(cwd)?.1)
             .is_err());

@@ -290,7 +290,10 @@ fn inline_publication_matches_only_identical_deliveries() {
                 Some("See [details](board.html).\n\n[Other](other.html)")
             );
         }
-        assert!(remote_artifacts(&saved, false)[0].delivery_links.is_empty());
+        assert_eq!(
+            remote_artifacts(&saved, false)[0].delivery_links,
+            [] as [String; 0]
+        );
         fs_err::write(root.path().join("board.html"), "project board.html\n").unwrap();
         assert_eq!(remote_artifacts(&saved, true).len(), 1);
         fs_err::write(root.path().join("board.html"), "changed").unwrap();

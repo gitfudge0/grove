@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub(crate) fn fingerprint(value: &impl Serialize) -> [u8; 32] {
-    Sha256::digest(serde_json::to_vec(value).expect("JSON interaction")).into()
+pub(crate) fn fingerprint(value: &impl Serialize) -> Option<[u8; 32]> {
+    Some(Sha256::digest(serde_json::to_vec(value).ok()?).into())
 }
 
 fn bounded<T: Serialize + Clone>(items: &[T], allowed: impl Fn(&T) -> bool) -> Vec<T> {
@@ -145,7 +145,7 @@ impl Reply {
                 let request = offered
                     .approvals
                     .iter()
-                    .find(|a| a["id"] == id && fingerprint(a) == expected)
+                    .find(|a| a["id"] == id && fingerprint(a) == Some(expected))
                     .context("Approval changed")?;
                 grove_core::controls::approval_response(
                     request,
@@ -174,11 +174,11 @@ impl Reply {
                 let request = offered
                     .forms
                     .iter()
-                    .find(|r| r.id == id && fingerprint(r) == expected)
+                    .find(|r| r.id == id && fingerprint(r) == Some(expected))
                     .context("Form changed")?;
                 match (action.as_str(), content.as_ref()) {
                     ("accept", Some(data)) => {
-                        request.validate_content(data).map_err(anyhow::Error::msg)?
+                        request.validate_content(data).map_err(anyhow::Error::msg)?;
                     }
                     ("cancel" | "decline", None) => {}
                     _ => anyhow::bail!("Invalid form response"),
@@ -320,7 +320,7 @@ mod tests {
             choice: "claude_suggestion_0".into(),
             input: Some(json!({"text":"new"})),
             feedback: None,
-            fingerprint: fingerprint(&approval),
+            fingerprint: fingerprint(&approval).unwrap(),
         };
         assert_eq!(Op::Respond(reply.clone()).access(), Access::Development);
         assert!(reply.clone().action(&s, Access::Agents).is_err());
@@ -335,7 +335,7 @@ mod tests {
             choice: "allow_session".into(),
             input: None,
             feedback: None,
-            fingerprint: fingerprint(&s.approvals[0]),
+            fingerprint: fingerprint(&s.approvals[0]).unwrap(),
         };
         assert!(reply.clone().action(&s, Access::Development).is_err());
         if let Reply::Approval { choice, .. } = &mut reply {
@@ -358,7 +358,10 @@ mod tests {
                 id: json!(10),
                 ..form.clone()
             });
-            assert!(Requests::capture(&s, Access::Agents).forms.is_empty());
+            assert_eq!(
+                Requests::capture(&s, Access::Agents).forms,
+                [] as [grove_core::elicitation::ElicitationRequest; 0]
+            );
             let data = Requests::capture(&s, Access::Development);
             assert_eq!(data.forms.len(), 1);
             assert!(!serde_json::to_string(&data)
@@ -369,7 +372,7 @@ mod tests {
                 id: form.id.clone(),
                 action: "accept".into(),
                 content: Some(content),
-                fingerprint: fingerprint(&form),
+                fingerprint: fingerprint(&form).unwrap(),
             };
             assert!(reply(json!({})).action(&s, Access::Development).is_err());
             assert!(reply(json!({"yes":true}))

@@ -297,6 +297,7 @@ impl DestinationTray {
 }
 impl Render for DestinationTray {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::views::shell::machines::fleet;
         let project = self
             .projects
             .iter()
@@ -336,7 +337,6 @@ impl Render for DestinationTray {
             .flex()
             .flex_wrap()
             .gap(rpx(SPACE_SM));
-        use crate::views::shell::machines::fleet;
         tray = tray.children(fleet::controls(window, cx));
         if fleet::remote(cx) {
             return tray;

@@ -374,8 +374,7 @@ impl Sidebar {
         let checkout = selected_native
             .map(|s| &s.cwd)
             .or_else(|| selected_cli.map(|s| &s.cwd))
-            .map(|cwd| history_checkout_name(cwd, scope.owner(cwd)))
-            .unwrap_or_default();
+            .map_or_default(|cwd| history_checkout_name(cwd, scope.owner(cwd)));
         let project_label = self
             .history_project_filter
             .as_ref()
@@ -953,7 +952,7 @@ impl<'a> HistoryScope<'a> {
         Self {
             store,
             workspace,
-            owners: Default::default(),
+            owners: std::cell::RefCell::default(),
         }
     }
 

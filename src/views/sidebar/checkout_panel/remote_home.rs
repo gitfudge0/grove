@@ -49,14 +49,14 @@ impl Sidebar {
             return;
         };
         let slot = &mut self.checkout_panel.remote_changes;
-        if slot.as_ref().is_none_or(|s| &s.checkout != checkout) {
-            *slot = Some(Changes {
-                checkout: checkout.clone(),
-                result: None,
-                refresh: None,
-            });
+        if slot.as_ref().is_some_and(|s| &s.checkout != checkout) {
+            *slot = None;
         }
-        let changes = slot.as_mut().unwrap();
+        let changes = slot.get_or_insert_with(|| Changes {
+            checkout: checkout.clone(),
+            result: None,
+            refresh: None,
+        });
         if changes.refresh.is_none() {
             let reply = checkout.working_files(cx);
             let owner = checkout.clone();

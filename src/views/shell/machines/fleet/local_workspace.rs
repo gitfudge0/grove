@@ -339,7 +339,7 @@ fn local_navigation_rejects_stale_reads_and_delayed_launches(cx: &mut gpui::Test
             p.state.local_sidebar = Some(local::Sidebar {
                 workspace: 1,
                 others: std::collections::BTreeMap::default(),
-                activity: Default::default(),
+                activity: std::collections::BTreeMap::default(),
                 truncated: false,
             });
             p.state.question = Some((1, serde_json::Value::Null, "first".into()));
@@ -567,7 +567,7 @@ fn local_activity_acknowledges_only_the_displayed_completion(cx: &mut gpui::Test
             );
             p.state.local_sidebar = Some(local::Sidebar {
                 workspace: 1,
-                others: Default::default(),
+                others: std::collections::BTreeMap::default(),
                 truncated: false,
                 activity: [(
                     1,

@@ -61,7 +61,7 @@ fn files(root: &str, name: &str, read: bool) -> Result<String> {
             "Select a text file up to 128 KiB"
         );
         let mut text = String::new();
-        std::fs::File::open(path)?
+        fs_err::File::open(path)?
             .take(131073)
             .read_to_string(&mut text)?;
         ensure!(
@@ -71,7 +71,7 @@ fn files(root: &str, name: &str, read: bool) -> Result<String> {
         return Ok(text);
     }
     let mut names = Vec::new();
-    for entry in std::fs::read_dir(path)?.take(500) {
+    for entry in fs_err::read_dir(path)?.take(500) {
         let e = entry?;
         let ty = e.file_type()?;
         if ty.is_symlink() {
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn disposable_checkout_roundtrip() {
         let dir = std::env::temp_dir().join(random());
-        std::fs::create_dir(&dir).unwrap();
+        fs_err::create_dir(&dir).unwrap();
         // Git reports a physical worktree path, including macOS /private/var.
         let dir = dir.canonicalize().unwrap();
         let root = dir.to_str().unwrap();
@@ -219,7 +219,7 @@ mod tests {
         };
         let perform = |t: &Target, op| run(&project, t, op);
         target.revision = status(root).unwrap().1;
-        std::fs::write(dir.join("test.txt"), "hello").unwrap();
+        fs_err::write(dir.join("test.txt"), "hello").unwrap();
         assert!(perform(&target, Repo::Stage).is_err());
         for op in [Repo::Stage, Repo::Commit("initial".into())] {
             target.revision = status(root).unwrap().1;
@@ -244,12 +244,12 @@ mod tests {
         )
         .unwrap();
         target.checkout = linked.to_str().unwrap().into();
-        std::fs::write(linked.join("dirty"), "x").unwrap();
+        fs_err::write(linked.join("dirty"), "x").unwrap();
         target.revision = status(&target.checkout).unwrap().1;
         assert!(perform(&target, Repo::Remove).is_err());
-        std::fs::remove_file(linked.join("dirty")).unwrap();
+        fs_err::remove_file(linked.join("dirty")).unwrap();
         target.revision = status(&target.checkout).unwrap().1;
         perform(&target, Repo::Remove).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
+        fs_err::remove_dir_all(dir).unwrap();
     }
 }

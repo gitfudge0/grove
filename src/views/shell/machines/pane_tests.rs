@@ -296,7 +296,7 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
                     p.artifact_reply(
                         request(),
                         Response::Artifacts(Reply::Chunk {
-                            plan: Some(Plan {
+                            plan: Some(Box::new(Plan {
                                 controls: None,
                                 annotation_token: (action == "annotation")
                                     .then(|| "annotation".into()),
@@ -306,7 +306,7 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
                                     markdown: "Review".into(),
                                     preview: None,
                                 }),
-                            }),
+                            })),
                             id: "a".into(),
                             offset: 0,
                             total: bytes.len(),

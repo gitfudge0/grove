@@ -56,7 +56,7 @@ impl Pending {
             operation: req.id,
             reply,
             handle,
-            expires: Instant::now() + HOST_REPLY_TIMEOUT - Duration::from_secs(2),
+            expires: Instant::now() + HOST_REPLY_TIMEOUT.saturating_sub(Duration::from_secs(2)),
             stage: Stage::Starting { message, target: t },
         })
     }

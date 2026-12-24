@@ -175,13 +175,22 @@ impl CodexView {
         let epoch = state.interaction_epoch;
         if self.remote.is_some() {
             if parity {
+                let Some(fingerprint) = crate::remote::interactions::fingerprint(request) else {
+                    draft.submitting = false;
+                    self.session.update(cx, |session, cx| {
+                        session.state.error =
+                            Some("This request could not be read. Refresh and retry.".into());
+                        cx.notify();
+                    });
+                    return;
+                };
                 let reply = crate::remote::interactions::Reply::Approval {
                     epoch,
                     id,
                     choice,
                     input,
                     feedback,
-                    fingerprint: crate::remote::interactions::fingerprint(request),
+                    fingerprint,
                 };
                 if !full && reply.access() == crate::remote::Access::Development {
                     draft.submitting = false;

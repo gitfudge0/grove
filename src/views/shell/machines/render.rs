@@ -341,7 +341,7 @@ impl Render for Machines {
             None
         };
         if agents.is_none() {
-            self.agent_panel = Default::default();
+            self.agent_panel = agent_panel::AgentPanel::default();
         }
         let session = self.managed && (self.target.session != 0 || self.active_launch().is_some());
         let conversation = self.displayed_conversation(cx);
@@ -409,14 +409,14 @@ impl Render for Machines {
                 .on_click(cx.listener(move |this, _, w, cx| {
                     if let Err(e) = this.action(action.clone(), w, cx) {
                         if matches!(action, Ui::FindCode) {
-                            this.code_error = Some(e.to_string())
+                            this.code_error = Some(e.to_string());
                         } else if matches!(action, Ui::Pair) {
-                            this.invite_error = Some(e.to_string())
+                            this.invite_error = Some(e.to_string());
                         } else {
-                            this.status = e.to_string()
+                            this.status = e.to_string();
                         }
                     }
-                    cx.notify()
+                    cx.notify();
                 }))
         };
         macro_rules! b {
@@ -946,7 +946,7 @@ impl Render for Machines {
                         .child("Connection details")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_diagnostic = !this.show_diagnostic;
-                            cx.notify()
+                            cx.notify();
                         }));
                     waiting = waiting
                         .child(row().child(b!("link", "Retry", Ui::Retry)).child(details))
@@ -1066,8 +1066,7 @@ impl Render for Machines {
                             s.sessions
                                 .iter()
                                 .find(|row| row.0 == self.target.session)
-                                .map(|row| row.1.clone())
-                                .unwrap_or_default(),
+                                .map_or_default(|row| row.1.clone()),
                         ))
                     })
                     .child(self.remote_output(session, cx));
@@ -1165,9 +1164,9 @@ impl Render for Machines {
                 if native {
                     // The shared conversation owns the editor.
                 } else if session {
-                    composer = composer.child(field)
+                    composer = composer.child(field);
                 } else {
-                    page = page.child(field)
+                    page = page.child(field);
                 }
                 if ready
                     && (!self.target.project.is_empty()
@@ -1219,9 +1218,9 @@ impl Render for Machines {
                             ));
                     }
                     if session {
-                        composer = composer.child(actions.justify_end())
+                        composer = composer.child(actions.justify_end());
                     } else {
-                        page = page.child(actions)
+                        page = page.child(actions);
                     }
                 }
             }
@@ -1479,7 +1478,7 @@ impl Render for Machines {
                         this.status = error.to_string();
                     }
                     cx.notify();
-                    cx.stop_propagation()
+                    cx.stop_propagation();
                 }
             }))
             .when(!covered, |root| {

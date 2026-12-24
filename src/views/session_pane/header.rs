@@ -104,7 +104,7 @@ impl Header {
                                             .debug_selector(|| "session-header-step".into())
                                             .role(gpui::Role::Status)
                                             .aria_label(step.clone())
-                                            .when(inline.is_none(), |step| step.flex_1())
+                                            .when(inline.is_none(), gpui::Styled::flex_1)
                                             .min_w_0()
                                             .truncate()
                                             .child(step),

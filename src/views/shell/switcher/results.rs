@@ -2,6 +2,7 @@
 //! workspace must never select it or acknowledge any of its activity.
 use super::*;
 use crate::views::status::{session_kind, StatusKind};
+use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +105,7 @@ fn context(workspace: &str, project: &str, path: &str, branch: &str) -> String {
     let mut parts = vec![workspace];
     for part in [project, checkout, branch] {
         if !part.is_empty() && parts.last() != Some(&part) {
-            parts.push(part)
+            parts.push(part);
         }
     }
     parts.join(" / ")
@@ -125,8 +126,7 @@ impl Shell {
             let status = sidebar.status(meta, cx).0;
             let (detail, timestamp) = registry
                 .codex(id)
-                .map(|s| crate::remote::local::activity_preview(&s.read(cx).state))
-                .unwrap_or_default();
+                .map_or_default(|s| crate::remote::local::activity_preview(&s.read(cx).state));
             let status = if meta.agent == Agent::Terminal && status == "Ready" {
                 "Running"
             } else {
@@ -244,14 +244,15 @@ impl Shell {
             let n = by_workspace.remove(&folder.workspace).unwrap_or_default();
             folder.context = format!("{} session{}", n.total, if n.total == 1 { "" } else { "s" });
             if n.needs > 0 {
-                folder.context.push_str(&format!(
+                let _ = write!(
+                    folder.context,
                     " · {} need{} input",
                     n.needs,
                     if n.needs == 1 { "s" } else { "" }
-                ));
+                );
             }
             if n.unread > 0 {
-                folder.context.push_str(&format!(" · {} unread", n.unread));
+                let _ = write!(folder.context, " · {} unread", n.unread);
             }
         }
         let single = folders.first().filter(|_| folders.len() == 1);

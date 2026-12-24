@@ -625,7 +625,7 @@ fn plan_requests_render_human_summaries_for_codex_and_claude(cx: &mut gpui::Test
                     "Workspace owners and team leads".into()
                 )]
             );
-            assert!(receipt.comments.is_empty());
+            assert_eq!(receipt.comments, [] as [(String, String); 0]);
             assert!(view.selection_views.values().all(|owner| {
                 let source = owner.read(cx).source();
                 !source.contains("```json") && !source.contains("Original decision definitions")
@@ -1536,9 +1536,9 @@ fn plan_review_receipt_has_one_row_per_answer_and_preserves_raw_copy(
                 v.expanded.clear();
                 v.session.update(cx, |s, cx| {
                     s.state = state.into();
-                    cx.notify()
+                    cx.notify();
                 });
-            })
+            });
         });
         draw(cx);
         let row = cx.debug_bounds("plan-review-0").unwrap();

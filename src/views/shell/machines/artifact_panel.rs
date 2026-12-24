@@ -460,8 +460,7 @@ impl Machines {
                         let root = plan.annotation_token.as_deref().and_then(|token| {
                             let scope = token
                                 .split_once('.')
-                                .map(|(scope, _)| scope)
-                                .unwrap_or(&self.state.draft_identity);
+                                .map_or(self.state.draft_identity.as_str(), |(scope, _)| scope);
                             if scope.is_empty() {
                                 return None;
                             }
@@ -477,7 +476,7 @@ impl Machines {
                                 .insert((target.generation.clone(), target.session), path.clone());
                         }
                         let controls = crate::views::inline_html::RemotePlan {
-                            metadata: plan,
+                            metadata: *plan,
                             annotation_draft: root,
                             draft: panel.drafts.entry(id).or_default().clone(),
                             dispatch: std::rc::Rc::new(move |command, handoff, cx| {
@@ -757,8 +756,10 @@ mod tests {
 
     #[test]
     fn only_the_requested_revision_loads_across_pages_and_chunks() {
-        let mut panel = Panel::default();
-        panel.pending = Some(("list".into(), Read::List { offset: 128 }));
+        let mut panel = Panel {
+            pending: Some(("list".into(), Read::List { offset: 128 })),
+            ..Panel::default()
+        };
         assert_eq!(panel.opening_id(), None);
         panel.queued_open = Some("v1".into());
         assert_eq!(panel.opening_id(), Some("v1"));

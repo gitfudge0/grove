@@ -690,18 +690,18 @@ fn approval_tray_native_snapshots() {
 #[ignore = "requires macOS Metal renderer; writes fixture screenshots to /tmp"]
 #[cfg(target_os = "macos")]
 fn plan_approval_receipt_native_snapshots() {
-    receipt_snapshots(false, false)
+    receipt_snapshots(false, false);
 }
 #[test]
 #[ignore = "requires macOS Metal renderer"]
 #[cfg(target_os = "macos")]
 fn feedback_receipt_native_snapshots() {
-    receipt_snapshots(true, false)
+    receipt_snapshots(true, false);
 }
 #[test]
 #[ignore = "requires macOS Metal renderer"]
 fn plan_review_native_snapshots() {
-    receipt_snapshots(false, true)
+    receipt_snapshots(false, true);
 }
 #[cfg(target_os = "macos")]
 fn receipt_snapshots(feedback: bool, review: bool) {
@@ -919,9 +919,9 @@ fn transcript_activity_native_snapshots() {
 fn selection_reference_native_snapshots() {
     use gpui::{AppContext as _, InputEvent as _};
     use gpui_component::WindowExt as _;
-    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".grove-artifacts/replies5");
-    std::fs::create_dir_all(&out).unwrap();
     const DRAFT: &str = "Add regression tests for both cases.";
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".grove-artifacts/replies5");
+    fs_err::create_dir_all(&out).unwrap();
     let mut cx = gpui::HeadlessAppContext::with_platform(
         crate::platform::test_text_system(),
         Arc::new(crate::assets::Assets),
@@ -1052,7 +1052,7 @@ fn selection_reference_native_snapshots() {
                     gpui::MouseDownEvent {
                         position: start,
                         button: gpui::MouseButton::Left,
-                        modifiers: Default::default(),
+                        modifiers: gpui::Modifiers::default(),
                         click_count: 1,
                         first_mouse: false,
                     }
@@ -1063,7 +1063,7 @@ fn selection_reference_native_snapshots() {
                     gpui::MouseMoveEvent {
                         position: end,
                         pressed_button: Some(gpui::MouseButton::Left),
-                        modifiers: Default::default(),
+                        modifiers: gpui::Modifiers::default(),
                     }
                     .to_platform_input(),
                     cx,
@@ -1072,7 +1072,7 @@ fn selection_reference_native_snapshots() {
                     gpui::MouseUpEvent {
                         position: end,
                         button: gpui::MouseButton::Left,
-                        modifiers: Default::default(),
+                        modifiers: gpui::Modifiers::default(),
                         click_count: 1,
                     }
                     .to_platform_input(),

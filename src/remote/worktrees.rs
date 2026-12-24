@@ -126,7 +126,7 @@ pub(crate) fn remove(
     use super::local;
     if !local::enabled() {
         if let Some(identity) = reviewed {
-            identity.verify(project)?
+            identity.verify(project)?;
         }
         return git::remove_worktree(project, target).map_err(|e| e.to_string());
     }

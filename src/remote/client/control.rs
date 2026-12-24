@@ -63,12 +63,20 @@ impl Handle {
     }
 
     pub fn suggest_routes(&self, routes: Vec<String>) {
-        *self.0.hints.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), routes));
+        *self
+            .0
+            .hints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), routes));
         self.retry();
     }
 
     pub fn update_routes(&self, routes: Vec<String>) {
-        *self.0.routes.lock().unwrap_or_else(|e| e.into_inner()) = Some(routes);
+        *self
+            .0
+            .routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(routes);
         self.retry();
     }
 
@@ -84,7 +92,7 @@ impl Drop for Handle {
             .0
             .sockets
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter_map(Weak::upgrade)
         {
@@ -126,15 +134,17 @@ impl Control {
     pub(super) fn take_hints(&self) -> Vec<String> {
         self.hints
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .filter(|(when, _)| when.elapsed() < Duration::from_secs(15))
-            .map(|(_, addresses)| addresses)
-            .unwrap_or_default()
+            .map_or_default(|(_, addresses)| addresses)
     }
 
     pub(super) fn take_routes(&self) -> Option<Vec<String>> {
-        self.routes.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     pub(super) fn stopped(&self) -> bool {
@@ -145,7 +155,10 @@ impl Control {
     }
     pub(super) fn track(&self) -> Arc<wire::Cancellation> {
         let socket = Arc::new(wire::Cancellation::default());
-        let mut sockets = self.sockets.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sockets = self
+            .sockets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         sockets.retain(|s| s.strong_count() > 0);
         sockets.push(Arc::downgrade(&socket));
         if self.stopped() {
@@ -238,11 +251,11 @@ fn nearby_hints_are_temporary_and_do_not_replace_saved_routes() {
     handle.update_routes(vec!["saved".into()]);
     handle.suggest_routes(vec!["hint".into()]);
     assert_eq!(handle.0.take_hints(), ["hint"]);
-    assert!(handle.0.take_hints().is_empty());
+    assert_eq!(handle.0.take_hints(), [] as [String; 0]);
     assert_eq!(handle.0.take_routes().unwrap(), ["saved"]);
     *handle.0.hints.lock().unwrap() = Some((
-        Instant::now() - Duration::from_secs(16),
+        Instant::now().checked_sub(Duration::from_secs(16)).unwrap(),
         vec!["expired".into()],
     ));
-    assert!(handle.0.take_hints().is_empty());
+    assert_eq!(handle.0.take_hints(), [] as [String; 0]);
 }

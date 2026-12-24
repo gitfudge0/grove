@@ -1318,7 +1318,7 @@ fn selection_reference_multi_reply_edit_remove_undo_and_rewind(cx: &mut gpui::Te
             view.input
                 .update(cx, |input, cx| input.set_value("Shared", window, cx));
             view.set_reference(Some(first.clone()), cx);
-        })
+        });
     });
     for (width, rem) in [(684., 16.), (400., 20.)] {
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(850.)));
@@ -1360,7 +1360,7 @@ fn selection_reference_multi_reply_edit_remove_undo_and_rewind(cx: &mut gpui::Te
             editor
                 .input
                 .update(cx, |input, cx| input.set_value("Updated", window, cx));
-        })
+        });
     });
     draw(cx);
     assert!(cx.debug_bounds("codex-inline-reply").is_some());
@@ -1377,7 +1377,7 @@ fn selection_reference_multi_reply_edit_remove_undo_and_rewind(cx: &mut gpui::Te
     cx.simulate_click(remove.center(), gpui::Modifiers::default());
     draw(cx);
     view.read_with(cx, |view, _| {
-        assert_eq!(view.reference.as_ref().unwrap().reply, "Updated")
+        assert_eq!(view.reference.as_ref().unwrap().reply, "Updated");
     });
     let undo = cx.debug_bounds("undo-reply-removal").unwrap();
     cx.simulate_click(undo.center(), gpui::Modifiers::default());
@@ -1417,7 +1417,7 @@ fn selection_reply_wrapped_table_drag_stays_in_the_cell(cx: &mut gpui::TestAppCo
                         vec![json!({"id":"table","type":"agentMessage","text":table})].into();
                     session.state = state.into();
                     cx.notify();
-                })
+                });
             });
         });
         draw(cx);
@@ -1432,7 +1432,7 @@ fn selection_reply_wrapped_table_drag_stays_in_the_cell(cx: &mut gpui::TestAppCo
             cx.simulate_mouse_up(b, MouseButton::Left, Modifiers::default());
             draw(cx);
             let selected = cx
-                .update(|window, cx| window.text_selection_snapshot(cx))
+                .update(gpui_component::WindowExt::text_selection_snapshot)
                 .unwrap();
             let reference = view
                 .read_with(cx, |v, cx| {
@@ -1441,7 +1441,7 @@ fn selection_reply_wrapped_table_drag_stays_in_the_cell(cx: &mut gpui::TestAppCo
                 .unwrap();
             assert_eq!(reference.text, excerpt, "{provider:?} {cell:?}");
             assert_eq!(reference.agent_text("Why?"), format!("> {excerpt}\n\nWhy?"));
-            cx.update(|window, cx| window.clear_text_selection(cx));
+            cx.update(gpui_component::WindowExt::clear_text_selection);
             draw(cx);
         }
     }

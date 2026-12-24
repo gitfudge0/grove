@@ -58,7 +58,10 @@ impl Server {
             if self.root.path().join("private/runtime.sock").exists() {
                 let out = command(self.root.path()).arg("web-url").output().unwrap();
                 if out.status.success() {
-                    self.url = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+                    String::from_utf8(out.stdout)
+                        .unwrap()
+                        .trim()
+                        .clone_into(&mut self.url);
                     break;
                 }
             }

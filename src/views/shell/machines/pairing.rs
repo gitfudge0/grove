@@ -95,7 +95,10 @@ impl Service {
             self.request.as_ref().is_some_and(|r| r.number == number),
             "Compare the new number"
         );
-        let request = self.request.take().unwrap();
+        let request = self
+            .request
+            .take()
+            .context("Request expired. Connect again.")?;
         cx.notify();
         ensure!(
             request.created.elapsed().as_secs() < 90,
@@ -155,7 +158,7 @@ impl Machines {
                                 input.focus(w, cx);
                                 input.set_selected_range(0..input.value().len(), cx);
                             });
-                            cx.notify()
+                            cx.notify();
                         }
                     });
                     return;
@@ -182,7 +185,7 @@ impl Machines {
                     pending
                         .link
                         .put(&computer_name())
-                        .and_then(|_| pending.link.wait_for_approval())
+                        .and_then(|()| pending.link.wait_for_approval())
                 })
                 .await;
             let _ = this.update_in(cx, |this, w, cx| {
@@ -194,7 +197,7 @@ impl Machines {
                 this.status.clear();
                 if matches!(accepted, Ok(true)) {
                     this.page = Page::Hub;
-                    this.connect(pending.key, pending.routes, String::new(), w, cx)
+                    this.connect(pending.key, pending.routes, String::new(), w, cx);
                 } else {
                     this.code_error = Some(if accepted.is_err() {
                         "Approval could not be confirmed. Check the connection and request a new code."
@@ -203,7 +206,7 @@ impl Machines {
                     }.into());
                     this.code_input.read(cx).focus_handle(cx).focus(w, cx);
                 }
-                cx.notify()
+                cx.notify();
             });
         })
         .detach();
@@ -248,7 +251,7 @@ impl Machines {
                 let _ = this.update(cx, |this, cx| {
                     if this.epoch == epoch {
                         this.status = "Could not verify the computer. Search again.".into();
-                        cx.notify()
+                        cx.notify();
                     }
                 });
                 return;
@@ -278,16 +281,16 @@ impl Machines {
                 this.number = None;
                 if matches!(accepted, Ok(true)) {
                     this.page = Page::Hub;
-                    this.connect(key, vec![route], String::new(), w, cx)
+                    this.connect(key, vec![route], String::new(), w, cx);
                 } else {
                     this.status = if accepted.is_err() {
                         "Approval could not be confirmed. Check the connection and search again."
                     } else {
                         "Request declined or expired. Try again."
                     }
-                    .into()
+                    .into();
                 }
-                cx.notify()
+                cx.notify();
             });
         })
         .detach();

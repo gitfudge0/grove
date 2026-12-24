@@ -99,15 +99,19 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
     #[test]
     fn only_reviewed_hunk_moves_between_index_and_worktree() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         let cwd = root.to_str().unwrap();
         git_output(cwd, &["init", "-b", "main"])?;
-        let original = (1..=30).map(|n| format!("line {n}\n")).collect::<String>();
+        let mut original = String::new();
+        for n in 1..=30 {
+            writeln!(original, "line {n}")?;
+        }
         let name = "test.txt";
-        std::fs::write(root.join(name), &original)?;
+        fs_err::write(root.join(name), &original)?;
         git_output(cwd, &["add", name])?;
         git_output(
             cwd,
@@ -128,7 +132,7 @@ mod tests {
         let edited = original
             .replace("line 2\n", "first\n")
             .replace("line 29\n", "second\n");
-        std::fs::write(root.join(name), &edited)?;
+        fs_err::write(root.join(name), &edited)?;
         let first = page(root, name, false, 0)?;
         let second = page(root, name, false, first.next.unwrap())?;
         assert!(second.next.is_none());
@@ -139,8 +143,8 @@ mod tests {
         assert!(index.contains("second"));
         let staged = page(root, name, true, 0)?;
         apply(root, name, true, 0, &prompt_digest(&staged.text))?;
-        assert!(git_output(cwd, &["diff", "--cached"])?.is_empty());
-        assert_eq!(std::fs::read_to_string(root.join(name))?, edited);
+        assert_eq!(git_output(cwd, &["diff", "--cached"])?, [] as [u8; 0]);
+        assert_eq!(fs_err::read_to_string(root.join(name))?, edited);
         Ok(())
     }
 }

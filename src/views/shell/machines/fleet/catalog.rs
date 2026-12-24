@@ -33,7 +33,7 @@ impl Choice {
             self.target.checkout.clone(),
         ));
         if let Some(Ok(catalog)) = self.catalogs.get(&self.agent) {
-            catalog.apply(&mut state)
+            catalog.apply(&mut state);
         }
         if let Some(model) = &self.model {
             state.model = Some(model.clone());
@@ -44,10 +44,10 @@ impl Choice {
             state.effort = None;
         }
         if let Some(effort) = &self.settings.effort {
-            state.effort = Some(effort.clone())
+            state.effort = Some(effort.clone());
         }
         if let Some(access) = &self.settings.access {
-            state.access = Some(access.clone())
+            state.access = Some(access.clone());
         }
         state.saved.composer.speed = self
             .settings
@@ -200,7 +200,7 @@ impl Fleet {
             .catalogs
             .insert(requested.clone(), result.map(Rc::new));
         if self.selected.as_deref() == Some(key) {
-            self.note.clear()
+            self.note.clear();
         }
         cx.notify();
     }
@@ -270,9 +270,9 @@ pub(crate) fn configure_draft(
                 return;
             }
             if choice.agent != name {
-                choice.settings = ModelSettings::default()
+                choice.settings = ModelSettings::default();
             }
-            choice.agent = name.to_owned();
+            name.clone_into(&mut choice.agent);
             choice.model = Some(m);
             choice.settings.effort = None;
         }
@@ -284,15 +284,15 @@ pub(crate) fn configure_draft(
             }
         }
         if settings.access.is_some() {
-            choice.settings.access = settings.access
+            choice.settings.access = settings.access;
         }
         if settings.effort.is_some() {
-            choice.settings.effort = settings.effort
+            choice.settings.effort = settings.effort;
         }
         if settings.speed.is_some() {
-            choice.settings.speed = settings.speed
+            choice.settings.speed = settings.speed;
         }
         f.note.clear();
         cx.notify();
-    })
+    });
 }

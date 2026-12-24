@@ -248,7 +248,7 @@ impl CodexView {
 
     pub(super) fn cancel_reference_editor(&mut self, cx: &mut Context<Self>) {
         if self.reference_editor.take().is_some() {
-            cx.notify()
+            cx.notify();
         }
     }
 
@@ -294,9 +294,9 @@ impl CodexView {
         }
         self.removed_reply = None;
         if let Some(queue) = self.queue_editor.as_mut() {
-            queue.reference = Some(draft)
+            queue.reference = Some(draft);
         } else {
-            self.set_reference(Some(draft), cx)
+            self.set_reference(Some(draft), cx);
         }
         self.set_composer_collapsed(false, cx);
         self.input.focus_handle(cx).focus(window, cx);
@@ -321,7 +321,7 @@ impl CodexView {
         self.reply_positions.retain(|position| {
             self.reference
                 .iter()
-                .flat_map(|draft| draft.passages())
+                .flat_map(grove_core::codex::ReferenceDraft::passages)
                 .chain(self.removed_reply.iter().map(|(_, passage)| passage))
                 .any(|passage| {
                     passage.text == position.text
@@ -369,7 +369,7 @@ impl CodexView {
                             .child(crate::icons::icon("reply", ICON_MD, c::BLUE()))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.reference_editor.is_none() {
-                                    this.edit_reference(index, window, cx)
+                                    this.edit_reference(index, window, cx);
                                 }
                             }))
                             .into_any_element(),
@@ -449,7 +449,7 @@ impl CodexView {
                                                 c::FG_DIM(),
                                             ))
                                             .on_click(cx.listener(move |this, _, window, cx| {
-                                                close(this, window, cx)
+                                                close(this, window, cx);
                                             })),
                                     ),
                             )
@@ -508,13 +508,13 @@ impl CodexView {
                                             move |this, event: &gpui::KeyDownEvent, window, cx| {
                                                 if action_key(event) {
                                                     close(this, window, cx);
-                                                    cx.stop_propagation()
+                                                    cx.stop_propagation();
                                                 }
                                             },
                                         ))
                                         .on_click(
                                             cx.listener(move |this, _, window, cx| {
-                                                close(this, window, cx)
+                                                close(this, window, cx);
                                             }),
                                         ),
                                     )
@@ -539,13 +539,13 @@ impl CodexView {
                                             |this, event: &gpui::KeyDownEvent, window, cx| {
                                                 if action_key(event) {
                                                     this.save_reference_reply(window, cx);
-                                                    cx.stop_propagation()
+                                                    cx.stop_propagation();
                                                 }
                                             },
                                         ))
                                         .on_click(
                                             cx.listener(|this, _, window, cx| {
-                                                this.save_reference_reply(window, cx)
+                                                this.save_reference_reply(window, cx);
                                             }),
                                         ),
                                     ),

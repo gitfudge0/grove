@@ -82,7 +82,7 @@ fn prompt_parts(question: &codex::Question) -> (&str, Option<&str>) {
     {
         if let Some((context, prompt)) = text.rsplit_once(". ") {
             if prompt.chars().count() <= 150 {
-                return (prompt, Some(&text[..context.len() + 1]));
+                return (prompt, Some(&text[..=context.len()]));
             }
         }
     }
@@ -238,7 +238,7 @@ impl CodexView {
                 QuestionGroupDraft {
                     collapsed: false,
                     body_scroll: gpui::ScrollHandle::new(),
-                    scroll_hint: Default::default(),
+                    scroll_hint: std::rc::Rc::default(),
                     activity_anchor: request_anchor::RequestAnchor::new(
                         &self.agent_controls_scroll,
                         cx,
@@ -1236,7 +1236,7 @@ impl CodexView {
                                 .child(label)
                                 .focus_visible(|s| s.bg(c::BG_HOVER()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_question_context(&click, page, cx)
+                                    this.toggle_question_context(&click, page, cx);
                                 }))
                                 .on_key_down(cx.listener(
                                     move |this, event, _, cx| {
@@ -1316,7 +1316,7 @@ impl CodexView {
                     choice(id.clone().into(), layout, option, plain, multiple, selected)
                         .when(
                             grid && custom && !(layout == Layout::Compact && choice_count % 3 == 2),
-                            |row| row.col_span_full(),
+                            gpui::Styled::col_span_full,
                         )
                         .track_focus(&question_draft.choice_focus[option_index])
                         .debug_selector(move || id.clone())
@@ -1386,7 +1386,7 @@ impl CodexView {
                 body = body.child(
                     div()
                         .flex_shrink_0()
-                        .when(grid, |row| row.col_span_full())
+                        .when(grid, gpui::Styled::col_span_full)
                         .when(field_error.is_some(), |row| {
                             row.debug_selector(move || {
                                 format!("questions-validation-{request_index}")

@@ -85,7 +85,10 @@ impl Window {
             digits: self.digits.clone(),
             generation: self.generation.clone(),
             pin: id.public.clone(),
-            relay: relay::configured().then(|| relay::key(id)),
+            relay: relay::configured()
+                .then(|| relay::key(id))
+                .transpose()
+                .ok()?,
         })
     }
     fn stop_advertising(&mut self) {
@@ -198,10 +201,7 @@ pub(super) fn receive(
                 if matches!(
                     e.kind(),
                     std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-                ) =>
-            {
-                continue
-            }
+                ) => {}
             _ => {
                 canceled.store(true, Ordering::Release);
                 return Ok(());
@@ -245,10 +245,10 @@ fn request(
     ensure!(!routes.is_empty());
     let cancel = Cancel(link.pairing_socket()?);
     Ok(Pending {
+        cancel,
         link,
         key,
         routes,
-        cancel,
     })
 }
 

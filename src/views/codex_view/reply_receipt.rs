@@ -274,7 +274,7 @@ impl CodexView {
                         .on_key_down(cx.listener(move |this, e, _, cx| {
                             if action_key(e) {
                                 this.toggle_expansion(&keyboard, cx);
-                                cx.stop_propagation()
+                                cx.stop_propagation();
                             }
                         }))
                         .on_click(

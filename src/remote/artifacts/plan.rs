@@ -9,6 +9,7 @@ use grove_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
@@ -201,9 +202,9 @@ pub(crate) fn annotation_message(saved: &SavedSession, token: &str, text: &str) 
         grove_core::visuals::read_with_provenance(reference).map_err(anyhow::Error::msg)?;
     ensure!(!workflow, "Use the workflow's own feedback controls");
     let mut title = reference.title.clone();
-    if !title
+    if title
         .rsplit_once(" · Revision ")
-        .is_some_and(|(_, n)| n.parse::<usize>().is_ok())
+        .is_none_or(|(_, n)| n.parse::<usize>().is_err())
     {
         let position = saved
             .visuals
@@ -212,7 +213,7 @@ pub(crate) fn annotation_message(saved: &SavedSession, token: &str, text: &str) 
             .position(|r| r == reference)
             .unwrap_or_default()
             + 1;
-        title.push_str(&format!(" · Revision {position}"));
+        let _ = write!(title, " · Revision {position}");
     }
     let message = format!(
         "Feedback on artifact {} (revision {}):\n\n{}",
@@ -431,6 +432,7 @@ mod tests {
 #[test]
 fn remote_change_actions_require_full_access_and_current_host_result() {
     use crate::remote::Op;
+    use grove_core::provider::Provider;
     for action in [
         ChangeAction::Publish("edited".into()),
         ChangeAction::Regenerate,
@@ -439,7 +441,6 @@ fn remote_change_actions_require_full_access_and_current_host_result() {
         let op = Op::Plan("expired".into(), Command::Change(action));
         assert_eq!(op.access(), Access::Development);
     }
-    use grove_core::provider::Provider;
     for provider in [Provider::Codex, Provider::Claude] {
         let saved =
             SavedSession::empty("session".into(), provider, "project".into(), "/repo".into());

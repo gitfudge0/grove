@@ -8,7 +8,7 @@ pub(super) fn home(rt: &Runtime, workspace: u64) -> Option<String> {
     let path = dir.to_str()?;
     let registered = rt.store.projects.iter().any(|p| p.path == path)
         || rt.trees.values().flatten().any(|tree| tree.path == path);
-    if registered && !rt.owner(workspace, path).is_some_and(|p| !p.archived) {
+    if registered && rt.owner(workspace, path).is_none_or(|p| p.archived) {
         return None;
     }
     Some(path.to_owned())
@@ -271,7 +271,7 @@ mod tests {
         }
         rt.check_registration_change(&rt.store)?;
         assert!(!allows_home(&Op::Launch("Terminal".into())));
-        assert!(!allows_home(&Op::Suggest("".into())));
+        assert!(!allows_home(&Op::Suggest(String::new())));
         let id = serde_json::json!(1);
         for op in [
             Op::ReplyQuestion(1, 1, id.clone(), None),

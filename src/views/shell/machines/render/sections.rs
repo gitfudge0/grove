@@ -11,7 +11,7 @@ impl Machines {
         w: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        use CheckoutTool::*;
+        use CheckoutTool::{Commit, Create, Files, Git, Publish, Worktrees};
         let (shared_branch, shared_changes) = shared_rows.unzip();
         let parity = self.state.parity;
         let branch = self

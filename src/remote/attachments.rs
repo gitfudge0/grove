@@ -2,9 +2,9 @@
 //! authenticated stream. Controller paths are never part of the wire format.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use fs_err as fs;
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
     io::Read,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -122,7 +122,7 @@ fn collect(
         options.read(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
+            use fs_err::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
         let f = options.open(path)?;
@@ -211,14 +211,19 @@ pub(super) struct Staged {
 }
 impl Staged {
     pub(super) fn retain(&self) {
-        if let Some(root) = self.root.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(root) = self
+            .root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             let _ = root.keep();
         }
     }
     pub fn prompt(&self, mut text: String) -> String {
         for path in &self.references {
             if !text.is_empty() {
-                text.push('\n')
+                text.push('\n');
             }
             text.push('@');
             text.push_str(path);
@@ -234,7 +239,11 @@ impl Staged {
         submission: u64,
         cx: &mut gpui::Context<crate::entities::codex_session::CodexSession>,
     ) {
-        let mut pending = self.root.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let mut pending = self
+            .root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if pending.is_none() {
             return;
         }
@@ -287,7 +296,7 @@ pub(super) fn unpack(bytes: &[u8], base: &Path) -> Result<Staged> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
     let root = builder.tempdir_in(base)?;
     for file in batch.files {
@@ -381,7 +390,7 @@ impl Submissions {
     pub(super) fn unsettled(&self, session: u64, snap: &grove_core::provider::Snapshot) -> bool {
         self.0
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter(|entry| entry.session == session)
             .any(|entry| outcome(snap, entry.submission).is_none())
@@ -407,7 +416,7 @@ impl Submissions {
         let digest = fingerprint(&snap.saved);
         self.0
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .any(|e| {
                 e.peer == peer
@@ -426,7 +435,10 @@ impl Submissions {
         preview: Option<String>,
         draft: Option<[u8; 32]>,
     ) {
-        let mut ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ids = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         ids.push_back(Entry {
             peer: peer.into(),
             session,
@@ -441,7 +453,10 @@ impl Submissions {
         }
     }
     pub fn remember_files(&self, operation: &str, suffix: String) {
-        let mut ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ids = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = ids.back_mut().filter(|e| e.operation == operation) {
             entry.file_suffix = suffix;
         }
@@ -460,7 +475,10 @@ impl Submissions {
         state.revision = snap.queue_revision();
         state.can_steer = snap.can_redirect_active_turn();
         state.resume = rows.len() == snap.queued_prompts.len() && snap.queue_edit.is_none();
-        let ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let ids = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut remaining = 48 * 1024;
         for (id, label) in rows {
             let Some(entry) = ids.iter().rev().find(|e| {
@@ -498,7 +516,7 @@ impl Submissions {
                 continue;
             }
             remaining -= encoded.len();
-            *label = text.to_owned();
+            text.clone_into(label);
             if !entry.file_suffix.is_empty() || !item.images.is_empty() {
                 state.attached.push(*id);
             }
@@ -527,7 +545,10 @@ impl Submissions {
         );
         let action = match command {
             QueueAction::Edit(id, mut text) if state.editable.contains(&id) => {
-                let ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+                let ids = self
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let entry = ids
                     .iter()
                     .rev()
@@ -540,7 +561,7 @@ impl Submissions {
                     .context("Queue changed")?;
                 if !entry.file_suffix.is_empty() {
                     if !text.is_empty() {
-                        text.push('\n')
+                        text.push('\n');
                     }
                     text.push_str(&entry.file_suffix);
                 }
@@ -579,7 +600,10 @@ impl Submissions {
         session: u64,
         snap: &grove_core::provider::Snapshot,
     ) -> Vec<(u64, String)> {
-        let ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let ids = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         snap.queued_prompts
             .iter()
             .filter_map(|q| {
@@ -600,7 +624,7 @@ impl Submissions {
     ) -> BTreeMap<String, bool> {
         self.0
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter(|e| e.peer == peer && e.session == session)
             .filter_map(|e| outcome(snap, e.submission).map(|result| (e.operation.clone(), result)))
@@ -637,8 +661,8 @@ mod tests {
             let mut link = Link::handshake(listener.accept()?.0, &host, None)?;
             let base = tempfile::tempdir()?;
             let mut conn = Connection {
-                history: Default::default(),
-                artifacts: Default::default(),
+                history: Arc::default(),
+                artifacts: Arc::default(),
                 id: random(),
                 peer: link.peer.clone(),
                 upload: None,
@@ -820,7 +844,7 @@ mod tests {
                 ids.queued("peer", 7, &snap),
                 vec![(3, "Check [Attachment]".into())]
             );
-            assert!(ids.queued("other", 7, &snap).is_empty());
+            assert_eq!(ids.queued("other", 7, &snap), [] as [(u64, String); 0]);
             snap.queued_prompts.clear();
             snap.accept_submission(4);
             assert!(ids.observe("peer", 7, &snap).is_empty());

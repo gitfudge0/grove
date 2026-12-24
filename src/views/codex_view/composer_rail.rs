@@ -91,14 +91,14 @@ impl CodexView {
             APPROVAL_TRAY_VIEWPORT_SHARE
         };
         let mut agent_controls = if has_controls {
+            const QUESTION_FORM_MAX_H: f32 = 450.;
+            const QUESTION_LIST_MAX_H: f32 = 620.;
             let inset = composer_tray_inset(window);
             let pane_width = f32::from(self.transcript_bounds.get().size.width)
                 / (f32::from(window.rem_size()) / crate::zoom::REM_BASE);
             let gutter = if has_minimap { CHROME_CONTROL_H } else { 0. };
             let width =
                 (pane_width - gutter - 2. * content_inset).clamp(0., CHAT_MAX_W) - 2. * inset;
-            const QUESTION_FORM_MAX_H: f32 = 450.;
-            const QUESTION_LIST_MAX_H: f32 = 620.;
             let cap = if !has_questions {
                 QUESTION_PANEL_MAX_H
             } else if width <= super::question_cards::QUESTION_NARROW_WIDTH {
@@ -282,7 +282,7 @@ impl CodexView {
                 .to_string_lossy()
                 .into_owned();
             if folder {
-                name.push('/')
+                name.push('/');
             }
             attachments = attachments.child(
                 div()
@@ -351,7 +351,7 @@ impl CodexView {
             }
         };
         let uploading = self.sending_attachments(cx);
-        let panel = self.remote.as_ref().and_then(|p| p.upgrade());
+        let panel = self.remote.as_ref().and_then(gpui::WeakEntity::upgrade);
         let conversation = panel
             .as_ref()
             .zip(self.remote_target.as_ref())
@@ -360,7 +360,8 @@ impl CodexView {
             .map(|(panel, _)| panel);
         let pending_prompt = conversation.and_then(|p| p.pending_prompt());
         let sending = pending_prompt.is_some();
-        let pending = conversation.and_then(|p| p.conversation_pending_label());
+        let pending = conversation
+            .and_then(super::super::shell::machines::Machines::conversation_pending_label);
         let previewing_draft = pending_prompt == Some(self.input.read(cx).value().as_ref())
             && matches!(
                 self.remote_submission,
@@ -441,7 +442,7 @@ impl CodexView {
                                                     .size(rpx(ICON_SM)),
                                             )
                                             .on_click(cx.listener(|this, _, w, cx| {
-                                                this.retry_remote(w, cx)
+                                                this.retry_remote(w, cx);
                                             })),
                                     )
                                 })
@@ -455,7 +456,7 @@ impl CodexView {
                                         |this, _, _, cx| {
                                             this.remote_failure = None;
                                             this.remote_rejected = None;
-                                            cx.notify()
+                                            cx.notify();
                                         },
                                     )),
                                 ),

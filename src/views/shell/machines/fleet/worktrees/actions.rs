@@ -12,7 +12,7 @@ impl Manager {
             h.update(cx, |fleet, cx| {
                 cx.emit(Navigate::Worktrees(None));
                 fleet.checkout_focus.focus(w, cx);
-            })
+            });
         }
     }
     pub(super) fn cancel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -56,10 +56,10 @@ impl Manager {
             true
         });
         if used {
-            self.close(w, cx)
+            self.close(w, cx);
         } else {
             self.notice = "Selection changed. Return to the composer and try again.".into();
-            cx.notify()
+            cx.notify();
         }
     }
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -72,11 +72,11 @@ impl Manager {
         if let Some(p) = self.panel(cx) {
             p.update(cx, |p, _| {
                 if let Err(err) = p.send(Op::Inspect) {
-                    self.notice = err.to_string()
+                    self.notice = err.to_string();
                 }
             });
         }
-        cx.notify()
+        cx.notify();
     }
     pub(super) fn show(&mut self, sheet: Sheet, w: &mut Window, cx: &mut Context<Self>) {
         if self.waiting || self.sheet.is_some() {
@@ -88,24 +88,23 @@ impl Manager {
         match &sheet {
             Sheet::Projects => self.filter.update(cx, |i, cx| {
                 i.set_value("", w, cx);
-                i.focus_handle(cx).focus(w, cx)
+                i.focus_handle(cx).focus(w, cx);
             }),
             Sheet::Create(_) => self.name.update(cx, |i, cx| {
                 i.set_value("", w, cx);
-                i.focus_handle(cx).focus(w, cx)
+                i.focus_handle(cx).focus(w, cx);
             }),
             _ => self.dialog_focus.focus(w, cx),
         }
         self.sheet = Some(sheet);
-        cx.notify()
+        cx.notify();
     }
     pub(super) fn review(&mut self, sheet: Sheet, w: &mut Window, cx: &mut Context<Self>) {
         if self.waiting || self.sheet.is_some() {
             return;
         }
-        let t = match &sheet {
-            Sheet::Create(t) | Sheet::Remove(t) => t,
-            _ => return,
+        let (Sheet::Create(t) | Sheet::Remove(t)) = &sheet else {
+            return;
         };
         let Some(panel) = self.panel(cx) else { return };
         let p = panel.read(cx);
@@ -133,7 +132,7 @@ impl Manager {
                     Ok(revision) => s.revision = Some(revision),
                     Err(e) => s.notice = e,
                 }
-                cx.notify()
+                cx.notify();
             });
         }));
     }
@@ -174,13 +173,13 @@ impl Manager {
         match result {
             Ok(()) => {
                 self.waiting = true;
-                self.notice = "Waiting for computer…".into()
+                self.notice = "Waiting for computer…".into();
             }
             Err(e) => self.notice = e.to_string(),
         }
-        cx.notify()
+        cx.notify();
     }
-    pub(super) fn overlay(&self, w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn overlay(&self, sheet: &Sheet, w: &Window, cx: &Context<Self>) -> Div {
         let inset = if super::render::stacked(w) {
             SPACE_LG
         } else {
@@ -247,7 +246,7 @@ impl Manager {
             .min_h_0()
             .max_h(rpx(MODAL_SCROLL_MAX_H))
             .overflow_y_scroll();
-        match self.sheet.as_ref().unwrap() {
+        match sheet {
             Sheet::Projects => {
                 card = card
                     .child(heading("Projects".into()))
@@ -258,9 +257,9 @@ impl Manager {
                     .chain(self.projects.iter().map(Some))
                     .enumerate()
                 {
-                    let (label, root) = p
-                        .map(|g| (g.name.clone(), Some(g.root.clone())))
-                        .unwrap_or(("All projects".into(), None));
+                    let (label, root) = p.map_or(("All projects".into(), None), |g| {
+                        (g.name.clone(), Some(g.root.clone()))
+                    });
                     if !label.to_lowercase().contains(&query)
                         && !root
                             .as_ref()
@@ -297,14 +296,14 @@ impl Manager {
                         )
                         .when(selected, |d| d.bg(c::BG_HOVER()))
                         .on_click(cx.listener(move |s, _, w, cx| {
-                            s.selected = root.clone();
+                            s.selected.clone_from(&root);
                             s.search.update(cx, |i, cx| i.set_value("", w, cx));
-                            s.scroll = Default::default();
-                            s.cancel(w, cx)
+                            s.scroll = gpui::UniformListScrollHandle::default();
+                            s.cancel(w, cx);
                         })),
                     );
                 }
-                card = card.child(list.when(matches == 0, |d| d.child("No matching projects")))
+                card = card.child(list.when(matches == 0, |d| d.child("No matching projects")));
             }
             Sheet::Files(t, files) => {
                 card = card.child(heading(format!("Changed files · {}", t.branch)));
@@ -325,9 +324,9 @@ impl Manager {
                                     .text_color(c::STATUS_ERROR())
                                     .child(format!("−{}", f.removed)),
                             ),
-                    )
+                    );
                 }
-                card = card.child(list)
+                card = card.child(list);
             }
             Sheet::Create(t) | Sheet::Remove(t) => {
                 let create = matches!(self.sheet, Some(Sheet::Create(_)));
@@ -365,12 +364,12 @@ impl Manager {
                             } else {
                                 "Enter a valid worktree name.".into()
                             })
-                        })
+                        });
                 } else {
-                    card = card.child("The folder will be removed. The branch will remain.")
+                    card = card.child("The folder will be removed. The branch will remain.");
                 }
                 if self.notice.is_empty() && self.revision.is_none() {
-                    card = card.child("Checking checkout…")
+                    card = card.child("Checking checkout…");
                 }
                 actions = actions.child(
                     form_action("confirm-worktree", label, create, w, cx)
@@ -409,6 +408,5 @@ fn project_details_name(projects: &[ProjectGroup], t: &Tree) -> String {
     projects
         .iter()
         .find(|p| p.root == t.root)
-        .map(|p| p.name.clone())
-        .unwrap_or_else(|| t.root.clone())
+        .map_or_else(|| t.root.clone(), |p| p.name.clone())
 }

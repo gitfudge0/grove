@@ -258,7 +258,7 @@ pub(crate) fn choice(
             .child(copy.flex_none().w_full())
     } else {
         item.items_start()
-            .when(plain, |row| row.items_center())
+            .when(plain, gpui::Styled::items_center)
             .when((!plain && !dense) || custom, |row| row.child(leading))
             .child(copy)
             .child(mark)

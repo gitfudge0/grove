@@ -644,7 +644,10 @@ fn questions_roundtrip_multi_custom_and_preserve_original_input() {
         read(&mut reader),
         json!({"type":"control_response","response":{"subtype":"success","request_id":"questions","response":{"behavior":"allow","updatedInput":expected}}})
     );
-    assert!(actor.state.questions.is_empty());
+    assert_eq!(
+        actor.state.questions,
+        [] as [crate::provider::QuestionRequest; 0]
+    );
     assert_eq!(actor.state.question_answer_acks.len(), 1);
     assert_eq!(actor.state.question_answer_acks[0].id, json!("questions"));
     assert!(actor
@@ -667,7 +670,10 @@ fn questions_roundtrip_multi_custom_and_preserve_original_input() {
     actor
         .message(json!({"type":"control_cancel_request","request_id":"questions"}))
         .unwrap();
-    assert!(actor.state.questions.is_empty());
+    assert_eq!(
+        actor.state.questions,
+        [] as [crate::provider::QuestionRequest; 0]
+    );
     assert!(actor
         .action(Action::AnswerQuestions(json!("questions"), None))
         .is_err());
@@ -730,7 +736,10 @@ fn extended_questions_roundtrip_text_number_and_reject_invalid_answers() {
     actor
         .message(json!({"type":"control_cancel_request","request_id":"extended"}))
         .unwrap();
-    assert!(actor.state.questions.is_empty());
+    assert_eq!(
+        actor.state.questions,
+        [] as [crate::provider::QuestionRequest; 0]
+    );
     assert!(actor
         .action(Action::AnswerQuestions(
             json!("extended"),
@@ -820,7 +829,10 @@ fn malformed_extended_question_constraints_are_denied_without_waiting() {
         row["question"] = json!("How many?");
         row["header"] = json!("Size");
         actor.message(json!({"type":"control_request","request_id":"invalid","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[row]}}})).unwrap();
-        assert!(actor.state.questions.is_empty());
+        assert_eq!(
+            actor.state.questions,
+            [] as [crate::provider::QuestionRequest; 0]
+        );
         assert_eq!(actor.state.status, Status::Working);
         assert_eq!(
             read(&mut reader)["response"]["response"]["behavior"],

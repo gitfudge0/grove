@@ -136,7 +136,7 @@ impl TerminalFrame {
             return None;
         }
         let mut cells = Vec::with_capacity(count);
-        for run in bytes.chunks_exact(RUN) {
+        for run in bytes.as_chunks::<RUN>().0 {
             let n = u16::from_le_bytes(run[0..2].try_into().ok()?) as usize;
             if n == 0 || n + cells.len() > count {
                 return None;

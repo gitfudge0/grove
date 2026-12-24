@@ -73,7 +73,7 @@ fn saved(path: &str, provider: grove_core::codex::Provider) -> grove_core::codex
         items: vec![serde_json::json!({"id":"main-history", "type":"agentMessage", "text":"Main transcript content."})].into(),
         work_periods: Vec::new(),
         draft: String::new(),
-        draft_images: Default::default(),
+        draft_images: Vec::new().into(),
         draft_reference: None,
         config_args: Vec::new(),
         native_config_version: 1,

@@ -170,7 +170,7 @@ pub(super) fn permissions(selected: Access, cx: &Context<Machines>) -> Div {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.invite_access = access;
-                    cx.notify()
+                    cx.notify();
                 })),
         );
     }

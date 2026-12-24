@@ -256,7 +256,7 @@ impl CodexView {
                     .any(|saved| saved["id"] == item["id"])
             })
             .collect();
-        if let Some(panel) = self.remote.as_ref().and_then(|p| p.upgrade()) {
+        if let Some(panel) = self.remote.as_ref().and_then(gpui::WeakEntity::upgrade) {
             if let Some(message) = panel.read(cx).pending_message(cx.entity_id()) {
                 optimistic_items.push(message.clone());
             }

@@ -116,7 +116,7 @@ impl CodexView {
         let previews: Vec<_> = self
             .attachment_reference()
             .into_iter()
-            .flat_map(|r| r.passages())
+            .flat_map(grove_core::codex::ReferenceDraft::passages)
             .map(|p| (excerpt(&p.text), excerpt(&p.reply)))
             .collect();
         if previews.is_empty() && self.removed_reply.is_none() {
@@ -233,7 +233,7 @@ impl CodexView {
                     cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                         if action_key(event) {
                             this.edit_reference(index, window, cx);
-                            cx.stop_propagation()
+                            cx.stop_propagation();
                         }
                     }),
                 );
@@ -252,13 +252,13 @@ impl CodexView {
                     .focus_visible(|s| s.bg(c::BORDER()))
                     .child(crate::icons::icon("close", ICON_MD, c::FG_DIM()))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.remove_attachment(index, window, cx)
+                        this.remove_attachment(index, window, cx);
                     }))
                     .on_key_down(cx.listener(
                         move |this, event: &gpui::KeyDownEvent, window, cx| {
                             if action_key(event) {
                                 this.remove_attachment(index, window, cx);
-                                cx.stop_propagation()
+                                cx.stop_propagation();
                             }
                         },
                     ));
@@ -303,7 +303,7 @@ impl CodexView {
                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                         if action_key(event) {
                             this.undo_attachment_removal(window, cx);
-                            cx.stop_propagation()
+                            cx.stop_propagation();
                         }
                     })),
             );

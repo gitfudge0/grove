@@ -135,7 +135,7 @@ mod tests {
                 .push(serde_json::json!({"id":"a","type":"agentMessage","text":"done"}));
             let before = fork_boundary(&s, "u", true).unwrap();
             assert_eq!(before, 0);
-            assert!(s.saved.fork_at(before, false).unwrap().draft.is_empty());
+            assert_eq!(s.saved.fork_at(before, false).unwrap().draft, "");
             assert_eq!(fork_boundary(&s, "a", false).unwrap(), 2);
             assert!(fork_boundary(&s, "a", true).is_err());
             assert!(fork_boundary(&s, "missing", false).is_err());

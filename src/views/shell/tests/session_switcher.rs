@@ -702,7 +702,7 @@ fn capture_workspace_switcher_states() {
                         shell.switcher_preview_workspace = None;
                         shell.switcher_input.update(cx, |input, cx| {
                             input.replace_all("Release checklist", window, cx);
-                        })
+                        });
                     }
                 });
             })
@@ -780,7 +780,12 @@ fn settings_from_connected_panel_preserves_selection(cx: &mut gpui::TestAppConte
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(cx.debug_bounds("settings-heading").is_none());
-    cx.update(|_, cx| assert!(shell.read(cx).sidebar.read(cx).connected.as_ref() == Some(&panel)));
+    cx.update(|_, cx| {
+        assert_eq!(
+            shell.read(cx).sidebar.read(cx).connected.as_ref(),
+            Some(&panel)
+        );
+    });
 }
 
 #[gpui::test]
@@ -849,7 +854,7 @@ fn vertical_keys_visit_only_sessions_and_horizontal_keys_preview_without_committ
         draw(cx);
         cx.update(|_, cx| {
             let s = shell.read(cx);
-            assert!(s.switcher_query.is_empty());
+            assert_eq!(s.switcher_query, "");
             assert!(s.switcher_menu.is_none());
             assert_eq!(s.switcher_preview_workspace, Some(2));
             assert_eq!(
@@ -886,7 +891,7 @@ fn vertical_keys_visit_only_sessions_and_horizontal_keys_preview_without_committ
         assert_eq!(
             shell.read(cx).sidebar.read(cx).selected_session(),
             Some(local)
-        )
+        );
     });
 }
 

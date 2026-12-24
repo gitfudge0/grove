@@ -13,12 +13,11 @@ path = "../../src/server.rs"
 [dependencies]
 tungstenite = "0.24"
 httparse = "1"
-rustls-pemfile = "2"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }
 grove-runtime = { path = "../grove-runtime" }
 sha2 = "0.10.9"
 snow = "0.10.3"
-spake2 = "0.4.0"
+spake2.workspace = true
 if-addrs = "0.15"
 mdns-sd = { version = "0.23", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }

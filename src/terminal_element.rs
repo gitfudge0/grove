@@ -36,7 +36,7 @@ impl RemoteGrid {
             snapshot: frame.decode()?,
             cursor: frame.cursor,
             offset: frame.offset,
-            scene: Default::default(),
+            scene: std::cell::RefCell::default(),
         }))
     }
 }
@@ -363,7 +363,7 @@ impl Element for TerminalElement {
                 match &self.source {
                     Source::Remote(grid) => *grid.scene.borrow_mut() = Some((key, scene.clone())),
                     Source::Local(local) => {
-                        local.update(cx, |session, _| session.set_scene_cache(key, scene.clone()))
+                        local.update(cx, |session, _| session.set_scene_cache(key, scene.clone()));
                     }
                 }
                 scene

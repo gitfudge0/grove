@@ -8,10 +8,12 @@ use crate::views::{
 };
 use std::{cell::Cell, rc::Rc};
 
+type AgentRow = (FocusHandle, Rc<Cell<gpui::Bounds<gpui::Pixels>>>);
+
 #[derive(Default)]
 pub(super) struct AgentPanel {
     owner: Option<Target>,
-    rows: HashMap<String, (FocusHandle, Rc<Cell<gpui::Bounds<gpui::Pixels>>>)>,
+    rows: HashMap<String, AgentRow>,
     hover: Option<String>,
     timer: Option<gpui::Task<()>>,
     preview: Option<Preview>,
@@ -41,7 +43,7 @@ impl PreviewOwner for Machines {
         if *hovered {
             self.agent_panel.timer = None;
         } else if let Some(open) = &self.agent_panel.preview {
-            self.hover_agent(open.id.clone(), false, w, cx)
+            self.hover_agent(open.id.clone(), false, w, cx);
         }
     }
 }
@@ -70,9 +72,9 @@ impl Machines {
                     return;
                 }
                 if enter {
-                    this.open_child(&id, false, w, cx)
+                    this.open_child(&id, false, w, cx);
                 } else {
-                    this.close_preview(w, cx)
+                    this.close_preview(w, cx);
                 }
             });
         }));
@@ -191,7 +193,7 @@ impl Machines {
                 let activate =
                     move |this: &mut Machines, w: &mut Window, cx: &mut Context<Machines>| {
                         if this.matches_session(&target) {
-                            this.open_child(&id, true, w, cx)
+                            this.open_child(&id, true, w, cx);
                         }
                     };
                 let click = activate.clone();
@@ -206,7 +208,7 @@ impl Machines {
                             .inset_0(),
                     )
                     .on_hover(cx.listener(move |this, entered: &bool, w, cx| {
-                        this.hover_agent(hover.clone(), *entered, w, cx)
+                        this.hover_agent(hover.clone(), *entered, w, cx);
                     }))
                     .on_click(cx.listener(move |this, _, w, cx| click(this, w, cx)))
                     .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {

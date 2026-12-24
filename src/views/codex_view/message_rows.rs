@@ -325,7 +325,7 @@ impl CodexView {
             let remote = self
                 .remote
                 .as_ref()
-                .and_then(|r| r.upgrade())
+                .and_then(gpui::WeakEntity::upgrade)
                 .map(|r| r.read(cx).transcript_artifacts(cx.entity_id()).0);
             item["id"]
                 .as_str()

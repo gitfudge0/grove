@@ -1277,7 +1277,7 @@ fn window_header_and_picker_remain_stable_in_fullscreen(cx: &mut gpui::TestAppCo
                     assert_eq!(bar.right(), gpui::px(width));
                     assert!((f32::from(bar.right() - close.right()) - SPACE_LG * zoom).abs() <= 1.);
                     assert!(minimize.left() >= sidebar.right());
-                    assert!(canvas.top() == bar.top());
+                    assert_eq!(canvas.top(), bar.top());
                 }
                 let geometry = (header, rail, canvas, picker, settings, grid);
                 if let Some(prior) = previous {

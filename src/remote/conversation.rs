@@ -4,6 +4,7 @@ use super::{Access, ModelCatalog};
 use grove_core::provider::{ContextUsage, Provider, QuestionRequest, Snapshot, Status, WorkPeriod};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::fmt::Write as _;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ConversationState {
@@ -95,7 +96,7 @@ impl ConversationState {
                             if count == 1 {
                                 text.push_str("[Attached image]");
                             } else {
-                                text.push_str(&format!("[{count} attached images]"));
+                                let _ = write!(text, "[{count} attached images]");
                             }
                         }
                     }
@@ -135,7 +136,7 @@ impl ConversationState {
                 _ => Value::Null,
             };
             if let Some(id) = item["turnId"].as_str().filter(|_| !v.is_null()) {
-                v["turnId"] = json!(id)
+                v["turnId"] = json!(id);
             }
             let size = serde_json::to_vec(&v).map_or(usize::MAX, |bytes| bytes.len());
             if size > remaining && !items.is_empty() {
@@ -150,9 +151,12 @@ impl ConversationState {
         // Retain the host's half-open turn boundaries while filtering hidden items.
         items.reverse();
         let start = s.saved.items.len() - items.len();
-        let mut offsets = vec![0];
+        let mut offsets = Vec::with_capacity(items.len() + 1);
+        let mut visible = 0;
+        offsets.push(visible);
         for item in &items {
-            offsets.push(offsets.last().unwrap() + usize::from(!item.is_null()));
+            visible += usize::from(!item.is_null());
+            offsets.push(visible);
         }
         let offset = |index: usize| offsets[index.saturating_sub(start).min(items.len())];
         let periods = s
@@ -191,7 +195,7 @@ impl ConversationState {
             },
             catalog,
             queued: vec![],
-            queue: Default::default(),
+            queue: super::interactions::Queue::default(),
             requests,
             epoch: s.interaction_epoch,
             approval,
@@ -318,9 +322,10 @@ mod tests {
                 assert_eq!(paged.get("status"), item.get("status"));
                 assert!(paged.get("content").is_none());
             }
-            assert!(ConversationState::capture(&host, Access::View)
-                .items
-                .is_empty());
+            assert_eq!(
+                ConversationState::capture(&host, Access::View).items,
+                [] as [serde_json::Value; 0]
+            );
         }
     }
 

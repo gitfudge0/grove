@@ -616,7 +616,7 @@ impl FileBrowser {
             None => rows.push(ExplorerRow::Message("Loading files…".into(), false)),
             Some(Err(error)) => rows.push(ExplorerRow::Message(error.clone(), true)),
             Some(Ok(entries)) if entries.is_empty() && self.remote.is_some() => {
-                rows.push(ExplorerRow::Message("Empty folder".into(), false))
+                rows.push(ExplorerRow::Message("Empty folder".into(), false));
             }
             Some(Ok(entries)) => {
                 for entry in entries.iter() {

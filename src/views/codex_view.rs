@@ -907,20 +907,20 @@ impl CodexView {
     fn remote_development(&self, cx: &App) -> bool {
         self.remote
             .as_ref()
-            .and_then(|p| p.upgrade())
+            .and_then(gpui::WeakEntity::upgrade)
             .is_some_and(|p| p.read(cx).supports_development())
     }
     fn remote_parity(&self, cx: &App) -> bool {
         self.remote
             .as_ref()
-            .and_then(|p| p.upgrade())
+            .and_then(gpui::WeakEntity::upgrade)
             .is_some_and(|p| p.read(cx).supports_parity())
     }
     fn dispatch_remote(&mut self, op: crate::remote::Op, cx: &mut Context<Self>) {
         let result = self
             .remote
             .as_ref()
-            .and_then(|remote| remote.upgrade())
+            .and_then(gpui::WeakEntity::upgrade)
             .zip(self.remote_target.as_ref())
             .ok_or_else(|| anyhow::anyhow!("Remote session unavailable"))
             .and_then(|(panel, target)| {

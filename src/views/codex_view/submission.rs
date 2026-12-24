@@ -401,7 +401,7 @@ impl CodexView {
                 }
                 Ok(Err(e)) => self.attachment_error(&e.to_string(), cx),
                 Err(_) => {
-                    self.attachment_error("Computer unavailable. Your draft is still here.", cx)
+                    self.attachment_error("Computer unavailable. Your draft is still here.", cx);
                 }
             }
             return;

@@ -200,6 +200,8 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
+        const TOOLBAR_W: f32 = 260.;
+        const COMPACT_TOOLBAR_W: f32 = 160.;
         window.set_text_selection_action_bounds(cx.entity_id(), None, cx);
         let selection = window.text_selection_snapshot(cx);
         if self
@@ -230,8 +232,6 @@ impl CodexView {
         }
         let control = rpx(CHROME_CONTROL_H).to_pixels(window.rem_size());
         let gap = rpx(SPACE_SM).to_pixels(window.rem_size());
-        const TOOLBAR_W: f32 = 260.;
-        const COMPACT_TOOLBAR_W: f32 = 160.;
         let compact = pane.size.width < rpx(TOOLBAR_W).to_pixels(window.rem_size());
         let width = rpx(if compact {
             COMPACT_TOOLBAR_W

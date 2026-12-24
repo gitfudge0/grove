@@ -7,7 +7,7 @@ fn main() {
     // Dirty rebuilds can share both the package version and Git revision.
     let build = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("system clock before Unix epoch")
+        .unwrap_or_else(|error| panic!("system clock before Unix epoch: {error}"))
         .as_nanos();
     println!("cargo:rustc-env=GROVE_BUILD_ID={build}");
     // Reference tooling compiles each validated generated document independently.

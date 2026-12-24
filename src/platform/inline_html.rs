@@ -83,7 +83,7 @@ impl NativeDocument {
         #[cfg(all(target_os = "macos", not(test)))]
         // SAFETY: this foreground-thread owner retains the handle.
         unsafe {
-            grove_html_focus(self.handle.as_ptr())
+            grove_html_focus(self.handle.as_ptr());
         };
     }
 

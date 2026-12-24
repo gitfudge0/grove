@@ -195,7 +195,7 @@ impl CodexView {
                     self.session.read(cx).dashboard_catalog_token(&args)
                 {
                     picker.update(cx, |picker, _| {
-                        picker.use_dashboard_catalog(fingerprint, &state.models)
+                        picker.use_dashboard_catalog(fingerprint, &state.models);
                     });
                 }
             }

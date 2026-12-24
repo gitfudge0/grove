@@ -272,7 +272,7 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         self.web_control(id, label, false, cx, move |this, cx| {
-            this.web_action(action.clone(), cx)
+            this.web_action(action.clone(), cx);
         })
         .child(label)
     }
@@ -280,7 +280,7 @@ impl SettingsPanel {
     fn web_cancel(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         self.web_control("web-cancel", "Cancel", false, cx, |this, cx| {
             this.web.confirm = None;
-            cx.notify()
+            cx.notify();
         })
         .child("Cancel")
     }
@@ -331,7 +331,7 @@ impl SettingsPanel {
                     this.web.confirm = None;
                     cx.notify();
                 } else if value {
-                    this.web_action(Action::Enable, cx)
+                    this.web_action(Action::Enable, cx);
                 } else {
                     this.web.confirm = Some("stop".into());
                     cx.notify();
@@ -389,9 +389,9 @@ impl SettingsPanel {
                 .disabled(web.busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if local {
-                        this.web_action(Action::Launch, cx)
+                        this.web_action(Action::Launch, cx);
                     } else {
-                        cx.open_url(&origin)
+                        cx.open_url(&origin);
                     }
                 })),
         );
@@ -449,7 +449,7 @@ impl SettingsPanel {
                             cx,
                             move |this, cx| {
                                 this.web.level = index;
-                                cx.notify()
+                                cx.notify();
                             },
                         )
                         .h_auto()
@@ -505,13 +505,13 @@ impl SettingsPanel {
         } else if s.network {
             let mut scan = actions()
                 .gap(rpx(SPACE_20))
-                .when(compact, |el| el.flex_col());
+                .when(compact, gpui::Styled::flex_col);
             let mut instructions = div()
                 .flex()
                 .flex_col()
                 .gap(rpx(SPACE_LG))
                 .min_w_0()
-                .when(!compact, |d| d.flex_1());
+                .when(!compact, gpui::Styled::flex_1);
             if let Some((_, image)) = &web.qr {
                 const QR_SIZE: f32 = 130.;
                 scan = scan.child(gpui::img(image.clone()).size(rpx(QR_SIZE)).flex_shrink_0());
@@ -581,7 +581,7 @@ impl SettingsPanel {
                             cx,
                             move |this, cx| {
                                 this.web.confirm = Some(id.clone());
-                                cx.notify()
+                                cx.notify();
                             },
                         )
                         .child("Revoke"),
@@ -598,7 +598,7 @@ impl SettingsPanel {
                     ),
                     controls,
                 )
-                .when(i + 1 == s.sessions.len(), |el| el.border_0()),
+                .when(i + 1 == s.sessions.len(), gpui::Styled::border_0),
             );
         }
         body.child(title("Connected browsers")).child(rows)

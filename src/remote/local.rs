@@ -423,7 +423,7 @@ mod desktop {
     }
 
     fn handover(identity: &Identity, current: &Status) -> Result<Handover> {
-        use Handover::*;
+        use Handover::{Attach, Replace};
         let Some(build) = &current.build else {
             return Ok(Attach(Update::Legacy));
         };
@@ -640,14 +640,18 @@ mod desktop {
 
     pub fn set_base(store: &Store) {
         if enabled() {
-            *BASE.lock().unwrap_or_else(|e| e.into_inner()) = settings_snapshot(store).ok();
+            *BASE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = settings_snapshot(store).ok();
         }
     }
     pub fn save(store: &Store) -> storage::Result<()> {
         let Some(id) = SERVER.get() else {
             return storage::save(store);
         };
-        let mut base = BASE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut base = BASE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let next = settings_snapshot(store).map_err(storage::StoreError::Serialize)?;
         let before = base
             .as_ref()

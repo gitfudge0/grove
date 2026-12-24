@@ -638,7 +638,7 @@ mod tests {
     fn authorized_worktree_preview_degrades_without_a_ui() {
         let worktree = tempfile::tempdir().unwrap();
         let path = worktree.path().join("fixture.html");
-        std::fs::write(&path, "<html><body>Offline</body></html>").unwrap();
+        fs_err::write(&path, "<html><body>Offline</body></html>").unwrap();
         let args = json!({"request_id":"check", "title":"Worktree", "path":path});
         let ctx = Mutex::new(Context {
             turn: Some("turn".into()),

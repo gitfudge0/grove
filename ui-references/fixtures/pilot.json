@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "design_system": "grove",
-  "contract_hash": "f733d1a3d0595e46c33ab4a6b3dd8b2e7401e5e3ef6dd442219d610c2678198b",
+  "contract_hash": "1e31ab8848deea506e8333e4a4b4f6721cd96faa7fc666130479cbfb30eb2c02",
   "owners": {
-    "build.rs": "9f9dda772aae4e28f890e784a5e2a2a780a2507560753913e7da35aaf92c8223",
-    "native-engine": "8c0f8c300052566809a4c00586c7433de35f1b7c985ed8f342f19c35947a315e",
-    "product/design.md": "8d0a156ec43dd902efe53671ca2aaba5938f6e5181b20fbf2fbdeb85537678ad",
+    "build.rs": "7d2b06201509934d7a82eeb77f4877d8f8a946e50bf2f93222892cc56d97d4db",
+    "native-engine": "6f4bda82038524cb8bdd913b37a6134a1d57b6560513c3256544432a943f086e",
+    "product/design.md": "97b3a2eb84db99f445658c1578562c0d51a4302c23b639e131202b566dc5a669",
     "reference/compose": "f75aaf5446ae2869b50138183415a2858a425a69b03589c70fbb747ade351626",
     "reference/contract": "348f75327a797c1227b94b6ba72aa36b606826b4af22de17147ea6d6f1c6f24d",
     "reference/generate": "d00c82fe10d5358060c46c56eec69b834ca5e49d95e0f85744469050bdd38348",
@@ -23,15 +23,15 @@
     "src/fonts.rs": "8ca23a29739e9e23e4679f10c147a3a8be1483930396712bfacce59900570579",
     "src/icon_catalog.rs": "3805729b9ed03a31a5c5493b6683b21452eed8b80e5c7d445b1fcab32f95c07a",
     "src/icons.rs": "03ed6d09c944e54b204c3e3b30837c3d18fe93cfb9af95e43ccfe8e7f305f089",
-    "src/theme.rs": "4698160e3e7cbdd517179132de4635c2c44b1189b8f0097c4b2ac1b4cff96066",
-    "src/views/components.rs": "34cf5ff902f6a4d4c9be346c406215508c0dbc3a365524c7f374020a8d4f5912",
+    "src/theme.rs": "926bb1454aa948484cef77e835dc65fcb512818f25c7cbfd2117a208eec9acc4",
+    "src/views/components.rs": "c45a4cc157be1304f70aa47f8b61a296d7b527aa8b7cfe8ae729ecf866009a2a",
     "src/views/tokens.rs": "bc26925034cca832078abd5525c788133d5be05fead1dee70bd28d7c580d9951",
     "vendor/button": "1d5c4d36bc2737e7a6e34f30e862fa57878ac3b2507465099d1a17aed2e78749",
     "vendor/button_icon": "c06691783cc32da565c3caf88cd895840225e44b952403c16e92427509df3758",
     "vendor/icon": "5eff4a7bf6e088c290f796da09511943a172d26b9851924e331a0a7adf1a671a",
     "vendor/spinner": "2382b14913ad80f0493b03e92047b876fe80eabf2aa2182230eaa39273f0dfef",
     "vendor/styled": "7dc2d4bef4bdbf980f18d40f1a1c3149e391771da8e86ceda97d4b028fdfde60",
-    "workspace-manifest": "588cc036ae8f551892f36a2f725263379e8fc15355bf9f57c93cbbc01b7cc06e"
+    "workspace-manifest": "4e4010ca0331efe03eb7749d88df3e1f953be29b38bd04b92e2ca2fe48ce55a7"
   },
   "fixture": {
     "viewport": {

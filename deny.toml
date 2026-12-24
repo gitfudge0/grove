@@ -35,14 +35,6 @@ ignore = [
     # Same wayland-scanner build-time-only proc-macro path and reasoning
     # as RUSTSEC-2026-0194 above.
     "RUSTSEC-2026-0195",
-    # proc-macro-error2 2.0.1 is unmaintained (author confirmed; both it and
-    # the original proc-macro-error are dead). Reached only as a build-time
-    # proc-macro via stacksafe-macro -> stacksafe -> gpui, so no code from it
-    # ships in the Grove binary. RustSec states "No safe upgrade is
-    # available" and Grove cannot patch gpui's transitive tree. Drop this the
-    # moment stacksafe releases a version that moves to manyhow or
-    # proc-macro2-diagnostics (or gpui drops stacksafe).
-    "RUSTSEC-2026-0173",
     # instant 0.1.13 is unmaintained; the author points at `web-time`. Reached
     # via gpui-component and via notify -> notify-types. It is a thin
     # `Instant` shim with no known vulnerability, and RustSec offers no
@@ -94,10 +86,6 @@ allow = [
     # enum-iterator, enum-iterator-derive: via gpui-component. BSD Zero
     # Clause — permissive, not even attribution required.
     "0BSD",
-    # libbz2-rs-sys: via bzip2 -> compression-codecs -> async-compression ->
-    # gpui's http_client. The upstream bzip2 licence: BSD-style, permissive,
-    # attribution only.
-    "bzip2-1.0.6",
     # clipboard-win, error-code: via arboard (Windows targets only).
     # Permissive, no attribution required.
     "BSL-1.0",

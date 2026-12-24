@@ -346,7 +346,7 @@ pub(super) fn disclosure(
         .on_key_down(cx.listener(move |this, event, _, cx| {
             if action_key(event) {
                 this.toggle_expansion(&keyboard, cx);
-                cx.stop_propagation()
+                cx.stop_propagation();
             }
         }))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_expansion(&key, cx)))

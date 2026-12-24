@@ -32,7 +32,7 @@ pub(super) struct Conversation {
     title_editor: Option<title::Editor>,
     title_focus: gpui::FocusHandle,
     _pane_events: gpui::Subscription,
-    _drafts: Vec<gpui::Subscription>,
+    draft_subscriptions: Vec<gpui::Subscription>,
 }
 
 impl RemoteDraft {
@@ -132,13 +132,13 @@ impl Conversation {
             view,
             readonly,
             refresh_error: None,
-            disclosure: Default::default(),
+            disclosure: crate::views::sidebar::AgentDisclosure::default(),
             side_chat,
             pane: crate::views::session_pane::PaneState::default(),
             title_editor: None,
             title_focus: cx.focus_handle(),
             _pane_events: pane_events,
-            _drafts: Vec::new(),
+            draft_subscriptions: Vec::new(),
         }
     }
 }
@@ -243,12 +243,12 @@ impl Machines {
             data.apply(&mut snapshot, s.turn.clone());
             Conversation::new(snapshot, &self.target, card, readonly, w, cx)
         });
-        if conversation._drafts.is_empty()
+        if conversation.draft_subscriptions.is_empty()
             && !readonly
             && !s.draft_identity.is_empty()
             && !self.key.is_empty()
         {
-            conversation._drafts = drafts::watch(
+            conversation.draft_subscriptions = drafts::watch(
                 &self.key,
                 &s.draft_identity,
                 &conversation.session,
@@ -334,7 +334,7 @@ impl Machines {
         if let Some(active) = self.active_conversation() {
             active.session.update(cx, |session, cx| {
                 session.state.error = Some(msg);
-                cx.notify()
+                cx.notify();
             });
         }
     }
@@ -599,9 +599,10 @@ impl Machines {
             frame.conversation_width + frame.width
         };
         let launch = self.active_launch();
-        let card = launch
-            .map(|(card, _)| card)
-            .unwrap_or_else(|| &self.state.session_cards[&self.target.session]);
+        let card = launch.map_or_else(
+            || &self.state.session_cards[&self.target.session],
+            |(card, _)| card,
+        );
         let label = if self.online {
             if launch.is_some() {
                 self.pending_label().unwrap_or("Starting")

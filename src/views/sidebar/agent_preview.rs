@@ -320,7 +320,7 @@ pub(in crate::views) trait PreviewOwner: Sized + 'static {
 
 impl PreviewOwner for Sidebar {
     fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dismiss_agent_peek(window, cx)
+        self.dismiss_agent_peek(window, cx);
     }
     fn preview_hover(&mut self, hovered: &bool, window: &mut Window, cx: &mut Context<Self>) {
         if self
@@ -417,7 +417,7 @@ impl ChildPanel {
             .text_size(rpx(TEXT_SMALL))
             .text_color(c::FG())
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
-                this.preview_hover(hovered, window, cx)
+                this.preview_hover(hovered, window, cx);
             }))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_preview(window, cx)))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {

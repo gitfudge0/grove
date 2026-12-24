@@ -1051,7 +1051,7 @@ fn attach_removal_layout_session(
         .into(),
         work_periods: Vec::new(),
         draft: "Preserved draft".into(),
-        draft_images: Default::default(),
+        draft_images: Vec::new().into(),
         draft_reference: None,
         config_args: Vec::new(),
         native_config_version: 1,

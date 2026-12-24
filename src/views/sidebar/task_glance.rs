@@ -194,7 +194,7 @@ pub(super) fn row_progress(id: SessionId, glance: &TaskGlance) -> AnyElement {
 pub(super) fn count_progress(id: u64, done: usize, total: usize) -> AnyElement {
     div()
         .id(("session-tasks", id))
-        .debug_selector(move || format!("session-tasks-{}", id))
+        .debug_selector(move || format!("session-tasks-{id}"))
         .flex_shrink_0()
         .flex()
         .items_center()

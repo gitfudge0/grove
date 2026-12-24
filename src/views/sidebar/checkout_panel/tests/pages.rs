@@ -357,7 +357,7 @@ fn changes_uses_one_row_for_each_summary_and_one_files_target(cx: &mut gpui::Tes
                 side.checkout_panel.pane_width = Some(width);
                 side.configure_checkout_group_capture(path, &git, &summary, "changes");
                 cx.notify();
-            })
+            });
         });
         draw(cx);
         for (title, action, menu) in [

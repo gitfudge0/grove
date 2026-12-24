@@ -184,7 +184,7 @@ fn controls(c: &ConversationState, access: Access) -> Option<Value> {
         return None;
     }
     let approval_controls = |request: &Value| {
-        let fingerprint = interactions::fingerprint(request);
+        let fingerprint = interactions::fingerprint(request)?;
         let choices = approval_choices(request)
             .into_iter()
             .filter_map(|choice| {
@@ -214,14 +214,16 @@ fn controls(c: &ConversationState, access: Access) -> Option<Value> {
         if approval_command(request).is_some() {
             controls["command_extra"] = json!(approval_command_extra(request));
         }
-        controls
+        Some(controls)
     };
     let mut forms = c
         .requests
         .forms
         .iter()
         .filter(|_| access == Access::Development)
-        .map(interactions::fingerprint);
+        .map(interactions::fingerprint)
+        .collect::<Option<Vec<_>>>()?
+        .into_iter();
     let form = forms.next();
     if c.approval.is_none() && c.requests.approvals.is_empty() && form.is_none() {
         return None;
@@ -229,9 +231,9 @@ fn controls(c: &ConversationState, access: Access) -> Option<Value> {
     // Keep the first request in the original wire fields. Additional controls
     // have the same order as the bounded, access-filtered conversation snapshot.
     Some(json!({
-        "approval": c.approval.as_ref().map(approval_controls),
+        "approval": c.approval.as_ref().and_then(approval_controls),
         "form": form,
-        "more_approvals": c.requests.approvals.iter().map(approval_controls).collect::<Vec<_>>(),
+        "more_approvals": c.requests.approvals.iter().map(approval_controls).collect::<Option<Vec<_>>>()?,
         "more_forms": forms.collect::<Vec<_>>(),
     }))
 }

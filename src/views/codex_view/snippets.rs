@@ -274,7 +274,7 @@ impl CodexView {
                 }
             }
             SnippetControl::Directory if self.remote.is_none() => {
-                self.choose_snippet_directory(key.to_owned(), window, cx)
+                self.choose_snippet_directory(key.to_owned(), window, cx);
             }
             SnippetControl::Directory => (),
         }
@@ -356,7 +356,7 @@ impl CodexView {
             let panel = self
                 .remote
                 .as_ref()
-                .and_then(|p| p.upgrade())
+                .and_then(gpui::WeakEntity::upgrade)
                 .context("Computer unavailable")?;
             let target = self.remote_target.as_ref().context("Session unavailable")?;
             let snippet = self.snippets.get(key).context("Snippet unavailable")?;

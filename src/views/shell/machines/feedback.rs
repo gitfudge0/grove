@@ -186,12 +186,14 @@ mod tests {
 
     #[test]
     fn dispatch_receipts_stay_out_of_checkout() {
-        assert!(completion_status(
-            Some(&Op::Session(crate::remote::SessionCommand::RefreshContext)),
-            "Dispatched to host".into()
-        )
-        .is_empty());
-        assert!(completion_status(None, "Dispatched to host".into()).is_empty());
+        assert_eq!(
+            completion_status(
+                Some(&Op::Session(crate::remote::SessionCommand::RefreshContext)),
+                "Dispatched to host".into()
+            ),
+            ""
+        );
+        assert_eq!(completion_status(None, "Dispatched to host".into()), "");
     }
 
     #[test]
@@ -200,7 +202,7 @@ mod tests {
             Op::Continue("adjust".into(), true),
             Op::Queue(4, QueueAction::Steer(1)),
         ] {
-            assert!(completion_status(Some(&op), "Sent".into()).is_empty());
+            assert_eq!(completion_status(Some(&op), "Sent".into()), "");
         }
         assert_eq!(
             completion_status(Some(&Op::Queue(4, QueueAction::Resume)), "Resumed".into()),
@@ -214,8 +216,8 @@ mod tests {
             let start = Op::Start {
                 roots: Vec::new(),
                 agent: agent.into(),
-                model: Default::default(),
-                settings: Default::default(),
+                model: None,
+                settings: ModelSettings::default(),
                 prompt: "Review this image".into(),
             };
             assert_eq!(operation_label(&start, true), None);

@@ -1030,8 +1030,8 @@ fn remote_attachments_preserve_drafts_until_matching_ack(cx: &mut gpui::TestAppC
                 let changed = view.remote_draft(cx).unwrap();
                 view.acknowledge_remote(&changed, window, cx);
                 assert!(view.input.read(cx).value().is_empty());
-                assert!(view.images.is_empty());
-                assert!(view.remote_files.is_empty());
+                assert_eq!(view.images, [] as [String; 0]);
+                assert_eq!(view.remote_files, [] as [std::path::PathBuf; 0]);
             });
         });
         assert!(!actions

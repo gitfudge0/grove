@@ -183,7 +183,7 @@ fn workspace_artifact_search_reveals_older_versions_without_changing_expansion(
             .input
             .read(cx)
             .focus_handle(cx)
-            .focus(window, cx)
+            .focus(window, cx);
     });
     cx.simulate_input("two columns");
     draw(cx);
@@ -203,7 +203,7 @@ fn workspace_artifact_search_reveals_older_versions_without_changing_expansion(
             }
             state.clear_filters(window, cx);
             cx.notify();
-        })
+        });
     });
     draw(cx);
     assert!(cx.debug_bounds(first).is_none() && cx.debug_bounds(second).is_some());

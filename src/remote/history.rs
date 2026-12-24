@@ -558,7 +558,7 @@ mod tests {
             let child_revision = snapshot.subagent_activity[id].items.revision();
             let previous = mirror.display.clone();
             let child = s.subagent_activity.get_mut(id).unwrap();
-            child.observed_at = Some(Instant::now() - Duration::from_secs(42));
+            child.observed_at = Instant::now().checked_sub(Duration::from_secs(42));
             child.refreshing = true;
             s.subagent_activity_evicted.insert("old-child".into());
             let view =

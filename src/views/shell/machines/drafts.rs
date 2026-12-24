@@ -10,19 +10,23 @@ use grove_core::{
 use std::{cell::Cell, path::Path, rc::Rc};
 
 fn identity(host: &str, owner: &str, kind: &str) -> String {
-    digest(&serde_json::to_vec(&(host, owner, kind)).unwrap())
+    digest(
+        serde_json::json!([host, owner, kind])
+            .to_string()
+            .as_bytes(),
+    )
 }
 
 fn save(root: &Path, draft: &SavedComposerDraft) -> Result<()> {
     let path = root.join(&draft.id);
     if draft.text.is_empty() && draft.reference.is_none() && draft.images.is_empty() {
-        match std::fs::remove_file(path) {
+        match fs_err::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
     } else {
-        std::fs::create_dir_all(root)?;
+        fs_err::create_dir_all(root)?;
         write_atomic_private(&path, &serde_json::to_vec(draft)?)?;
     }
     Ok(())
@@ -33,7 +37,7 @@ fn load(root: &Path, id: &str) -> Option<SavedComposerDraft> {
     if path.metadata().ok()?.len() > 32 * 1024 * 1024 {
         return None;
     }
-    let draft: SavedComposerDraft = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let draft: SavedComposerDraft = serde_json::from_slice(&fs_err::read(path).ok()?).ok()?;
     (draft.id == id).then_some(draft)
 }
 
@@ -46,7 +50,7 @@ fn writer(cx: &mut Context<Machines>) -> channel::UnboundedSender<SavedComposerD
             };
             while let Some(mut draft) = rx.next().await {
                 while let Ok(next) = rx.try_recv() {
-                    draft = next
+                    draft = next;
                 }
                 if let Err(e) = save(&root, &draft) {
                     eprintln!("Could not persist connected session draft: {e}");

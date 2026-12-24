@@ -34,7 +34,7 @@ impl Scope {
             .values()
             .filter_map(|s| match &s.process {
                 Process::Agent(a) => Some(a.state.saved.key.clone()),
-                _ => None,
+                Process::Terminal(_) => None,
             })
             .collect();
         Self {
@@ -115,7 +115,7 @@ impl Scope {
                 if self.destination(&saved).as_ref().map(|v| &v.0) != Some(&target) {
                     continue;
                 }
-                let projected = saved
+                let mut projected = saved
                     .items
                     .iter()
                     .filter(|item| !grove_core::activity::is_internal(item))
@@ -133,14 +133,12 @@ impl Scope {
                         end < data.len(),
                     ));
                 }
-                excerpt = projected
-                    .filter_map(|item| {
-                        excerpt_for(
-                            &grove_core::review_brief::display_text(&provider::item_text(&item)),
-                            &query,
-                        )
-                    })
-                    .next();
+                excerpt = projected.find_map(|item| {
+                    excerpt_for(
+                        &grove_core::review_brief::display_text(&provider::item_text(&item)),
+                        &query,
+                    )
+                });
                 if excerpt.is_none() && !title.to_lowercase().contains(&query) {
                     continue;
                 }

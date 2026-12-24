@@ -355,7 +355,7 @@ impl Render for HtmlArtifact {
             );
             if let Some(draft) = self.report_response.take() {
                 if self.report_input.is_none() {
-                    self.report_input = Some(cx.new(|cx| {
+                    let input = cx.new(|cx| {
                         gpui_component::input::InputState::new(window, cx)
                             .auto_grow(2, 6)
                             .placeholder(if self.annotations.reviewing {
@@ -364,14 +364,13 @@ impl Render for HtmlArtifact {
                                 "Comment on this artifact"
                             })
                             .default_value(draft)
-                    }));
+                    });
                     if self.annotations.reviewing {
-                        self.overall_watch = Some(
-                            cx.observe(self.report_input.as_ref().unwrap(), |this, _, cx| {
-                                this.persist_overall(cx)
-                            }),
-                        );
+                        self.overall_watch = Some(cx.observe(&input, |this, _, cx| {
+                            this.persist_overall(cx);
+                        }));
                     }
+                    self.report_input = Some(input);
                 }
             }
             if let Some(input) = self.report_input.as_ref() {

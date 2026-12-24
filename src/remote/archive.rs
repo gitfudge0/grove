@@ -176,16 +176,26 @@ fn finish(
 }
 
 #[cfg(not(grove_server))]
+pub(super) struct Query {
+    pub target: Target,
+    pub operation: String,
+    pub request: Request,
+}
+
+#[cfg(not(grove_server))]
 pub(super) fn dispatch(
     runtime: &Entity<Runtime>,
     grant: &Grant,
     connection: Connection,
-    target: Target,
-    operation: String,
-    request: Request,
+    query: Query,
     reply: mpsc::Sender<Response>,
     cx: &mut App,
 ) {
+    let Query {
+        target,
+        operation,
+        request,
+    } = query;
     let workspace = grant.workspace;
     let access = grant.access;
     let runtime = runtime.clone();

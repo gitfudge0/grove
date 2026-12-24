@@ -106,17 +106,17 @@ fn capture_for_send_with_budget(
     paths: &[PathBuf],
     budget: std::time::Duration,
 ) -> Result<Checkpoint, String> {
-    // Restore requires every root to be a linked worktree. Avoid starting
-    // Git at all for a normal project root, including mixed-root sessions.
-    // A subdirectory needs resolution first, so check its root again below.
-    if paths.iter().any(|path| path.join(".git").is_dir()) {
-        return Err(LINKED_ONLY.into());
-    }
     struct Reset(Option<std::time::Instant>);
     impl Drop for Reset {
         fn drop(&mut self) {
             SEND_DEADLINE.with(|slot| slot.set(self.0));
         }
+    }
+    // Restore requires every root to be a linked worktree. Avoid starting
+    // Git at all for a normal project root, including mixed-root sessions.
+    // A subdirectory needs resolution first, so check its root again below.
+    if paths.iter().any(|path| path.join(".git").is_dir()) {
+        return Err(LINKED_ONLY.into());
     }
     let _reset =
         Reset(SEND_DEADLINE.with(|slot| slot.replace(Some(std::time::Instant::now() + budget))));
@@ -525,10 +525,9 @@ mod tests {
             capture_for_send_with_budget(&[nested], std::time::Duration::from_secs(5)).unwrap_err(),
             LINKED_ONLY
         );
-        assert!(
-            git(&main, None, &["for-each-ref", "refs/grove/checkpoints"])
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            git(&main, None, &["for-each-ref", "refs/grove/checkpoints"]).unwrap(),
+            [] as [u8; 0]
         );
     }
 

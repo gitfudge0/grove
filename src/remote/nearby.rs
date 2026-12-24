@@ -30,7 +30,7 @@ pub fn label(s: &str) -> String {
 pub struct Beacon(Arc<AtomicBool>, Instant);
 impl Drop for Beacon {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release)
+        self.0.store(false, Ordering::Release);
     }
 }
 impl Beacon {
@@ -49,12 +49,13 @@ impl Beacon {
         let start = Instant::now();
         let enabled = Arc::new(AtomicBool::new(true));
         let running = enabled.clone();
+        let name = computer_name();
+        let response = serde_json::to_vec(&(&key, &name))?;
         thread::spawn(move || {
-            let query = bucket.map(code_query).unwrap_or_else(|| QUERY.to_vec());
-            let _advertisement = mdns::advertise(&key, &computer_name(), bucket);
+            let query = bucket.map_or_else(|| QUERY.to_vec(), code_query);
+            let _advertisement = mdns::advertise(&key, &name, bucket);
             let mut peers = tailscale::current();
             let mut refresh = Instant::now();
-            let response = serde_json::to_vec(&(key, computer_name())).unwrap();
             let mut buf = [0; 128];
             while running.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(300) {
                 if refresh.elapsed() >= Duration::from_millis(250) {
@@ -100,16 +101,16 @@ fn interfaces() -> Vec<Ifv4Addr> {
             s.connect(("192.0.2.1", DISCOVERY)).ok()?;
             match s.local_addr().ok()? {
                 SocketAddr::V4(addr) => Some(*addr.ip()),
-                _ => None,
+                SocketAddr::V6(_) => None,
             }
         });
     let addresses = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
-        .filter(|i| i.is_oper_up())
+        .filter(if_addrs::Interface::is_oper_up)
         .filter_map(|i| match i.addr {
             IfAddr::V4(a) => Some(a),
-            _ => None,
+            IfAddr::V6(_) => None,
         })
         .collect();
     candidates(addresses, default)
@@ -123,7 +124,7 @@ pub(super) fn refresh_links(links: &mut BTreeMap<std::net::SocketAddrV6, TcpList
     };
     let active = interfaces
         .into_iter()
-        .filter(|i| i.is_oper_up())
+        .filter(if_addrs::Interface::is_oper_up)
         .filter_map(|i| {
             let IfAddr::V6(a) = i.addr else { return None };
             let index = i.index.filter(|index| *index != 0)?;

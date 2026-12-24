@@ -67,7 +67,7 @@ impl ReferenceDraft {
         if serde_json::to_string(&draft).ok()? != encoded {
             let mut legacy = serde_json::json!(&draft);
             legacy.sort_all_objects();
-            if legacy.to_string() != encoded {
+            if serde_json::to_string(&legacy).ok()? != encoded {
                 return None;
             }
         }
@@ -532,7 +532,7 @@ impl SavedSession {
             items: TranscriptItems::default(),
             work_periods: Vec::new(),
             draft: String::new(),
-            draft_images: Default::default(),
+            draft_images: DraftImages::default(),
             draft_reference: None,
             config_args: Vec::new(),
             native_config_version: 1,

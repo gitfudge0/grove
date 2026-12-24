@@ -282,7 +282,7 @@ impl DiffTarget {
         }
         if let (Some((group, child, classifier)), Some(viewer)) = (filter, &sidebar.diff_viewer) {
             viewer.update(cx, |viewer, cx| {
-                viewer.set_category(group, child, classifier, cx)
+                viewer.set_category(group, child, classifier, cx);
             });
         }
     }

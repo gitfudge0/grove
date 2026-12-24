@@ -43,16 +43,16 @@ impl CodexView {
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         use gpui_component::Disableable;
+        use grove_core::artifacts::{Artifact, FileOpening};
         let can_export = self
             .remote
             .as_ref()
-            .and_then(|r| r.upgrade())
+            .and_then(gpui::WeakEntity::upgrade)
             .is_some_and(|panel| panel.read(cx).can_export_publication());
         rows.iter()
             .map(|row| {
                 let loading = opening == Some(row.id.as_str());
                 let id = row.id.clone();
-                use grove_core::artifacts::{Artifact, FileOpening};
                 let action = match row
                     .extension
                     .as_deref()
@@ -75,7 +75,7 @@ impl CodexView {
                             let view = cx.entity_id();
                             if let Some(remote) = &this.remote {
                                 let _ = remote.update(cx, |panel, cx| {
-                                    panel.open_transcript_artifact(view, id.clone(), cx)
+                                    panel.open_transcript_artifact(view, id.clone(), cx);
                                 });
                             }
                         }));
@@ -94,7 +94,7 @@ impl CodexView {
                         let view = cx.entity_id();
                         if let Some(remote) = &this.remote {
                             let _ = remote.update(cx, |panel, cx| {
-                                panel.open_transcript_browser(view, id.clone(), cx)
+                                panel.open_transcript_browser(view, id.clone(), cx);
                             });
                         }
                     }))
@@ -139,9 +139,8 @@ impl CodexView {
         let (remote_rows, opening) = self
             .remote
             .as_ref()
-            .and_then(|remote| remote.upgrade())
-            .map(|remote| remote.read(cx).transcript_artifacts(view))
-            .unwrap_or_default();
+            .and_then(gpui::WeakEntity::upgrade)
+            .map_or_default(|remote| remote.read(cx).transcript_artifacts(view));
         let publications = |item: &serde_json::Value| {
             if remote_rows.is_empty() {
                 return None;
@@ -291,7 +290,7 @@ impl CodexView {
             if let Some((key, label, active)) = transcript
                 .work
                 .header(state, &transcript.prepared, index)
-                .filter(|_| !self.remote_target.as_ref().is_some_and(|t| t.session == 0))
+                .filter(|_| self.remote_target.as_ref().is_none_or(|t| t.session != 0))
             {
                 // An invisible checklist can coincide with the beginning of a
                 // work block. Its jump should align the first visible content

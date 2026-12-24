@@ -131,7 +131,7 @@ impl ListCard {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .when(!compact, |label| label.flex_shrink_0())
+                                    .when(!compact, gpui::Styled::flex_shrink_0)
                                     .max_w(gpui::relative(0.30))
                                     .truncate()
                                     .text_size(rpx(TEXT_MICRO))

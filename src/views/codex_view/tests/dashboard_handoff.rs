@@ -567,7 +567,7 @@ fn dashboard_clear_and_recovery_protect_newer_edits(cx: &mut gpui::TestAppContex
                 view.session
                     .update(cx, |session, _| session.state.saved.provider = provider);
                 view.input.update(cx, |input, cx| {
-                    input.set_value("Image 1 check layout", window, cx)
+                    input.set_value("Image 1 check layout", window, cx);
                 });
                 view.images = vec!["image".into()];
                 view.remote_files = vec!["notes.txt".into()];
@@ -578,7 +578,7 @@ fn dashboard_clear_and_recovery_protect_newer_edits(cx: &mut gpui::TestAppContex
                     .update(cx, |input, cx| input.set_value("Next prompt", window, cx));
                 view.recover_home_draft(&draft, window, cx);
                 assert_eq!(view.input.read(cx).value().as_ref(), "Next prompt");
-                assert!(view.images.is_empty());
+                assert_eq!(view.images, [] as [String; 0]);
                 view.clear_remote_composer(window, cx);
                 let saved = view.recovered_home_drafts.pop().unwrap();
                 view.recover_home_draft(&saved, window, cx);

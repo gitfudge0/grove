@@ -83,17 +83,18 @@ impl ModelCatalog {
     pub fn apply(&self, s: &mut Snapshot) {
         s.saved.provider = self.provider;
         s.models = self.models.clone();
-        s.model = self.model.clone();
-        s.resolved_model = self.resolved_model.clone();
-        s.effort = self.effort.clone();
-        s.resolved_effort = self.resolved_effort.clone();
-        s.access = self.access.clone();
-        s.resolved_access = self.resolved_access.clone();
+        s.model.clone_from(&self.model);
+        s.resolved_model.clone_from(&self.resolved_model);
+        s.effort.clone_from(&self.effort);
+        s.resolved_effort.clone_from(&self.resolved_effort);
+        s.access.clone_from(&self.access);
+        s.resolved_access.clone_from(&self.resolved_access);
         s.remote_yolo_access = self.yolo_access;
         s.saved.composer.speed = self.speed;
-        s.reported_speed = self.reported_speed.clone();
-        s.speed_disabled_reason = self.speed_disabled_reason.clone();
-        s.permission_modes = self.permission_modes.clone();
+        s.reported_speed.clone_from(&self.reported_speed);
+        s.speed_disabled_reason
+            .clone_from(&self.speed_disabled_reason);
+        s.permission_modes.clone_from(&self.permission_modes);
         s.sandbox = self
             .sandbox
             .as_ref()
@@ -118,9 +119,9 @@ impl ModelSettings {
     pub fn actions(&self, model: Option<String>, s: &Snapshot) -> Result<Vec<Action>> {
         let mut actions = Vec::new();
         if self.reset_access {
-            actions.push(Action::ResetConfiguration)
+            actions.push(Action::ResetConfiguration);
         } else if self.reset {
-            actions.push(Action::ResetModelEffort)
+            actions.push(Action::ResetModelEffort);
         }
         if let Some(name) = &model {
             ensure!(
@@ -133,7 +134,7 @@ impl ModelSettings {
         }
         let mut next = s.clone();
         if model.is_some() {
-            next.model = model.clone()
+            next.model.clone_from(&model);
         }
         if let Some(effort) = &self.effort {
             ensure!(
@@ -170,7 +171,7 @@ impl ModelSettings {
                 next.speed_unavailable(speed).is_none(),
                 "Selected speed unavailable"
             );
-            actions.push(Action::SetSpeed(speed))
+            actions.push(Action::SetSpeed(speed));
         }
         Ok(actions)
     }
@@ -206,7 +207,7 @@ mod tests {
                 .unwrap()
                 .apply(&mut mirror);
             assert!(mirror.has_yolo_access());
-            assert!(mirror.saved.config_args.is_empty());
+            assert_eq!(mirror.saved.config_args, [] as [String; 0]);
             wire.as_object_mut().unwrap().remove("yolo_access");
             serde_json::from_value::<ModelCatalog>(wire)
                 .unwrap()

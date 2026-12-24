@@ -27,7 +27,7 @@ impl History {
         let Some(path) = path else {
             return Ok(Record::default());
         };
-        match std::fs::read(path) {
+        match fs_err::read(path) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
             Err(e) => Err(e),
@@ -48,7 +48,10 @@ impl History {
                     "Comments changed in another window. Reopen this artifact.",
                 ));
             }
-            std::fs::create_dir_all(path.parent().unwrap())?;
+            let parent = path
+                .parent()
+                .ok_or_else(|| io::Error::other("Invalid comment history path"))?;
+            fs_err::create_dir_all(parent)?;
             write_atomic_private(path, &serde_json::to_vec(&record)?).map_err(io::Error::other)?;
         }
         self.saved = record;
@@ -103,18 +106,17 @@ impl History {
         for thread in draft["threads"].as_array_mut().into_iter().flatten() {
             for note in thread["notes"].as_array_mut().into_iter().flatten() {
                 if note.is_object() {
-                    note["sent"] = true.into()
+                    note["sent"] = true.into();
                 }
             }
         }
         if !self.overall().trim().is_empty() {
-            if !draft["sentOverall"].is_array() {
-                draft["sentOverall"] = serde_json::json!([]);
+            let note = self.overall().trim();
+            if let Some(sent) = draft["sentOverall"].as_array_mut() {
+                sent.push(note.into());
+            } else {
+                draft["sentOverall"] = serde_json::json!([note]);
             }
-            draft["sentOverall"]
-                .as_array_mut()
-                .unwrap()
-                .push(self.overall().trim().into());
         }
         self.update(&draft.to_string(), "")
     }
@@ -148,7 +150,7 @@ fn drafts_and_sent_notes_survive_reopen_per_revision() {
     assert!(stale.update("different", "").is_err());
     assert_eq!(open("v1").snapshot(), snapshot);
     assert_eq!(open("v1").overall(), "Overall");
-    assert!(open("v2").snapshot().is_empty());
+    assert_eq!(open("v2").snapshot(), "");
     open("v2").update(snapshot, "Other").unwrap();
     first.accepted().unwrap();
     let sent: serde_json::Value = serde_json::from_str(open("v1").snapshot()).unwrap();

@@ -23,7 +23,7 @@ pub struct SideChatState {
 fn bounded(mut text: String, limit: usize) -> String {
     if text.len() > limit {
         text.truncate(text.floor_char_boundary(limit));
-        text.push_str("…");
+        text.push('…');
     }
     text
 }
@@ -83,8 +83,9 @@ impl Key {
     /// Parent keys survive a host restart. Numeric session IDs do not.
     pub fn identity(&self) -> String {
         grove_core::visuals::digest(
-            &serde_json::to_vec(&(&self.peer, self.workspace, &self.checkout, &self.parent))
-                .unwrap(),
+            serde_json::json!([self.peer, self.workspace, self.checkout, self.parent])
+                .to_string()
+                .as_bytes(),
         )
     }
 
@@ -126,13 +127,13 @@ struct Journal {
 impl Journal {
     fn save(&self, path: &std::path::Path) -> Result<()> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            fs_err::create_dir_all(dir)?;
         }
         write_atomic_private(path, &serde_json::to_vec(self)?)?;
         Ok(())
     }
     fn load(path: &std::path::Path) -> Result<Self> {
-        let mut journal: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        let mut journal: Self = serde_json::from_slice(&fs_err::read(path)?)?;
         ensure!(
             journal.latest.before == journal.past.len(),
             "Side chat history changed."
@@ -170,8 +171,11 @@ impl Chat {
         let mut chat = Self::default();
         let identity = key.identity();
         let state = chat.state.clone();
+        state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .busy = true;
         let past = chat.past.clone();
-        chat.state.lock().unwrap().busy = true;
         if thread::Builder::new()
             .name("grove-side-history".into())
             .spawn(move || {
@@ -186,7 +190,9 @@ impl Chat {
                     current.busy = false;
                     match result {
                         Ok(Some(saved)) => {
-                            *past.lock().unwrap_or_else(|e| e.into_inner()) = saved.past;
+                            *past
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) = saved.past;
                             *current = saved.latest;
                         }
                         Ok(None) => {}
@@ -196,7 +202,7 @@ impl Chat {
             })
             .is_err()
         {
-            chat.state = Default::default();
+            chat.state = Arc::default();
         }
         chat
     }
@@ -307,11 +313,16 @@ impl Chats {
                 let file = path(&identity).ok();
                 let mut journal = Journal {
                     past: {
-                        let mut log = past.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut log = past
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         log.extend(archived);
                         log.clone()
                     },
-                    latest: state.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                    latest: state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone(),
                 };
                 if let Some(file) = file.as_ref() {
                     let _ = journal.save(file);
@@ -335,7 +346,9 @@ impl Chats {
                     journal.latest.busy = false;
                     drop(progress);
                     let written = file.is_some_and(|file| journal.save(&file).is_ok());
-                    let mut progress = state.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut progress = state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     progress.busy = false;
                     if !written && progress.error.is_none() {
                         progress.error = Some("Could not save Side chat history.".into());
@@ -387,7 +400,7 @@ mod tests {
                 .unwrap()
                 .begin("active".into(), "other checkout".into());
             chats.0.insert(other.clone(), chat);
-            assert!(chats.snapshot(&main).messages.is_empty());
+            assert_eq!(chats.snapshot(&main).messages, [] as [(String, String); 0]);
             assert!(chats.stop(&main, "active").is_err());
             chats.stop(&other, "active").unwrap();
             for unknown in ["", "/unrelated", "/secondary/../unrelated"] {
@@ -431,14 +444,23 @@ mod tests {
             .unwrap()
             .begin("current".into(), "private question".into());
         chats.0.insert(key("laptop", 1), chat);
-        assert!(chats.snapshot(&key("mac", 1)).messages.is_empty());
-        assert!(chats.snapshot(&key("laptop", 2)).messages.is_empty());
+        assert_eq!(
+            chats.snapshot(&key("mac", 1)).messages,
+            [] as [(String, String); 0]
+        );
+        assert_eq!(
+            chats.snapshot(&key("laptop", 2)).messages,
+            [] as [(String, String); 0]
+        );
         assert!(chats.stop(&key("laptop", 1), "stale").is_err());
         assert!(!cancel.load(Ordering::Acquire));
         chats.stop(&key("laptop", 1), "current").unwrap();
         assert!(cancel.load(Ordering::Acquire));
         chats.revoke("laptop");
-        assert!(chats.snapshot(&key("laptop", 1)).messages.is_empty());
+        assert_eq!(
+            chats.snapshot(&key("laptop", 1)).messages,
+            [] as [(String, String); 0]
+        );
     }
 
     #[test]
