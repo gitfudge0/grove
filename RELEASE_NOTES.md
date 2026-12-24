@@ -12,6 +12,7 @@
 - Open tasks, changes, files, and session artifacts in the full-height side pane. See the project and worktree beneath the conversation title.
 - Reply to multiple transcript selections in one message. Review grouped replies and plan answers, and answer longer questions in a panel that adapts to the available space.
 - Keep the conversation visible when rotating a phone or resizing the browser. On macOS, collapsing the sidebar leaves the session title and Back button clear of the window controls.
+- Scroll to reach Send in short desktop windows, including new Codex and Claude conversations.
 
 ## Artifact feedback
 

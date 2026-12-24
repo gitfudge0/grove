@@ -150,7 +150,7 @@ const COMPOSER_MENU_W: f32 = 320.0;
 /// Compact reference card, kept local rather than adding a one-use scale tier.
 const MODEL_EFFORT_CARD_W: f32 = 256.0;
 const MINIMAP_PREVIEW_W: f32 = 320.0;
-const COMPOSER_MIN_H: f32 = 72.0;
+pub(super) const COMPOSER_MIN_H: f32 = 72.0;
 const DASHBOARD_COMPOSER_MIN_H: f32 = 48.0;
 const USER_BUBBLE_MAX_W: f32 = 600.0;
 const IMAGE_PREVIEW_EDGE: f32 = 56.0;

@@ -869,19 +869,19 @@ impl CodexView {
             || self.edit_request_pending
             || state.saved.pending_edit.is_some();
         let dashboard_status = self.render_dashboard_status(state, window, cx);
+        let empty_session = focused_launch && self.dashboard_tray.is_none();
         div()
                     .id("codex-composer-rail")
                     .debug_selector(|| "codex-composer-rail".into())
-                    // Short panes scroll attached controls instead of clipping them.
                     .min_h_0()
-                    .max_h_full()
-                    // Home scrolls at the page level. A second scroll mask here
-                    // would clip suggestions that extend above the rail.
-                    .when(self.dashboard_tray.is_none(), |rail| {
+                    // Home and empty sessions scroll at the page level. In
+                    // particular, keep the intro and Send in one scroll range.
+                    .when(empty_session, |rail| rail.flex_shrink_0().pt(rpx(SPACE_3XL)))
+                    .when(!empty_session, gpui::Styled::max_h_full)
+                    .when(!focused_launch && self.dashboard_tray.is_none(), |rail| {
                         rail.overflow_y_scroll().track_scroll(&self.composer_rail_scroll)
                     })
                     .w_full()
-                    .when(focused_launch && self.dashboard_tray.is_none(), |rail| rail.pt(rpx(SPACE_3XL)))
                     .px(rpx(content_inset))
                     // Match the transcript's reserved navigation gutter so both
                     // centered columns retain the same edges at every pane width.
