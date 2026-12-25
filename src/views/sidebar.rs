@@ -11,8 +11,8 @@ mod change_review;
 mod change_tools;
 mod checkout_panel;
 pub(in crate::views) use checkout_panel::{
-    checkout_action, checkout_agent_row, checkout_divider, checkout_row, AgentDisclosure,
-    CheckoutSection,
+    checkout_action, checkout_agent_row, checkout_divider, checkout_row, tools_heading,
+    AgentDisclosure, CheckoutSection,
 };
 mod confirmation;
 mod content;

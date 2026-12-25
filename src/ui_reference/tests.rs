@@ -94,17 +94,24 @@ fn session_tabs_use_the_approved_static_composition_with_runtime_selection() {
         controls,
         [
             ("session", "Session", "list"),
-            ("changes", "Changes", "git-branch"),
+            ("changes", "Changes", "diff"),
             ("artifacts", "Artifacts", "gallery"),
             ("files", "Files", "folder"),
             ("chat", "Side chat", "message-circle"),
         ]
     );
-    assert_eq!(doc.root.children[3].kind, document::Kind::RailDivider);
+    assert_eq!(doc.root.children.len(), controls.len());
     let mut invalid = doc.clone();
     invalid.root.kind = document::Kind::Column;
     assert!(document::validate(&invalid, &snapshot).is_err());
     let mut invalid = doc.clone();
+    // An optional rule may separate groups, but it cannot lead the rail.
+    let divider = &mut invalid.root.children[3];
+    divider.kind = document::Kind::RailDivider;
+    divider.text = None;
+    divider.color = None;
+    divider.icon = None;
+    document::validate(&invalid, &snapshot).unwrap();
     invalid.root.children.swap(0, 3);
     assert!(document::validate(&invalid, &snapshot).is_err());
     let mut invalid = doc.clone();

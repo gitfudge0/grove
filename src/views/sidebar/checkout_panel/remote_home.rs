@@ -104,20 +104,17 @@ impl Sidebar {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let title = |state: &'static str| {
-            CheckoutSection::LocalChanges
-                .heading("checkout-changes-heading")
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(state),
-                )
+        let title = || {
+            div()
+                .debug_selector(|| "checkout-changes-heading".into())
+                .flex()
+                .items_center()
+                .w_full()
+                .child(changes_heading())
         };
         if !checkout.history_support {
             return pane::stack()
-                .child(title(""))
+                .child(title())
                 .child(detail("Update Grove on the other computer to view changes"));
         }
         match self
@@ -127,18 +124,12 @@ impl Sidebar {
             .filter(|s| &s.checkout == checkout)
             .and_then(|s| s.result.as_ref())
         {
-            None => CheckoutSection::LocalChanges
-                .heading("checkout-changes-heading")
-                .justify_between()
-                .child(crate::views::status::mark(
-                    "checkout-changes",
-                    crate::views::status::StatusKind::Working,
-                    ICON_MD,
-                    cx,
-                )),
+            None => pane::stack()
+                .child(title())
+                .child(checkout_status(false, cx)),
             Some(Err(())) => {
                 let source = checkout.clone();
-                pane::stack().child(title("")).child(
+                pane::stack().child(title()).child(
                     checkout_row(
                         "remote-changes-retry",
                         "Couldn’t load changes · Retry",
@@ -154,7 +145,9 @@ impl Sidebar {
                     })),
                 )
             }
-            Some(Ok(summary)) if summary.files == 0 => title("Clean"),
+            Some(Ok(summary)) if summary.files == 0 => pane::stack()
+                .child(title())
+                .child(checkout_status(true, cx)),
             Some(Ok(summary)) => {
                 let (link, groups) = self.change_rows(
                     DiffTarget::Remote(std::rc::Rc::new(checkout.clone())),
@@ -164,6 +157,9 @@ impl Sidebar {
                     cx,
                 );
                 pane::stack()
+                    .pt(rpx(SPACE_XS))
+                    .pb(rpx(SPACE_LG))
+                    .gap(rpx(SPACE_SM))
                     .child(
                         div()
                             .flex()
@@ -172,7 +168,7 @@ impl Sidebar {
                             .debug_selector(|| "checkout-changes-heading".into())
                             .children(link),
                     )
-                    .child(groups)
+                    .child(groups.gap(rpx(SPACE_SM)))
             }
         }
     }
@@ -195,20 +191,28 @@ impl Sidebar {
         };
         self.refresh_remote_changes(cx);
         let terminal = checkout.clone();
-        let mut body = pane::stack().child(
+        let mut tools = pane::stack().gap(rpx(SPACE_SM)).child(
             checkout_row("checkout-terminal", "Open Terminal", "terminal", window, cx)
+                .px(rpx(SPACE_3XL))
+                .text_size(rpx(TEXT_BODY))
                 .on_click(move |_, w, cx| terminal.launch_from_home(None, w, cx)),
         );
         let scripts = checkout.scripts(cx);
         if !scripts.is_empty() {
-            body = body
-                .child(checkout_divider("remote-home-scripts-divider"))
-                .child(CheckoutSection::Scripts.heading("remote-home-scripts-heading"));
+            tools = tools.child(
+                CheckoutSection::Scripts
+                    .heading("remote-home-scripts-heading")
+                    .px(rpx(SPACE_3XL)),
+            );
             for (i, (id, label)) in scripts.into_iter().enumerate() {
                 let source = checkout.clone();
-                body = body.child(
+                tools = tools.child(
                     div().id(("remote-home-script", i)).child(
-                        checkout_row("remote-script-action", label, "play", window, cx)
+                        checkout_row("remote-script-action", label, "terminal", window, cx)
+                            .text_size(rpx(TEXT_BODY))
+                            .pl(rpx(CHECKOUT_LABEL_INSET + SPACE_MD))
+                            .pr(rpx(SPACE_3XL))
+                            .child(icon("play", ICON_MD, c::FG_DIM()))
                             .on_click(move |_, w, cx| source.launch_from_home(Some(&id), w, cx)),
                     ),
                 );
@@ -217,6 +221,8 @@ impl Sidebar {
         let action = |id, label: String, icon, query: Browse| {
             let source = checkout.clone();
             checkout_row(id, label, icon, window, cx)
+                .px(rpx(SPACE_3XL))
+                .text_size(rpx(TEXT_BODY))
                 .on_click(move |_, w, cx| source.browse(query.clone(), w, cx))
         };
         let legacy = (!checkout.history_support).then(|| {
@@ -243,17 +249,26 @@ impl Sidebar {
                 cx,
             ),
         };
-        body = body
-            .child(checkout_divider("checkout-branch-divider"))
-            .child(branch)
-            .child(checkout_divider("checkout-changes-divider"))
-            .child(self.remote_change_rows(&checkout, window, cx))
-            .child(checkout_divider("remote-home-pr-divider"))
-            .child(pr)
-            .child(checkout_divider("checkout-divider"));
         let git_source = checkout.clone();
         let git = checkout_row("remote-home-git", "Git actions", "list", window, cx)
+            .px(rpx(SPACE_3XL))
+            .text_size(rpx(TEXT_BODY))
+            .child(icon("chev-right", ICON_MD, c::FG_DIM()))
             .on_click(move |_, w, cx| git_source.git_actions(w, cx));
-        body.child(git).into_any_element()
+        pane::stack()
+            .child(div().py(rpx(SPACE_MD)).child(branch))
+            .child(pane::rule())
+            .child(self.remote_change_rows(&checkout, window, cx))
+            .child(pane::rule())
+            .child(
+                pane::stack()
+                    .pt(rpx(SPACE_MD))
+                    .gap(rpx(SPACE_SM))
+                    .child(pr)
+                    .child(git),
+            )
+            .child(tools_heading(true))
+            .child(tools.mt(rpx(SPACE_SM)))
+            .into_any_element()
     }
 }

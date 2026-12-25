@@ -269,7 +269,7 @@ impl Sidebar {
             .flex_col()
             .gap(rpx(SPACE_XS))
             .px(rpx(SPACE_LG))
-            .pt(rpx(APPBAR_TOTAL_H + SPACE_LG));
+            .pt(rpx(crate::views::session_pane::HEADER_H + SPACE_LG));
         let settings = self
             .settings_panel
             .as_ref()
@@ -658,6 +658,8 @@ impl Sidebar {
                         .top_0()
                         .right_0()
                         .w(rpx(DIVIDER_DRAG_HIT_W))
+                        .border_r_1()
+                        .border_color(c::BORDER())
                         .h_full()
                         .cursor(CursorStyle::ResizeLeftRight)
                         .on_mouse_down(

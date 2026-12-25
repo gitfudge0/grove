@@ -767,7 +767,12 @@ impl Shell {
             .gap(rpx(SPACE_LG))
             .px(rpx(SIDEBAR_CONTENT_INSET))
             .pt(rpx(APPBAR_TOP_INSET))
-            .when(!mac && !collapsed, |header| header.bg(c::BG_RAIL()))
+            .when(!collapsed, |header| {
+                header
+                    .bg(c::BG_RAIL())
+                    .border_r_1()
+                    .border_color(c::BORDER())
+            })
             .when(mac, |header| header.pl(rpx(MAC_CAPTION_END + SPACE_LG)))
             .child(
                 self.header_action(

@@ -1365,13 +1365,13 @@ mod tests {
         let mut bottom = cx.debug_bounds("session-pane-heading").unwrap().bottom();
         assert!(cx.debug_bounds("remote-home-files").is_none());
         for id in [
-            "checkout-terminal",
-            "remote-home-scripts-heading",
-            "remote-script-action",
             "checkout-branch-history",
             "checkout-changes-heading",
             "remote-home-pr",
             "remote-home-git",
+            "checkout-terminal",
+            "remote-home-scripts-heading",
+            "remote-script-action",
         ] {
             let row = cx
                 .debug_bounds(id)

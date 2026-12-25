@@ -620,6 +620,7 @@ impl Sidebar {
         }
         if self.dashboard_open {
             use crate::views::session_pane as pane;
+            self.shares_window_header = true;
             let dashboard = self.render_dashboard(window, cx);
             if self.checkout_panel.frame.is_some() || !self.checkout_panel.toggle_available {
                 return dashboard;
@@ -635,7 +636,9 @@ impl Sidebar {
                 .child(
                     pane::toggle_button(false, format!("Show right pane, {}", target.label()))
                         .absolute()
-                        .right(rpx(SPACE_MD))
+                        .right(rpx(
+                            SPACE_MD + crate::platform::window_chrome::trailing_inset(window)
+                        ))
                         .top(rpx((pane::HEADER_H - ICON_BTN_W) / 2.))
                         .track_focus(state.toggle_focus(cx))
                         .on_click(cx.listener(|this, _, w, cx| this.restore_session_pane(w, cx))),

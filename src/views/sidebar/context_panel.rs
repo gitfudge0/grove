@@ -201,15 +201,24 @@ impl Sidebar {
             "Context"
         };
         let mut header = div()
+            .debug_selector(|| "session-context-header".into())
             .flex()
             .w_full()
             .items_center()
-            .gap(rpx(SPACE_SM))
+            .gap(rpx(SPACE_LG))
+            .child(
+                icon(
+                    state.saved.provider.agent().icon_name(),
+                    ICON_MD,
+                    c::FG_DIM(),
+                )
+                .flex_shrink_0(),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(rpx(TEXT_SMALL))
+                    .text_size(rpx(TEXT_BODY))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(title),
             );
@@ -315,18 +324,6 @@ impl Sidebar {
         if !provenance.is_empty() {
             let _ = write!(identity, " · {provenance}");
         }
-        panel = panel.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(rpx(SPACE_SM))
-                .child(icon(
-                    state.saved.provider.agent().icon_name(),
-                    ICON_SM,
-                    c::FG_DIM(),
-                ))
-                .child(text(identity).flex_1().min_w_0()),
-        );
         if let Some(usage) = usage {
             panel = panel.child(usage::occupancy(usage));
         } else {
@@ -334,6 +331,11 @@ impl Sidebar {
                 "Usage has not been reported yet. Instructions and tools also take space.",
             ));
         }
+        panel = panel.child(
+            text(identity)
+                .debug_selector(|| "session-context-identity".into())
+                .min_w_0(),
+        );
         if state.compacting {
             panel = panel.child(text(
                 "Summarizing older conversation. Waiting for a new measurement.",
@@ -667,7 +669,16 @@ mod tests {
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
+        let assert_context_layout = |cx: &mut gpui::VisualTestContext| {
+            let heading = cx.debug_bounds("session-context-header").unwrap();
+            let meter = cx.debug_bounds("session-context-meter").unwrap();
+            let identity = cx.debug_bounds("session-context-identity").unwrap();
+            assert!(heading.bottom() <= meter.top() && meter.bottom() <= identity.top());
+            assert_eq!(heading.left(), meter.left());
+            assert_eq!(heading.right(), meter.right());
+        };
         assert!(cx.debug_bounds("session-context").is_some());
+        assert_context_layout(cx);
         assert!(cx.debug_bounds("context-category-Messages").is_some());
         assert!(cx.debug_bounds("context-entries-0").is_none());
         assert!(cx.debug_bounds("context-category-Memory files").is_some());
@@ -684,6 +695,7 @@ mod tests {
             let _ = window.draw(cx);
         });
         assert!(cx.debug_bounds("session-context").is_some());
+        assert_context_layout(cx);
         assert!(cx.debug_bounds("context-refresh").is_none());
         assert!(cx.debug_bounds("context-accounting-latest").is_none());
         assert!(cx.debug_bounds("context-accounting-total").is_none());

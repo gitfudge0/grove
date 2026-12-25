@@ -102,10 +102,7 @@ pub(crate) fn allowance(name: &str, remaining: f64) -> Div {
         .w_full()
         .min_w_0()
         .gap(rpx(SPACE_SM))
-        .pt(rpx(SPACE_2XL))
-        .mt(rpx(SPACE_SM))
-        .border_t_1()
-        .border_color(c::BORDER_SOFT())
+        .pt(rpx(SPACE_SM))
         .text_size(rpx(TEXT_SMALL))
         .child(div().min_w_0().text_color(c::FG_DIM()).child(name))
         .child(

@@ -1133,26 +1133,18 @@ impl Sidebar {
                 let target = path.clone();
                 has_tools = true;
                 // Files belongs to the rail. Finder reveals this checkout outside Grove.
-                let tool = |id, label, short, glyph| {
-                    checkout_row(
-                        id,
-                        if pane_state.is_some() { short } else { label },
-                        glyph,
-                        window,
-                        cx,
-                    )
+                let tool = |id, label, glyph| {
+                    checkout_row(id, label, glyph, window, cx).when(pane_state.is_some(), |row| {
+                        row.px(rpx(SPACE_3XL)).text_size(rpx(TEXT_BODY))
+                    })
                 };
-                let finder = tool(
-                    "checkout-finder",
-                    "Open in Finder",
-                    "Finder",
-                    "external-link",
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.act(Action::Reveal(target.clone()), window, cx);
-                }));
+                let finder = tool("checkout-finder", "Open in Finder", "external-link").on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.act(Action::Reveal(target.clone()), window, cx);
+                    }),
+                );
                 let terminal_path = path.clone();
-                let terminal = tool("checkout-terminal", "Open Terminal", "Terminal", "terminal")
+                let terminal = tool("checkout-terminal", "Open Terminal", "terminal")
                     .with_focus_handle(self.checkout_panel.trigger_focus["terminal"].clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_worktree_terminal(&terminal_path, cx);
@@ -1164,14 +1156,8 @@ impl Sidebar {
                         {
                             let project_path = project.path.clone();
                             tools = tools.child(
-                                tool(
-                                    "checkout-worktrees",
-                                    "Worktrees",
-                                    "Worktrees",
-                                    "across-worktrees",
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
+                                tool("checkout-worktrees", "Worktrees", "across-worktrees")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
                                         if let Some(settings) = &this.settings_panel {
                                             settings.update(cx, |settings, cx| {
                                                 settings.open_project_worktrees(
@@ -1181,8 +1167,7 @@ impl Sidebar {
                                                 );
                                             });
                                         }
-                                    },
-                                )),
+                                    })),
                             );
                         }
                     }
@@ -1761,23 +1746,12 @@ impl Sidebar {
                 pr_section = self.render_checkout_pr(path, None, window, cx);
             }
         }
-        // On Home the checkout is the starting point for new work. In a
-        // conversation the Changes page leads with the branch and its diff.
-        let mut scripts_section = scripts_section.map(|scripts| {
-            pane::stack()
-                .child(checkout_divider("checkout-scripts-divider"))
-                .child(scripts)
-        });
-        let mut tools = has_tools.then_some(tools);
-        if self.dashboard_open {
-            card = card.children(tools.take()).children(scripts_section.take());
-            if let Some(branch) = branch_section.take() {
-                card = card
-                    .child(checkout_divider("checkout-branch-divider"))
-                    .child(branch);
-            }
-        } else if pane_state.is_some() {
-            card = card.children(branch_section.take());
+        // Home and conversations share one Changes layout. Keep the separate
+        // compact checkout card's branch in its Git section.
+        if pane_state.is_some() {
+            card = card.when_some(branch_section.take(), |card, branch| {
+                card.child(branch.py(rpx(SPACE_MD)))
+            });
         }
         let plan = (!self.dashboard_open && pane_state.is_none())
             .then(|| self.render_checkout_plan(window, cx))
@@ -1818,34 +1792,17 @@ impl Sidebar {
                 );
             } else if !has_changes {
                 has_changes = true;
-                changes_title = Some(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .justify_between()
-                        .pl(rpx(SPACE_2XL))
-                        .pr(rpx(SPACE_SM))
-                        .h(rpx(ROW_H))
-                        .child(CheckoutSection::LocalChanges.title("checkout-empty-title"))
-                        .child(
-                            div()
-                                .text_size(rpx(TEXT_SMALL))
-                                .text_color(c::FG_DIM())
-                                .child(if self.checkout_panel.state.is_some() {
-                                    "Clean"
-                                } else {
-                                    "Loading…"
-                                }),
-                        )
-                        .into_any_element(),
-                );
+                changes_title = Some(changes_heading().into_any_element());
+                changes_section =
+                    changes_section.child(checkout_status(self.checkout_panel.state.is_some(), cx));
             }
         }
         if has_changes {
             card = card
-                .child(checkout_divider("checkout-changes-divider"))
+                .when(pane_state.is_some(), |card| card.child(pane::rule()))
+                .when(pane_state.is_none(), |card| {
+                    card.child(checkout_divider("checkout-changes-divider"))
+                })
                 .child(if let Some(path) = &tools_path {
                     self.render_change_tools_heading(path, true, changes_title, window, cx)
                 } else {
@@ -1855,27 +1812,40 @@ impl Sidebar {
                 })
                 .child(changes_section);
         }
+        if pane_state.is_some() && has_changes && (pr_section.is_some() || has_git) {
+            card = card.child(pane::rule().my(rpx(SPACE_SM)));
+        }
         if let Some(pr) = pr_section {
             card = card.child(pr);
         }
         if has_git {
             card = card
-                .child(checkout_divider("checkout-divider"))
                 .when(pane_state.is_none(), |card| {
-                    card.child(checkout_git_heading())
+                    card.child(checkout_divider("checkout-divider"))
+                        .child(checkout_git_heading())
                 })
                 .children(branch_section)
                 .child(git_section);
         }
-        if let Some(tools) = tools {
-            card = card
-                .child(checkout_divider("checkout-tools-divider"))
-                .when(pane_state.is_none(), |card| {
-                    card.child(CheckoutSection::Checkout.heading("checkout-tools"))
-                })
-                .child(tools);
+        if has_tools {
+            if pane_state.is_some() {
+                card = card
+                    .child(tools_heading(has_changes || has_git))
+                    .child(tools);
+            } else {
+                card = card
+                    .child(checkout_divider("checkout-tools-divider"))
+                    .child(CheckoutSection::Checkout.heading("checkout-tools"))
+                    .child(tools);
+            }
         }
-        card = card.children(scripts_section);
+        if let Some(scripts) = scripts_section {
+            card = card
+                .when(pane_state.is_none(), |card| {
+                    card.child(checkout_divider("checkout-scripts-divider"))
+                })
+                .child(scripts);
+        }
         if let Some(agents) = agents {
             card = card
                 .child(checkout_divider("checkout-agents-divider"))
@@ -2094,6 +2064,57 @@ impl CheckoutSection {
             .items_center()
             .child(self.title(id))
     }
+}
+
+fn changes_heading() -> gpui::Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .pl(rpx(SPACE_3XL))
+        .h(rpx(ROW_H + SPACE_SM))
+        .text_size(rpx(TEXT_SMALL))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child("Local changes")
+}
+
+fn checkout_status(clean: bool, cx: &App) -> gpui::Div {
+    use crate::views::status::{mark, StatusKind};
+    let (kind, label) = if clean {
+        (StatusKind::Success, "Working tree clean")
+    } else {
+        (StatusKind::Working, "Loading changes…")
+    };
+    div()
+        .debug_selector(|| "checkout-change-status".into())
+        .flex()
+        .items_center()
+        .h(rpx(ROW_H + SPACE_3XL))
+        .px(rpx(SPACE_3XL))
+        .gap(rpx(SPACE_LG))
+        .text_size(rpx(TEXT_SMALL))
+        .text_color(c::FG_DIM())
+        .child(mark("checkout-changes", kind, ICON_MD, cx))
+        .child(label)
+}
+
+pub(in crate::views) fn tools_heading(divided: bool) -> gpui::Div {
+    div()
+        .debug_selector(|| "checkout-tools-heading".into())
+        .flex()
+        .items_center()
+        .when(divided, |section| {
+            section
+                .mt(rpx(SPACE_LG))
+                .border_t_1()
+                .border_color(c::BORDER_SOFT())
+        })
+        .h(rpx(ROW_H + SPACE_SM))
+        .px(rpx(SPACE_3XL))
+        .text_size(rpx(TEXT_SMALL))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child("Tools")
 }
 
 pub(in crate::views) fn checkout_divider(id: &'static str) -> gpui::Stateful<gpui::Div> {

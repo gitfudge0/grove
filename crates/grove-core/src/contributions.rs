@@ -155,7 +155,7 @@ pub fn load() -> Result<Activity, String> {
                     )
                     .map_err(|error| {
                         error
-                            .replace("pull requests", "account activity")
+                            .replace("pull requests", "activity")
                             .replace("repository access", "account access")
                     })
                 })

@@ -438,6 +438,10 @@ fn task_strip_beside_composer_toggles_and_jumps_to_task_start(cx: &mut gpui::Tes
             let mark = cx.debug_bounds("codex-task-row-status-0").unwrap();
             assert_eq!(header.left(), mark.left());
             assert_eq!(
+                header.top() - panel.top(),
+                rpx(crate::views::tokens::SPACE_SM).to_pixels(gpui::px(rem))
+            );
+            assert_eq!(
                 header.left() - panel.left(),
                 rpx(SPACE_3XL).to_pixels(gpui::px(rem))
             );

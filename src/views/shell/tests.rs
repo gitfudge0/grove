@@ -880,8 +880,7 @@ fn context_workspace_header_opens_picker_and_escape_preserves_destination(
     assert!(cx.debug_bounds("global-nav-history").is_some());
 }
 
-// Home and Settings have no session title to share the caption row. On
-// macOS the controls stay in the sidebar, leaving the canvas full height.
+// Secondary pages without a titlebar reserve the platform controls.
 fn unshared_canvas_top(header: gpui::Bounds<gpui::Pixels>) -> gpui::Pixels {
     if cfg!(target_os = "macos") {
         header.top()
@@ -899,7 +898,7 @@ fn home_content_respects_platform_window_header(cx: &mut gpui::TestAppContext) {
     let canvas = cx.debug_bounds("sidebar-canvas").unwrap();
     let header = cx.debug_bounds("app-header").unwrap();
     assert_eq!(rail.top(), header.top());
-    assert_eq!(canvas.top(), unshared_canvas_top(header));
+    assert_eq!(canvas.top(), header.top());
     assert_eq!(canvas.bottom(), rail.bottom());
     assert!(header.right() <= canvas.left());
     assert_eq!(canvas.left(), rail.right());
@@ -1057,7 +1056,15 @@ fn assert_rail_alignment(cx: &mut gpui::VisualTestContext, expected: f32) {
     assert!((f32::from(rail.size.width) - expected).abs() <= 1.0);
     assert_eq!(rail.left(), gpui::px(0.));
     assert_eq!(rail.top(), header.top());
-    assert_eq!(canvas.top(), unshared_canvas_top(header));
+    assert_eq!(
+        canvas.top(),
+        if cx.debug_bounds("dashboard-page").is_some() || cx.debug_bounds("session-pane").is_some()
+        {
+            header.top()
+        } else {
+            unshared_canvas_top(header)
+        }
+    );
     assert_eq!(canvas.bottom(), rail.bottom());
     assert_eq!(canvas.left(), rail.right());
     assert!((f32::from(divider.right() - rail.right())).abs() <= 1.0);
@@ -1243,9 +1250,10 @@ fn settings_stays_in_sidebar_footer_across_destination_changes(cx: &mut gpui::Te
         let rail = cx.debug_bounds("global-navigation").unwrap();
         assert!(rail.contains(&settings.center()));
         assert!(settings.top() > header.bottom());
+        // Selecting History without a saved entry leaves Home in the canvas.
         assert_eq!(
             cx.debug_bounds("sidebar-canvas").unwrap().top(),
-            unshared_canvas_top(header)
+            header.top()
         );
     }
 }
@@ -1297,7 +1305,7 @@ fn window_header_and_picker_remain_stable_in_fullscreen(cx: &mut gpui::TestAppCo
                 let settings = cx.debug_bounds("sidebar-settings").unwrap();
                 let grid = cx.debug_bounds("sidebar-grid").unwrap();
                 assert_eq!(rail.top(), header.top());
-                assert_eq!(canvas.top(), unshared_canvas_top(header));
+                assert_eq!(canvas.top(), header.top());
                 assert_eq!(canvas.bottom(), rail.bottom());
                 assert!(header.right() <= canvas.left());
                 if width / zoom >= 400. {
@@ -1328,7 +1336,11 @@ fn window_header_and_picker_remain_stable_in_fullscreen(cx: &mut gpui::TestAppCo
                     assert_eq!(bar.right(), gpui::px(width));
                     assert!((f32::from(bar.right() - close.right()) - SPACE_LG * zoom).abs() <= 1.);
                     assert!(minimize.left() >= sidebar.right());
-                    assert_eq!(canvas.top(), bar.bottom());
+                    if let Some(toggle) = cx.debug_bounds("session-panel-toggle") {
+                        assert!(toggle.right() <= minimize.left());
+                        assert!(toggle.left() >= sidebar.right());
+                    }
+                    assert_eq!(canvas.top(), bar.top());
                 }
                 let geometry = (header, rail, canvas, picker, settings, grid);
                 if let Some(prior) = previous {

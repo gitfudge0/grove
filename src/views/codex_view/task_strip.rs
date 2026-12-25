@@ -275,7 +275,8 @@ impl Render for SessionTasks {
             .flex_col()
             .gap(rpx(SPACE_LG))
             .px(rpx(SPACE_3XL))
-            .py(rpx(SPACE_2XL))
+            .pt(rpx(SPACE_SM))
+            .pb(rpx(SPACE_2XL))
             .text_size(rpx(TEXT_SMALL))
             .text_color(c::FG_DIM());
         let Some(list) = self.cache.list.as_ref() else {
@@ -393,8 +394,10 @@ impl SessionTasks {
                     .text_color(c::FG())
                     .child("Tasks"),
             )
-            .child(format!("{done}/{total}"))
-            .child(task_meter(done, total, TASK_METER_W));
+            .child(format!("{done} of {total}"))
+            .when(!self.expanded, |summary| {
+                summary.child(task_meter(done, total, TASK_METER_W))
+            });
         focusable_inline_disclosure("codex-task-strip", format!("Tasks, {done} of {total} done"))
             .debug_selector(|| "codex-task-strip".into())
             .aria_description(task_summary(list, phase).text())
@@ -507,11 +510,7 @@ impl SessionTasks {
             .rounded(rpx(RADIUS_CONTROL))
             .text_size(rpx(TEXT_BODY))
             .line_height(rpx(CARD_LINE_SM_H))
-            .text_color(if task.status == TaskStatus::Completed {
-                c::FG_DIM()
-            } else {
-                c::FG()
-            })
+            .text_color(if current { c::FG() } else { c::FG_DIM() })
             .child(
                 div()
                     .h(rpx(CARD_LINE_SM_H))

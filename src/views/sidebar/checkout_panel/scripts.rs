@@ -5,8 +5,8 @@ use super::{
     CheckoutSection, Disableable, Sidebar, CARD_WIDTH, CHECKOUT_LABEL_INSET,
 };
 use crate::views::tokens::{
-    CHROME_CONTROL_H, CONTROL_H, ICON_LG, ICON_MD, ICON_SM, RADIUS_CONTROL, SPACE_2XL, SPACE_LG,
-    SPACE_SM, TEXT_SMALL,
+    CHROME_CONTROL_H, CONTROL_H, ICON_LG, ICON_MD, ICON_SM, RADIUS_CONTROL, SPACE_2XL, SPACE_3XL,
+    SPACE_LG, SPACE_MD, SPACE_SM, TEXT_SMALL,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -54,6 +54,9 @@ impl Sidebar {
             .child(
                 CheckoutSection::Scripts
                     .heading("checkout-scripts-heading")
+                    .when(self.checkout_panel.frame.is_some(), |row| {
+                        row.px(rpx(SPACE_3XL))
+                    })
                     .gap(rpx(SPACE_SM))
                     .child(div().flex_1())
                     .child(script_control_tooltip(
@@ -276,6 +279,9 @@ impl Sidebar {
                 )
                 .child(
                     crate::views::components::checkout_register_frame()
+                        .when(self.checkout_panel.frame.is_some(), |row| {
+                            row.pl(rpx(CHECKOUT_LABEL_INSET + SPACE_MD))
+                        })
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector.clone())
                         .child(

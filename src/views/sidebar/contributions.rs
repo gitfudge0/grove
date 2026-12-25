@@ -104,8 +104,8 @@ impl Sidebar {
             .min_w_0()
             .flex()
             .flex_col()
-            .px(rpx(SPACE_2XL))
-            .py(rpx(SPACE_LG))
+            .px(rpx(SPACE_3XL))
+            .py(rpx(SPACE_XL))
             .gap(rpx(SPACE_MD))
             .child(
                 div()
@@ -276,7 +276,7 @@ impl Sidebar {
             .min_h_0()
             .flex_shrink_0()
             .border_t_1()
-            .border_color(c::BORDER_SOFT())
+            .border_color(c::BORDER())
             .overflow_y_scroll()
             .child(card)
             .into_any_element()
@@ -329,9 +329,8 @@ mod tests {
             sidebar.dashboard_open = false;
             sidebar.selection = Some(Selection::Session(id));
             sidebar.initial_selection_pending = false;
-            sidebar.contributions.result = Some(Err(
-                "Sign in with gh auth login to see account activity".into(),
-            ));
+            sidebar.contributions.result =
+                Some(Err("Sign in with gh auth login to see activity".into()));
             sidebar.contributions.checked_at = Some(Instant::now());
             sidebar
         });

@@ -1176,7 +1176,10 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
     assert_eq!(finder.left(), terminal.left());
     assert_eq!(finder.size, terminal.size);
     assert!(terminal.bottom() <= finder.top() && finder.bottom() <= scripts.top());
-    assert!(scripts.bottom() <= local.top());
+    let tools = cx.debug_bounds("checkout-tools-heading").unwrap();
+    assert!(local.bottom() <= tools.top() && tools.bottom() <= terminal.top());
+    assert_eq!(tools.left(), terminal.left());
+    assert_eq!(tools.right(), terminal.right());
     let page = cx.debug_bounds("dashboard-page").unwrap();
     let heading = cx.debug_bounds("session-pane-heading").unwrap();
     assert_eq!(page.top(), heading.top());
@@ -1185,6 +1188,8 @@ fn panel_controls_remain_reachable_on_home_and_when_hidden(cx: &mut gpui::TestAp
         cx.debug_bounds("session-pane").unwrap().left()
     );
     assert_eq!(heading.left(), page.right() + gpui::px(1.));
+    assert_eq!(heading.top(), gpui::px(0.));
+    assert_eq!(heading.size.height, gpui::px(pane::HEADER_H));
     assert!(cx.debug_bounds("session-pane-rail").is_some());
     assert!(cx.debug_bounds("session-page-changes").is_some());
     assert_eq!(

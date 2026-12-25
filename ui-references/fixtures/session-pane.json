@@ -95,7 +95,7 @@
         "text_binding": null,
         "text_role": null,
         "color": "foreground",
-        "icon": "git-branch",
+        "icon": "diff",
         "action": null,
         "children": []
       },
@@ -114,24 +114,6 @@
         "text_role": null,
         "color": "supporting",
         "icon": "gallery",
-        "action": null,
-        "children": []
-      },
-      {
-        "id": "tools-divider",
-        "kind": "rail_divider",
-        "layout": {
-          "width": "fill",
-          "gap": "space_sm",
-          "padding": "space_sm",
-          "text_policy": "single_line"
-        },
-        "state": "rest",
-        "text": null,
-        "text_binding": null,
-        "text_role": null,
-        "color": null,
-        "icon": null,
         "action": null,
         "children": []
       },

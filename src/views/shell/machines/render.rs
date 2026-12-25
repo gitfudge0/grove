@@ -1440,7 +1440,6 @@ impl Render for Machines {
         let hide_tree = frame.single && viewer.is_some();
         div()
             .size_full()
-            .rounded_tl(rpx(RADIUS_PANEL))
             .bg(c::BG())
             .text_color(c::FG())
             .text_size(rpx(TEXT_BODY))

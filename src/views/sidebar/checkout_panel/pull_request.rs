@@ -8,7 +8,8 @@ use super::{
 };
 use crate::views::tokens::{CONTROL_H, ICON_SM, SPACE_2XL, SPACE_SM, TEXT_SMALL};
 use gpui::prelude::{
-    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled,
 };
 use gpui::{div, AnyElement, Context, Window};
 
@@ -561,7 +562,9 @@ impl Sidebar {
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .child(checkout_divider("checkout-pr-divider"))
+                    .when(self.checkout_panel.frame.is_none(), |section| {
+                        section.child(checkout_divider("checkout-pr-divider"))
+                    })
                     .child(self.render_change_tools_heading(path, false, pr_title, window, cx))
                     .child(section)
                     .into_any_element(),

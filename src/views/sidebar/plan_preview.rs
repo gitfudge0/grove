@@ -55,12 +55,16 @@ impl Sidebar {
             .flex()
             .flex_col()
             .min_w_0()
+            .pb(rpx(SPACE_LG))
             .child(
                 div()
-                    .px(rpx(SPACE_2XL))
-                    .py(rpx(SPACE_SM))
-                    .text_size(rpx(TEXT_MICRO))
-                    .text_color(c::FG_DIM())
+                    .flex()
+                    .items_center()
+                    .h(rpx(CONTROL_H + SPACE_LG))
+                    .px(rpx(SPACE_3XL))
+                    .text_size(rpx(TEXT_SMALL))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(c::FG())
                     .child("Plan"),
             );
         for reference in plans {
@@ -76,7 +80,8 @@ impl Sidebar {
                 .icon_only()
                 .w_full()
                 .min_w_0()
-                .px(rpx(SPACE_2XL))
+                .px(rpx(SPACE_3XL))
+                .gap(rpx(SPACE_SM))
                 .child(icon("file", ICON_MD, c::FG_DIM()).flex_shrink_0())
                 .child(
                     div()
@@ -85,8 +90,10 @@ impl Sidebar {
                         .flex_1()
                         .min_w_0()
                         .truncate()
+                        .text_size(rpx(TEXT_BODY))
                         .child(reference.title.clone()),
                 )
+                .child(icon("chev-right", ICON_MD, c::FG_DIM()).flex_shrink_0())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if matches!(this.selection, Some(Selection::Session(active) | Selection::Home(active)) if active == id) {
                         if let Some(view) = this.codex_views.get(&id) {

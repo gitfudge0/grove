@@ -17,7 +17,7 @@ const _: &str = tabs::LAYOUT_HASH;
 pub(crate) const HEADER_H: f32 = 56.;
 pub(crate) const RAIL_W: f32 = 40.;
 const HEADING_INSET: f32 = 14.;
-const RAIL_INSET: f32 = 3.;
+const RAIL_INSET: f32 = SPACE_SM;
 const RAIL_INDICATOR_RADIUS: f32 = 2.;
 pub(crate) const DEFAULT_WIDTH: f32 = 336.;
 pub(crate) const MIN_WIDTH: f32 = 280.;
@@ -130,7 +130,7 @@ impl Destination {
     fn glyph(self) -> &'static str {
         match self {
             Self::Page(Page::Session) => "list",
-            Self::Page(Page::Changes) => "git-branch",
+            Self::Page(Page::Changes) => "diff",
             Self::Page(Page::Artifacts) => "gallery",
             Self::Tool(Tool::Files) => "folder",
             Self::Tool(Tool::SideChat) => "message-circle",
@@ -323,11 +323,11 @@ fn tab_bindings(
                             div()
                                 .absolute()
                                 .left(-rpx(SPACE_SM))
-                                .top(rpx(SPACE_LG))
+                                .top(rpx(SPACE_MD))
                                 .w(rpx(SPACE_XS))
-                                .h(rpx(ICON_MD))
+                                .h(rpx(ICON_20))
                                 .rounded_r(rpx(RAIL_INDICATOR_RADIUS))
-                                .bg(c::FG_DIM()),
+                                .bg(c::FG()),
                         )
                     })
                     .focus_visible(|s| {
@@ -618,10 +618,12 @@ impl Pane<'_> {
             } else {
                 HEADING_INSET
             }))
-            .pr(rpx(SPACE_MD))
-            .gap(rpx(SPACE_MD))
+            .pr(rpx(
+                SPACE_MD + crate::platform::window_chrome::trailing_inset(window)
+            ))
+            .gap(rpx(SPACE_LG))
             .border_b_1()
-            .border_color(c::BORDER_SOFT())
+            .border_color(c::BORDER())
             .when(back_only, |d| {
                 let close = close.clone();
                 let label = if tool.is_some() && state.is_some() {
@@ -732,8 +734,9 @@ impl Pane<'_> {
             .min_h_0()
             .overflow_hidden()
             .bg(c::BG_RAIL())
-            .border_l_1()
-            .border_color(c::BORDER_SOFT())
+            .when(!frame.single, |panel| {
+                panel.border_l_1().border_color(c::BORDER())
+            })
             .child(header)
             .child(
                 div()

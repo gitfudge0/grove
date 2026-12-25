@@ -258,6 +258,7 @@ pub fn export(theme: &str) -> Result<Snapshot, String> {
         "refresh",
         "list",
         "git-branch",
+        "diff",
         "gallery",
         "message-circle",
     ]

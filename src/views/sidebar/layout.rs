@@ -3,7 +3,7 @@
 use super::{
     branch_history, c, rpx, Action, Agent, HashSet, Sidebar, ViewMode, WorktreeRemovalStage,
 };
-use crate::views::tokens::{APPBAR_TOTAL_H, RADIUS_PANEL, SPACE_LG, TEXT_BODY};
+use crate::views::tokens::{APPBAR_TOTAL_H, SPACE_LG, TEXT_BODY};
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, Render, Styled,
 };
@@ -109,6 +109,9 @@ impl Render for Sidebar {
                     caption,
                 )
             });
+            // A docked inspector reserves the caption controls in its own heading.
+            self.shares_window_header |=
+                panel.read(cx).has_right_pane() && panel.read(cx).conversation_view().is_some();
             let leading = self.session_header_inset(window, cx);
             let sidebar = cx.weak_entity();
             panel.update(cx, |p, _| {
@@ -123,8 +126,11 @@ impl Render for Sidebar {
             self.refresh_remote_changes(cx);
             panel.into_any_element()
         } else {
-            self.render_content(window, cx)
+            let body = self.render_content(window, cx);
+            self.shares_window_header |= self.checkout_panel.frame.is_some();
+            body
         };
+        let full_height = cfg!(target_os = "macos") || self.shares_window_header;
         if self.rendered_terminal_ids != self.cached_terminal_ids {
             let registry = self.runtime.read(cx).registry.clone();
             registry.update(cx, |registry, cx| {
@@ -355,16 +361,9 @@ impl Render for Sidebar {
                     .relative()
                     .flex_1()
                     .min_w_0()
-                    .when(
-                        cfg!(target_os = "macos") || self.shares_window_header,
-                        gpui::Styled::h_full,
-                    )
-                    .when(
-                        !cfg!(target_os = "macos") && !self.shares_window_header,
-                        |canvas| canvas.mt(rpx(APPBAR_TOTAL_H)),
-                    )
+                    .when(full_height, gpui::Styled::h_full)
+                    .when(!full_height, |canvas| canvas.mt(rpx(APPBAR_TOTAL_H)))
                     .bg(c::BG())
-                    .rounded_tl(rpx(RADIUS_PANEL))
                     .overflow_hidden()
                     .child(content)
                     .when(self.history.is_some(), |canvas| {

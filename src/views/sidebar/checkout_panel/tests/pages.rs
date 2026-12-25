@@ -121,16 +121,6 @@ fn assert_pane_title(cx: &mut VisualTestContext) {
     assert!((icon.center().y - title.center().y).abs() <= px(1.));
 }
 
-// Both split and full-width panels have a dedicated title row below the
-// non-macOS window controls.
-fn pane_top() -> gpui::Pixels {
-    if cfg!(target_os = "macos") {
-        px(0.)
-    } else {
-        px(crate::views::tokens::APPBAR_TOTAL_H)
-    }
-}
-
 #[gpui::test]
 fn pane_rail_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppContext) {
     let repo = checkout();
@@ -141,7 +131,7 @@ fn pane_rail_and_divider_accept_pointer_and_keyboard(cx: &mut gpui::TestAppConte
     draw(cx);
     let pane = bounds(cx, "session-pane");
     assert_eq!(pane.right(), px(1280.));
-    assert_eq!(pane.top(), pane_top());
+    assert_eq!(pane.top(), px(0.));
     assert_eq!(pane.bottom(), px(850.));
     assert_eq!(pane.size.width, px(pane::DEFAULT_WIDTH));
     let heading = bounds(cx, "session-pane-heading");
@@ -491,8 +481,8 @@ fn pane_compact_navigation_keeps_scroll_and_restores_chat(cx: &mut gpui::TestApp
     draw(cx);
     assert!(cx.debug_bounds("codex-composer").is_none());
     let pane = bounds(cx, "session-pane");
-    assert_eq!(pane.top(), pane_top());
-    assert_eq!(pane.size, size(px(480.), px(365.) - pane_top()));
+    assert_eq!(pane.top(), px(0.));
+    assert_eq!(pane.size, size(px(480.), px(365.)));
     assert!(cx.debug_bounds("session-pane-divider").is_none());
     let tabs = bounds(cx, "session-tab-session");
     let tasks = bounds(cx, "codex-task-list");

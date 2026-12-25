@@ -185,10 +185,11 @@ impl Sidebar {
             .h(rpx(ROW_H))
             .w_full()
             .min_w_0()
-            .px(rpx(SPACE_2XL))
+            .px(rpx(SPACE_3XL))
             .flex()
             .items_center()
-            .gap(rpx(SPACE_SM))
+            .gap(rpx(SPACE_MD))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_size(rpx(TEXT_BODY))
             .hover(|style| style.text_color(c::FG()))
             .focus_visible(|style| style.bg(c::BG_HOVER()))
@@ -203,6 +204,7 @@ impl Sidebar {
                 c::FG_DIM(),
             )))
             .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(icon("chev-down", ICON_MD, c::FG_DIM()))
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 this.branch_hover(*hovered, window, cx);
             }))

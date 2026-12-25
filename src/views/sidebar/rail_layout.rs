@@ -4,7 +4,7 @@ use super::{
     effective_rail_width, SettingsState, Sidebar, SidebarDrag, SIDEBAR_COLLAPSED_W,
     SIDEBAR_DRAG_EPSILON, SIDEBAR_W,
 };
-use crate::views::tokens::MODAL_W_LG;
+use crate::views::tokens::{CHROME_CONTROL_H, MODAL_W_LG, SIDEBAR_CONTENT_INSET};
 use gpui::{App, Context, MouseMoveEvent, Window};
 
 impl Sidebar {
@@ -40,13 +40,14 @@ impl Sidebar {
     /// Only a sidebar attached to the shell has window controls above it.
     /// As the rail slides away, reserve the exposed part of their hit area.
     pub(super) fn session_header_inset(&self, window: &Window, cx: &App) -> f32 {
-        if cfg!(target_os = "macos")
-            && self.shell_focus.is_some()
-            && !self.is_grid()
-            && !self.is_zen()
+        if self.shell_focus.is_some() && (!self.is_grid() || self.dashboard_open) && !self.is_zen()
         {
-            (crate::views::shell::MAC_FIXED_HEADER_W - self.animated_sidebar_width(window, cx))
-                .max(0.)
+            let controls = if cfg!(target_os = "macos") {
+                crate::views::shell::MAC_FIXED_HEADER_W
+            } else {
+                CHROME_CONTROL_H + 2. * SIDEBAR_CONTENT_INSET
+            };
+            (controls - self.animated_sidebar_width(window, cx)).max(0.)
         } else {
             0.
         }

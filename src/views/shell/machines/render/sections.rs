@@ -1,7 +1,7 @@
 //! Destination-owned Checkout actions. The shared sidebar controls only dispatch
 //! controller operations, including when the host path exists on both machines.
 use super::*;
-use crate::views::sidebar::{checkout_divider, checkout_row, CheckoutSection};
+use crate::views::sidebar::{checkout_row, tools_heading, CheckoutSection};
 use gpui_component::Disableable as _;
 
 impl Machines {
@@ -30,6 +30,8 @@ impl Machines {
         let ready = !self.target.revision.is_empty();
         let item = |id, label: String, glyph, action: Ui| {
             checkout_row(id, label, glyph, w, cx)
+                .px(rpx(SPACE_3XL))
+                .text_size(rpx(TEXT_BODY))
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, w, cx| {
                     if let Err(error) = this.action(action.clone(), w, cx) {
@@ -138,36 +140,31 @@ impl Machines {
                     cx.notify();
                 }))
                 .debug_selector(|| "remote-status".into());
-        card = card
+        let branch_row = shared_branch.unwrap_or_else(|| {
+            item(
+                "remote-branch",
+                branch,
+                "git-branch",
+                if parity {
+                    open(Browse::History)
+                } else {
+                    repo(Repo::Status)
+                },
+            )
+            .into_any_element()
+        });
+        let summary = pane::stack()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .min_w_0()
                     .pr(rpx(SPACE_2XL))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(if let Some(trigger) = shared_branch {
-                                trigger
-                            } else {
-                                item(
-                                    "remote-branch",
-                                    branch,
-                                    "git-branch",
-                                    if parity {
-                                        open(Browse::History)
-                                    } else {
-                                        repo(Repo::Status)
-                                    },
-                                )
-                                .into_any_element()
-                            }),
-                    )
+                    .pb(rpx(SPACE_LG))
+                    .child(div().flex_1().min_w_0().child(branch_row))
                     .child(refresh),
             )
-            .child(checkout_divider("remote-local-divider"))
+            .child(pane::rule())
             .when(
                 shared_changes.is_none()
                     && !(self.separate && self.state.history_support && self.online),
@@ -197,17 +194,17 @@ impl Machines {
                 .py(rpx(SPACE_SM))
                 .into_any_element()
             }));
+        card = card
+            .gap(rpx(SPACE_SM))
+            .child(summary.child(pane::rule()).pb(rpx(SPACE_XS)));
         if parity {
-            card = card
-                .child(checkout_divider("remote-pr-divider"))
-                .child(item(
-                    "remote-pr",
-                    "View pull request".into(),
-                    "git-pull-request",
-                    open(Browse::PullRequest),
-                ));
+            card = card.child(item(
+                "remote-pr",
+                "View pull request".into(),
+                "git-pull-request",
+                open(Browse::PullRequest),
+            ));
         }
-        card = card.child(checkout_divider("remote-git-divider"));
         if ready {
             card = card.child(item(
                 "remote-commit",
@@ -236,16 +233,20 @@ impl Machines {
                 Repo::Commit,
             ));
         }
-        card = card.child(item(
-            "remote-more",
-            "Git actions".into(),
-            if matches!(tool, Some(Git | Publish)) {
-                "chev-down"
-            } else {
-                "chev-right"
-            },
-            Ui::CheckoutTool(Git),
-        ));
+        let disclosure = if matches!(tool, Some(Git | Publish)) {
+            "chev-down"
+        } else {
+            "chev-right"
+        };
+        card = card.child(
+            item(
+                "remote-more",
+                "Git actions".into(),
+                "list",
+                Ui::CheckoutTool(Git),
+            )
+            .child(icon(disclosure, ICON_MD, c::FG_DIM())),
+        );
         if matches!(tool, Some(Git | Publish)) {
             let mut controls = row();
             if self.state.history_support {
@@ -310,7 +311,7 @@ impl Machines {
                 }
             }
         }
-        card = card.child(checkout_divider("remote-tools-divider"));
+        card = card.child(tools_heading(true).mt(rpx(SPACE_SM)));
         if self.active_conversation().is_none() || !self.pane_navigation().files {
             card = card.child(item(
                 "remote-files-open",
@@ -325,7 +326,7 @@ impl Machines {
         card = card
             .child(item(
                 "remote-terminal-open",
-                "Terminal".into(),
+                "Open Terminal".into(),
                 "terminal",
                 Ui::Call(Op::Launch("Terminal".into())),
             ))
@@ -404,9 +405,11 @@ impl Machines {
             }
         }
         if !self.state.scripts.is_empty() {
-            card = card
-                .child(checkout_divider("remote-scripts-divider"))
-                .child(CheckoutSection::Scripts.heading("remote-scripts-header"));
+            card = card.child(
+                CheckoutSection::Scripts
+                    .heading("remote-scripts-header")
+                    .px(rpx(SPACE_3XL)),
+            );
             for (i, (id, name)) in self.state.scripts.iter().enumerate() {
                 let id = id.clone();
                 card = card.child(

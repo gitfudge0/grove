@@ -9,7 +9,7 @@ use super::{
 use crate::views::session_pane::{self as pane, header};
 use crate::views::tokens::{
     APPBAR_H, CHROME_CONTROL_H, ICON_LG, ICON_SM, MODAL_W_XL, MOTION_FAST_MS, RADIUS_CONTROL,
-    RADIUS_PANEL, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_BODY, TEXT_MICRO, TEXT_SMALL,
+    SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_BODY, TEXT_MICRO, TEXT_SMALL,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -375,7 +375,6 @@ impl Sidebar {
             .when(self.shares_window_header, |header| {
                 let leading = (toggle_width - self.animated_sidebar_width(window, cx)).max(0.);
                 header
-                    .mt(rpx(crate::views::tokens::APPBAR_TOP_INSET))
                     .pl(rpx(SPACE_3XL + leading))
                     .pr(rpx(SPACE_3XL + caption_width))
             })
@@ -384,7 +383,6 @@ impl Sidebar {
             } else {
                 c::BG()
             })
-            .when(!grid, |header| header.rounded_tl(rpx(RADIUS_PANEL)))
             .when(grid && !active, |header| {
                 header.border_b_1().border_color(c::BORDER())
             })
@@ -468,8 +466,9 @@ impl Sidebar {
             );
             header = header
                 .h(rpx(header::height(header_width, !meta.project.is_empty())))
+                .bg(c::SURFACE_RAISED())
                 .border_b_1()
-                .border_color(c::BORDER_SOFT())
+                .border_color(c::BORDER())
                 .gap(rpx(SPACE_LG))
                 .child(
                     identity.debug_selector(move || format!("terminal-header-left-{}", id.raw())),
