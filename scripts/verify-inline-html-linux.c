@@ -61,7 +61,19 @@ static void geometry(GroveLinuxHtml *doc, int x, int y, int width, int height) {
     assert(XGetWindowAttributes(doc->display, doc->clip, &attrs));
     assert(attrs.x == x && attrs.y == y && attrs.width == width && attrs.height == height);
 }
+static gboolean expensive_source(gpointer data) {
+    (*(int *)data)++;
+    g_usleep(6000);
+    return G_SOURCE_CONTINUE;
+}
 int main(int argc, char **argv) {
+    // Before GTK initialization the same loop services GSettings. A source
+    // that stays ready must yield to GPUI after exhausting the time slice.
+    int calls = 0;
+    guint source = g_idle_add(expensive_source, &calls);
+    grove_html_linux_pump();
+    assert(calls == 1);
+    g_source_remove(source);
     setbuf(stdout, NULL);
     assert(argc == 2);
     gchar *html = NULL; assert(g_file_get_contents(argv[1], &html, NULL, NULL));
@@ -121,6 +133,21 @@ int main(int argc, char **argv) {
     key = XKeysymToKeycode(display, XK_space);
     fake_key(display, key, True, 0); fake_key(display, key, False, 0); XSync(display, False);
     assert(XCheckWindowEvent(display, parent, KeyPressMask, &event));
+    /* An unchanged paint must renew the lease without touching the X server. */
+    grove_html_linux_exclude(doc, 0, 0, 0, 0);
+    unsigned long next = NextRequest(display);
+    grove_html_linux_show(doc, parent, 10, 20, 600, 400, 40, 80, 300, 160, 1);
+    grove_html_linux_exclude(doc, 0, 0, 0, 0);
+    assert(NextRequest(display) == next);
+    grove_html_linux_exclude(doc, 60, 90, 40, 40);
+    int count, order;
+    XRectangle *rects = XShapeGetRectangles(display, doc->clip, ShapeInput, &count, &order);
+    assert(count == 0);
+    XFree(rects);
+    grove_html_linux_exclude(doc, 0, 0, 0, 0);
+    rects = XShapeGetRectangles(display, doc->clip, ShapeInput, &count, &order);
+    assert(count == 1 && rects[0].width == 300 && rects[0].height == 160);
+    XFree(rects);
     grove_html_linux_retire(doc);
     grove_html_linux_show(doc, parent, 10, 20, 600, 400, 40, 80, 300, 160, 1);
     wait_ms(50); assert(doc->visible);
@@ -130,6 +157,10 @@ int main(int argc, char **argv) {
     /* Scaling changes CSS size only through the intended ratio, not clipping. */
     grove_html_linux_show(doc, parent, 20, 40, 1200, 800, 80, 160, 600, 320, 2);
     wait_painted(doc);
+    grove_html_linux_exclude(doc, 0, 0, 0, 0);
+    rects = XShapeGetRectangles(display, doc->clip, ShapeBounding, &count, &order);
+    assert(count == 1 && rects[0].width == 600 && rects[0].height == 320);
+    XFree(rects);
     result = evaluate(doc, "String(innerWidth)");
     printf("scaled-css-width=%s\n", result); assert(atoi(result) == 600); g_free(result);
     /* Navigation/popup attempts must leave the retained document unchanged. */

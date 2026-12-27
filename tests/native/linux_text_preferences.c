@@ -3,7 +3,6 @@
 #include <math.h>
 
 double grove_text_scale_init(void);
-double grove_text_scale_poll(void);
 
 static void set_scale(const char *command) {
     gint status = 0;
@@ -15,16 +14,16 @@ static void set_scale(const char *command) {
 }
 static void await_scale(double expected) {
     gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
-    while (fabs(grove_text_scale_poll() - expected) > 0.00001 &&
-           g_get_monotonic_time() < deadline)
-        g_usleep(10000);
-    g_assert_cmpfloat_with_epsilon(grove_text_scale_poll(), expected, 0.00001);
+    while (fabs(grove_text_scale_init() - expected) > 0.00001 &&
+           g_get_monotonic_time() < deadline) {
+        if (!g_main_context_iteration(NULL, FALSE)) g_usleep(1000);
+    }
+    g_assert_cmpfloat_with_epsilon(grove_text_scale_init(), expected, 0.00001);
 }
 int main(int argc, char **argv) {
     (void)argv;
     if (argc > 1) {
         g_assert_cmpfloat(grove_text_scale_init(), ==, 1.0);
-        g_assert_cmpfloat(grove_text_scale_poll(), ==, 1.0);
         g_print("missing schema fallback: PASS\n");
         return 0;
     }

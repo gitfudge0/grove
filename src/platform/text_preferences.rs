@@ -15,8 +15,8 @@ pub fn initial_scale() -> f32 {
 
 #[cfg(all(target_os = "linux", not(test)))]
 pub fn poll(cx: &mut gpui::App) {
-    // SAFETY: the main-thread bridge drains queued GSettings notifications.
-    let scale = unsafe { grove_text_scale_poll() as f32 };
+    // The shared GLib pump has already dispatched GSettings changes.
+    let scale = initial_scale();
     let current = cx.global::<crate::zoom::ZoomState>();
     let next = crate::zoom::ZoomState::new(current.zoom).with_text_scale(scale);
     if next.effective_scale() != current.effective_scale() {
@@ -39,5 +39,4 @@ pub fn sync_component_size(cx: &mut gpui::App) {
 #[cfg(all(target_os = "linux", not(test)))]
 unsafe extern "C" {
     fn grove_text_scale_init() -> f64;
-    fn grove_text_scale_poll() -> f64;
 }

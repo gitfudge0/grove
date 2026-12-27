@@ -31,11 +31,3 @@ double grove_text_scale_init(void) {
     g_settings_schema_unref(schema);
     return text_scale;
 }
-
-double grove_text_scale_poll(void) {
-    grove_text_scale_init();
-    /* Bound foreground work even if GTK/WebKit continually enqueues events. */
-    for (unsigned i = 0; i < 64 && g_main_context_pending(NULL); ++i)
-        g_main_context_iteration(NULL, FALSE);
-    return text_scale;
-}

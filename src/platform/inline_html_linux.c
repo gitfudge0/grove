@@ -15,6 +15,10 @@ typedef struct {
     gchar *pending_response;
     gboolean disposed, initial, visible, integrated, measuring;
     int status, origin_x, origin_y;
+    int viewport_width, viewport_height, gtk_scale;
+    double zoom;
+    GdkRectangle clip_rect, exclusion;
+    gboolean exclusion_valid;
     double content_height;
     uint64_t generation;
     Display *display;
@@ -368,18 +372,24 @@ void grove_html_linux_retire(void *handle) {
     g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, retire, retirement, retired);
 }
 void grove_html_linux_exclude(void *handle, double x, double y, double width, double height) {
-    g_main_context_wakeup(NULL);
     GroveLinuxHtml *doc = handle;
     if (doc->disposed || !doc->visible) return;
-    XWindowAttributes attributes;
-    if (!XGetWindowAttributes(doc->display, doc->clip, &attributes)) return;
+    // The clip is our own child window. Use the geometry submitted by show(),
+    // avoiding a synchronous XGetWindowAttributes round trip on every paint.
+    GdkRectangle hole_rect = {0};
+    if (width > 0 && height > 0) {
+        hole_rect = (GdkRectangle){floor(x) - doc->clip_rect.x, floor(y) - doc->clip_rect.y,
+            ceil(x + width) - floor(x), ceil(y + height) - floor(y)};
+    }
+    if (doc->exclusion_valid && gdk_rectangle_equal(&doc->exclusion, &hole_rect)) return;
+    doc->exclusion = hole_rect;
+    doc->exclusion_valid = TRUE;
     Region region = XCreateRegion();
-    XRectangle full = {0, 0, attributes.width, attributes.height};
+    XRectangle full = {0, 0, doc->clip_rect.width, doc->clip_rect.height};
     XUnionRectWithRegion(&full, region, region);
     if (width > 0 && height > 0) {
         Region hole = XCreateRegion();
-        XRectangle rectangle = {(short)floor(x-attributes.x), (short)floor(y-attributes.y),
-            (unsigned short)(ceil(x+width)-floor(x)), (unsigned short)(ceil(y+height)-floor(y))};
+        XRectangle rectangle = {hole_rect.x, hole_rect.y, hole_rect.width, hole_rect.height};
         XUnionRectWithRegion(&rectangle, hole, hole);
         XSubtractRegion(region, hole, region);
         XDestroyRegion(hole);
@@ -397,7 +407,6 @@ void grove_html_linux_exclude(void *handle, double x, double y, double width, do
 }
 void grove_html_linux_show(void *handle, unsigned long parent, double x, double y,
     double width, double height, double clip_x, double clip_y, double clip_width, double clip_height, double scale) {
-    g_main_context_wakeup(NULL);
     GroveLinuxHtml *doc = handle;
     if (doc->disposed || doc->status != 1 || width <= 0 || height <= 0 || clip_width <= 0 || clip_height <= 0) {
         grove_html_linux_hide(doc); return;
@@ -410,12 +419,25 @@ void grove_html_linux_show(void *handle, unsigned long parent, double x, double 
     int right = (int)floor(clip_x + clip_width), bottom = (int)floor(clip_y + clip_height);
     if (right <= left || bottom <= top) { grove_html_linux_hide(doc); return; }
     int gtk_scale = gtk_widget_get_scale_factor(doc->host);
-    webkit_web_view_set_zoom_level(doc->web, scale / gtk_scale);
+    GdkRectangle clip = {left, top, right-left, bottom-top};
+    int ox = (int)round(x), oy = (int)round(y);
+    int vw = MAX(1, (int)ceil(width)), vh = MAX(1, (int)ceil(height));
+    double zoom = scale / gtk_scale;
+    // Renew the generation above even when the previous lease is retiring.
+    // GPUI repaints (including hover) need not reconfigure a stationary webview.
+    if (doc->visible && doc->origin_x == ox && doc->origin_y == oy &&
+        doc->viewport_width == vw && doc->viewport_height == vh &&
+        doc->gtk_scale == gtk_scale && doc->zoom == zoom &&
+        gdk_rectangle_equal(&doc->clip_rect, &clip)) return;
+    g_main_context_wakeup(NULL);
+    doc->origin_x = ox; doc->origin_y = oy;
+    doc->viewport_width = vw; doc->viewport_height = vh;
+    doc->gtk_scale = gtk_scale; doc->zoom = zoom;
+    doc->clip_rect = clip; doc->exclusion_valid = FALSE;
+    webkit_web_view_set_zoom_level(doc->web, zoom);
     gtk_window_resize(GTK_WINDOW(doc->host), MAX(1, (int)ceil(width / gtk_scale)), MAX(1, (int)ceil(height / gtk_scale)));
-    XMoveResizeWindow(doc->display, doc->clip, left, top, right-left, bottom-top);
-    doc->origin_x = (int)round(x); doc->origin_y = (int)round(y);
-    XMoveResizeWindow(doc->display, doc->inner, doc->origin_x-left, doc->origin_y-top,
-        MAX(1, (int)ceil(width)), MAX(1, (int)ceil(height)));
+    XMoveResizeWindow(doc->display, doc->clip, left, top, clip.width, clip.height);
+    XMoveResizeWindow(doc->display, doc->inner, ox-left, oy-top, vw, vh);
     XMapWindow(doc->display, doc->inner); XMapRaised(doc->display, doc->clip); XFlush(doc->display);
     doc->visible = TRUE;
 }
@@ -457,10 +479,13 @@ void grove_html_linux_wait_events(void *handle) {
 }
 
 void grove_html_linux_pump(void) {
-    if (!initialized) return;
-    /* Bound each turn; a busy document must not starve GPUI's input/render loop. */
-    for (int budget = 0; budget < 32 && g_main_context_pending(NULL); budget++)
-        g_main_context_iteration(NULL, FALSE);
+    /* One shared GTK/GSettings dispatch, including before the first document.
+       Never wait for I/O here. Yield after a short slice even if a webview
+       continuously supplies expensive callbacks. */
+    gint64 deadline = g_get_monotonic_time() + 4000;
+    for (int budget = 0; budget < 32; budget++) {
+        if (!g_main_context_iteration(NULL, FALSE) || g_get_monotonic_time() >= deadline) break;
+    }
 }
 void grove_html_linux_destroy(void *handle) {
     g_main_context_wakeup(NULL);

@@ -80,20 +80,49 @@ pub fn boot(cx: &mut gpui::App) {
     // GTK owns WebKit's asynchronous loading, input and IPC, including while a
     // retained document is hidden. Dispatch it on GPUI's foreground thread.
     #[cfg(all(target_os = "linux", not(test)))]
-    cx.spawn(async move |cx| loop {
-        let wait = cx.update(|_| crate::platform::inline_html::prepare_event_wait());
-        cx.background_executor()
-            .spawn(async move {
-                crate::platform::inline_html::wait_events(wait);
+    {
+        // GTK input and WebKit IPC must keep waking the foreground even when
+        // every background executor worker is busy with repository work.
+        // Only one descriptor snapshot is outstanding. GTK stays on the UI thread.
+        let (requests, waits) = std::sync::mpsc::channel::<usize>();
+        let (ready, mut events) = futures::channel::mpsc::unbounded::<()>();
+        if let Err(error) = std::thread::Builder::new()
+            .name("grove-glib-wait".into())
+            .spawn(move || {
+                for wait in waits {
+                    crate::platform::inline_html::wait_events(wait);
+                    if ready.unbounded_send(()).is_err() {
+                        break;
+                    }
+                }
             })
-            .await;
-        cx.update(|cx| {
-            crate::platform::inline_html::finish_event_wait();
-            crate::platform::text_preferences::poll(cx);
-            crate::platform::inline_html::NativeDocument::pump(cx);
-        });
-    })
-    .detach();
+        {
+            tracing::warn!(%error, "GLib waiter unavailable, falling back to the shared executor");
+        }
+        cx.spawn(async move |cx| {
+            use futures::StreamExt as _;
+            loop {
+                let wait = cx.update(|_| crate::platform::inline_html::prepare_event_wait());
+                if let Err(disconnected) = requests.send(wait) {
+                    // No worker accepted this allocation. Preserve input if the
+                    // OS refused to create the dedicated thread.
+                    cx.background_executor()
+                        .spawn(async move {
+                            crate::platform::inline_html::wait_events(disconnected.0);
+                        })
+                        .await;
+                } else {
+                    let _ = events.next().await;
+                }
+                cx.update(|cx| {
+                    crate::platform::inline_html::finish_event_wait();
+                    crate::platform::inline_html::NativeDocument::pump(cx);
+                    crate::platform::text_preferences::poll(cx);
+                });
+            }
+        })
+        .detach();
+    }
 
     // GUI shell capture must not delay first paint. Session/PTY workers gate
     // executable resolution on this immutable environment snapshot.
