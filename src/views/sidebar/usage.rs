@@ -1,8 +1,158 @@
 use super::*;
-use crate::views::usage_panel::{DismissUsage, UsagePanel, UsageSource};
+use crate::views::usage_panel::{DismissUsage, UsageChecked, UsagePanel, UsageSource};
+use grove_core::account_usage::{self, AccountUsage};
 use grove_core::provider::Provider;
 
+const RING_STROKE: f32 = 2.;
+const RING_DIAMETER: f32 = 14.6;
+const EMPTY_MARK_WIDTH: f32 = 6.;
+
+#[derive(Clone, Copy)]
+struct Allowance {
+    percent: u8,
+    expires: u64,
+}
+
+fn five_hour(usage: &AccountUsage) -> Option<Allowance> {
+    // Codex can also return separate model quotas. Never take an arbitrary
+    // model or weekly bucket just because it appears first.
+    let window = usage
+        .windows
+        .iter()
+        .find(|w| w.name == "5 hours" || w.name.eq_ignore_ascii_case("codex · 5 hours"))?;
+    let percent = window
+        .remaining_percent
+        .filter(|p| (0.0..=100.0).contains(p))?;
+    let latest = usage.observed_at.saturating_add(5 * 3600);
+    Some(Allowance {
+        percent: percent.round_ties_even() as u8,
+        expires: window
+            .resets_at
+            .map_or(latest, |t| latest.min(t.max(0) as u64)),
+    })
+}
+
+pub(super) struct FooterUsage {
+    owner: gpui::EntityId,
+    provider: Provider,
+    cwd: String,
+    args: Vec<String>,
+    baseline: Option<AccountUsage>,
+    allowance: Option<Allowance>,
+    _observer: gpui::Subscription,
+    panel_check: Option<gpui::Subscription>,
+    expiry: Option<gpui::Task<()>>,
+}
+
+impl FooterUsage {
+    fn set(&mut self, allowance: Option<Allowance>, cx: &mut Context<Sidebar>) {
+        let now = account_usage::now();
+        self.allowance = allowance.filter(|a| a.expires > now);
+        self.expiry = self.allowance.map(|a| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_secs(a.expires - now))
+                    .await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+        });
+    }
+}
+
 impl Sidebar {
+    pub(super) fn usage_icon(&mut self, cx: &mut Context<Self>) -> (String, AnyElement) {
+        let fallback = || {
+            (
+                "Usage".to_owned(),
+                icon("chart-pie", ICON_LG, c::FG_DIM()).into_any_element(),
+            )
+        };
+        let session = self
+            .selected_session()
+            .filter(|_| !self.dashboard_open)
+            .and_then(|id| self.runtime.read(cx).registry.read(cx).codex(id).cloned());
+        let Some(session) = session else {
+            self.footer_usage = None;
+            return fallback();
+        };
+        let state = &session.read(cx).state;
+        let saved = &state.saved;
+        let owner = session.entity_id();
+        let provider = saved.provider;
+        if self.footer_usage.as_ref().is_none_or(|f| {
+            f.owner != owner
+                || f.provider != saved.provider
+                || f.cwd != saved.cwd
+                || f.args != saved.config_args
+        }) {
+            // A provider/configuration change on the same entity must wait for a new reading.
+            let initial = if self.footer_usage.as_ref().is_some_and(|f| f.owner == owner) {
+                None
+            } else {
+                state.account_usage.as_ref().and_then(five_hour)
+            };
+            let mut footer = FooterUsage {
+                owner,
+                provider: saved.provider,
+                cwd: saved.cwd.clone(),
+                args: saved.config_args.clone(),
+                baseline: state.account_usage.clone(),
+                allowance: None,
+                expiry: None,
+                panel_check: None,
+                _observer: cx.observe(&session, |this, session, cx| {
+                    let Some(f) = &mut this.footer_usage else {
+                        return;
+                    };
+                    let state = &session.read(cx).state;
+                    if f.owner == session.entity_id() && f.baseline != state.account_usage {
+                        f.baseline.clone_from(&state.account_usage);
+                        f.set(f.baseline.as_ref().and_then(five_hour), cx);
+                        cx.notify();
+                    }
+                }),
+            };
+            footer.set(initial, cx);
+            self.footer_usage = Some(footer);
+        }
+        let Some(a) = self
+            .footer_usage
+            .as_ref()
+            .and_then(|f| f.allowance)
+            .filter(|a| a.expires > account_usage::now())
+        else {
+            return fallback();
+        };
+        let ring = div()
+            .id("sidebar-usage-ring")
+            .debug_selector(|| "sidebar-usage-ring".into())
+            .size(rpx(ICON_LG))
+            .flex()
+            .items_center()
+            .justify_center()
+            .relative()
+            .child(crate::views::components::fraction_ring(
+                f32::from(a.percent) / 100.,
+                RING_DIAMETER,
+                RING_STROKE,
+                c::BORDER_STRONG(),
+            ))
+            .when(a.percent == 0, |ring| {
+                ring.child(
+                    div()
+                        .absolute()
+                        .w(rpx(EMPTY_MARK_WIDTH))
+                        .h(rpx(1.))
+                        .bg(c::FG_DIM())
+                        .group_hover("neutral-control", |s| s.bg(c::FG())),
+                )
+            });
+        (
+            format!("Usage, {}, 5 hours, {}% left", provider.label(), a.percent),
+            ring.into_any_element(),
+        )
+    }
+
     pub(super) fn dismiss_usage(
         &mut self,
         restore_focus: bool,
@@ -11,6 +161,9 @@ impl Sidebar {
     ) {
         self.usage_panel = None;
         self.usage_subscription = None;
+        if let Some(footer) = &mut self.footer_usage {
+            footer.panel_check = None;
+        }
         self.usage_open_task = None;
         self.usage_hide_task = None;
         self.usage_hover_open = false;
@@ -47,6 +200,18 @@ impl Sidebar {
         }
         let sources = self.usage_sources(cx);
         let panel = cx.new(|cx| UsagePanel::new(sources, cx));
+        // Replacing the selected session or configuration drops this subscription,
+        // so a late check cannot update another account's ring.
+        if let Some(footer) = &mut self.footer_usage {
+            footer.panel_check = Some(cx.subscribe(&panel, |this, _, event: &UsageChecked, cx| {
+                if let Some(footer) = &mut this.footer_usage {
+                    if event.0 == footer.provider {
+                        footer.set(event.1.as_ref().and_then(five_hour), cx);
+                        cx.notify();
+                    }
+                }
+            }));
+        }
         self.usage_subscription = Some(cx.subscribe_in(
             &panel,
             window,
@@ -232,6 +397,130 @@ mod tests {
         cx.set_global(crate::zoom::ZoomState::new(1.));
         cx.set_global(crate::zoom::CurrentPtyDims::default());
         c::sync_component_theme(cx);
+    }
+    fn attach(
+        sidebar: &mut Sidebar,
+        provider: Provider,
+        cx: &mut Context<Sidebar>,
+    ) -> Entity<crate::entities::codex_session::CodexSession> {
+        use grove_core::provider::{Handle, SavedSession};
+        let registry = sidebar.runtime.read(cx).registry.clone();
+        let id = registry.update(cx, |registry, _| {
+            registry.insert_meta(String::new(), "/tmp".into(), provider.agent())
+        });
+        let saved = SavedSession::empty(
+            format!("usage-{}", id.raw()),
+            provider,
+            String::new(),
+            "/tmp".into(),
+        );
+        let session = cx.new(|cx| crate::entities::codex_session::CodexSession::history(saved, cx));
+        registry.update(cx, |registry, _| {
+            registry.attach_codex(id, session.clone(), Handle::channel().0)
+        });
+        sidebar.selection = Some(Selection::Session(id));
+        sidebar.dashboard_open = false;
+        session
+    }
+
+    #[gpui::test]
+    fn usage_ring_follows_the_selected_account_and_keeps_the_button_in_place(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(setup);
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            let runtime = cx.new(Runtime::new);
+            let mut sidebar = Sidebar::new(runtime, window, cx);
+            sidebar.initial_selection_pending = false;
+            sidebar
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+        };
+        draw(cx);
+        let button = cx.debug_bounds("sidebar-usage").unwrap();
+        let settings = cx.debug_bounds("sidebar-settings").unwrap();
+        let now = account_usage::now();
+        let codex = sidebar.update(cx, |sidebar, cx| {
+            let session = attach(sidebar, Provider::Codex, cx);
+            let limits = serde_json::json!({"rateLimitsByLimitId":{
+                "other":{"primary":{"windowDurationMins":300,"usedPercent":99}},
+                "codex":{"primary":{"windowDurationMins":300,"usedPercent":28},"secondary":{"windowDurationMins":10080,"usedPercent":90}}
+            }});
+            session.update(cx, |s, _| s.state.account_usage = account_usage::codex(&limits, now));
+            cx.notify();
+            session
+        });
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("sidebar-usage-ring").unwrap().center(),
+            button.center()
+        );
+        assert_eq!(
+            sidebar.update(cx, |s, cx| s.usage_icon(cx).0),
+            "Usage, Codex, 5 hours, 72% left"
+        );
+        cx.simulate_click(button.center(), gpui::Modifiers::default());
+        draw(cx);
+        let panel = sidebar.read_with(cx, |s, _| s.usage_panel.clone().unwrap());
+        let checked = account_usage::codex(
+            &serde_json::json!({"primary":{"windowDurationMins":300,"usedPercent":43}}),
+            now,
+        );
+        panel.update(cx, |_, cx| cx.emit(UsageChecked(Provider::Codex, checked)));
+        draw(cx);
+        assert_eq!(
+            sidebar.update(cx, |s, cx| s.usage_icon(cx).0),
+            "Usage, Codex, 5 hours, 57% left"
+        );
+        let claude = sidebar.update(cx, |s, cx| {
+            let session = attach(s, Provider::Claude, cx);
+            cx.notify();
+            session
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("sidebar-usage-ring").is_none());
+        let late = account_usage::claude(
+            &serde_json::json!({"unifiedWindows":{"five_hour":{"utilization":0.5}}}),
+            now,
+        );
+        panel.update(cx, |_, cx| cx.emit(UsageChecked(Provider::Claude, late)));
+        draw(cx);
+        assert!(cx.debug_bounds("sidebar-usage-ring").is_none());
+        cx.simulate_keystrokes("escape");
+        for (session, used) in [(&claude, 1.), (&codex, 0.)] {
+            session.update(cx, |s, cx| {
+                s.state.account_usage = account_usage::claude(
+                    &serde_json::json!({"unifiedWindows":{"five_hour":{"utilization":used}}}),
+                    now,
+                );
+                cx.notify();
+            });
+        }
+        draw(cx);
+        assert_eq!(
+            sidebar.update(cx, |s, cx| s.usage_icon(cx).0),
+            "Usage, Claude Code, 5 hours, 0% left"
+        );
+        assert_eq!(cx.debug_bounds("sidebar-usage").unwrap(), button);
+        assert_eq!(cx.debug_bounds("sidebar-settings").unwrap(), settings);
+        for bucket in [
+            serde_json::json!({"seven_day":{"utilization":0.2}}),
+            serde_json::json!({"five_hour":{"resetsAt":now-1,"utilization":0.1}}),
+            serde_json::json!({"five_hour":{"resetsAt":now+100}}),
+        ] {
+            claude.update(cx, |s, cx| {
+                s.state.account_usage =
+                    account_usage::claude(&serde_json::json!({"unifiedWindows":bucket}), now);
+                cx.notify();
+            });
+            draw(cx);
+            assert!(cx.debug_bounds("sidebar-usage-ring").is_none());
+        }
     }
     #[gpui::test]
     fn usage_opens_over_settings_without_closing_it(cx: &mut gpui::TestAppContext) {

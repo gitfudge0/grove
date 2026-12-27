@@ -794,8 +794,14 @@ it reaches the controls. Otherwise the update control is absent. Usage and
 Settings keep their positions. The control has an accessible name and an
 identifying tooltip, and opens Settings → About for explicit installation or restart.
 
-The sidebar footer places an icon-only standard pie-chart Usage icon immediately
-left of Settings, with balanced optical sizing and the accessible name “Usage”.
+The sidebar footer keeps the icon-only Usage button immediately left of Settings.
+For the selected conversation, a neutral clockwise ring from twelve o’clock
+shows the provider’s remaining five-hour account allowance. An empty ring has
+a center dash. Include the provider, window and percentage left in the
+accessible name. Keep the standard pie chart and “Usage” name on Home, outside
+a conversation, or without a current reading. Never substitute a weekly or
+model-specific limit. Session updates and matching panel checks can update
+the ring without changing the button position or starting extra provider checks.
 Hovering opens
 an anchored, viewport-bounded provider usage surface after the shared short delay,
 without moving keyboard focus. The surface stays open across the pointer bridge

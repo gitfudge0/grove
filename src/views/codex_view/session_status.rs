@@ -18,8 +18,6 @@ use gpui::{div, Context, Focusable, FontWeight, ScrollHandle, Window};
 const CONTEXT_WARN_PERCENT: u32 = 80;
 /// The context ring's stroke, the icon catalog's optical stroke.
 const CONTEXT_RING_STROKE: f32 = 1.5;
-/// Polyline segments per full turn of the context ring.
-const CONTEXT_RING_SEGMENTS: f32 = 48.0;
 // Attached status trays align their summaries with the leading status and label slots.
 const STATUS_MARK_INSET: f32 = ICON_MD + SPACE_SM;
 const STATUS_LABEL_INSET: f32 = STATUS_MARK_INSET + ICON_SM + SPACE_LG;
@@ -147,53 +145,13 @@ pub(super) fn context_meter(usage: codex::ContextUsage) -> impl IntoElement {
         .gap(rpx(SPACE_SM))
         .text_size(rpx(TEXT_SMALL))
         .text_color(color)
-        .child(context_ring(percent as f32 / 100.0, color))
+        .child(crate::views::components::fraction_ring(
+            percent as f32 / 100.0,
+            ICON_MD,
+            CONTEXT_RING_STROKE,
+            c::BORDER(),
+        ))
         .child(format!("{percent}%"))
-}
-
-/// A track circle with a clockwise arc from twelve o'clock. Drawn as vector paths because
-/// the bundled fonts carry no geometric-shape glyphs.
-fn context_ring(fraction: f32, color: gpui::Hsla) -> impl IntoElement {
-    let track = c::BORDER();
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let stroke = rpx(CONTEXT_RING_STROKE).to_pixels(window.rem_size());
-            let center = bounds.center();
-            let radius = bounds.size.width.min(bounds.size.height) / 2.0 - stroke / 2.0;
-            let arc = |sweep: f32| {
-                let steps = (CONTEXT_RING_SEGMENTS * sweep).ceil().max(1.0) as usize;
-                let mut path = gpui::PathBuilder::stroke(stroke);
-                for step in 0..=steps {
-                    let angle = std::f32::consts::TAU * sweep * step as f32 / steps as f32
-                        - std::f32::consts::FRAC_PI_2;
-                    let point = gpui::point(
-                        center.x + radius * angle.cos(),
-                        center.y + radius * angle.sin(),
-                    );
-                    if step == 0 {
-                        path.move_to(point);
-                    } else {
-                        path.line_to(point);
-                    }
-                }
-                if sweep >= 1.0 {
-                    path.close();
-                }
-                path.build().ok()
-            };
-            if let Some(path) = arc(1.0) {
-                window.paint_path(path, track);
-            }
-            if fraction > 0.0 {
-                if let Some(path) = arc(fraction.min(1.0)) {
-                    window.paint_path(path, color);
-                }
-            }
-        },
-    )
-    .size(rpx(ICON_MD))
-    .flex_shrink_0()
 }
 
 impl CodexView {

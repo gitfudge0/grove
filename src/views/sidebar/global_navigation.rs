@@ -264,6 +264,7 @@ impl Sidebar {
             self.sync_session_motion(&[], false, window, cx);
             return div().w_0().h_full().flex_shrink_0().into_any_element();
         }
+        let (usage_label, usage_icon) = self.usage_icon(cx);
         let mut nav = div()
             .flex()
             .flex_col()
@@ -622,7 +623,7 @@ impl Sidebar {
                         )
                     })
                     .child(
-                        self.control("sidebar-usage", "Usage", Action::ToggleUsage, cx)
+                        self.control("sidebar-usage", usage_label, Action::ToggleUsage, cx)
                             .debug_selector(|| "sidebar-usage".into())
                             .aria_expanded(self.usage_panel.is_some())
                             .track_focus(&self.usage_button_focus)
@@ -632,7 +633,7 @@ impl Sidebar {
                             .when(self.usage_panel.is_some(), |control| {
                                 control.bg(c::BG_HOVER())
                             })
-                            .child(icon("chart-pie", ICON_LG, c::FG_DIM())),
+                            .child(usage_icon),
                     )
                     .child(
                         self.control("sidebar-settings", "Settings", Action::OpenSettings, cx)

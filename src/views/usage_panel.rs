@@ -30,6 +30,8 @@ struct Row {
     refresh_focus: FocusHandle,
     confirmed: Option<std::time::Instant>,
 }
+pub(super) struct UsageChecked(pub Provider, pub Option<AccountUsage>);
+impl gpui::EventEmitter<UsageChecked> for UsagePanel {}
 pub(super) struct DismissUsage(pub bool, pub Option<gpui::Point<gpui::Pixels>>);
 pub(super) struct UsagePanel {
     rows: Vec<Row>,
@@ -183,6 +185,11 @@ impl UsagePanel {
             .session
             .as_ref()
             .and_then(|s| s.read(cx).state.account_usage.clone());
+        let allowance = result
+            .as_ref()
+            .ok()
+            .and_then(|reading| reading.usage.clone());
+        cx.emit(UsageChecked(row.source.provider, allowance));
         match result {
             Ok(reading) => {
                 // Configuration/account changes cannot inherit another balance.

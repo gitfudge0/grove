@@ -6,6 +6,56 @@ use crate::theme as c;
 pub(crate) use animation_leaf::isolated_animation;
 use gpui::{div, prelude::*, AnimationExt as _, App, Div, MouseButton, Stateful};
 
+/// A track circle with a clockwise arc from twelve o'clock. Drawn as vector paths because
+/// the bundled fonts carry no geometric-shape glyphs.
+pub(crate) fn fraction_ring(
+    fraction: f32,
+    diameter: f32,
+    stroke_width: f32,
+    track: gpui::Hsla,
+) -> impl IntoElement {
+    const SEGMENTS: f32 = 48.;
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let stroke = rpx(stroke_width).to_pixels(window.rem_size());
+            let center = bounds.center();
+            let radius = bounds.size.width.min(bounds.size.height) / 2.0 - stroke / 2.0;
+            let arc = |sweep: f32| {
+                let steps = (SEGMENTS * sweep).ceil().max(1.0) as usize;
+                let mut path = gpui::PathBuilder::stroke(stroke);
+                for step in 0..=steps {
+                    let angle = std::f32::consts::TAU * sweep * step as f32 / steps as f32
+                        - std::f32::consts::FRAC_PI_2;
+                    let point = gpui::point(
+                        center.x + radius * angle.cos(),
+                        center.y + radius * angle.sin(),
+                    );
+                    if step == 0 {
+                        path.move_to(point);
+                    } else {
+                        path.line_to(point);
+                    }
+                }
+                if sweep >= 1.0 {
+                    path.close();
+                }
+                path.build().ok()
+            };
+            if let Some(path) = arc(1.0) {
+                window.paint_path(path, track);
+            }
+            if fraction > 0.0 {
+                if let Some(path) = arc(fraction.min(1.0)) {
+                    window.paint_path(path, window.text_style().color);
+                }
+            }
+        },
+    )
+    .size(rpx(diameter))
+    .flex_shrink_0()
+}
+
 /// Header layout shared by pages, compact viewers and anchored previews.
 /// Owners retain their surface insets, source focus and action semantics.
 pub fn content_header() -> Div {
