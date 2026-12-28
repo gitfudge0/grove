@@ -197,6 +197,9 @@ impl PlanRevision {
             .map(|a| (&a.path, &a.mime, crate::visuals::digest(a.bytes.as_slice())))
             .collect();
         let mut input = serde_json::json!([self.document, asset_digests]);
+        if !self.settled.is_empty() {
+            input = serde_json::json!([input, self.settled]);
+        }
         input.sort_all_objects();
         let revision =
             crate::visuals::digest(&serde_json::to_vec(&input).map_err(|e| e.to_string())?);
@@ -217,11 +220,51 @@ impl PlanRevision {
             .filter(|text| !text.trim().is_empty())
             .or_else(|| doc.presentation.as_ref().map(|p| p.outcome.as_str()))
             .unwrap_or("");
+        if let Some(p) = &doc.presentation {
+            if !p.revision_changes.is_empty() {
+                body.push_str(
+                    r#"<section id="revision-changes"><h2>Changes in this revision</h2><ul>"#,
+                );
+                for change in &p.revision_changes {
+                    let _ = write!(body, "<li>{}</li>", escape(change));
+                }
+                body.push_str("</ul></section>");
+            }
+        }
+        if !self.settled.is_empty() {
+            body.push_str(r#"<section id="resolved-decisions"><h2>Settled decisions</h2>"#);
+            chapters::table(
+                &mut body,
+                &["Question", "Your answer"],
+                self.settled.iter().map(|d| [&d.prompt, &d.answer]),
+            );
+            body.push_str("</section>");
+        } else if let Some(finalized) = &doc.finalized_from {
+            // Historical imports may lack the preceding question definitions.
+            let mut answers: Vec<_> = finalized.answers.iter().collect();
+            answers.sort_by_key(|(id, _)| *id);
+            body.push_str(r#"<section id="resolved-decisions"><h2>Settled decisions</h2>"#);
+            chapters::table(
+                &mut body,
+                &["Decision", "Your answer"],
+                answers.into_iter().map(|(k, v)| [k, v]),
+            );
+            body.push_str("</section>");
+        }
         if let (Some(plan), Some(presentation)) = (&doc.implementation, &doc.presentation) {
-            chapters::render(&mut body, plan, presentation, introduction, &self.assets);
+            chapters::render(
+                &mut body,
+                plan,
+                presentation,
+                introduction,
+                &self.assets,
+                &doc.decisions,
+            );
         } else if let Some(presentation) = &doc.presentation {
             body.push_str("<section id=\"overview\"><h2>Overview</h2>");
-            let overview = presentation.markdown();
+            let mut current = presentation.clone();
+            current.revision_changes.clear();
+            let overview = current.markdown();
             let text = if introduction == presentation.outcome {
                 overview.strip_prefix(introduction).unwrap_or(&overview)
             } else {
@@ -257,20 +300,6 @@ impl PlanRevision {
             }
             body.push_str("</section>");
         }
-        if let Some(finalized) = &doc.finalized_from {
-            body.push_str("<section id=\"resolved-decisions\"><h2>Resolved decisions</h2><dl>");
-            let mut answers: Vec<_> = finalized.answers.iter().collect();
-            answers.sort_by_key(|(key, _)| *key);
-            for (label, answer) in answers {
-                let _ = write!(
-                    body,
-                    "<dt>{}</dt><dd>{}</dd>",
-                    escape(label),
-                    escape(answer)
-                );
-            }
-            body.push_str("</dl></section>");
-        }
         if doc.changes.files > 0
             || doc.changes.changed > 0
             || doc.changes.new > 0
@@ -282,7 +311,7 @@ impl PlanRevision {
                 doc.changes.files, doc.changes.new, doc.changes.changed, doc.changes.deleted
             );
         }
-        if !doc.decisions.is_empty() {
+        if doc.implementation.is_none() && !doc.decisions.is_empty() {
             body.push_str("<section id=\"decisions\"><h2>Decisions</h2>");
             for d in &doc.decisions {
                 decision(&mut body, d);

@@ -719,6 +719,23 @@ impl HtmlSession {
         self.set_workflow_status(&reference, label, cx);
     }
 
+    pub(in crate::views) fn published_plan(
+        &mut self,
+        reference: &grove_core::visuals::Reference,
+        label: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let card = self.publication(reference, cx);
+        if card.read(cx).plan_label.as_ref() != Some(&label) {
+            card.update(cx, |card, cx| {
+                card.plan_label = Some(label);
+                cx.notify();
+            });
+        }
+        inline_card(card, window, cx)
+    }
+
     pub(in crate::views) fn published(
         &mut self,
         reference: &grove_core::visuals::Reference,

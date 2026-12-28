@@ -1603,7 +1603,35 @@ function mountDocumentActions(toc, feedbackOff) {
 }
 
 /* ───────────────────────── boot ───────────────────────── */
+// A scenario changes only the example on screen. It is never a plan answer.
+function mountScenarios() {
+  const cases = $('main > #overview > .plan-cases');
+  if (!cases) return;
+  const buttons = $$('.case-switch button', cases);
+  const panels = $$('.plan-case', cases);
+  buttons.forEach((button, index) => button.addEventListener('click', () => {
+    buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)));
+    panels.forEach((panel, i) => { panel.hidden = i !== index; });
+  }));
+  $$('details.plan-chapter a[data-back-to-case]').forEach(link => link.addEventListener('click', event => {
+    const active = buttons.find(button => button.getAttribute('aria-pressed') === 'true');
+    if (!active) return;
+    event.preventDefault();
+    active.focus({ preventScroll: true });
+    cases.scrollIntoView({ block: 'start' });
+  }));
+  $$('a[data-chapter]', cases).forEach(link => link.addEventListener('click', event => {
+    const chapter = document.getElementById(link.hash.slice(1));
+    if (!chapter?.matches('details.plan-chapter')) return;
+    event.preventDefault();
+    chapter.open = true;
+    chapter.querySelector('summary').focus({ preventScroll: true });
+    chapter.scrollIntoView({ block: 'start' });
+  }));
+}
+
 function boot() {
+  mountScenarios();
   const layout = mountDocumentShell();
   setupThemeToggle();
   if (!$('meta[name=viewport]')) document.head.append(h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }));

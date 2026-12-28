@@ -209,11 +209,15 @@ fn publication_attachment_metadata_for_every_presentation(cx: &mut gpui::TestApp
             .unwrap()
             .clone()
     });
-    for mode in [
-        Presentation::Inline,
-        Presentation::Dashboard,
-        Presentation::Canvas,
-        Presentation::Document,
+    for (mode, label) in [
+        (Presentation::Inline, None),
+        (Presentation::Dashboard, None),
+        (Presentation::Canvas, None),
+        (Presentation::Document, None),
+        (
+            Presentation::Document,
+            Some("Plan · r5 · 4 decisions settled · Awaiting approval"),
+        ),
     ] {
         for (width, rem) in [(280., 16.), (280., 20.), (900., 16.)] {
             cx.update(|window, _| window.set_rem_size(gpui::px(rem)));
@@ -223,6 +227,7 @@ fn publication_attachment_metadata_for_every_presentation(cx: &mut gpui::TestApp
             });
             cx.update(|_window, cx| {
                 artifact.update(cx, |artifact, cx| {
+                    artifact.plan_label = label.map(String::from);
                     let (width, height) = mode.viewport();
                     artifact.publication = Some(Reference {
                         scope: "0".repeat(64),
@@ -256,7 +261,8 @@ fn publication_attachment_metadata_for_every_presentation(cx: &mut gpui::TestApp
             assert!(f32::from(bounds.size.width) <= width);
             assert!(cx.debug_bounds("html-document-body").is_none());
             assert!(artifact.read_with(cx, |artifact, _| artifact.surface.is_none()));
-            assert!(cx.debug_bounds("html-artifact-format").is_some());
+            let format = cx.debug_bounds("html-artifact-format").unwrap();
+            assert!(format.right() <= open.left() || format.bottom() <= open.top());
             assert!(cx.debug_bounds("html-artifact-full-title").is_none());
             assert!(cx.debug_bounds("html-artifact-details").is_none());
             assert_eq!(

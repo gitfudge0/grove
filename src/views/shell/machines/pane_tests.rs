@@ -268,6 +268,7 @@ fn artifact_handoff_closes_only_the_sending_viewer(cx: &mut gpui::TestAppContext
             let row = Row {
                 anchor: None,
                 delivery_links: vec![],
+                plan_label: None,
                 is_plan: !matches!(action, "regenerate" | "annotation"),
                 id: "a".into(),
                 group: "group".into(),

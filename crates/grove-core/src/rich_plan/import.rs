@@ -213,6 +213,7 @@ impl PlanStore {
                 }
             }
             let mut revision = PlanRevision {
+                settled: self.settled_before(&doc),
                 inherited: false,
                 publication: None,
                 publication_error: None,

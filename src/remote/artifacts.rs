@@ -42,6 +42,8 @@ pub struct Row {
     pub delivery_links: Vec<String>,
     #[serde(default)]
     pub is_plan: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_label: Option<String>,
     pub id: String,
     pub group: String,
     pub title: String,
@@ -208,6 +210,7 @@ fn row(a: &Artifact, saved: &SavedSession) -> Option<Row> {
             .take(256)
             .collect(),
         kind: a.session_kind().to_owned(),
+        plan_label: plan.map(|p| saved.rich_plans.attachment_label(p, &saved.key, false)),
         updated_at: a.updated_at,
         extension,
     })

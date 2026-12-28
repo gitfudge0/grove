@@ -268,6 +268,7 @@ fn markdown_plans_preserve_exact_body_and_immutable_revision() {
 fn approval_store() -> PlanStore {
     let mut store = PlanStore::default();
     store.revisions.push(PlanRevision {
+        settled: vec![],
         inherited: false,
         publication: None,
         publication_error: None,
@@ -474,6 +475,7 @@ fn editorial_fields_are_optional_and_round_trip_without_changing_feedback() {
     assert!(old.summary.is_none());
     assert!(old.claims[0].detail.is_none());
     let original = PlanRevision {
+        settled: vec![],
         inherited: false,
         publication: None,
         publication_error: None,
@@ -1477,24 +1479,27 @@ fn chapter_artifact_requires_a_new_revision_after_answering_in_place() {
         assert_eq!(main.matches("<doc-ask").count(), 3);
         assert!(!main.contains("data-grove-action=\"approve\""));
         assert!(main.contains("<doc-flow"));
-        assert!(main.contains("<h3>b. Decision</h3><p>None</p>"));
+        assert!(!main.contains("<p>None</p>"));
+        assert_eq!(main.matches("class=\"plan-chapter\"").count(), 4);
         let mut rest = main;
-        for title in [
+        for part in [
+            "<doc-flow",
+            "<h2>Decisions",
+            "What happens to past retry dates?",
+            "Risks",
+            "<h2>Implementation",
             "Merge active statuses",
             "Retire the nightly job",
             "Select open cases",
             "Expose the queue flag",
         ] {
-            rest = rest.split_once(&format!("<h2>{title}</h2>")).unwrap().1;
-            for part in [
-                "a. What changes",
-                "b. Decision",
-                "c. How it works",
-                "d. Code",
-                "e. Checks",
-            ] {
-                rest = rest.split_once(&format!("<h3>{part}</h3>")).unwrap().1;
-            }
+            rest = rest.split_once(part).unwrap().1;
+        }
+        for chapter in main.split("<details class=\"plan-chapter\"").skip(1) {
+            let contents = chapter.split_once("</details>").unwrap().0;
+            assert!(contents.contains("<h3>Checks</h3>"));
+            assert!(contents.contains("<h3>Code</h3>"));
+            assert!(!contents.contains("<doc-ask"));
         }
         assert!(rest.contains("<h2>Delivery</h2>"));
         assert!(store.prepare_approval("intake", "r1").is_err());
@@ -1544,4 +1549,142 @@ fn chapter_artifact_requires_a_new_revision_after_answering_in_place() {
         assert!(payload.contains("Return queued_for_review=false."));
         store.validate_dispatch(id).unwrap();
     }
+}
+
+#[test]
+fn scenario_paths_require_real_chapters_and_survive_copy() {
+    let (dir, mut store) = fixture();
+    let mut doc: serde_json::Value = serde_json::from_str(include_str!("chapters.json")).unwrap();
+    let case = serde_json::json!({"label":"Retry","example":"Parcel <104>","outcome":"In the queue","steps":[{"chapter":"stages","action":"Inspect status","condition":"Retry","otherwise":"Skip"},{"chapter":"routing","action":"Open inbox"}]});
+    let path = dir.path().join("plan.grove-plan.json");
+    for invalid in [
+        serde_json::json!([case, case]),
+        serde_json::json!([{"label":"Empty","example":"A","outcome":"B","steps":[]}]),
+    ] {
+        doc["implementation"]["scenarios"] = invalid;
+        fs_err::write(&path, doc.to_string()).unwrap();
+        assert!(import(&mut store, dir.path()).is_err());
+    }
+    let mut missing_condition = case.clone();
+    missing_condition["steps"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("condition");
+    doc["implementation"]["scenarios"] = serde_json::json!([missing_condition]);
+    fs_err::write(&path, doc.to_string()).unwrap();
+    assert!(import(&mut store, dir.path())
+        .unwrap_err()
+        .contains("condition"));
+    let mut broken = case.clone();
+    broken["steps"][0]["chapter"] = "typo".into();
+    doc["implementation"]["scenarios"] = serde_json::json!([broken]);
+    fs_err::write(&path, doc.to_string()).unwrap();
+    assert!(import(&mut store, dir.path())
+        .unwrap_err()
+        .contains("Unknown scenario chapter"));
+    doc["implementation"]["scenarios"] = serde_json::json!([case]);
+    doc["presentation"]["revision_changes"] = serde_json::json!(["Requeue earlier"]);
+    fs_err::write(&path, doc.to_string()).unwrap();
+    import(&mut store, dir.path()).unwrap();
+    let plan = &store.revisions[0];
+    let html = plan.artifact_html();
+    let main = html.split_once("<main>").unwrap().1;
+    assert!(main.find("Requeue earlier").unwrap() < main.find("Parcel &lt;104&gt;").unwrap());
+    assert_eq!(main.matches("<a data-chapter").count(), 2);
+    assert_eq!(main.matches("<small>Otherwise</small>").count(), 1);
+    assert!(plan.document.markdown_body().contains("Open inbox"));
+    assert!(plan.approval_text().unwrap().contains("Inspect status"));
+}
+
+#[test]
+fn plan_label_and_history_follow_submissions_instead_of_drafts() {
+    let (dir, mut store) = fixture();
+    import(&mut store, dir.path()).unwrap();
+    let label = |store: &PlanStore| store.attachment_label(&store.revisions[0], "owner", false);
+    assert!(label(&store).contains("1 answer needed"));
+    for (draft, expected) in [
+        ("custom:  ", "1 answer needed"),
+        ("custom:in the viewer", "Review answers"),
+        ("option:inline", "Review answers"),
+    ] {
+        store.revisions[0].review.artifact_draft = Some(ArtifactDraft {
+            answers: [(decision_key("choice"), draft.into())].into(),
+            ..Default::default()
+        });
+        assert!(label(&store).contains(expected));
+        assert!(store.prepare_approval("plan", "r1").is_err());
+    }
+    store.revisions[0].review.artifact_draft = None;
+    store.revisions[0]
+        .review
+        .answers
+        .insert("choice".into(), "inline".into());
+    assert!(label(&store).contains("Review answers"));
+    let mut next = document();
+    next.claims[0].decisions.clear();
+    next.claims[0].text = "The card opens inline".into();
+    next.revision_id = "r2".into();
+    let (id, _) = store.prepare_delivery("plan", "r1").unwrap().unwrap();
+    assert!(store.settled_before(&next).is_empty());
+    store.confirm_delivery(id);
+    assert!(label(&store).contains("Awaiting revision"));
+    next.finalized_from = Some(PlanFinalization {
+        revision_id: "r1".into(),
+        answers: store.revisions[0].resolved_answers(),
+    });
+    fs_err::write(
+        dir.path().join("plan.grove-plan.json"),
+        serde_json::to_vec(&next).unwrap(),
+    )
+    .unwrap();
+    import(&mut store, dir.path()).unwrap();
+    let restored: PlanStore = serde_json::from_slice(&serde_json::to_vec(&store).unwrap()).unwrap();
+    assert!(label(&restored).contains("Historical"));
+    let current = &restored.revisions[1];
+    assert_eq!(
+        restored.attachment_label(current, "owner", false),
+        "Plan · r2 · 1 decision settled · Awaiting approval"
+    );
+    assert!(current.artifact_html().contains("Where?"));
+    assert!(restored.settled_before(&document()).is_empty());
+    next.plan_id = "other".into();
+    assert!(restored.settled_before(&next).is_empty());
+}
+
+#[test]
+fn later_answers_accumulate_and_reopening_a_choice_hides_only_that_answer() {
+    let (dir, mut store) = fixture();
+    let mut doc = document();
+    for (rev, key, answer) in [
+        ("r1", "choice", "First"),
+        ("r2", "timing", "Tomorrow"),
+        ("r3", "choice", "Updated"),
+    ] {
+        doc.revision_id = rev.into();
+        doc.claims[0].decisions[0].id = key.into();
+        doc.claims[0].decisions[0].prompt = format!("Choose {key}");
+        fs_err::write(
+            dir.path().join("plan.grove-plan.json"),
+            serde_json::to_vec(&doc).unwrap(),
+        )
+        .unwrap();
+        import(&mut store, dir.path()).unwrap();
+        let current = store.revisions.last_mut().unwrap();
+        if rev == "r3" {
+            assert_eq!(current.settled.len(), 1);
+            assert_eq!(current.settled[0].answer, "Tomorrow");
+        }
+        current.review.own_answers.insert(key.into(), answer.into());
+        let (delivery, _) = store.prepare_delivery("plan", rev).unwrap().unwrap();
+        store.confirm_delivery(delivery);
+    }
+    doc.claims[0].decisions.clear();
+    doc.revision_id = "r4".into();
+    let rows = store.settled_before(&doc);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.answer.as_str())
+            .collect::<Vec<_>>(),
+        ["Tomorrow", "Updated"]
+    );
 }

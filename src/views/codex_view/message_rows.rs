@@ -847,10 +847,14 @@ impl CodexView {
                 {
                     let plan = &state.saved.rich_plans.revisions[*index];
                     if let Some(reference) = &plan.publication {
-                        row = row.child(
-                            html_entity
-                                .update(cx, |html, cx| html.published(reference, window, cx)),
+                        let label = state.saved.rich_plans.attachment_label(
+                            plan,
+                            &state.saved.key,
+                            self.transcript_only(),
                         );
+                        row = row.child(html_entity.update(cx, |html, cx| {
+                            html.published_plan(reference, label, window, cx)
+                        }));
                     } else {
                         row = row.child(div().text_color(c::FG_DIM()).child(format!(
                                 "Plan artifact unavailable · {}",

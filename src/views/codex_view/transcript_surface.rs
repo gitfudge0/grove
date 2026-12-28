@@ -60,6 +60,7 @@ impl CodexView {
                 {
                     Some(FileOpening::External) => "Open in app",
                     Some(FileOpening::Browser) => "Open in browser",
+                    _ if row.is_plan => "Review plan",
                     _ => "Open artifact",
                 };
                 let open =
@@ -105,7 +106,9 @@ impl CodexView {
                     .max_w(rpx(CHAT_MAX_W))
                     .child(crate::views::inline_html::attachment(
                         row.title.clone(),
-                        if row.extension.is_some() {
+                        if row.is_plan {
+                            row.plan_label.as_deref().unwrap_or("Plan")
+                        } else if row.extension.is_some() {
                             &row.kind
                         } else {
                             "HTML artifact"

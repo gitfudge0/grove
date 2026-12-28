@@ -811,6 +811,7 @@ pub(super) fn open_remote_publication(
 }
 
 struct HtmlArtifact {
+    plan_label: Option<String>,
     remote_title: Option<String>,
     remote_plan: Option<(RemotePlan, gpui::AnyWindowHandle)>,
     publication: Option<grove_core::visuals::Reference>,
@@ -921,6 +922,7 @@ impl HtmlArtifact {
     ) -> Self {
         let anchor = gpui::ScrollAnchor::for_handle(scroll.clone());
         let mut artifact = Self {
+            plan_label: None,
             remote_title: None,
             remote_plan: None,
             publication: None,

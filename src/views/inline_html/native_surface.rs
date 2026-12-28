@@ -476,14 +476,24 @@ impl Render for HtmlArtifact {
         if self.publication.is_some() && !expanded {
             return attachment(
                 title,
-                "HTML artifact",
+                self.plan_label.as_deref().unwrap_or("HTML artifact"),
                 self.loading_file,
                 Some(self.anchor.clone()),
-                recovery_action("html-publication-open", "Open artifact", "zen", window, cx)
-                    .debug_selector(|| "html-publication-open".into())
-                    .with_focus_handle(self.expand_focus.clone())
-                    .disabled(self.loading_file || self.publication_failed)
-                    .on_click(cx.listener(Self::toggle_expand_click)),
+                recovery_action(
+                    "html-publication-open",
+                    if self.plan_label.is_some() {
+                        "Review plan"
+                    } else {
+                        "Open artifact"
+                    },
+                    "zen",
+                    window,
+                    cx,
+                )
+                .debug_selector(|| "html-publication-open".into())
+                .with_focus_handle(self.expand_focus.clone())
+                .disabled(self.loading_file || self.publication_failed)
+                .on_click(cx.listener(Self::toggle_expand_click)),
                 Some(browser_action),
             )
             .when_some(

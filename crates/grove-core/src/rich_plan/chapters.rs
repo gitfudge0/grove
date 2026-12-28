@@ -6,11 +6,31 @@ use std::{collections::HashSet, fmt::Write as _};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Implementation {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenarios: Vec<Scenario>,
     pub chapters: Vec<Chapter>,
     pub slices: Vec<Slice>,
     pub flow: Option<Flow>,
     pub delivery: Delivery,
     pub appendix: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub label: String,
+    pub example: String,
+    pub outcome: String,
+    pub steps: Vec<ScenarioStep>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioStep {
+    pub chapter: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub otherwise: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,6 +275,29 @@ impl Implementation {
                 text(&check.proves, 1000)?;
             }
         }
+        count("Scenarios", self.scenarios.len(), 0, 8)?;
+        let mut labels = HashSet::new();
+        for case in &self.scenarios {
+            text(&case.label, 160)?;
+            if !labels.insert(case.label.trim().to_lowercase()) {
+                return Err("Use distinct scenario labels".into());
+            }
+            text(&case.example, 1000)?;
+            text(&case.outcome, 1000)?;
+            count("Scenario steps", case.steps.len(), 1, 12)?;
+            for step in &case.steps {
+                if !self.chapters.iter().any(|c| c.id == step.chapter) {
+                    return Err("Unknown scenario chapter".into());
+                }
+                text(&step.action, 1000)?;
+                if step.otherwise.is_some() && step.condition.is_none() {
+                    return Err("Give a condition for the alternative scenario step".into());
+                }
+                for field in step.condition.iter().chain(&step.otherwise) {
+                    text(field, 1000)?;
+                }
+            }
+        }
         count("Slices", self.slices.len(), 1, 12)?;
         let mut prs = HashSet::new();
         let mut assigned = HashSet::new();
@@ -307,6 +350,24 @@ impl Implementation {
         Ok(())
     }
     pub(super) fn markdown(&self, out: &mut String, risks: &[String]) {
+        for case in &self.scenarios {
+            let _ = writeln!(
+                out,
+                "\n## {}\n\n{} → {}",
+                case.label, case.example, case.outcome
+            );
+            for step in &case.steps {
+                let _ = write!(out, "- **{}** ({})", step.action, step.chapter);
+                if let Some(condition) = &step.condition {
+                    let _ = write!(out, " · {condition}");
+                }
+                if let Some(otherwise) = &step.otherwise {
+                    let _ = write!(out, " · Otherwise, {otherwise}");
+                }
+                out.push('\n');
+            }
+        }
+        out.push_str("\n## Changes\n");
         for c in &self.chapters {
             let _ = writeln!(
                 out,
@@ -346,9 +407,8 @@ impl Implementation {
                     s.situation, s.example, s.today, s.planned
                 );
             }
-            out.push_str("\n### Decision\n");
-            if c.decisions.is_empty() {
-                out.push_str("None\n");
+            if !c.decisions.is_empty() {
+                out.push_str("\n### Decision\n");
             }
             for d in &c.decisions {
                 let _ = writeln!(out, "- {}", d.prompt);
