@@ -1,6 +1,6 @@
 //! Conversation tests and shared provider fixtures.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod compact_qa;
 mod composer_input;
 mod composer_layout;

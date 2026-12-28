@@ -84,10 +84,14 @@ impl CodexView {
         let has_controls =
             has_questions || !state.approvals.is_empty() || !state.elicitations.is_empty();
         let status_attached = controls_attached || has_controls;
+        let pane_width = f32::from(self.transcript_bounds.get().size.width)
+            / (f32::from(window.rem_size()) / crate::zoom::REM_BASE);
+        let gutter = if has_minimap { CHROME_CONTROL_H } else { 0. };
+        let width = (pane_width - gutter - 2. * content_inset).clamp(0., CHAT_MAX_W);
         let session_review = if state.plan_ready() {
             None
         } else {
-            self.session_review(state, window, cx)
+            self.session_review(state, width, window, cx)
         };
         let has_review = session_review.is_some();
         let lower_attached = status_attached || has_review;
@@ -109,10 +113,6 @@ impl CodexView {
             const QUESTION_FORM_MAX_H: f32 = 450.;
             const QUESTION_LIST_MAX_H: f32 = 620.;
 
-            let pane_width = f32::from(self.transcript_bounds.get().size.width)
-                / (f32::from(window.rem_size()) / crate::zoom::REM_BASE);
-            let gutter = if has_minimap { CHROME_CONTROL_H } else { 0. };
-            let width = (pane_width - gutter - 2. * content_inset).clamp(0., CHAT_MAX_W);
             let cap = if !has_questions {
                 QUESTION_PANEL_MAX_H
             } else if width <= super::question_cards::QUESTION_NARROW_WIDTH {

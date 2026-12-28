@@ -451,7 +451,7 @@ pub(crate) fn compact_notice(
     title: impl Into<SharedString>,
     description: Option<String>,
     actions: Vec<AnyElement>,
-    window: &gpui::Window,
+    _window: &gpui::Window,
     cx: &App,
 ) -> Div {
     const DESCRIPTION_MAX_WIDTH: f32 = 400.;
@@ -466,7 +466,25 @@ pub(crate) fn compact_notice(
             .child(s)
             .into_any_element()
     });
-    notice_row(id.into(), kind, title.into(), detail, actions, window, cx)
+    notice_row(
+        id.into(),
+        kind,
+        title.into(),
+        detail,
+        actions,
+        NoticeLayout::Adaptive,
+        cx,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoticeLayout {
+    /// The description shares the title column. Actions wrap as needed.
+    Adaptive,
+    /// The description spans the entire row below the title and actions.
+    FullWidth,
+    /// The action group always follows the description.
+    Stacked,
 }
 
 pub(crate) fn notice_row(
@@ -475,7 +493,7 @@ pub(crate) fn notice_row(
     title: SharedString,
     detail: Option<AnyElement>,
     actions: Vec<AnyElement>,
-    _window: &gpui::Window,
+    layout: NoticeLayout,
     cx: &App,
 ) -> Div {
     use super::tokens::*;
@@ -489,6 +507,11 @@ pub(crate) fn notice_row(
         COPY_WIDTH
     } else {
         SHORT_WIDTH
+    };
+    let (detail, footer) = if layout == NoticeLayout::FullWidth {
+        (None, detail)
+    } else {
+        (detail, None)
     };
     let selector = id.clone();
     let surface = div()
@@ -526,11 +549,14 @@ pub(crate) fn notice_row(
                 .flex_wrap()
                 .items_center()
                 .gap_x(rpx(GAP))
-                .gap_y(rpx(SPACE_MD))
+                .gap_y(rpx(if footer.is_some() { SPACE_SM } else { SPACE_MD }))
                 .child(
                     div()
                         .flex_grow(1.)
                         .flex_basis(rpx(width))
+                        .when(layout == NoticeLayout::Stacked, |copy| {
+                            copy.flex_basis(gpui::relative(1.))
+                        })
                         .max_w_full()
                         .min_w_0()
                         .flex()
@@ -558,7 +584,8 @@ pub(crate) fn notice_row(
                             .gap(rpx(SPACE_SM))
                             .children(actions),
                     )
-                }),
+                })
+                .children(footer),
         );
     div()
         .flex_none()

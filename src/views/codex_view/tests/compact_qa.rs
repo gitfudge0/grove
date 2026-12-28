@@ -57,7 +57,7 @@ impl Render for Sample {
 }
 
 #[test]
-#[ignore = "requires isolated config, macOS Metal"]
+#[ignore = "requires isolated config and a headless GPU renderer"]
 fn compact_notice_native_snapshots() {
     assert!(!std::env::var_os("GROVE_CONFIG_DIR").unwrap().is_empty());
     let out = PathBuf::from(std::env::var_os("GROVE_COMPACT_CAPTURE_DIR").unwrap());
@@ -134,6 +134,7 @@ fn compact_notice_native_snapshots() {
                 "two",
                 "limit",
                 "review",
+                "review-expanded",
             ] {
                 let mut state = snapshot();
                 state.saved.provider = provider;
@@ -143,7 +144,7 @@ fn compact_notice_native_snapshots() {
                     state.saved.items=vec![json!({"id":"drive","type":"providerNotice","title":"MCP server Drive is unavailable","severity":"warning","text":"Authenticate this MCP server"})].into();
                 }
                 match kind {
-                    "review" => {
+                    "review" | "review-expanded" => {
                         state.status = Status::Done;
                         state.saved.items = vec![
                             json!({"id":"result","type":"agentMessage","text":"Review complete."}),
@@ -156,7 +157,7 @@ fn compact_notice_native_snapshots() {
                             subagents: Vec::new(),
                         }];
                         state.saved.session_review = codex::SessionReview {
-                            summary: "Review complete.".into(),
+                            summary: "Fixed the stale build ID that hid the worktree picker. Reinstalled Grove and verified the native picker after an isolated server upgrade. Restart and update to activate the fix.".into(),
                             sequence: 7,
                             last_completed_period: Some(0),
                             pending: Some(codex::ReviewCompletion { id: 7, period: 0 }),
@@ -219,6 +220,9 @@ fn compact_notice_native_snapshots() {
                             cx.new(|cx| CodexSession::from_connection(state, connection, cx));
                         let chat = cx.new(|cx| {
                             let mut view = CodexView::new(session, window, cx);
+                            if kind == "review-expanded" {
+                                view.expanded.insert("session-review-disclosure".into());
+                            }
                             if matches!(kind, "attachment" | "two") {
                                 view.remote_destination = Some("previous computer".into());
                             }

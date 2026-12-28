@@ -381,7 +381,17 @@ fn codex_and_claude_review_control_dispatches_only_current_receipt(cx: &mut gpui
             cx.simulate_click(heading.center(), gpui::Modifiers::default());
             draw(cx);
             let summary = cx.debug_bounds("session-review-summary").unwrap();
-            assert!(summary.bottom() <= cx.debug_bounds("codex-composer").unwrap().top());
+            let expanded = cx.debug_bounds("session-review").unwrap();
+            let disclosure = cx.debug_bounds("session-review-disclosure").unwrap();
+            assert!(summary.left() > expanded.left() && summary.right() < expanded.right());
+            assert!(summary.top() >= expanded.top() && summary.bottom() < expanded.bottom());
+            assert!(expanded.bottom() <= cx.debug_bounds("codex-composer").unwrap().top());
+            if width == 1000. {
+                assert!(summary.top() >= disclosure.bottom());
+                assert!(summary.right() > disclosure.right());
+            } else {
+                assert!(summary.bottom() <= disclosure.top());
+            }
             let toggle = cx
                 .debug_bounds("session-review-disclosure")
                 .unwrap()

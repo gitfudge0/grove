@@ -156,6 +156,7 @@ impl CodexView {
     pub(super) fn session_review(
         &self,
         state: &codex::Snapshot,
+        width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
@@ -231,27 +232,40 @@ impl CodexView {
             }))
             .into_any_element(),
         );
-        let row = status::compact_notice(
-            "session-review",
-            StatusKind::Success,
-            "Ready for review",
-            None,
-            actions,
-            window,
-            cx,
-        );
+        // Keep the full copy width. On compact panes actions follow the brief.
+        const STACK_ACTIONS_AT: f32 = 568.;
+        let layout = if width <= STACK_ACTIONS_AT {
+            status::NoticeLayout::Stacked
+        } else {
+            status::NoticeLayout::FullWidth
+        };
+        let brief = summary.filter(|_| expanded).map(|text| {
+            div()
+                .id("session-review-summary")
+                .debug_selector(|| "session-review-summary".into())
+                .w_full()
+                .min_w_0()
+                .when(layout == status::NoticeLayout::Stacked, |row| {
+                    row.mt(rpx(SPACE_SM))
+                })
+                .line_clamp(2)
+                .text_ellipsis()
+                .line_height(rpx(crate::views::tokens::CARD_LINE_SM_H))
+                .text_size(rpx(TEXT_SMALL))
+                .text_color(c::FG_DIM())
+                .child(text)
+                .into_any_element()
+        });
         Some(
-            row.when(expanded, |row| {
-                row.flex().flex_col().child(
-                    div()
-                        .id("session-review-summary")
-                        .debug_selector(|| "session-review-summary".into())
-                        .line_clamp(2)
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
-                        .child(summary.unwrap_or_default()),
-                )
-            })
+            status::notice_row(
+                "session-review".into(),
+                StatusKind::Success,
+                "Ready for review".into(),
+                brief,
+                actions,
+                layout,
+                cx,
+            )
             .into_any_element(),
         )
     }
@@ -573,7 +587,7 @@ impl CodexView {
                 (!disconnected || body != "The session is disconnected.")
                     .then(|| content.into_any_element()),
                 actions,
-                window,
+                status::NoticeLayout::Adaptive,
                 cx,
             )
             .into_any_element(),
