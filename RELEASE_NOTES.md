@@ -1,3 +1,21 @@
+# Grove 1.3.1
+
+## Worktrees and Git
+
+- Create a worktree from the Home picker without losing your draft. Before removing one, review its Git status and see which sessions use it.
+- Stage changes, commit, and sync from the Changes pane in Home. Review individual hunks and keep your place when switching between large diffs.
+
+## Plans and artifact comments
+
+- Follow a plan through different scenarios and compare a revised plan with the answers you submitted.
+- Review comments and overall notes together in the top-right sidebar of plans, reviews, change descriptions, and HTML reports. Send them directly to the conversation and keep your edits if delivery fails.
+
+## Sessions and desktop fixes
+
+- See the selected session’s remaining five-hour allowance in the sidebar. New Codex sessions started from Home use the effort level shown in the composer.
+- Keep drafts during recovery and use Mark reviewed as sessions are restored. Review summaries stay inside the notice above the composer.
+- Keep window controls visible on macOS and artifact input responsive on Linux when background workers are busy.
+
 # Grove 1.3.0
 
 ## Connected computers
