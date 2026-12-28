@@ -11,6 +11,16 @@ fn agent(provider: Provider) -> &'static str {
 }
 
 impl Choice {
+    pub(super) fn launch_settings(&self, snapshot: &Snapshot) -> ModelSettings {
+        let mut settings = self.settings.clone();
+        // Home displays the selected model's default, which can differ from
+        // the host's Codex configuration. Keep resets and explicit choices intact.
+        if self.agent == "Codex" && self.model.is_some() && settings.effort.is_none() {
+            settings.effort.clone_from(&snapshot.resolved_effort);
+        }
+        settings
+    }
+
     pub(super) fn clear_catalogs(&mut self) {
         self.model = None;
         self.settings = ModelSettings::default();
@@ -295,4 +305,42 @@ pub(crate) fn configure_draft(
         f.note.clear();
         cx.notify();
     });
+}
+
+#[test]
+fn home_launch_matches_displayed_astra_effort() {
+    let mut choice = Choice {
+        agent: "Codex".into(),
+        model: Some("astra".into()),
+        ..Default::default()
+    };
+    let mut catalog = ModelCatalog::default();
+    catalog.models.push(serde_json::json!({
+        "model":"astra", "defaultReasoningEffort":"medium",
+        "supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"persistent"}]
+    }));
+    choice.catalogs.insert("Codex".into(), Ok(Rc::new(catalog)));
+    let snapshot = choice.snapshot("local");
+    assert_eq!(snapshot.resolved_effort.as_deref(), Some("medium"));
+    assert_eq!(
+        choice.launch_settings(&snapshot).effort.as_deref(),
+        Some("medium")
+    );
+    assert!(choice.settings.effort.is_none());
+    choice.settings.effort = Some("persistent".into());
+    assert_eq!(
+        choice
+            .launch_settings(&choice.snapshot("local"))
+            .effort
+            .as_deref(),
+        Some("persistent")
+    );
+    choice.settings.effort = None;
+    choice.model = None;
+    let mut configured = choice.snapshot("local");
+    configured.resolved_effort = Some("persistent".into());
+    assert!(choice.launch_settings(&configured).effort.is_none());
+    choice.agent = "Claude".into();
+    choice.model = Some("claude".into());
+    assert!(choice.launch_settings(&configured).effort.is_none());
 }

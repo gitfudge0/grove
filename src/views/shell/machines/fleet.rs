@@ -601,6 +601,7 @@ impl Fleet {
                 p.files_open = false;
                 p.remember(cx);
                 let snapshot = choice.snapshot(&p.key);
+                let settings = choice.launch_settings(&snapshot);
                 let agent = choice.selected_agent();
                 p.target = choice.target;
                 p.restore(w, cx);
@@ -618,7 +619,7 @@ impl Fleet {
                         roots: choice.roots.into_iter().map(|t| t.path).collect(),
                         agent: choice.agent,
                         model: choice.model,
-                        settings: choice.settings,
+                        settings,
                         prompt,
                     },
                 );
