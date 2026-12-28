@@ -4,7 +4,18 @@ mod version;
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(grove_server)");
     version::emit();
-    // Dirty rebuilds can share both the package version and Git revision.
+    // Stable releases skip development_version's Git watches. Invalidate the
+    // managed server ID on source changes even at the same package version.
+    for input in [
+        "src",
+        "crates/grove-core/src",
+        "crates/grove-runtime/src",
+        "crates/grove-terminal/src",
+        "Cargo.toml",
+        "Cargo.lock",
+    ] {
+        println!("cargo:rerun-if-changed={input}");
+    }
     let build = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_else(|error| panic!("system clock before Unix epoch: {error}"))
@@ -29,12 +40,6 @@ fn main() {
         println!("cargo:rustc-cfg=grove_reference_capture");
     }
 
-    println!("cargo:rerun-if-changed=src/platform/inline_html.m");
-    println!("cargo:rerun-if-changed=src/platform/desktop_notifications/macos.m");
-    println!("cargo:rerun-if-changed=src/platform/inline_html_keyboard.inc");
-    println!("cargo:rerun-if-changed=src/platform/inline_html_accessibility.inc");
-    println!("cargo:rerun-if-changed=src/platform/inline_html_linux.c");
-    println!("cargo:rerun-if-changed=src/platform/text_preferences_linux.c");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         let mut build = cc::Build::new();
         for package in ["webkit2gtk-4.1", "gtk+-3.0", "x11", "xext"] {
