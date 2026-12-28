@@ -11,6 +11,54 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Codex may replay concurrent tool and reasoning items in completion order.
+// Keep timing and review offsets only for a permutation within each finished
+// period. Prompts and final answers must stay anchored at their original index.
+fn reordered_activity(saved: &crate::provider::SavedSession, items: &[Value]) -> bool {
+    if saved.items.len() != items.len() {
+        return false;
+    }
+    let mut positions = std::collections::HashMap::new();
+    for (index, item) in saved.items.iter().enumerate() {
+        let Some(id) = item["id"].as_str() else {
+            return false;
+        };
+        if positions.insert(id, index).is_some() {
+            return false;
+        }
+    }
+    let periods = &saved.work_periods;
+    for (index, item) in items.iter().enumerate() {
+        let Some(previous) = item["id"].as_str().and_then(|id| positions.remove(id)) else {
+            return false;
+        };
+        if item["type"] != saved.items[previous]["type"] {
+            return false;
+        }
+        if previous == index {
+            continue;
+        }
+        if item["type"] == "userMessage"
+            || (item["type"] == "agentMessage"
+                && (item["phase"] != "commentary"
+                    || saved.items[previous]["phase"] != "commentary"))
+        {
+            return false;
+        }
+        let next = periods.partition_point(|p| p.end_item.is_some_and(|end| end <= index));
+        let Some(period) = periods.get(next) else {
+            return false;
+        };
+        let Some(end) = period.end_item else {
+            return false;
+        };
+        if index < period.start_item || !(period.start_item..end).contains(&previous) {
+            return false;
+        }
+    }
+    true
+}
+
 impl Actor {
     fn interaction_owner(
         &self,
@@ -784,8 +832,8 @@ impl Actor {
                                 known
                             })
                             .collect();
-                        // Transcript offsets remain valid only when restored items keep
-                        // the saved prefix. A provider rewrite must not misattribute timing.
+                        // Edits require an exact prefix. Work periods can also survive
+                        // a reorder that keeps each completed result intact.
                         let items: Vec<Value> =
                             restore_task_snapshots(&self.state.saved.items, items);
                         if self.state.saved.items.len() > items.len()
@@ -797,13 +845,15 @@ impl Actor {
                                 .zip(&items)
                                 .any(|(old, new)| old["id"] != new["id"])
                         {
-                            self.state.saved.work_periods.clear();
-                            self.state.saved.session_review.pending = None;
-                            self.state.saved.session_review.last_completed_period = None;
-                            self.state.saved.session_review.reviewed_through = 0;
-                            self.state.saved.session_review.summary.clear();
                             self.state.saved.edit_checkpoints.clear();
-                            self.state.work_started = None;
+                            if !reordered_activity(&self.state.saved, &items) {
+                                self.state.saved.work_periods.clear();
+                                self.state.saved.session_review.pending = None;
+                                self.state.saved.session_review.last_completed_period = None;
+                                self.state.saved.session_review.reviewed_through = 0;
+                                self.state.saved.session_review.summary.clear();
+                                self.state.work_started = None;
+                            }
                         }
                         self.state.saved.items = items.into();
                     }

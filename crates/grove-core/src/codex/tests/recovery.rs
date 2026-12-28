@@ -1680,3 +1680,85 @@ fn edit_capability_tracks_paginated_and_legacy_thread_responses() {
         }
     }
 }
+
+#[test]
+fn restored_review_can_be_acknowledged_while_starting() {
+    for provider in [Provider::Codex, Provider::Claude] {
+        let mut state = Snapshot::new(saved());
+        state.saved.provider = provider;
+        state.begin_work();
+        state
+            .saved
+            .items
+            .push(json!({"id":"answer","type":"agentMessage","text":"Done"}));
+        state.finish_work();
+        state.completed_for_review();
+        let mut restored = Snapshot::new(state.saved);
+        let id = restored.saved.session_review.sequence;
+        restored.reconnecting = true;
+        assert!(restored.mark_reviewed(id).is_err());
+        restored.reconnecting = false;
+        assert_eq!(restored.status, Status::Starting);
+        assert_eq!(restored.review_completion(), None);
+        assert!(restored.mark_reviewed(id + 1).is_err());
+        restored.mark_reviewed(id).unwrap();
+        assert_eq!(restored.saved.session_review.reviewed_through, 1);
+        assert!(restored.saved.session_review.pending.is_none());
+    }
+}
+
+#[test]
+fn resumed_review_survives_reordered_activity_but_not_a_replaced_result() {
+    for change in ["reorder", "replace", "cross-period", "move-answer"] {
+        let mut actor = actor();
+        let prior = json!({"id":"earlier","type":"reasoning"});
+        actor.state.begin_work();
+        actor.state.saved.items.push(prior.clone());
+        actor.state.finish_work();
+        let a = json!({"id":"a","type":"reasoning"});
+        let b = json!({"id":"b","type":"commandExecution"});
+        let mut answer = json!({"id":"reply","type":"agentMessage","text":"Done"});
+        actor.state.begin_work();
+        for item in [&a, &b, &answer] {
+            actor.state.saved.items.push(item.clone());
+        }
+        actor.state.finish_work();
+        actor.state.completed_for_review();
+        actor.state.saved.session_review.summary = "Brief".into();
+        let id = actor.state.saved.session_review.sequence;
+        actor.state = Snapshot::new(actor.state.saved.clone());
+        if change == "replace" {
+            answer["id"] = json!("replacement");
+        }
+        let mut items = [prior, b, a, answer];
+        match change {
+            "cross-period" => items.swap(0, 1),
+            "move-answer" => items.swap(2, 3),
+            _ => {}
+        }
+        actor.pending.insert(
+            1,
+            Request {
+                kind: Pending::Thread,
+                deadline: Instant::now(),
+            },
+        );
+        actor
+            .message(json!({
+                "id":1,"result":{"thread":{"id":"thread-1","turns":[
+                    {"id":"t","status":"completed","items":items}
+                ]}}
+            }))
+            .unwrap();
+        let action = Action::MarkReviewed { work_period: id };
+        if change != "reorder" {
+            assert!(actor.action(action).is_err());
+            assert_eq!(actor.state.saved.session_review.reviewed_through, 0);
+        } else {
+            assert_eq!(actor.state.saved.session_review.summary, "Brief");
+            actor.action(action).unwrap();
+            assert_eq!(actor.state.saved.session_review.reviewed_through, 4);
+            assert_eq!(actor.state.session_status(), "Ready");
+        }
+    }
+}

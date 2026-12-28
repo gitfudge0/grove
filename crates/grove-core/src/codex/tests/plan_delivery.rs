@@ -20,6 +20,11 @@ fn plan_ready_uses_latest_actionable_revision_in_the_completed_turn() {
     assert!(snapshot
         .mark_reviewed(snapshot.review_completion().unwrap())
         .is_err());
+    let mut restored = Snapshot::new(snapshot.saved.clone());
+    let id = snapshot.review_completion().unwrap();
+    assert!(restored.mark_reviewed(id).is_err());
+    restored.status = Status::Idle;
+    assert_eq!(restored.session_status(), "Plan ready");
     let mut latest = plan;
     latest.document.revision_id = "r2".into();
     latest.review.delivery = crate::rich_plan::ResponseDelivery::Sent { id: 1 };

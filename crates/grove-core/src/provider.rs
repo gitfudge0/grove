@@ -596,6 +596,10 @@ impl Snapshot {
         if self.reconnecting || !matches!(self.status, Status::Done | Status::Idle) {
             return None;
         }
+        self.pending_review_id()
+    }
+
+    fn pending_review_id(&self) -> Option<usize> {
         let receipt = self.saved.session_review.pending.as_ref()?;
         let period = self.saved.work_periods.get(receipt.period)?;
         (receipt.period + 1 == self.saved.work_periods.len()
@@ -610,10 +614,22 @@ impl Snapshot {
             .filter(|id| Some(*id) == self.live_review)
     }
     pub fn mark_reviewed(&mut self, work_period: usize) -> Result<(), String> {
-        if self.plan_ready() {
+        // A click on a lazy session wakes the actor before it receives the
+        // command. Only the saved receipt can be acknowledged during startup.
+        let restoring = self.status == Status::Starting
+            && !self.reconnecting
+            && self.live_review.is_none()
+            && self.turn_id.is_none()
+            && self.saved.pending_edit.is_none();
+        let current = if restoring {
+            self.pending_review_id()
+        } else {
+            self.review_completion()
+        };
+        if self.saved.has_pending_plan() {
             return Err("Review the proposed plan before marking this result reviewed".into());
         }
-        if self.review_completion() != Some(work_period) {
+        if current != Some(work_period) {
             return Err("This review belongs to a previous result".into());
         }
         let reviewed_through = self
