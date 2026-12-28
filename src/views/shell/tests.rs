@@ -638,6 +638,12 @@ fn header_controls_support_keyboard_and_restore_settings_source(cx: &mut gpui::T
         cx.simulate_keystrokes("space");
         draw(cx);
         cx.update(|window, _| assert!(!window.is_fullscreen()));
+        for fullscreen in [true, false] {
+            let button = cx.debug_bounds("window-fullscreen").unwrap();
+            cx.simulate_click(button.center(), gpui::Modifiers::default());
+            draw(cx);
+            cx.update(|window, _| assert_eq!(window.is_fullscreen(), fullscreen));
+        }
     } else {
         let initial = cx.update(|window, cx| {
             shell.read(cx).header_focus["sidebar-toggle"]

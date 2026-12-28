@@ -768,8 +768,9 @@ impl Shell {
             .px(rpx(SIDEBAR_CONTENT_INSET))
             .pt(rpx(APPBAR_TOP_INSET))
             .when(!collapsed, |header| {
+                // On macOS the window header already paints the rail behind the traffic lights.
                 header
-                    .bg(c::BG_RAIL())
+                    .when(!mac, |header| header.bg(c::BG_RAIL()))
                     .border_r_1()
                     .border_color(c::BORDER())
             })
