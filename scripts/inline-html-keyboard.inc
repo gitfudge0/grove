@@ -49,6 +49,17 @@ static void grove_html_comment_probes(GroveHTMLDocument *doc, NSWindow *window, 
          "new InputEvent('beforeinput',{data,inputType,isComposing,cancelable:true,composed:true,bubbles:true}));"
          "return [0xf700,0xf701,0xf702,0xf703].every(code=>!allowed(String.fromCharCode(code)))"
          "&& allowed('a') && allowed('\\uf702','insertFromPaste') && allowed('\\uf702','insertText',true)})()");
+    // The offscreen window is never key. Model :focus-visible with an
+    // equally specific class so the focused cascade is exercised here too.
+    results[@"comment_save_stable"] = evaluate(doc.web,
+        @"(()=>{const save=testRoot.querySelector('[data-do=save]');"
+        "const bounds=()=>[comment.getBoundingClientRect().height,save.getBoundingClientRect().top];"
+        "const style=testRoot.querySelector('style'),css=style.textContent;"
+        "style.textContent=css.replaceAll(':focus-visible','.probeFocus');"
+        "comment.classList.add('probeFocus');const focused=bounds();"
+        "comment.classList.remove('probeFocus');comment.blur();const blurred=bounds();"
+        "style.textContent=css;comment.focus();"
+        "return focused[0]>0 && focused.every((v,i)=>v===blurred[i])})()");
     results[@"comment_save"] = evaluate(doc.web,
         @"comment.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,composed:true,cancelable:true}));"
         "window.savedComments=JSON.parse(__groveTakeResponse());"

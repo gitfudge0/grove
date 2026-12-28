@@ -125,6 +125,7 @@ def main():
         require(raw.get('editing_webkit_copy_cut_paste') is True, 'Command-C/X/V copy cut and paste real WebKit input')
         require(raw.get('editing_webkit_undo_redo') is True, 'Command-Z and Shift-Command-Z undo and redo native WebKit edits')
         require(raw.get('editing_undo_stack_owned') is True, 'WebKit editing uses dedicated clip undo stack distinct from host window')
+        require(raw.get('comment_save_stable') is True, 'comment height and Save button position stay fixed on blur')
         require(raw.get('comment_save') is True, 'Command-Enter saves the edited comment to the list')
         require(raw.get('comment_arrows') is True, 'arrow keys move the comment caret despite document shortcuts')
         require(raw.get('comment_clipboard') is True, 'native copy and paste in the comment textarea')

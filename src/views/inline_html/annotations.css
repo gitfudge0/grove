@@ -543,8 +543,7 @@
   font-size: 12px;
   font-weight: 500;
 }
-#annotations .well textarea,
-#annotations .well textarea:focus-visible {
+#annotations .well textarea {
   display: block;
   appearance: none;
   resize: vertical;
@@ -688,10 +687,6 @@
 }
 #annotations .btn[data-do="send"] {
   min-width: 127px;
-}
-#annotations .well textarea {
-  font-size: 14px;
-  min-height: 76px;
 }
 #annotations .well textarea:focus {
   caret-color: var(--fg);
