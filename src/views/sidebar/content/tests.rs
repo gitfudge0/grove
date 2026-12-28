@@ -661,6 +661,7 @@ fn title_first_header_fixture(
 ) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        cx.set_reduce_motion(true);
         cx.set_global(SettingsState::new(header_layout_store()));
         cx.set_global(crate::zoom::CurrentPtyDims::default());
     });
@@ -684,6 +685,19 @@ fn title_first_header_fixture(
     }
     let header = bounds(cx, "terminal-header-1");
     let logo = bounds(cx, "session-header-provider-mark");
+    cx.update(|window, _| {
+        let frame = header.scale(window.scale_factor());
+        let surface = window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| quad.bounds == frame)
+            .expect("painted session header");
+        assert_eq!(surface.background, gpui::Background::from(c::BG()));
+        assert_eq!(
+            surface.border_widths.bottom,
+            gpui::px(0.).scale(window.scale_factor())
+        );
+    });
     // The open panel gives the session its own row, clear of the toggle.
     assert_eq!(header.top(), bounds(cx, "session-pane").top());
     assert_eq!(logo.left() - header.left(), gpui::px(SPACE_3XL));

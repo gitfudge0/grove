@@ -722,9 +722,7 @@ impl Machines {
                 SPACE_3XL
             }))
             .gap(rpx(SPACE_LG))
-            .bg(c::SURFACE_RAISED())
-            .border_b_1()
-            .border_color(c::BORDER())
+            .bg(c::BG())
             .when_some(self.header_insets, |d, (left, right)| {
                 d.pl(rpx(SPACE_3XL + left)).pr(rpx(SPACE_3XL + right))
             })

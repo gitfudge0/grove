@@ -466,9 +466,6 @@ impl Sidebar {
             );
             header = header
                 .h(rpx(header::height(header_width, !meta.project.is_empty())))
-                .bg(c::SURFACE_RAISED())
-                .border_b_1()
-                .border_color(c::BORDER())
                 .gap(rpx(SPACE_LG))
                 .child(
                     identity.debug_selector(move || format!("terminal-header-left-{}", id.raw())),
