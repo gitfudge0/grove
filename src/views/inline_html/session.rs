@@ -751,21 +751,22 @@ impl HtmlSession {
         reference: &grove_core::visuals::Reference,
         result: Result<(), String>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        let delivered = result.is_ok();
         self.publication(reference, cx).update(cx, |artifact, cx| {
             if artifact.annotations.submitting {
-                if result.is_ok() {
+                if delivered {
                     if let Err(e) = artifact.history.accepted() {
                         artifact.reject_comments(
                             &format!("Sent, but could not update comment history: {e}"),
                             false,
                             cx,
                         );
-                        return;
+                        return false;
                     }
                 }
                 artifact.finish_comments(result, cx);
-                return;
+                return delivered;
             }
             artifact.report_sending = false;
             match result {
@@ -776,7 +777,8 @@ impl HtmlSession {
                 Err(error) => artifact.workflow_status = error,
             }
             cx.notify();
-        });
+            delivered
+        })
     }
     pub(in crate::views) fn set_workflow_actions_enabled(
         &mut self,

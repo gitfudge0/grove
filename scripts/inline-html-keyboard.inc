@@ -53,7 +53,21 @@ static void grove_html_comment_probes(GroveHTMLDocument *doc, NSWindow *window, 
         @"comment.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,composed:true,cancelable:true}));"
         "window.savedComments=JSON.parse(__groveTakeResponse());"
         "savedComments.answers.list==='1' && JSON.parse(savedComments.answers.draft).threads[0].notes[0].text==='ABCDBC'");
-    evaluate(doc.web, @"finishCommentTest()");
+    // Reports may acquire Grove colors after mount, override them on the
+    // body, or switch the shared document theme without a reload.
+    evaluate(doc.web, @"window.themeStyle=document.createElement('style');document.head.append(themeStyle);"
+        "window.matchesMode=dark=>testRoot.querySelector('#annotations').classList.contains('dark')===dark"
+        " && JSON.parse(__groveTakeResponse()).answers.dark===(dark?'1':'0');"
+        "themeStyle.textContent='html{background:#111}'");
+    results[@"theme_injected"] = evaluate(doc.web, @"matchesMode(true)");
+    evaluate(doc.web, @"document.body.style.background='white'");
+    results[@"theme_body"] = evaluate(doc.web, @"matchesMode(false)");
+    evaluate(doc.web, @"document.documentElement.dataset.theme='dark'");
+    results[@"theme_manual"] = evaluate(doc.web, @"matchesMode(true)");
+    evaluate(doc.web, @"document.documentElement.dataset.theme='light'");
+    results[@"theme_light"] = evaluate(doc.web, @"matchesMode(false)");
+    evaluate(doc.web, @"themeStyle.remove();document.body.style.background='';"
+        "delete document.documentElement.dataset.theme;finishCommentTest()");
 }
 static void grove_html_keyboard_probes(GroveHTMLDocument *doc, NSWindow *window, NSMutableDictionary *results) {
     NSView *originalParent = doc.clip.superview;

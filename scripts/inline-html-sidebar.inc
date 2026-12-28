@@ -7,7 +7,11 @@ static void probe_sidebar(NSWindow *window, NSString *path, NSMutableDictionary 
     GroveHTMLDocument *doc = (__bridge GroveHTMLDocument *)handle;
     grove_html_show(handle, (__bridge void *)window.contentView, 0, 0, 640, 480, 356, 0, 284, 480);
     for (int i = 0; i < 500 && !doc.status; i++) pump(0.01);
-    evaluate(doc.web, @"__groveList('',{version:'1'});window.field=testRoot.querySelector('#overall');"
+    results[@"sidebar_colors"] = evaluate(doc.web,
+        @"window.sideBG=()=>getComputedStyle(testRoot.querySelector('#side')).backgroundColor;"
+        "__groveList('',{version:'0',dark:'1'});window.darkBG=sideBG();"
+        "__groveList('',{version:'1',dark:'0'});darkBG==='rgb(17, 17, 17)' && sideBG()==='rgb(255, 255, 255)'");
+    evaluate(doc.web, @"window.field=testRoot.querySelector('#overall');"
         "field.value='Please clarify';field.dispatchEvent(new Event('input',{bubbles:true}))");
     pump(0.1);
     void (^click)(NSString *) = ^(NSString *action) {

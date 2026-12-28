@@ -12,7 +12,7 @@ use gpui::{Context, Entity, Window};
 pub(super) struct PendingFeedback {
     id: u64,
     reference: grove_core::visuals::Reference,
-    viewer: Option<PublicationView>,
+    viewer: PublicationView,
 }
 
 impl CodexView {
@@ -51,15 +51,10 @@ impl CodexView {
                 self.pending_feedback.push(pending);
                 continue;
             };
-            let delivered = result.is_ok();
-            self.html.update(cx, |html, cx| {
-                html.finish_report_feedback(&pending.reference, result, cx);
+            let delivered = self.html.update(cx, |html, cx| {
+                html.finish_report_feedback(&pending.reference, result, cx)
             });
-            if delivered
-                && pending
-                    .viewer
-                    .is_some_and(|viewer| viewer.dismiss(window, cx))
-            {
+            if delivered && pending.viewer.dismiss(window, cx) {
                 cx.emit(CodexViewEvent::ArtifactHandoff);
             }
         }
@@ -361,7 +356,7 @@ impl CodexView {
                         .update(cx, |session, cx| session.project_prompt(message, cx))
                         .map(|id| PendingFeedback {
                             id,
-                            viewer: (!feedback.sidebar).then_some(viewer),
+                            viewer,
                             reference: reference.clone(),
                         })
                 } else {

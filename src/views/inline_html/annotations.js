@@ -957,6 +957,7 @@
     },
     lock(value) {
       locked = value;
+      if (!locked) notifyHost();
     },
     accepted() {
       for (const thread of threads)
@@ -1009,7 +1010,7 @@
       selected: String(active || 0),
       deleted: deleted ? "1" : "0",
       status,
-      dark: document.documentElement.dataset.theme === "dark" ? "1" : "0",
+      dark: overlay.classList.contains("dark") ? "1" : "0",
       draft: snapshot(),
     };
     const packet = {
@@ -1519,11 +1520,30 @@
     characterData: true,
   });
   document.fonts?.addEventListener("loadingdone", refresh);
-  const theme = () =>
-    overlay.classList.toggle(
-      "dark",
-      document.documentElement.dataset.theme === "dark"
-    );
+  // Shared documents declare their mode. Other artifacts can paint the
+  // body themselves or inherit Grove's injected background on the root.
+  const html = document.documentElement;
+  const prefersDark = matchMedia("(prefers-color-scheme: dark)");
+  function darkArtifact() {
+    for (const el of [page, html]) {
+      const mode = el.dataset.theme;
+      if (mode === "dark" || mode === "light") return mode === "dark";
+    }
+    for (const el of [page, html]) {
+      const color = getComputedStyle(el).backgroundColor;
+      if (!color.startsWith("rgb")) continue;
+      const [r, g, b, alpha = 1] = color.match(/[\d.]+/g).map(Number);
+      if (alpha >= 0.5) return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+    }
+    const scheme = getComputedStyle(html).colorScheme;
+    return scheme === "dark" || (scheme.includes("dark") && prefersDark.matches);
+  }
+  function syncTheme() {
+    const dark = darkArtifact();
+    if (overlay.classList.contains("dark") === dark) return;
+    overlay.classList.toggle("dark", dark);
+    notifyHost();
+  }
   const motion = () =>
     overlay.classList.toggle(
       "reduced",
@@ -1532,14 +1552,22 @@
     );
   motion();
   window.addEventListener("grove:preferences", motion);
-  theme();
-  new MutationObserver(() => {
-    theme();
-    notifyHost();
-  }).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["data-theme"],
+  const appearance = new MutationObserver(syncTheme);
+  for (const el of [html, page])
+    appearance.observe(el, {
+      attributes: true,
+      attributeFilter: ["data-theme", "class", "style"],
+    });
+  appearance.observe(document.head, {
+    childList: true,
+    characterData: true,
+    subtree: true,
   });
+  prefersDark.addEventListener("change", syncTheme);
+  window.addEventListener("transitionend", (event) => {
+    if (event.target === html || event.target === page) syncTheme();
+  });
+  syncTheme();
   restore();
   render();
 })();

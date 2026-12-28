@@ -1389,7 +1389,6 @@ fn verify_report_feedback_owner(
         view.update(cx, |view, cx| {
             view.html.update(cx, |_, cx| {
                 cx.emit(crate::views::inline_html::ReportFeedback {
-                    sidebar: mode != "document",
                     reference,
                     text: "Clarify the third result.".into(),
                 });
@@ -1457,14 +1456,11 @@ fn verify_report_feedback_owner(
     updates.send(response).unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(40));
-    assert_eq!(
-        artifact_open(cx),
-        mode != "document",
-        "{provider:?} sidebar remains open on acceptance"
+    assert!(
+        !artifact_open(cx),
+        "{provider:?} {mode} stayed open after delivery"
     );
-    if mode == "document" {
-        open_artifact(&view, &reference, cx);
-    }
+    open_artifact(&view, &reference, cx);
     drop(actions);
     emit(reference, cx);
     assert!(artifact_open(cx), "a rejected report must stay visible");

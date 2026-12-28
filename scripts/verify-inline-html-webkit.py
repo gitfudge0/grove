@@ -129,7 +129,8 @@ def main():
         require(raw.get('comment_arrows') is True, 'arrow keys move the comment caret despite document shortcuts')
         require(raw.get('comment_clipboard') is True, 'native copy and paste in the comment textarea')
         require(raw.get('comment_function_keys') is True, 'reject stray arrow characters while preserving paste and composition')
-        for name in ('overall_added', 'script_send_blocked', 'sidebar_once', 'sidebar_retry', 'sidebar_history'):
+        for name in ('theme_injected', 'theme_body', 'theme_manual', 'theme_light', 'sidebar_colors',
+                     'overall_added', 'script_send_blocked', 'sidebar_once', 'sidebar_retry', 'sidebar_history'):
             require(raw.get(name) is True, 'native comment sidebar: ' + name)
         require(raw.get('dynamic_js') is True, 'self-contained author JavaScript retains eval and Function semantics')
         require(initial.get('doctype') == 'CSS1Compat' and initial.get('title') == 'Inline HTML native fixture', 'author HTML loaded in standards mode')

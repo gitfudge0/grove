@@ -549,7 +549,6 @@ pub(super) struct OpenLocalFile(pub super::file_browser::FileTarget, pub String)
 impl gpui::EventEmitter<OpenLocalFile> for HtmlSession {}
 
 pub(super) struct ReportFeedback {
-    pub sidebar: bool,
     pub reference: grove_core::visuals::Reference,
     pub text: String,
 }
@@ -750,7 +749,6 @@ impl RemoteHandoff {
                     viewer.finish_comments(Ok(()), cx);
                 })
                 .ok()?;
-            return Some(false);
         }
         self.window
             .update(cx, |_, window, _| {
@@ -1012,14 +1010,9 @@ impl HtmlArtifact {
         } else if let Some(reference) = self.publication.clone() {
             self.workflow_status.clear();
             self.report_sending = true;
-            let sidebar = self.annotations.submitting;
-            let _ = self.session.update(cx, |_, cx| {
-                cx.emit(ReportFeedback {
-                    reference,
-                    text,
-                    sidebar,
-                })
-            });
+            let _ = self
+                .session
+                .update(cx, |_, cx| cx.emit(ReportFeedback { reference, text }));
         }
         cx.notify();
     }
