@@ -5,7 +5,7 @@ use super::{
     STANDARD,
 };
 use base64::Engine as _;
-use gpui::{Context, Focusable, Window};
+use gpui::{Context, Focusable, InteractiveElement, IntoElement, Window};
 
 use crate::views::shell::machines::{fleet, RemoteDraft};
 pub(super) struct RejectedDraft {
@@ -54,17 +54,191 @@ impl CodexView {
         }
         cx.notify();
     }
-    fn check_destination(&self, cx: &mut Context<Self>) -> bool {
-        if (!self.images.is_empty() || !self.remote_files.is_empty())
-            && self.remote_destination != self.attachment_destination(cx)
-        {
-            self.attachment_error(
-                "The destination changed. Return to it or remove and reattach your files.",
-                cx,
-            );
+    // The warning belongs to the draft. Re-evaluating on render and submit
+    // clears it on a switch back without replacing unrelated session errors.
+    pub(super) fn attachment_blocked(&self, cx: &gpui::App) -> bool {
+        if self.images.is_empty() && self.remote_files.is_empty() {
             return false;
         }
-        true
+        let destination = self.attachment_destination(cx);
+        self.remote_destination != destination
+            || (self.dashboard_tray.is_some()
+                && destination.is_none()
+                && !self.remote_files.is_empty())
+    }
+
+    fn preview_ids(&self) -> impl Iterator<Item = Option<u64>> + '_ {
+        self.previews
+            .iter()
+            .map(|preview| preview.as_ref().map(|image| image.id()))
+    }
+
+    fn can_change_images(&self, cx: &Context<Self>) -> bool {
+        self.remote_files.is_empty()
+            && self.queue_editor.is_none()
+            && !self.composer_input_locked(&self.session.read(cx).state)
+            && !self.sending_attachments(cx)
+            && !self.pending_attachment_picker
+            && self.pending_image_pastes == 0
+    }
+
+    fn can_reattach_here(&self, cx: &Context<Self>) -> bool {
+        if !self.can_change_images(cx)
+            || !self.attachment_blocked(cx)
+            || self.images.len() != self.previews.len()
+            || self.previews.iter().any(Option::is_none)
+        {
+            return false;
+        }
+        if let Some(target) = &self.remote_target {
+            return target.session != 0
+                && self
+                    .remote
+                    .as_ref()
+                    .and_then(gpui::WeakEntity::upgrade)
+                    .is_some_and(|panel| {
+                        let panel = panel.read(cx);
+                        panel.matches_session(target) && panel.pending_prompt().is_none()
+                    });
+        }
+        self.remote.is_none()
+            && (self.dashboard_tray.is_none()
+                || !fleet::remote(cx)
+                || fleet::fleet(cx).is_some_and(|f| !f.read(cx).blocked(cx)))
+    }
+
+    pub(super) fn attachment_notice(
+        &self,
+        other: Option<gpui::AnyElement>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        use crate::views::{
+            components::notice_action,
+            status::{compact_notice, StatusKind},
+        };
+        if !self.attachment_blocked(cx) {
+            return None;
+        }
+        let single = self.images.len() == 1;
+        let computers = if self.dashboard_tray.is_some() && self.remote_files.is_empty() {
+            fleet::fleet(cx).and_then(|f| {
+                f.read(cx)
+                    .attachment_computers(self.remote_destination.as_deref(), cx)
+            })
+        } else {
+            None
+        };
+        let (title, description) = if !self.remote_files.is_empty() {
+            ("Attachment destination changed".to_owned(),
+             "Switch back to the original destination or remove the files and select them again.".to_owned())
+        } else if let Some((origin, current)) = &computers {
+            (
+                if single {
+                    format!("Image 1 was attached for {origin}")
+                } else {
+                    format!("{} images were attached for {origin}", self.images.len())
+                },
+                format!("{current} is selected now. Nothing was sent."),
+            )
+        } else {
+            (
+                if single {
+                    "Reattach Image 1".to_owned()
+                } else {
+                    format!("Reattach {} images", self.images.len())
+                },
+                "Grove couldn’t verify the destination. Nothing was sent.".to_owned(),
+            )
+        };
+        let mut actions = Vec::new();
+        if self.can_change_images(cx) {
+            enum Recovery {
+                Switch((String, String)),
+                Reattach,
+                Remove,
+            }
+            let mut choices = Vec::new();
+            if let Some(pair) = computers {
+                choices.push(("attachment-switch", "Switch back", Recovery::Switch(pair)));
+            }
+            if self.can_reattach_here(cx) {
+                choices.push(("attachment-reattach", "Reattach here", Recovery::Reattach));
+            }
+            choices.push((
+                "attachment-remove",
+                if single {
+                    "Remove image"
+                } else {
+                    "Remove images"
+                },
+                Recovery::Remove,
+            ));
+            for (id, label, recovery) in choices {
+                let source = self.remote_destination.clone();
+                let destination = self.attachment_destination(cx);
+                let previews = self.preview_ids().collect::<Vec<_>>();
+                let count = self.images.len();
+                actions.push(
+                    notice_action(
+                        id,
+                        label,
+                        !matches!(recovery, Recovery::Remove) && actions.is_empty(),
+                        window,
+                        cx,
+                    )
+                    .debug_selector(move || id.into())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // Validate both ends and the displayed selection again at activation.
+                        if !this.can_change_images(cx)
+                            || !this.attachment_blocked(cx)
+                            || this.remote_destination != source
+                            || this.attachment_destination(cx) != destination
+                            || this.images.len() != count
+                            || !this.preview_ids().eq(previews.iter().copied())
+                        {
+                            return;
+                        }
+                        match &recovery {
+                            Recovery::Switch(pair) => {
+                                if this.dashboard_tray.is_none() {
+                                    return;
+                                }
+                                if let Some(hub) = fleet::fleet(cx) {
+                                    hub.update(cx, |f, cx| {
+                                        f.restore_attachment_computer(source.as_deref(), pair, cx)
+                                    });
+                                }
+                            }
+                            Recovery::Reattach => {
+                                if !this.can_reattach_here(cx) {
+                                    return;
+                                }
+                                this.remote_destination.clone_from(&destination);
+                            }
+                            Recovery::Remove => {
+                                for index in (0..count).rev() {
+                                    this.remove_image(index, window, cx);
+                                }
+                            }
+                        }
+                        this.input.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                );
+            }
+        }
+        actions.extend(other);
+        Some(compact_notice(
+            "attachment-destination",
+            StatusKind::Warning,
+            title,
+            Some(description),
+            actions,
+            window,
+            cx,
+        ))
     }
     pub(crate) fn transfer_failed(&mut self, message: &str, cx: &mut Context<Self>) {
         self.remote_rejected = None;
@@ -85,11 +259,26 @@ impl CodexView {
         }));
     }
 
+    pub(super) fn rejected_oversize_image(&self, cx: &Context<Self>) -> bool {
+        self.images.len() == 1
+            && !self.attachment_blocked(cx)
+            && self.can_change_images(cx)
+            && self
+                .remote_failure
+                .as_deref()
+                .is_some_and(|error| error.contains("Attachments too large"))
+            && self
+                .remote_rejected
+                .as_ref()
+                .is_some_and(|rejected| self.matches_remote_draft(&rejected.draft, cx))
+    }
+
     pub(super) fn can_retry_remote(&self, cx: &gpui::App) -> bool {
         let Some(rejected) = self.remote_rejected.as_ref() else {
             return false;
         };
-        if rejected.draft.destination.is_none()
+        if self.attachment_blocked(cx)
+            || rejected.draft.destination.is_none()
             || self.queue_editor.is_some()
             || !self.matches_remote_draft(&rejected.draft, cx)
         {
@@ -139,7 +328,7 @@ impl CodexView {
                 })
             || self.pending_image_pastes > 0
             || self.pending_attachment_picker
-            || !self.check_destination(cx)
+            || self.attachment_blocked(cx)
         {
             return None;
         }
@@ -358,7 +547,7 @@ impl CodexView {
             self.attachment_error("Remote queue edits preserve the original attachments.", cx);
             return;
         }
-        if !self.check_destination(cx) {
+        if self.attachment_blocked(cx) {
             return;
         }
         let destination = self.attachment_destination(cx);
@@ -433,7 +622,7 @@ impl CodexView {
                 {
                     return;
                 }
-                if this.attachment_destination(cx) != destination || !this.check_destination(cx) {
+                if this.attachment_destination(cx) != destination || this.attachment_blocked(cx) {
                     this.attachment_error("Destination changed. Select the files again.", cx);
                     return;
                 }
@@ -623,7 +812,7 @@ impl CodexView {
             self.attachment_error("Remote queue edits preserve the original attachments.", cx);
             return;
         }
-        if !self.check_destination(cx) {
+        if self.attachment_blocked(cx) {
             return;
         }
         let destination = self.attachment_destination(cx);
@@ -655,7 +844,7 @@ impl CodexView {
                 this.pending_image_pastes -= 1;
                 if this.queue_editor.as_ref().map(|editor| editor.id) != editor
                     || this.attachment_destination(cx) != destination
-                    || !this.check_destination(cx)
+                    || this.attachment_blocked(cx)
                 {
                     if let Some(anchor) = &anchor {
                         anchor.clear(cx);

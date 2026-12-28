@@ -627,6 +627,35 @@ pub fn form_action(
     dense_action_with_colors(id, label, fill, foreground, hover, window, cx)
 }
 
+/// Compact notice actions share the row's status icon. The secondary action
+/// leaves the semantic tint visible until hovered.
+pub fn notice_action(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<gpui::SharedString>,
+    primary: bool,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> gpui_component::button::Button {
+    const NARROW_NOTICE_WIDTH: f32 = 570.;
+    if primary {
+        dense_action_with_colors(id, label, c::FG(), c::BG(), c::FG_DIM(), window, cx)
+    } else {
+        dense_action_with_colors(
+            id,
+            label,
+            c::BG().opacity(0.),
+            c::FG_DIM(),
+            c::BG_HOVER(),
+            window,
+            cx,
+        )
+    }
+    .when(
+        window.viewport_size().width <= rpx(NARROW_NOTICE_WIDTH).to_pixels(window.rem_size()),
+        |button| button.px(rpx(SPACE_MD)),
+    )
+}
+
 /// Compact transcript actions; quiet actions share their surrounding surface.
 pub fn transcript_action(
     id: impl Into<gpui::ElementId>,

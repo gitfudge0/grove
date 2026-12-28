@@ -1,0 +1,145 @@
+[
+  {
+    "tone": "block",
+    "title": "Reattach Image 1",
+    "description": "Grove couldn’t verify the destination. Nothing was sent.",
+    "actions": [
+      "Reattach here",
+      "Remove image"
+    ]
+  },
+  {
+    "tone": "block",
+    "title": "Image 1 was attached for Studio Mac",
+    "description": "This computer is selected now. Nothing was sent.",
+    "actions": [
+      "Switch back",
+      "Reattach here",
+      "Remove image"
+    ]
+  },
+  {
+    "tone": "work",
+    "title": "Preparing Image 1…",
+    "description": "",
+    "actions": []
+  },
+  {
+    "tone": "fail",
+    "title": "Couldn’t load worktrees",
+    "description": "",
+    "actions": [
+      "Retry"
+    ]
+  },
+  {
+    "tone": "block",
+    "title": "Sign in to Codex to continue",
+    "description": "",
+    "actions": [
+      "Sign in"
+    ]
+  },
+  {
+    "tone": "fail",
+    "title": "Studio Mac is offline",
+    "description": "",
+    "actions": [
+      "Reconnect",
+      "Choose computer"
+    ]
+  },
+  {
+    "tone": "fail",
+    "title": "Choose another model",
+    "description": "This model is unavailable for the current account.",
+    "actions": [
+      "Choose model"
+    ]
+  },
+  {
+    "tone": "block",
+    "title": "Claude usage limit reached",
+    "description": "Claude expects access to reset in about 20 minutes.",
+    "actions": [
+      "Manage usage"
+    ]
+  },
+  {
+    "tone": "fail",
+    "title": "Delivery not confirmed",
+    "description": "Studio Mac disconnected before confirming receipt. Check the conversation before resending.",
+    "actions": [
+      "Check conversation"
+    ]
+  },
+  {
+    "tone": "fail",
+    "title": "Image 1 is too large",
+    "description": "Studio Mac rejected the image. Choose a smaller file.",
+    "actions": [
+      "Remove image"
+    ]
+  },
+  {
+    "tone": "info",
+    "title": "An earlier draft wasn’t sent",
+    "description": "Your current draft is unchanged.",
+    "actions": [
+      "Preview draft",
+      "Dismiss"
+    ]
+  },
+  {
+    "tone": "warn",
+    "title": "Drive needs sign-in",
+    "description": "The agent can keep working without Drive.",
+    "actions": [
+      "Open Connections",
+      "Dismiss"
+    ]
+  },
+  {
+    "tone": "permit",
+    "title": "Allow this command?",
+    "description": "Codex wants to run a command in grove.",
+    "actions": [
+      "Review command"
+    ]
+  },
+  {
+    "tone": "ask",
+    "title": "Which worktree should Claude review?",
+    "description": "",
+    "actions": [
+      "Choose worktree"
+    ]
+  },
+  {
+    "tone": "ok",
+    "title": "Ready for review",
+    "description": "",
+    "actions": [
+      "View summary",
+      "Mark reviewed"
+    ]
+  },
+  {
+    "tone": "fail",
+    "title": "Side chat disconnected",
+    "description": "",
+    "actions": [
+      "Reconnect"
+    ]
+  },
+  {
+    "tone": "block",
+    "title": "Reattach Image 1",
+    "description": "Grove couldn’t verify the destination. Nothing was sent.",
+    "actions": [
+      "Reattach here",
+      "Remove image",
+      "1 more"
+    ]
+  }
+]

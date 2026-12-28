@@ -1569,6 +1569,8 @@ fn mixed_agent_controls_share_scroll_budget_and_emit_typed_responses(
     draw(cx);
     cx.simulate_resize(gpui::size(gpui::px(600.0), gpui::px(480.0)));
     draw(cx);
+    super::requests::open_compact_request("elicitation-review-0", cx);
+    super::requests::open_compact_request("approval-review-0", cx);
     // A new question must not inherit the approval list's scroll offset.
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {

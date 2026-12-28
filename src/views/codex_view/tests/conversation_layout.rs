@@ -1413,6 +1413,7 @@ fn custom_radio_choice_supports_arrow_navigation_back_to_named_options(
         });
     });
     draw(cx);
+    super::requests::open_compact_request("question-disclosure-0", cx);
     let key = view.read_with(cx, |view, cx| {
         question_key(&view.session.read(cx).state, &request)
     });

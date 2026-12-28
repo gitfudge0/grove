@@ -370,28 +370,24 @@ fn codex_and_claude_review_control_dispatches_only_current_receipt(cx: &mut gpui
             }
             let review = cx.debug_bounds("session-review").unwrap();
             let composer = cx.debug_bounds("codex-composer").unwrap();
-            assert!(
-                review.bottom() >= composer.top(),
-                "{provider:?}: review must attach to composer"
-            );
-            let summary = cx.debug_bounds("session-review-summary").unwrap();
+            assert!(review.bottom() <= composer.top());
+            assert_eq!(review.left(), composer.left());
+            assert_eq!(review.right(), composer.right());
             let heading = cx.debug_bounds("session-review-disclosure").unwrap();
             let action = cx.debug_bounds("session-mark-reviewed").unwrap();
-            assert!(
-                summary.top() >= heading.bottom() && summary.top() >= action.bottom(),
-                "{provider:?}: summary overlaps the controls at {width}px, rem {rem}"
-            );
-            if width == 320. && rem == 20. {
-                assert!(
-                    action.top() >= heading.bottom(),
-                    "{provider:?}: narrow review needs its own action row: {heading:?}, {action:?}"
-                );
-            } else if width == 1000. {
-                assert!(
-                    action.left() >= heading.right() && action.top() < heading.bottom(),
-                    "{provider:?}: wide review controls should share a row"
-                );
-            }
+            assert!(action.left() >= heading.right() || action.top() >= heading.bottom());
+            assert!(action.right() <= review.right());
+            assert!(cx.debug_bounds("session-review-summary").is_none());
+            cx.simulate_click(heading.center(), gpui::Modifiers::default());
+            draw(cx);
+            let summary = cx.debug_bounds("session-review-summary").unwrap();
+            assert!(summary.bottom() <= cx.debug_bounds("codex-composer").unwrap().top());
+            let toggle = cx
+                .debug_bounds("session-review-disclosure")
+                .unwrap()
+                .center();
+            cx.simulate_click(toggle, gpui::Modifiers::default());
+            draw(cx);
             assert!(
                 composer.bottom() <= gpui::px(height),
                 "{provider:?}: composer clipped: {composer:?}"

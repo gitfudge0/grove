@@ -283,16 +283,14 @@ fn provider_notices_stay_with_composer_and_recover_without_reconnect(
             draw(cx);
             let notice = cx.debug_bounds("codex-error").unwrap();
             let composer = cx.debug_bounds("codex-composer").unwrap();
-            let inset = cx
-                .update(|window, _| rpx(composer_tray_inset(window)).to_pixels(window.rem_size()));
             assert_eq!(
                 notice.left(),
-                composer.left() + inset,
+                composer.left(),
                 "{provider:?} width={width} rem={rem}"
             );
             assert_eq!(
                 notice.right(),
-                composer.right() - inset,
+                composer.right(),
                 "{provider:?} width={width} rem={rem}"
             );
             assert!(notice.bottom() <= composer.top());
@@ -568,6 +566,9 @@ fn async_metadata_renders_native_choices_and_custom_answer_without_replacing_com
         .advance_clock(std::time::Duration::from_millis(40));
     draw(cx);
     assert!(cx.debug_bounds("agent-questions").is_some());
+    let disclosure = cx.debug_bounds("question-disclosure-0").unwrap();
+    cx.simulate_click(disclosure.center(), gpui::Modifiers::default());
+    draw(cx);
     let other = cx
         .debug_bounds("question-other-0-0")
         .expect("async choices include custom answer");
@@ -708,6 +709,9 @@ fn matching_prefix_requires_disclosure_before_sending(cx: &mut gpui::TestAppCont
             });
         });
     });
+    draw(cx);
+    let review = cx.debug_bounds("approval-review-0").unwrap();
+    cx.simulate_click(review.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("approval-0-2").is_none());
     let scroll_controls_to_bottom = |cx: &mut gpui::VisualTestContext| {
@@ -1077,6 +1081,103 @@ fn remote_retry_requires_rejection_and_the_same_destination_and_draft(
                 view.retry_remote(window, cx);
                 assert_eq!(view.input.read(cx).value().as_ref(), "Check search");
             });
+        });
+        assert!(!actions
+            .try_iter()
+            .any(|a| matches!(a, Action::Submit { .. })));
+    }
+}
+
+#[gpui::test]
+fn destination_recovery_preserves_the_draft_and_never_sends(cx: &mut gpui::TestAppContext) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        let (view, cx, actions, _) = fixture(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.session
+                    .update(cx, |session, _| session.state.saved.provider = provider);
+                view.input
+                    .update(cx, |input, cx| input.set_value("Keep my text", window, cx));
+                view.paste_images(
+                    vec![gpui::Image::from_bytes(
+                        gpui::ImageFormat::Png,
+                        test_image(image::ImageFormat::Png),
+                    )],
+                    window,
+                    cx,
+                );
+            });
+        });
+        draw(cx);
+        let original = cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(view.images.len(), 1);
+                view.remote_destination = Some("previous computer".into());
+                view.submit(window, cx);
+                assert!(view.attachment_blocked(cx));
+                cx.notify();
+                view.input.read(cx).value().to_string()
+            })
+        });
+        draw(cx);
+        let notice = cx.debug_bounds("attachment-destination").unwrap();
+        let composer = cx.debug_bounds("codex-composer").unwrap();
+        assert!(notice.bottom() <= composer.top());
+        assert_eq!(notice.left(), composer.left());
+        assert_eq!(notice.right(), composer.right());
+        assert!(cx.debug_bounds("attachment-switch").is_none());
+        view.update(cx,|view,cx|view.session.update(cx,|session,cx|{
+            session.state.saved.items=vec![json!({"id":"drive","type":"providerNotice","title":"MCP server Drive is unavailable","text":"Authenticate this MCP server"})].into();
+            cx.notify();
+        }));
+        draw(cx);
+        let other = cx.debug_bounds("notice-other").unwrap();
+        cx.simulate_click(other.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("notice-tools").is_some());
+        assert!(cx.debug_bounds("attachment-destination").is_none());
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.submit(window, cx);
+                assert!(view.attachment_blocked(cx));
+            })
+        });
+        let dismiss = cx.debug_bounds("notice-dismiss-tools").unwrap();
+        cx.simulate_click(dismiss.center(), gpui::Modifiers::default());
+        draw(cx);
+        let reattach = cx.debug_bounds("attachment-reattach").unwrap();
+        cx.simulate_click(reattach.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("attachment-destination").is_none());
+        view.update(cx, |view, cx| {
+            assert_eq!(view.input.read(cx).value().as_ref(), original);
+            assert_eq!(view.images.len(), 1);
+            assert!(!view.attachment_blocked(cx));
+            let draft = view.remote_draft(cx).unwrap();
+            view.transfer_rejected("Attachments too large", &draft, None, cx);
+            assert!(view.rejected_oversize_image(cx));
+            view.remote_destination = Some("previous computer".into());
+            assert!(!view.rejected_oversize_image(cx));
+            view.remote_rejected = None;
+            view.remote_failure = None;
+            view.remote_files.push("private-notes".into());
+            cx.notify();
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("attachment-destination").is_some());
+        assert!(cx.debug_bounds("attachment-reattach").is_none());
+        view.update(cx, |view, cx| {
+            view.remote_files.clear();
+            cx.notify();
+        });
+        draw(cx);
+        let remove = cx.debug_bounds("attachment-remove").unwrap();
+        cx.simulate_click(remove.center(), gpui::Modifiers::default());
+        draw(cx);
+        view.read_with(cx, |view, cx| {
+            assert!(view.input.read(cx).value().contains("Keep my text"));
+            assert!(view.images.is_empty());
+            assert!(!view.attachment_blocked(cx));
         });
         assert!(!actions
             .try_iter()

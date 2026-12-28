@@ -103,6 +103,9 @@ impl CodexView {
                 .upgrade()
                 .is_some_and(|session| session.read(cx).dashboard_launch_pending())
         });
+        if let Some(offline) = crate::views::shell::machines::fleet::offline_notice(window, cx) {
+            return Some(offline.into_any_element());
+        }
         let entries = self.dashboard_preparation(state, cx);
         // Preserve typing when async work removes the focused status control.
         // A user who moved to another control keeps that focus.
@@ -138,64 +141,52 @@ impl CodexView {
             .id("dashboard-composer-status")
             .debug_selector(|| "dashboard-composer-status".into())
             .w_full()
-            .min_h(rpx(CONTROL_H))
             .flex_shrink_0()
+            .min_h(rpx(status::NOTICE_HEIGHT))
             .flex()
-            .flex_col();
+            .flex_col()
+            .gap(rpx(SPACE_MD));
         let Some(primary) = entries.first() else {
             return Some(slot.into_any_element());
         };
-        let mut row = div()
-            .w_full()
-            .min_h(rpx(CONTROL_H))
-            .flex()
-            .items_start()
-            .gap(rpx(SPACE_SM))
-            .child(self.dashboard_preparation_label(primary, 0, cx));
-        if entries.len() > 1 {
-            row = row.child(
-                header_control("dashboard-status-more", "Show other preparation activity")
-                    .debug_selector(|| "dashboard-status-more".into())
-                    .aria_expanded(self.dashboard_status_expanded)
-                    .track_focus(&self.dashboard_more_focus)
-                    .tab_index(0)
-                    .w_auto()
-                    .flex_shrink_0()
-                    .gap(rpx(SPACE_SM))
-                    .focus_visible(|s| s.bg(c::BG_HOVER()))
-                    .child(crate::icons::icon(
-                        if self.dashboard_status_expanded {
-                            "chev-up"
-                        } else {
-                            "chev-down"
-                        },
-                        ICON_SM,
-                        c::FG_DIM(),
-                    ))
-                    .child(format!("{} more", entries.len() - 1))
-                    .on_click(cx.listener(|this, _, _, cx| {
+        let more = (entries.len() > 1).then(|| {
+            header_control("dashboard-status-more", "Show other preparation activity")
+                .debug_selector(|| "dashboard-status-more".into())
+                .aria_expanded(self.dashboard_status_expanded)
+                .track_focus(&self.dashboard_more_focus)
+                .tab_index(0)
+                .w_auto()
+                .flex_shrink_0()
+                .gap(rpx(SPACE_SM))
+                .focus_visible(|s| s.bg(c::BG_HOVER()))
+                .child(crate::icons::icon(
+                    if self.dashboard_status_expanded {
+                        "chev-up"
+                    } else {
+                        "chev-down"
+                    },
+                    ICON_SM,
+                    c::FG_DIM(),
+                ))
+                .child(format!("{} more", entries.len() - 1))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.dashboard_status_expanded = !this.dashboard_status_expanded;
+                    cx.notify();
+                }))
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                    if action_key(event) {
                         this.dashboard_status_expanded = !this.dashboard_status_expanded;
                         cx.notify();
-                    }))
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                        if action_key(event) {
-                            this.dashboard_status_expanded = !this.dashboard_status_expanded;
-                            cx.notify();
-                            cx.stop_propagation();
-                        }
-                    })),
-            );
-        }
-        slot = slot.child(row);
+                        cx.stop_propagation();
+                    }
+                }))
+                .into_any_element()
+        });
+        slot = slot.child(self.dashboard_preparation_label(primary, 0, more, window, cx));
         if self.dashboard_status_expanded {
-            slot = slot.children(entries.iter().enumerate().skip(1).map(|(index, entry)| {
-                div()
-                    .w_full()
-                    .flex()
-                    .items_start()
-                    .min_h(rpx(CONTROL_H))
-                    .child(self.dashboard_preparation_label(entry, index, cx))
-            }));
+            for (index, entry) in entries.iter().enumerate().skip(1) {
+                slot = slot.child(self.dashboard_preparation_label(entry, index, None, window, cx));
+            }
         }
         Some(slot.into_any_element())
     }
@@ -203,99 +194,12 @@ impl CodexView {
         &self,
         entry: &Preparation,
         index: usize,
+        more: Option<gpui::AnyElement>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let kind = if entry.retry.is_some() {
-            StatusKind::Failed
-        } else {
-            StatusKind::Working
-        };
-        let mut label = div()
-            .id(("dashboard-status-entry", index))
-            .role(gpui::Role::Status)
-            .debug_selector(move || format!("dashboard-status-entry-{index}"))
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_start()
-            .gap(rpx(SPACE_SM))
-            .text_size(rpx(TEXT_SMALL))
-            .aria_label(entry.label.clone())
-            .text_color(kind.color())
-            .line_height(rpx(CONTROL_H))
-            .child(
-                div()
-                    .w(rpx(ICON_SM))
-                    .h(rpx(CONTROL_H))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .child(status::mark(
-                        format!("dashboard-preparation-{index}"),
-                        kind,
-                        ICON_SM,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .when(entry.retry.is_none(), gpui::Styled::truncate)
-                    .child(entry.label.clone()),
-            );
-        if let Some(retry) = entry.retry {
-            label = label.child(
-                header_control(
-                    if retry == Retry::Worktrees {
-                        "dashboard-worktrees-retry"
-                    } else if retry == Retry::ChooseModel {
-                        "dashboard-choose-model"
-                    } else {
-                        "dashboard-catalog-retry"
-                    },
-                    if retry == Retry::ChooseModel {
-                        "Choose another model"
-                    } else {
-                        "Retry preparation"
-                    },
-                )
-                .debug_selector(move || format!("dashboard-status-retry-{index}"))
-                .track_focus(&self.dashboard_retry_focus[usize::from(retry != Retry::Worktrees)])
-                .tab_index(0)
-                .w_auto()
-                .flex_shrink_0()
-                .gap(rpx(SPACE_SM))
-                .focus_visible(|s| s.bg(c::BG_HOVER()))
-                .child(crate::icons::icon(
-                    if retry == Retry::ChooseModel {
-                        "chev-down"
-                    } else {
-                        "refresh"
-                    },
-                    ICON_SM,
-                    c::FG_DIM(),
-                ))
-                .child(if retry == Retry::ChooseModel {
-                    "Choose model"
-                } else {
-                    "Retry"
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.retry_dashboard_preparation(retry, window, cx);
-                }))
-                .on_key_down(cx.listener(
-                    move |this, event: &gpui::KeyDownEvent, window, cx| {
-                        if action_key(event) {
-                            this.retry_dashboard_preparation(retry, window, cx);
-                            cx.stop_propagation();
-                        }
-                    },
-                )),
-            );
-        }
         let lower = entry.label.to_ascii_lowercase();
-        if entry.retry == Some(Retry::Catalog)
+        let sign_in = entry.retry == Some(Retry::Catalog)
             && [
                 "login",
                 "sign in",
@@ -305,27 +209,88 @@ impl CodexView {
                 "oauth",
             ]
             .iter()
-            .any(|word| lower.contains(word))
-        {
-            let saved = self.session.read(cx).state.saved.clone();
-            label = label.child(
-                header_control("dashboard-sign-in", "Manage provider sign-in")
+            .any(|word| lower.contains(word));
+        let kind = if sign_in {
+            StatusKind::Warning
+        } else if entry.retry.is_some() {
+            StatusKind::Failed
+        } else {
+            StatusKind::Working
+        };
+        let mut actions = Vec::new();
+        if let Some(retry) = entry.retry {
+            let (id, text) = match retry {
+                Retry::Worktrees => ("dashboard-worktrees-retry", "Retry"),
+                Retry::ChooseModel => ("dashboard-choose-model", "Choose model"),
+                Retry::Catalog => ("dashboard-catalog-retry", "Retry"),
+            };
+            actions.push(
+                crate::views::components::notice_action(id, text, !sign_in, window, cx)
+                    .debug_selector(move || format!("dashboard-status-retry-{index}"))
+                    .with_focus_handle(
+                        self.dashboard_retry_focus[usize::from(retry != Retry::Worktrees)].clone(),
+                    )
                     .tab_index(0)
-                    .w_auto()
-                    .gap(rpx(SPACE_SM))
-                    .child(crate::icons::icon("external-link", ICON_SM, c::FG_DIM()))
-                    .child("Sign in")
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        cx.emit(CodexViewEvent::OpenConnections(
-                            saved.provider,
-                            saved.cwd.clone(),
-                            saved.config_args.clone(),
-                            window.focused(cx),
-                        ));
-                    })),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.retry_dashboard_preparation(retry, window, cx)
+                    }))
+                    .into_any_element(),
             );
         }
-        label.into_any_element()
+        if sign_in {
+            let saved = self.session.read(cx).state.saved.clone();
+            actions.insert(
+                0,
+                crate::views::components::notice_action(
+                    "dashboard-sign-in",
+                    "Sign in",
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    cx.emit(CodexViewEvent::OpenConnections(
+                        saved.provider,
+                        saved.cwd.clone(),
+                        saved.config_args.clone(),
+                        window.focused(cx),
+                    ));
+                }))
+                .into_any_element(),
+            );
+        }
+        let (title, description) = match entry.retry {
+            Some(Retry::ChooseModel) => {
+                ("Choose another model".to_owned(), Some(entry.label.clone()))
+            }
+            Some(Retry::Worktrees) => (
+                "Couldn’t load worktrees".to_owned(),
+                entry
+                    .label
+                    .strip_prefix("Could not load worktrees: ")
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            ),
+            Some(Retry::Catalog) if sign_in => (
+                format!(
+                    "Sign in to {} to continue",
+                    self.session.read(cx).state.saved.provider.label()
+                ),
+                None,
+            ),
+            _ => (entry.label.clone(), None),
+        };
+        actions.extend(more);
+        status::compact_notice(
+            format!("dashboard-status-entry-{index}"),
+            kind,
+            title,
+            description,
+            actions,
+            window,
+            cx,
+        )
+        .into_any_element()
     }
     fn retry_dashboard_preparation(
         &mut self,
@@ -457,6 +422,9 @@ mod tests {
                 });
             });
             cx.simulate_keystrokes("enter");
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            });
             draw(cx);
             assert_eq!(retries.get(), 1, "worktree retry routes to its owning tray");
             view.read_with(cx, |view, cx| {
@@ -551,7 +519,7 @@ mod tests {
                         cx.notify();
                     });
                     let state = view.session.read(cx).state.shared();
-                    assert!(view.session_notice(false, &state, window, cx).is_none());
+                    assert!(view.session_notice(&state, window, cx).is_none());
                     cx.notify();
                 });
             });

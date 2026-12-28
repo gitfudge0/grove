@@ -104,6 +104,7 @@ impl CodexView {
             self.approval_drafts.insert(
                 key,
                 ApprovalDraft {
+                    review_open: false,
                     activity_anchor: request_anchor::RequestAnchor::new(
                         &self.agent_controls_scroll,
                         cx,
@@ -256,6 +257,68 @@ impl CodexView {
         for (index, approval) in state.approvals.iter().enumerate() {
             let key = Self::approval_key(approval, state.interaction_epoch);
             let draft = &self.approval_drafts[&key];
+            if !draft.review_open {
+                let command = approval_command(approval).is_some();
+                let title = if command {
+                    "Allow this command?".to_owned()
+                } else {
+                    grove_core::controls::approval_title(approval)
+                };
+                let agent = approval["groveAgent"]
+                    .as_str()
+                    .unwrap_or(state.saved.provider.label());
+                let description = if command {
+                    let cwd = approval["params"]["cwd"]
+                        .as_str()
+                        .and_then(|path| {
+                            path.trim_end_matches(['/', '\\'])
+                                .rsplit(['/', '\\'])
+                                .next()
+                        })
+                        .filter(|name| !name.is_empty());
+                    Some(match cwd {
+                        Some(name) => format!("{agent} wants to run a command in {name}."),
+                        None => format!("{agent} wants to run a command."),
+                    })
+                } else {
+                    Some(format!("{agent} needs your approval."))
+                };
+                let review = crate::views::components::notice_action(
+                    SharedString::from(format!("approval-review-{index}")),
+                    if command {
+                        "Review command"
+                    } else {
+                        "Review request"
+                    },
+                    true,
+                    window,
+                    cx,
+                )
+                .with_focus_handle(draft.activity_anchor.focus.clone())
+                .debug_selector(move || format!("approval-review-{index}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(draft) = this.approval_drafts.get_mut(&key) {
+                        draft.review_open = true;
+                        draft.inspecting = command;
+                        draft.activity_anchor.focus.focus(window, cx);
+                        cx.notify();
+                    }
+                }));
+                panel = panel.child(
+                    status::compact_notice(
+                        format!("approval-notice-{index}"),
+                        StatusKind::Approval,
+                        title,
+                        description,
+                        vec![review.into_any_element()],
+                        window,
+                        cx,
+                    )
+                    .id(("approval-compact", index))
+                    .anchor_scroll(Some(draft.activity_anchor.scroll.clone())),
+                );
+                continue;
+            }
             let card = ApprovalCard {
                 request: approval,
                 index,

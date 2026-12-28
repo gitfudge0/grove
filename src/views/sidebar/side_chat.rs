@@ -806,23 +806,34 @@ impl Sidebar {
             );
         }
         let retry_key = key.clone();
-        if let Some(error) = &chat.error {
-            history = history.child(div().text_color(c::FORM_ERROR()).child(error.clone()));
+        let failure = chat.error.as_ref().map(|error| {
+            let mut actions = vec![];
             if chat.retryable {
-                history = history.child(
-                    transcript_action("side-chat-retry", "Retry", false, window, cx)
-                        .icon(
-                            gpui_component::Icon::default()
-                                .path("icons/refresh.svg")
-                                .size(rpx(ICON_SM)),
-                        )
-                        .disabled(!supported)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.retry_side_chat(retry_key.clone(), window, cx);
-                        })),
+                actions.push(
+                    crate::views::components::notice_action(
+                        "side-chat-retry",
+                        "Retry",
+                        true,
+                        window,
+                        cx,
+                    )
+                    .disabled(!supported)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.retry_side_chat(retry_key.clone(), window, cx)
+                    }))
+                    .into_any_element(),
                 );
             }
-        }
+            crate::views::status::compact_notice(
+                "side-chat-error",
+                crate::views::status::StatusKind::Failed,
+                error.clone(),
+                None,
+                actions,
+                window,
+                cx,
+            )
+        });
         if needs_frame && !cx.reduce_motion() && !chat.motion_frame_pending.replace(true) {
             let owner = cx.entity().downgrade();
             let pending = chat.motion_frame_pending.clone();
@@ -880,6 +891,7 @@ impl Sidebar {
                 .when(!available && recovery_paths.len() > 1, |panel| panel.child(recovery_choices))
                 .when(available && !supported, |panel| panel.child(div().text_color(c::FG_DIM()).child("Side chat is unavailable for this provider.")))
                 .child(history)
+                .children(failure)
                 .child(div().id("side-chat-composer").debug_selector(|| "side-chat-composer".into())
                   .w_full().min_w_0().flex_shrink_0().flex().flex_col()
                   .p(rpx(SPACE_2XL)).gap(rpx(SPACE_LG))

@@ -1,12 +1,12 @@
 //! Connection recovery, context usage, review summary, and provider notices.
 
 use super::{
-    action_key, c, codex, composer_tray, form_action, literal_notice_text, rpx, status, Action,
-    CodexView, CodexViewEvent, StatusKind, CHAT_MAX_W, TOOL_DETAIL_MAX_H,
+    action_key, c, codex, literal_notice_text, rpx, status, Action, CodexView, CodexViewEvent,
+    StatusKind, CHAT_MAX_W, TOOL_DETAIL_MAX_H,
 };
 use crate::views::tokens::{
-    CHROME_CONTROL_H, CONTROL_H, ICON_MD, ICON_SM, RADIUS_CONTROL, SPACE_3XL, SPACE_LG, SPACE_MD,
-    SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_MICRO, TEXT_SMALL,
+    CHROME_CONTROL_H, CONTROL_H, ICON_MD, ICON_SM, RADIUS_CONTROL, SPACE_3XL, SPACE_LG, SPACE_SM,
+    SPACE_XS, TEXT_BODY, TEXT_MICRO, TEXT_SMALL,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -18,9 +18,6 @@ use gpui::{div, Context, Focusable, FontWeight, ScrollHandle, Window};
 const CONTEXT_WARN_PERCENT: u32 = 80;
 /// The context ring's stroke, the icon catalog's optical stroke.
 const CONTEXT_RING_STROKE: f32 = 1.5;
-// Attached status trays align their summaries with the leading status and label slots.
-const STATUS_MARK_INSET: f32 = ICON_MD + SPACE_SM;
-const STATUS_LABEL_INSET: f32 = STATUS_MARK_INSET + ICON_SM + SPACE_LG;
 const TOOL_WARNING_COPY_BASIS: f32 = 270.0;
 const TOOL_WARNING_LIST_MAX_H: f32 = 90.0;
 const TOOL_WARNING_INSET: f32 = ICON_SM + ICON_MD + 2.0 * SPACE_SM;
@@ -155,50 +152,9 @@ pub(super) fn context_meter(usage: codex::ContextUsage) -> impl IntoElement {
 }
 
 impl CodexView {
-    pub(super) fn status_card_header(
-        &self,
-        key: &'static str,
-        label: &'static str,
-        kind: StatusKind,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let expanded = !self.expanded.contains(key);
-        super::super::components::inline_disclosure(key, label)
-            .debug_selector(move || key.into())
-            .w_full()
-            .h_auto()
-            .min_h(rpx(CONTROL_H))
-            .justify_start()
-            .gap(rpx(SPACE_SM))
-            .text_size(rpx(TEXT_SMALL))
-            .aria_expanded(expanded)
-            .child(crate::icons::icon(
-                if expanded { "chev-down" } else { "chev-right" },
-                ICON_MD,
-                c::FG_DIM(),
-            ))
-            .child(status::label(key, kind, label, ICON_SM, cx))
-            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
-                if action_key(event) {
-                    if !this.expanded.remove(key) {
-                        this.expanded.insert(key.into());
-                    }
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-            }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.expanded.remove(key) {
-                    this.expanded.insert(key.into());
-                }
-                cx.notify();
-            }))
-    }
-
     /// Current session feedback shares the attached composer tray inset.
     pub(super) fn session_review(
         &self,
-        attached_above: bool,
         state: &codex::Snapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -224,115 +180,167 @@ impl CodexView {
                     .clone()
             },
         );
-        let expanded = summary.is_some() && !self.expanded.contains("session-review-disclosure");
-        Some(
-            composer_tray(window)
-                .when(attached_above, gpui::Styled::rounded_none)
-                // Keep intrinsic height; the containing rail removes its gap.
-                .mb_0()
-                .pb(rpx(SPACE_LG))
-                .when(!expanded, |panel| panel.bg(c::BG()))
-                .id("session-review")
-                .debug_selector(|| "session-review".into())
-                .role(gpui::Role::Group)
-                .aria_label("Ready for review")
-                .min_w_0()
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .items_center()
-                        .gap(rpx(SPACE_LG))
-                        .child(
-                            // Size the row from the full heading before wrapping the action.
-                            div()
-                                .flex_grow(1.)
-                                .min_w_0()
-                                .max_w_full()
-                                .when(summary.is_some(), |header| {
-                                    header.child(self.status_card_header(
-                                        "session-review-disclosure",
-                                        "Ready for review",
-                                        StatusKind::Success,
-                                        cx,
-                                    ))
-                                })
-                                .when(summary.is_none(), |header| {
-                                    header.child(
-                                        div().min_h(rpx(CONTROL_H)).flex().items_center().child(
-                                            status::label(
-                                                "session-review-status",
-                                                StatusKind::Success,
-                                                "Ready for review",
-                                                ICON_SM,
-                                                cx,
-                                            ),
-                                        ),
-                                    )
-                                }),
-                        )
-                        .child(
-                            form_action(
-                                "session-mark-reviewed",
-                                "Mark reviewed",
-                                false,
-                                window,
-                                cx,
-                            )
-                            .icon(
-                                gpui_component::Icon::default()
-                                    .path("icons/check.svg")
-                                    .size(rpx(ICON_SM)),
-                            )
-                            .debug_selector(|| "session-mark-reviewed".into())
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    let current = &this.session.read(cx).state;
-                                    if current.session_status() == "Review"
-                                        && current.review_completion() == Some(work_period)
-                                    {
-                                        if this.remote.is_some() {
-                                            this.session_command(
-                                                crate::remote::SessionCommand::MarkReviewed(
-                                                    work_period,
-                                                ),
-                                                cx,
-                                            );
-                                            return;
-                                        }
-                                        this.session.update(cx, |session, cx| {
-                                            session.send(Action::MarkReviewed { work_period }, cx);
-                                        });
-                                        this.input.focus_handle(cx).focus(window, cx);
-                                    }
-                                },
-                            )),
-                        ),
+        let expanded = summary.is_some() && self.expanded.contains("session-review-disclosure");
+        let mut actions = vec![];
+        if summary.is_some() {
+            actions.push(
+                crate::views::components::notice_action(
+                    "session-review-disclosure",
+                    if expanded {
+                        "Hide summary"
+                    } else {
+                        "View summary"
+                    },
+                    true,
+                    window,
+                    cx,
                 )
-                .when(expanded, |panel| {
-                    panel.child(
-                        div()
-                            .id("session-review-summary")
-                            .debug_selector(|| "session-review-summary".into())
-                            .line_clamp(2)
-                            .pl(rpx(STATUS_MARK_INSET))
-                            .pb(rpx(SPACE_LG))
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FG_DIM())
-                            .child(summary.unwrap_or_default()),
-                    )
-                })
+                .debug_selector(|| "session-review-disclosure".into())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_expansion("session-review-disclosure", cx)
+                }))
                 .into_any_element(),
+            );
+        }
+        actions.push(
+            crate::views::components::notice_action(
+                "session-mark-reviewed",
+                "Mark reviewed",
+                false,
+                window,
+                cx,
+            )
+            .debug_selector(|| "session-mark-reviewed".into())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let current = &this.session.read(cx).state;
+                if current.session_status() == "Review"
+                    && current.review_completion() == Some(work_period)
+                {
+                    if this.remote.is_some() {
+                        this.session_command(
+                            crate::remote::SessionCommand::MarkReviewed(work_period),
+                            cx,
+                        );
+                        return;
+                    }
+                    this.session.update(cx, |session, cx| {
+                        session.send(Action::MarkReviewed { work_period }, cx);
+                    });
+                    this.input.focus_handle(cx).focus(window, cx);
+                }
+            }))
+            .into_any_element(),
+        );
+        let row = status::compact_notice(
+            "session-review",
+            StatusKind::Success,
+            "Ready for review",
+            None,
+            actions,
+            window,
+            cx,
+        );
+        Some(
+            row.when(expanded, |row| {
+                row.flex().flex_col().child(
+                    div()
+                        .id("session-review-summary")
+                        .debug_selector(|| "session-review-summary".into())
+                        .line_clamp(2)
+                        .text_size(rpx(TEXT_SMALL))
+                        .text_color(c::FG_DIM())
+                        .child(summary.unwrap_or_default()),
+                )
+            })
+            .into_any_element(),
         )
+    }
+
+    /// Only promote a current warning. Older diagnostics remain in the transcript.
+    pub(super) fn tool_notice(
+        &self,
+        state: &codex::Snapshot,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        use crate::views::components::notice_action;
+        let items = &state.saved.items;
+        let count = items
+            .iter()
+            .rev()
+            .take_while(|item| item["type"] == "providerNotice")
+            .count();
+        if count == 0 || self.dashboard_tray.is_some() {
+            return None;
+        }
+        let notices = &items[items.len() - count..];
+        let tools = ToolWarnings::from_notices(notices)?;
+        let key = format!(
+            "dismiss-tools-{}-{}-{}",
+            state.saved.thread_id.as_deref().unwrap_or_default(),
+            items.len(),
+            notices.last()?["id"]
+        );
+        if self.expanded.contains(&key) {
+            return None;
+        }
+        let (title, description) = match tools.servers.as_slice() {
+            [(name, true)] => (
+                format!("{name} needs sign-in"),
+                format!("The agent can keep working without {name}."),
+            ),
+            [(name, false)] => (
+                format!("{name} is unavailable"),
+                format!("The agent can keep working without {name}."),
+            ),
+            _ => (
+                tools.label(),
+                "The agent can keep working without these tools.".into(),
+            ),
+        };
+        let provider = state.saved.provider;
+        let cwd = state.saved.cwd.clone();
+        let args = state.saved.config_args.clone();
+        let open = notice_action("notice-connections", "Open Connections", true, window, cx)
+            .on_click(cx.listener(move |_, _, window, cx| {
+                cx.emit(CodexViewEvent::OpenConnections(
+                    provider,
+                    cwd.clone(),
+                    args.clone(),
+                    window.focused(cx),
+                ))
+            }));
+        let dismiss = notice_action("notice-dismiss-tools", "Dismiss", false, window, cx)
+            .debug_selector(|| "notice-dismiss-tools".into())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.expanded.insert(key.clone());
+                this.input.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            }));
+        let mut actions = vec![open.into_any_element(), dismiss.into_any_element()];
+        if self.attachment_blocked(cx) {
+            actions.push(
+                notice_action("notice-other", "1 more", false, window, cx)
+                    .debug_selector(|| "notice-other".into())
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.toggle_expansion("attachment-tools", cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        Some(status::compact_notice(
+            "notice-tools",
+            StatusKind::Warning,
+            title,
+            Some(description),
+            actions,
+            window,
+            cx,
+        ))
     }
 
     pub(super) fn session_notice(
         &self,
-        attached_above: bool,
         state: &codex::Snapshot,
         window: &Window,
         cx: &mut Context<Self>,
@@ -353,10 +361,19 @@ impl CodexView {
             .error
             .as_deref()
             .or(disconnected.then_some("The session is disconnected."))?;
+        let provider = state.saved.provider.label();
+        let limit_title = format!("{provider} usage limit reached");
+        let unavailable = !disconnected
+            && notice.is_none()
+            && body
+                .to_ascii_lowercase()
+                .contains("selected model is unavailable");
         let title = if disconnected {
             "Connection lost"
         } else if notice.is_some_and(|n| n.kind == codex::SessionNoticeKind::UsageLimit) {
-            "Usage limit reached"
+            limit_title.as_str()
+        } else if unavailable {
+            "Choose another model"
         } else if state.status.busy() {
             "Provider error"
         } else {
@@ -381,22 +398,11 @@ impl CodexView {
             } else {
                 (body, None)
             };
-        let mut content = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(rpx(SPACE_MD))
-            .when(disconnected || notice.is_some(), |content| {
-                content.child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(notice_kind.color())
-                        .child(title),
-                )
-            })
-            .child(literal_notice_text("session-notice-body", summary));
+        let mut content = div().w_full().min_w_0().flex().flex_col().when(
+            notice.and_then(|n| n.reset_at).is_none()
+                || !matches!(notice_kind, StatusKind::Warning),
+            |row| row.child(literal_notice_text("session-notice-body", summary)),
+        );
         if let Some(reset) = notice.and_then(|n| n.reset_at) {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -407,10 +413,16 @@ impl CodexView {
                 "The reported reset time has passed.".to_owned()
             } else if seconds < 60 {
                 "Usage resets in less than a minute.".to_owned()
+            } else if seconds <= 60 {
+                "Usage resets in a minute.".to_owned()
             } else if seconds < 3600 {
                 format!("Usage resets in {} minutes.", (seconds + 59) / 60)
             } else {
-                format!("Usage resets in about {} hours.", (seconds + 3599) / 3600)
+                if seconds == 3600 {
+                    "Usage resets in about an hour.".to_owned()
+                } else {
+                    format!("Usage resets in about {} hours.", (seconds + 3599) / 3600)
+                }
             };
             content = content.child(
                 div()
@@ -420,18 +432,33 @@ impl CodexView {
             );
         }
         let copy_body = body.to_owned();
-        let mut actions = div().flex().flex_wrap().gap(rpx(SPACE_SM)).child(
-            form_action("session-notice-copy", "Copy message", false, window, cx)
-                .icon(
-                    gpui_component::Icon::default()
-                        .path("icons/copy.svg")
-                        .size(rpx(ICON_SM)),
+        let mut actions = Vec::new();
+        if unavailable {
+            actions.push(
+                crate::views::components::notice_action(
+                    "notice-model",
+                    "Choose model",
+                    true,
+                    window,
+                    cx,
                 )
-                .debug_selector(|| "session-notice-copy".into())
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_body.clone()));
-                }),
-        );
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_menu(super::ComposerMenu::Model, window, cx)
+                }))
+                .into_any_element(),
+            );
+        }
+        let copy = crate::views::components::notice_action(
+            "session-notice-copy",
+            "Copy message",
+            false,
+            window,
+            cx,
+        )
+        .debug_selector(|| "session-notice-copy".into())
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_body.clone()));
+        });
         let lower = body.to_ascii_lowercase();
         if [
             "sign in",
@@ -448,57 +475,63 @@ impl CodexView {
             let provider = state.saved.provider;
             let cwd = state.saved.cwd.clone();
             let args = state.saved.config_args.clone();
-            actions = actions.child(
-                form_action("session-connections", "Manage sign-in", false, window, cx)
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path("icons/external-link.svg")
-                            .size(rpx(ICON_SM)),
-                    )
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        cx.emit(CodexViewEvent::OpenConnections(
-                            provider,
-                            cwd.clone(),
-                            args.clone(),
-                            window.focused(cx),
-                        ));
-                    })),
+            actions.push(
+                crate::views::components::notice_action(
+                    "session-connections",
+                    "Sign in",
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    cx.emit(CodexViewEvent::OpenConnections(
+                        provider,
+                        cwd.clone(),
+                        args.clone(),
+                        window.focused(cx),
+                    ));
+                }))
+                .into_any_element(),
             );
         }
         if disconnected {
-            actions = actions.child(
-                form_action("codex-reconnect", "Reconnect", false, window, cx)
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path("icons/refresh.svg")
-                            .size(rpx(ICON_SM)),
-                    )
-                    .debug_selector(|| "codex-reconnect".into())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.session.read(cx).state.status == codex::Status::Disconnected {
-                            if this.remote.is_some() {
-                                this.session_command(crate::remote::SessionCommand::Reconnect, cx);
-                                return;
-                            }
-                            this.session
-                                .update(cx, |session, cx| session.send(Action::Reconnect, cx));
+            actions.push(
+                crate::views::components::notice_action(
+                    "codex-reconnect",
+                    "Reconnect",
+                    true,
+                    window,
+                    cx,
+                )
+                .debug_selector(|| "codex-reconnect".into())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.session.read(cx).state.status == codex::Status::Disconnected {
+                        if this.remote.is_some() {
+                            this.session_command(crate::remote::SessionCommand::Reconnect, cx);
+                            return;
                         }
-                    })),
+                        this.session
+                            .update(cx, |session, cx| session.send(Action::Reconnect, cx));
+                    }
+                }))
+                .into_any_element(),
             );
         } else if let Some(url) = notice.and_then(|n| n.usage_url) {
-            actions = actions.child(
-                form_action("session-notice-usage", "Manage usage", false, window, cx)
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path("icons/external-link.svg")
-                            .size(rpx(ICON_SM)),
-                    )
-                    .on_click(move |_, _, cx| cx.open_url(url)),
+            actions.push(
+                crate::views::components::notice_action(
+                    "session-notice-usage",
+                    "Manage usage",
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(move |_, _, cx| cx.open_url(url))
+                .into_any_element(),
             );
         }
         if details.is_some() {
-            actions = actions.child(
-                form_action(
+            actions.push(
+                crate::views::components::notice_action(
                     "session-notice-details",
                     if expanded {
                         "Hide details"
@@ -509,24 +542,18 @@ impl CodexView {
                     window,
                     cx,
                 )
-                .icon(
-                    gpui_component::Icon::default()
-                        .path(if expanded {
-                            "icons/chev-down.svg"
-                        } else {
-                            "icons/chev-right.svg"
-                        })
-                        .size(rpx(ICON_SM)),
-                )
                 .on_click(cx.listener(|this, _, _, cx| {
                     if !this.expanded.remove("session-notice-details") {
                         this.expanded.insert("session-notice-details".into());
                     }
                     cx.notify();
-                })),
+                }))
+                .into_any_element(),
             );
         }
-        content = content.child(actions);
+        if actions.is_empty() || expanded || details.is_none() && body.contains('\n') {
+            actions.push(copy.into_any_element());
+        }
         if expanded {
             if let Some(details) = details {
                 content = content.child(
@@ -539,33 +566,19 @@ impl CodexView {
             }
         }
         Some(
-            composer_tray(window)
-                .when(attached_above, gpui::Styled::rounded_none)
-                // Negative tray overlap can erase the rail's intrinsic height.
-                .mb_0()
-                .pb(rpx(SPACE_LG))
-                .id("codex-error")
-                .debug_selector(|| "codex-error".into())
-                .role(gpui::Role::Alert)
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .child(self.status_card_header("session-notice-disclosure", title, notice_kind, cx))
-                .when(
-                    !self.expanded.contains("session-notice-disclosure"),
-                    |panel| {
-                        panel.child(
-                            div()
-                                .pl(rpx(STATUS_LABEL_INSET))
-                                .pb(rpx(SPACE_LG))
-                                .child(content),
-                        )
-                    },
-                )
-                .into_any_element(),
+            status::notice_row(
+                "codex-error".into(),
+                notice_kind,
+                title.into(),
+                (!disconnected || body != "The session is disconnected.")
+                    .then(|| content.into_any_element()),
+                actions,
+                window,
+                cx,
+            )
+            .into_any_element(),
         )
     }
-
     pub(super) fn render_provider_notices(
         &mut self,
         index: usize,

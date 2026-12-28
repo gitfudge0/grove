@@ -439,3 +439,134 @@ mod native_snapshots {
         }
     }
 }
+
+const NOTICE_PADDING: f32 = 7.;
+pub(crate) const NOTICE_HEIGHT: f32 = super::tokens::CONTROL_H + 2. * NOTICE_PADDING;
+
+/// One full-width message above the draft. The text and the action group wrap
+/// independently, so a narrow split never clips the recovery controls.
+pub(crate) fn compact_notice(
+    id: impl Into<SharedString>,
+    kind: StatusKind,
+    title: impl Into<SharedString>,
+    description: Option<String>,
+    actions: Vec<AnyElement>,
+    window: &gpui::Window,
+    cx: &App,
+) -> Div {
+    const DESCRIPTION_MAX_WIDTH: f32 = 400.;
+    const DESCRIPTION_BOTTOM: f32 = 1.;
+    let detail = description.filter(|s| !s.trim().is_empty()).map(|s| {
+        div()
+            .max_w(rpx(DESCRIPTION_MAX_WIDTH))
+            .pb(rpx(DESCRIPTION_BOTTOM))
+            .text_color(c::FG_DIM())
+            .text_size(rpx(super::tokens::TEXT_SMALL))
+            .line_height(rpx(super::tokens::CARD_LINE_SM_H))
+            .child(s)
+            .into_any_element()
+    });
+    notice_row(id.into(), kind, title.into(), detail, actions, window, cx)
+}
+
+pub(crate) fn notice_row(
+    id: SharedString,
+    kind: StatusKind,
+    title: SharedString,
+    detail: Option<AnyElement>,
+    actions: Vec<AnyElement>,
+    _window: &gpui::Window,
+    cx: &App,
+) -> Div {
+    use super::tokens::*;
+    // A copy column with context should wrap the controls before the
+    // explanation is squeezed down to a few words per line.
+    const COPY_WIDTH: f32 = 320.;
+    const SHORT_WIDTH: f32 = 176.;
+
+    const GAP: f32 = 9.;
+    let width = if detail.is_some() || actions.len() > 1 {
+        COPY_WIDTH
+    } else {
+        SHORT_WIDTH
+    };
+    let selector = id.clone();
+    let surface = div()
+        .id(id.clone())
+        .debug_selector(move || selector.to_string())
+        .role(
+            if matches!(kind, StatusKind::Failed | StatusKind::Disconnected) {
+                gpui::Role::Alert
+            } else {
+                gpui::Role::Status
+            },
+        )
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap(rpx(GAP))
+        .py(rpx(NOTICE_PADDING))
+        .px(rpx(SPACE_XL))
+        .rounded(rpx(RADIUS_CHROME))
+        .bg(c::BG().blend(kind.color().opacity(0.08)))
+        .child(
+            div()
+                .flex_none()
+                .h(rpx(CONTROL_H))
+                .flex()
+                .items_center()
+                .child(mark(id.clone(), kind, ICON_MD, cx)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(rpx(GAP))
+                .gap_y(rpx(SPACE_MD))
+                .child(
+                    div()
+                        .flex_grow(1.)
+                        .flex_basis(rpx(width))
+                        .max_w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .min_h(rpx(CONTROL_H))
+                                .text_color(c::FG())
+                                .text_size(rpx(TEXT_BODY))
+                                .line_height(rpx(CARD_LINE_SM_H))
+                                .child(title),
+                        )
+                        .children(detail),
+                )
+                .when(!actions.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .max_w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap(rpx(SPACE_SM))
+                            .children(actions),
+                    )
+                }),
+        );
+    div()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .child(super::motion::base(
+            surface,
+            SharedString::from(format!("notice-{id}-{kind:?}")),
+            cx,
+        ))
+}

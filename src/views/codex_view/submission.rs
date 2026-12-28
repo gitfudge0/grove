@@ -163,7 +163,7 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dashboard_pending {
+        if self.dashboard_pending || self.attachment_blocked(cx) {
             return;
         }
         if self.dashboard_tray.is_some() {
@@ -186,15 +186,6 @@ impl CodexView {
                 if clear {
                     self.clear_remote_composer(window, cx);
                 }
-                return;
-            }
-            if !self.remote_files.is_empty()
-                || (!self.images.is_empty() && self.remote_destination.is_some())
-            {
-                self.attachment_error(
-                    "Switch back to the selected computer or remove its attachments.",
-                    cx,
-                );
                 return;
             }
             // Native commands neither need metadata discovery nor activate a conversation.
@@ -369,7 +360,7 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dashboard_pending {
+        if self.dashboard_pending || self.attachment_blocked(cx) {
             return;
         }
         if self.transcript_only() {

@@ -560,12 +560,77 @@ impl Fleet {
     }
     pub(crate) fn attachment_destination(&self) -> Option<String> {
         let key = self.selected.as_ref()?;
+        self.attachment_destination_for(key)
+    }
+
+    fn attachment_destination_for(&self, key: &str) -> Option<String> {
         let t = &self.choices.get(key)?.target;
         Some(format!(
             "{key}\0{}\0{:?}\0{}\0{}",
             t.generation, t.local_workspace, t.project, t.checkout
         ))
     }
+    // Resolve a saved binding against the live inventory. Never treat the
+    // machine key or paths embedded in a stale binding as a display name.
+    fn attachment_computer(&self, key: Option<&str>, cx: &App) -> Option<String> {
+        let Some(key) = key else {
+            return (!local::enabled()).then(|| "This computer".to_owned());
+        };
+        let client = self.clients.get(key)?.read(cx);
+        let choice = self.choices.get(key)?;
+        if !client.online
+            || client.awaiting_workspace()
+            || client.access < Access::Agents
+            || client.draft.is_some()
+            || choice.target.generation.is_empty()
+            || choice.target.generation != client.state.generation
+            || !choice.available(&client.state)
+            || (key != local::KEY && !self.service.read(cx).host.book.hosts.contains_key(key))
+        {
+            return None;
+        }
+        Some(self.name(key, cx))
+    }
+
+    pub(crate) fn attachment_computers(
+        &self,
+        source: Option<&str>,
+        cx: &App,
+    ) -> Option<(String, String)> {
+        let origin = match source {
+            Some(binding) => {
+                let (key, _) = binding.split_once('\0')?;
+                if self.attachment_destination_for(key)?.as_str() != binding {
+                    return None;
+                }
+                Some(key)
+            }
+            None => None,
+        };
+        if origin == self.selected.as_deref() {
+            return None;
+        }
+        let before = self.attachment_computer(origin, cx)?;
+        let after = self.attachment_computer(self.selected.as_deref(), cx)?;
+        (before != after).then_some((before, after))
+    }
+
+    pub(crate) fn restore_attachment_computer(
+        &mut self,
+        source: Option<&str>,
+        expected: &(String, String),
+        cx: &mut Context<Self>,
+    ) {
+        if self.attachment_computers(source, cx).as_ref() != Some(expected) {
+            return;
+        }
+        self.selected =
+            source.and_then(|binding| binding.split_once('\0').map(|(key, _)| key.to_owned()));
+        self.note.clear();
+        self.prepare_models(cx);
+        cx.notify();
+    }
+
     pub(crate) fn submit(
         &mut self,
         draft: RemoteDraft,
@@ -995,11 +1060,8 @@ fn destinations(k: &str, panel: &Machines, choice: &Choice) -> Vec<Picker> {
     specs
 }
 
-pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
-    let Some(hub) = fleet(cx) else { return vec![] };
-    let f = hub.read(cx);
-
-    let key = f.selected.clone();
+fn computer_picker(f: &Fleet, cx: &App) -> Picker {
+    let key = &f.selected;
     let mut pcs = if local::enabled() {
         Vec::new()
     } else {
@@ -1032,13 +1094,114 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
     let name = key
         .as_ref()
         .map_or_else(|| "This computer".to_owned(), |k| f.name(k, cx));
-    let mut controls = vec![Picker {
+    Picker {
         id: "computer-choice",
         glyph: "laptop",
         label: name,
         items: pcs,
     }
-    .render(hub.clone(), w, cx)];
+}
+
+pub(crate) fn offline_notice(w: &mut Window, cx: &mut App) -> Option<gpui::Div> {
+    use crate::views::status::{compact_notice, StatusKind};
+    let hub = fleet(cx)?;
+    let f = hub.read(cx);
+    let key = f.selected.clone()?;
+    let panel = f.clients.get(&key);
+    let mut actions = Vec::new();
+    let (kind, title, description) = if let Some(panel) = panel {
+        let client = panel.read(cx);
+        if client.online {
+            return None;
+        }
+        if client.monitor.is_some() && client.phase == LinkPhase::Recovering {
+            let panel = panel.clone();
+            let hub = hub.clone();
+            let expected = key.clone();
+            let label = if key == local::KEY {
+                "Retry local server"
+            } else {
+                "Reconnect"
+            };
+            actions.push(
+                components::notice_action("home-reconnect", label, true, w, cx)
+                    .debug_selector(|| "home-reconnect".into())
+                    .on_click(move |_, w, cx| {
+                        let f = hub.read(cx);
+                        if f.selected.as_ref() != Some(&expected)
+                            || f.clients.get(&expected) != Some(&panel)
+                        {
+                            return;
+                        }
+                        panel.update(cx, |p, cx| {
+                            if !p.online && p.phase == LinkPhase::Recovering && p.monitor.is_some()
+                            {
+                                if let Err(error) = p.action(Ui::Retry, w, cx) {
+                                    p.status = error.to_string();
+                                }
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+        let name = f.name(&key, cx);
+        let details = (!client.status.is_empty()
+            && !matches!(
+                client.status.as_str(),
+                "Reconnecting…" | "Waiting for the local Grove server…"
+            ))
+        .then(|| client.status.clone());
+        match client.phase {
+            LinkPhase::Connecting | LinkPhase::Syncing => return None,
+            LinkPhase::Recovering if key == local::KEY => (
+                StatusKind::Failed,
+                "Local server unavailable".into(),
+                details,
+            ),
+            LinkPhase::Recovering => (StatusKind::Failed, format!("{name} is offline"), details),
+            LinkPhase::Denied => (
+                StatusKind::Failed,
+                format!("Access denied on {name}"),
+                details,
+            ),
+        }
+    } else {
+        (StatusKind::Failed, "Computer removed".into(), None)
+    };
+    let picker = computer_picker(f, cx);
+    let selected = f.selected.clone();
+    actions.push(
+        components::notice_action("home-choose-computer", "Choose computer", false, w, cx)
+            .debug_selector(|| "home-choose-computer".into())
+            .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, w, _| {
+                let mut menu =
+                    components::dropdown_menu(menu, w).check_side(gpui_component::Side::Right);
+                for item in picker.rows(&hub, &selected) {
+                    menu = menu.item(item);
+                }
+                menu.scrollable(false)
+            })
+            .into_any_element(),
+    );
+    Some(compact_notice(
+        "home-offline",
+        kind,
+        title,
+        description,
+        actions,
+        w,
+        cx,
+    ))
+}
+
+pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
+    let Some(hub) = fleet(cx) else { return vec![] };
+    let f = hub.read(cx);
+
+    let key = f.selected.clone();
+    let mut controls = vec![computer_picker(f, cx).render(hub.clone(), w, cx)];
     let Some(k) = key else { return controls };
     let f = hub.read(cx);
     let browsing = f.clients.get(&k).is_some_and(|p| {
@@ -1049,10 +1212,15 @@ pub(crate) fn controls(w: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
                 || p.draft.is_some()
                 || (k == local::KEY && f.loading_local_models))
     });
+    // Offline and removed computer notices have their own Home row.
+    let in_tray = f.clients.get(&k).is_some_and(|p| {
+        let p = p.read(cx);
+        p.online || matches!(p.phase, LinkPhase::Connecting | LinkPhase::Syncing)
+    });
     let err = f
         .ready(cx)
         .err()
-        .filter(|_| !browsing)
+        .filter(|_| !browsing && in_tray)
         .map(|e| e.to_string());
     let note = if !f.note.is_empty() {
         Some(f.note.clone())
@@ -1313,6 +1481,41 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn home_offline_notice_tracks_the_selected_computer(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::views::shell::tests::init);
+        let (_shell, cx) = cx.add_window_view(Shell::new);
+        cx.update(|w, cx| {
+            let hub = fleet(cx).unwrap();
+            let service = hub.read(cx).service.clone();
+            let panel = cx.new(|cx| Machines::new(service, false, w, cx));
+            panel.update(cx, |p, _| {
+                p.key = "qa".into();
+                p.online = false;
+                p.phase = LinkPhase::Recovering;
+                p.monitor = Some(client::Handle(std::sync::Arc::default()));
+            });
+            hub.update(cx, |f, _| {
+                f.clients.insert("qa".into(), panel.clone());
+                f.selected = Some("qa".into());
+            });
+            assert!(offline_notice(w, cx).is_some());
+            // The same failure must not be appended to the destination controls.
+            assert_eq!(controls(w, cx).len(), 1);
+            panel.update(cx, |p, _| p.online = true);
+            assert!(offline_notice(w, cx).is_none());
+            panel.update(cx, |p, _| {
+                p.online = false;
+                p.phase = LinkPhase::Denied;
+            });
+            assert!(offline_notice(w, cx).is_some());
+            hub.update(cx, |f, _| {
+                f.selected = None;
+            });
+            assert!(offline_notice(w, cx).is_none());
+        });
+    }
 
     #[gpui::test]
     fn connected_home_leads_with_available_tools_and_rechecks_access(

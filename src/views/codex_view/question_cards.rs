@@ -236,7 +236,7 @@ impl CodexView {
             self.question_drafts.insert(
                 key,
                 QuestionGroupDraft {
-                    collapsed: false,
+                    collapsed: true,
                     body_scroll: gpui::ScrollHandle::new(),
                     scroll_hint: std::rc::Rc::default(),
                     activity_anchor: request_anchor::RequestAnchor::new(
@@ -854,7 +854,7 @@ impl CodexView {
         } else {
             "Answer needed"
         };
-        let mut group = div()
+        let group = div()
             .id(("agent-question-group", request_index))
             .debug_selector(move || {
                 if request_index == 0 {
@@ -872,7 +872,47 @@ impl CodexView {
             .w_full()
             .min_w_0()
             .flex()
-            .flex_col()
+            .flex_col();
+        if collapsed {
+            let action = crate::views::components::notice_action(
+                ("question-disclosure", request_index),
+                if reviewing {
+                    "Review response"
+                } else {
+                    "View question"
+                },
+                true,
+                window,
+                cx,
+            )
+            .with_focus_handle(draft.activity_anchor.focus.clone())
+            .debug_selector(move || format!("question-disclosure-{request_index}"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.disclose_question(&click_key, false, window, cx);
+            }));
+            let (prompt, _) = prompt_parts(&request.questions[page]);
+            let title = if count > 1 {
+                format!("{provider} has {count} questions")
+            } else if !prompt.is_empty() && prompt.chars().count() <= 120 && !prompt.contains('\n')
+            {
+                match state.interaction_agent(&request.id) {
+                    Some(agent) => format!("{agent}: {prompt}"),
+                    None => prompt.to_owned(),
+                }
+            } else {
+                format!("{provider} needs your input")
+            };
+            return group.child(status::compact_notice(
+                format!("question-notice-{request_index}"),
+                StatusKind::Answer,
+                title,
+                None,
+                vec![action.into_any_element()],
+                window,
+                cx,
+            ));
+        }
+        let mut group = group
             .rounded_t(rpx(crate::views::tokens::RADIUS_PANEL))
             .border_1()
             .border_b_0()
@@ -883,9 +923,8 @@ impl CodexView {
                     .px(rpx(inset))
                     .py(rpx(padding))
                     .flex_shrink_0()
-                    .when(!collapsed, |header| {
-                        header.border_b_1().border_color(c::BORDER_SOFT())
-                    })
+                    .border_b_1()
+                    .border_color(c::BORDER_SOFT())
                     .flex()
                     .items_center()
                     .gap(rpx(SPACE_LG))
@@ -896,7 +935,7 @@ impl CodexView {
                         )
                         .track_focus(&draft.activity_anchor.focus)
                         .debug_selector(move || format!("question-disclosure-{request_index}"))
-                        .aria_expanded(!collapsed)
+                        .aria_expanded(true)
                         .flex_1()
                         .min_w_0()
                         .h_auto()
@@ -904,11 +943,7 @@ impl CodexView {
                         .justify_start()
                         .gap(rpx(SPACE_SM))
                         .focus_visible(|style| style.bg(c::BG_HOVER()))
-                        .child(crate::icons::icon(
-                            if collapsed { "chev-right" } else { "chev-down" },
-                            ICON_SM,
-                            c::FG_DIM(),
-                        ))
+                        .child(crate::icons::icon("chev-down", ICON_SM, c::FG_DIM()))
                         .child(
                             div()
                                 .flex_1()
@@ -916,11 +951,7 @@ impl CodexView {
                                 .flex()
                                 .items_center()
                                 .gap(rpx(SPACE_SM))
-                                .when(
-                                    question_width <= QUESTION_NARROW_WIDTH && collapsed,
-                                    |line| line.flex_col().items_start(),
-                                )
-                                .when(!collapsed, gpui::Styled::flex_wrap)
+                                .flex_wrap()
                                 .child(
                                     status::label(
                                         format!("question-status-{request_index}"),
@@ -934,81 +965,66 @@ impl CodexView {
                                     .text_size(rpx(crate::views::tokens::TEXT_BODY))
                                     .font_weight(gpui::FontWeight::SEMIBOLD),
                                 )
-                                .when(!collapsed, |line| {
-                                    line.child(
-                                        div()
-                                            .ml(rpx(SPACE_SM))
-                                            .pl(rpx(SPACE_LG))
-                                            .border_l_1()
-                                            .border_color(c::BORDER())
-                                            .child(crate::icons::icon(
-                                                provider_icon,
-                                                ICON_SM,
-                                                c::FG_DIM(),
-                                            )),
-                                    )
-                                })
+                                .child(
+                                    div()
+                                        .ml(rpx(SPACE_SM))
+                                        .pl(rpx(SPACE_LG))
+                                        .border_l_1()
+                                        .border_color(c::BORDER())
+                                        .child(crate::icons::icon(
+                                            provider_icon,
+                                            ICON_SM,
+                                            c::FG_DIM(),
+                                        )),
+                                )
                                 .child(
                                     div()
                                         .min_w_0()
                                         .max_w_full()
                                         .truncate()
                                         .text_size(rpx(TEXT_SMALL))
-                                        .text_color(if collapsed { c::FG() } else { c::FG_DIM() })
-                                        .child(if collapsed {
-                                            prompt.to_owned()
-                                        } else {
-                                            provider.to_owned()
-                                        }),
+                                        .text_color(c::FG_DIM())
+                                        .child(provider.to_owned()),
                                 ),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.disclose_question(&click_key, !collapsed, window, cx);
+                            this.disclose_question(&click_key, true, window, cx);
                         }))
                         .on_key_down(cx.listener(
                             move |this, event, window, cx| {
                                 if action_key(event) {
-                                    this.disclose_question(&keyboard_key, !collapsed, window, cx);
+                                    this.disclose_question(&keyboard_key, true, window, cx);
                                     window.prevent_default();
                                     cx.stop_propagation();
                                 }
                             },
                         )),
                     )
-                    .when(!collapsed, |header| {
-                        header.child(
-                            transcript_action(
-                                gpui::SharedString::from(format!(
-                                    "questions-cancel-{request_index}"
-                                )),
-                                if question_width <= QUESTION_NARROW_WIDTH {
-                                    "Cancel"
-                                } else {
-                                    "Cancel questions"
-                                },
-                                false,
-                                window,
-                                cx,
-                            )
-                            .icon(
-                                gpui_component::Icon::default()
-                                    .path("icons/close.svg")
-                                    .size(rpx(ICON_SM)),
-                            )
-                            .h(rpx(QUESTION_ACTION_HEIGHT))
-                            .disabled(submitting)
-                            .debug_selector(move || format!("questions-cancel-{request_index}"))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.answer_questions(&cancel_key, cancel_id.clone(), true, cx);
-                                },
-                            )),
+                    .child(
+                        transcript_action(
+                            gpui::SharedString::from(format!("questions-cancel-{request_index}")),
+                            if question_width <= QUESTION_NARROW_WIDTH {
+                                "Cancel"
+                            } else {
+                                "Cancel questions"
+                            },
+                            false,
+                            window,
+                            cx,
                         )
-                    }),
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path("icons/close.svg")
+                                .size(rpx(ICON_SM)),
+                        )
+                        .h(rpx(QUESTION_ACTION_HEIGHT))
+                        .disabled(submitting)
+                        .debug_selector(move || format!("questions-cancel-{request_index}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer_questions(&cancel_key, cancel_id.clone(), true, cx);
+                        })),
+                    ),
             );
-        if collapsed {
-            return group;
-        }
         let hint_state = draft.scroll_hint.clone();
         let hint = hint_state.get();
         let scroll = draft.body_scroll.clone();

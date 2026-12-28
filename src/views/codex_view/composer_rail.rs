@@ -2,16 +2,16 @@
 
 use super::{
     action_key, active_turn_redirect_available, attachment_preview, c, codex,
-    collapsed_draft_preview, composer_icon, composer_placeholder, composer_tray,
-    composer_tray_inset, context_meter, form_action, rpx, Action, Cell, CodexView, ComposerMenu,
-    ComposerPlacement, Disableable, Input, Rc, StatusKind, APPROVAL_TRAY_VIEWPORT_SHARE,
-    CHAT_MAX_W, COMPOSER_MIN_H, DASHBOARD_COMPOSER_MIN_H, NEXT_REPLY_POSITION_W,
-    QUESTION_PANEL_MAX_H, STEER_DESCRIPTION,
+    collapsed_draft_preview, composer_icon, composer_placeholder, context_meter, form_action, rpx,
+    Action, Cell, CodexView, ComposerMenu, ComposerPlacement, Disableable, Input, Rc, StatusKind,
+    APPROVAL_TRAY_VIEWPORT_SHARE, CHAT_MAX_W, COMPOSER_MIN_H, DASHBOARD_COMPOSER_MIN_H,
+    NEXT_REPLY_POSITION_W, QUESTION_PANEL_MAX_H, STEER_DESCRIPTION,
 };
 use crate::views::tokens::{
-    CHROME_CONTROL_H, ICON_MD, ICON_SM, MOTION_BASE_MS, OPACITY_DISABLED, RADIUS_GROUP,
-    RADIUS_PANEL, SPACE_2XL, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_MICRO, TEXT_SMALL,
+    CHROME_CONTROL_H, ICON_MD, ICON_SM, MOTION_BASE_MS, OPACITY_DISABLED, RADIUS_GROUP, SPACE_2XL,
+    SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_MICRO, TEXT_SMALL,
 };
+use crate::views::{components::notice_action, status::compact_notice};
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
     Styled,
@@ -58,12 +58,27 @@ impl CodexView {
         let launching = self.remote_target.as_ref().is_some_and(|t| t.session == 0);
         let busy = state.status.busy();
         let stopping = busy && self.interrupt_requested_for_turn.is_some();
-        let session_notice = self.session_notice(false, state, window, cx);
-        let (notice_above, notice_below) = if self.dashboard_tray.is_some() {
-            (None, session_notice)
+        let notice_above = self.session_notice(state, window, cx);
+        let tool_notice = self.tool_notice(state, window, cx);
+        let both = self.attachment_blocked(cx) && tool_notice.is_some();
+        if !both {
+            self.expanded.remove("attachment-tools");
+        }
+        let show_tools = both && self.expanded.contains("attachment-tools");
+        let other = both.then(|| {
+            notice_action("notice-other", "1 more", false, window, cx)
+                .debug_selector(|| "notice-other".into())
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.toggle_expansion("attachment-tools", cx)),
+                )
+                .into_any_element()
+        });
+        let attachment_notice = if show_tools {
+            None
         } else {
-            (session_notice, None)
+            self.attachment_notice(other, window, cx)
         };
+        let tool_notice = tool_notice.filter(|_| !both || show_tools);
         let controls_attached = notice_above.is_some();
         let has_questions = !state.questions.is_empty();
         let has_controls =
@@ -72,7 +87,7 @@ impl CodexView {
         let session_review = if state.plan_ready() {
             None
         } else {
-            self.session_review(status_attached, state, window, cx)
+            self.session_review(state, window, cx)
         };
         let has_review = session_review.is_some();
         let lower_attached = status_attached || has_review;
@@ -93,12 +108,11 @@ impl CodexView {
         let mut agent_controls = if has_controls {
             const QUESTION_FORM_MAX_H: f32 = 450.;
             const QUESTION_LIST_MAX_H: f32 = 620.;
-            let inset = composer_tray_inset(window);
+
             let pane_width = f32::from(self.transcript_bounds.get().size.width)
                 / (f32::from(window.rem_size()) / crate::zoom::REM_BASE);
             let gutter = if has_minimap { CHROME_CONTROL_H } else { 0. };
-            let width =
-                (pane_width - gutter - 2. * content_inset).clamp(0., CHAT_MAX_W) - 2. * inset;
+            let width = (pane_width - gutter - 2. * content_inset).clamp(0., CHAT_MAX_W);
             let cap = if !has_questions {
                 QUESTION_PANEL_MAX_H
             } else if width <= super::question_cards::QUESTION_NARROW_WIDTH {
@@ -125,55 +139,12 @@ impl CodexView {
                     .flex()
                     .flex_col()
                     .gap(rpx(SPACE_LG))
-                    .mx(rpx(inset))
                     .children(questions)
-                    .when(command_approvals, |tray| {
+                    .when(!state.approvals.is_empty(), |tray| {
                         tray.child(self.approval_panel(state, window, cx))
                     })
-                    .when(!state.approvals.is_empty() && !command_approvals, |tray| {
-                        tray.child(
-                            composer_tray(window)
-                                .rounded_none()
-                                .mx_0()
-                                .mb_0()
-                                .pb(rpx(SPACE_LG))
-                                .when(!controls_attached, |panel| {
-                                    panel.rounded_t(rpx(RADIUS_PANEL))
-                                })
-                                .child(self.status_card_header(
-                                    "approval-status-disclosure",
-                                    "Approval needed",
-                                    StatusKind::NeedsInput,
-                                    cx,
-                                ))
-                                .when(
-                                    !self.expanded.contains("approval-status-disclosure"),
-                                    |panel| panel.child(self.approval_panel(state, window, cx)),
-                                ),
-                        )
-                    })
                     .when(!state.elicitations.is_empty(), |tray| {
-                        tray.child(
-                            composer_tray(window)
-                                .rounded_none()
-                                .mx_0()
-                                .mb_0()
-                                .pb(rpx(SPACE_LG))
-                                .rounded_none()
-                                .when(!controls_attached && state.approvals.is_empty(), |panel| {
-                                    panel.rounded_t(rpx(RADIUS_PANEL))
-                                })
-                                .child(self.status_card_header(
-                                    "elicitation-status-disclosure",
-                                    "Input needed",
-                                    StatusKind::NeedsInput,
-                                    cx,
-                                ))
-                                .when(
-                                    !self.expanded.contains("elicitation-status-disclosure"),
-                                    |panel| panel.child(self.elicitation_panel(state, window, cx)),
-                                ),
-                        )
+                        tray.child(self.elicitation_panel(state, window, cx))
                     }),
             )
         } else {
@@ -181,6 +152,8 @@ impl CodexView {
         };
         // Keep pending questions flush with the writing surface even when
         // queued messages or suggestions appear above it.
+        let folded_questions =
+            has_questions && self.question_drafts.values().all(|draft| draft.collapsed);
         let question_tray = if has_questions {
             agent_controls.take()
         } else {
@@ -202,14 +175,17 @@ impl CodexView {
             .flex()
             .flex_wrap()
             .gap(rpx(SPACE_LG));
-        if preparing_images {
-            attachments = attachments.child(
-                div()
-                    .text_size(rpx(TEXT_SMALL))
-                    .text_color(c::FG_DIM())
-                    .child("Preparing images…"),
-            );
-        }
+        let preparation = preparing_images.then(|| {
+            compact_notice(
+                "session-preparing",
+                StatusKind::Working,
+                "Preparing images…",
+                None,
+                vec![],
+                window,
+                cx,
+            )
+        });
         for (index, preview) in self.previews.iter().enumerate() {
             if let Some(image) = preview.clone() {
                 attachments = attachments.child(
@@ -370,101 +346,137 @@ impl CodexView {
                         | grove_core::codex::SubmissionMode::Steer
                 )
             );
-        let recovery = (!self.recovered_home_drafts.is_empty()).then(|| {
-            form_action(
-                "restore-home-draft",
-                "Restore unsent draft",
-                false,
+        let recovery = self.recovered_home_drafts.last().map(|draft| {
+            let preview = self.expanded.contains("preview-recovery");
+            let preview_action = notice_action(
+                "preview-home-draft",
+                if preview {
+                    "Hide preview"
+                } else {
+                    "Preview draft"
+                },
+                true,
                 window,
                 cx,
             )
-            .icon(
-                gpui_component::Icon::default()
-                    .path("icons/restore.svg")
-                    .size(rpx(ICON_SM)),
-            )
-            .disabled(self.has_unsent_input(cx))
-            .on_click(cx.listener(|this, _, window, cx| {
-                if !this.has_unsent_input(cx) {
-                    if let Some(draft) = this.recovered_home_drafts.pop() {
-                        this.recover_home_draft(&draft, window, cx);
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_expansion("preview-recovery", cx)))
+            .into_any_element();
+            let description = if preview {
+                let text = draft.text.chars().take(240).collect::<String>();
+                format!(
+                    "{} · {} attachments",
+                    text,
+                    draft.selection.images.len() + draft.selection.files.len()
+                )
+            } else {
+                "Your current draft is unchanged.".into()
+            };
+            let restore = notice_action("restore-home-draft", "Restore draft", false, window, cx)
+                .disabled(self.has_unsent_input(cx))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.has_unsent_input(cx) {
+                        if let Some(draft) = this.recovered_home_drafts.pop() {
+                            this.expanded.remove("preview-recovery");
+                            this.recover_home_draft(&draft, window, cx);
+                        }
                     }
-                }
-            }))
+                }))
+                .into_any_element();
+            compact_notice(
+                "draft-recovery",
+                StatusKind::Info,
+                "An earlier draft wasn’t sent",
+                Some(description),
+                vec![preview_action, restore],
+                window,
+                cx,
+            )
         });
         let transfer = pending
             .map(|label| {
-                composer_tray(window)
-                    .id("remote-action-progress")
-                    .debug_selector(|| "remote-action-progress".into())
-                    .role(gpui::Role::Status)
-                    .text_size(rpx(TEXT_SMALL))
-                    .child(
-                        crate::views::status::label(
-                            "remote-action-progress-mark",
-                            StatusKind::Working,
-                            label,
-                            ICON_SM,
-                            cx,
-                        )
-                        .pb(rpx(SPACE_LG)),
-                    )
-                    .into_any_element()
+                compact_notice(
+                    "remote-action-progress",
+                    StatusKind::Working,
+                    label,
+                    None,
+                    vec![],
+                    window,
+                    cx,
+                )
             })
             .or_else(|| {
                 let error = self.remote_failure.clone()?;
-                Some(
-                    composer_tray(window)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(rpx(SPACE_MD))
-                                .pb(rpx(SPACE_LG))
-                                .text_size(rpx(TEXT_SMALL))
-                                .child(
-                                    crate::views::status::label(
-                                        "remote-transfer-error",
-                                        StatusKind::Warning,
-                                        error,
-                                        ICON_SM,
-                                        cx,
-                                    )
-                                    .min_w_0()
-                                    .flex_1(),
-                                )
-                                .when(self.can_retry_remote(cx), |line| {
-                                    line.child(
-                                        form_action("remote-retry", "Retry", false, window, cx)
-                                            .icon(
-                                                gpui_component::Icon::default()
-                                                    .path("icons/refresh.svg")
-                                                    .size(rpx(ICON_SM)),
-                                            )
-                                            .on_click(cx.listener(|this, _, w, cx| {
-                                                this.retry_remote(w, cx);
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    super::super::components::header_control(
-                                        "remote-dismiss",
-                                        "Dismiss transfer error",
-                                    )
-                                    .child(crate::icons::icon("close", ICON_SM, c::FG_DIM()))
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.remote_failure = None;
-                                            this.remote_rejected = None;
-                                            cx.notify();
-                                        },
-                                    )),
-                                ),
-                        )
-                        .into_any_element(),
-                )
+                if self.rejected_oversize_image(cx) {
+                    let image = self.images[0].clone();
+                    let remove = notice_action("remote-remove", "Remove image", true, window, cx)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.rejected_oversize_image(cx) && this.images[0] == image {
+                                this.remove_image(0, window, cx);
+                                this.remote_failure = None;
+                                this.remote_rejected = None;
+                                cx.notify();
+                            }
+                        }));
+                    return Some(compact_notice(
+                        "remote-transfer-error",
+                        StatusKind::Failed,
+                        "Image 1 is too large",
+                        Some("Choose a smaller file and try again.".into()),
+                        vec![remove.into_any_element()],
+                        window,
+                        cx,
+                    ));
+                }
+                let mut actions = vec![];
+                if self.can_retry_remote(cx) {
+                    actions.push(
+                        notice_action("remote-retry", "Retry", true, window, cx)
+                            .on_click(cx.listener(|this, _, w, cx| this.retry_remote(w, cx)))
+                            .into_any_element(),
+                    );
+                }
+                let check_conversation = self.remote_rejected.is_none()
+                    && self.dashboard_tray.is_none()
+                    && !state.saved.items.is_empty();
+                actions.push(
+                    notice_action(
+                        "remote-dismiss",
+                        if check_conversation {
+                            "Check conversation"
+                        } else {
+                            "Dismiss"
+                        },
+                        check_conversation,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if check_conversation {
+                            this.scroll.scroll_to_bottom();
+                        }
+                        this.remote_failure = None;
+                        this.remote_rejected = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                );
+                let unconfirmed = self.remote_rejected.is_none();
+                Some(compact_notice(
+                    "remote-transfer-error",
+                    StatusKind::Failed,
+                    if unconfirmed {
+                        "Delivery not confirmed"
+                    } else {
+                        "Transfer rejected"
+                    },
+                    Some(error),
+                    actions,
+                    window,
+                    cx,
+                ))
             });
-        let draft_disabled = uploading
+        let draft_disabled = self.attachment_blocked(cx)
+            || uploading
             || sending
             || (self.remote.is_some() && conversation.is_none())
             || dashboard_catalog_blocked
@@ -718,9 +730,7 @@ impl CodexView {
                     .when(
                         !collapsed
                             && !previewing_draft
-                            && (preparing_images
-                                || !self.images.is_empty()
-                                || !self.remote_files.is_empty()),
+                            && (!self.images.is_empty() || !self.remote_files.is_empty()),
                         |body| body.child(attachments.mb(rpx(SPACE_LG))),
                     )
                     .children(replies)
@@ -899,8 +909,7 @@ impl CodexView {
                             .flex()
                             .flex_col()
                             .gap(rpx(SPACE_MD))
-                            .when(has_review, gpui::Styled::gap_0)
-
+                            .when_some(dashboard_status, gpui::ParentElement::child)
                             .when_some(notice_above, gpui::ParentElement::child)
                             .when_some(agent_controls, gpui::ParentElement::child)
                             .when_some(session_review, gpui::ParentElement::child)
@@ -908,13 +917,16 @@ impl CodexView {
                             .when_some(choices, gpui::ParentElement::child)
                             .when(!self.queue_motion_rows.is_empty(), |rail| rail.child(queued))
                             .when_some(recovery, gpui::ParentElement::child)
-                            .when_some(dashboard_status, gpui::ParentElement::child)
+                            .when_some(transfer,gpui::ParentElement::child)
+                            .when_some(preparation,gpui::ParentElement::child)
+                            .when_some(tool_notice,gpui::ParentElement::child)
+                            .when_some(attachment_notice,gpui::ParentElement::child)
                             .child(div().w_full().flex().flex_col().flex_shrink_0()
                             .relative()
                             .when_some(home_choices, gpui::ParentElement::child)
-                            .when_some(transfer,gpui::ParentElement::child)
+
                             .children(self.render_reference_preview(composer_attached, window, cx))
-                            .when_some(question_tray, gpui::ParentElement::child)
+                            .when_some(question_tray, |rail, tray| rail.child(tray.when(folded_questions,|tray|tray.mb(rpx(SPACE_LG)))))
                             .child(
                         super::super::components::composer_surface()
                             .relative()
@@ -998,7 +1010,7 @@ impl CodexView {
                                         "Enter to queue"
                                     })))
                             )
-                            .when_some(notice_below, gpui::ParentElement::child)
+
                             ,
                     )
     }

@@ -1,5 +1,19 @@
 use super::*;
 
+pub(super) fn open_compact_request(selector: &'static str, cx: &mut gpui::VisualTestContext) {
+    let action = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing {selector}"));
+    let controls = cx.debug_bounds("agent-controls").unwrap();
+    let composer = cx.debug_bounds("codex-composer").unwrap();
+    assert!(
+        controls.contains(&action.center()) && action.bottom() <= composer.top(),
+        "{selector} {action:?} should be in {controls:?} above {composer:?}"
+    );
+    cx.simulate_click(action.center(), gpui::Modifiers::default());
+    draw(cx);
+}
+
 #[gpui::test]
 fn plan_approval_receipt_discloses_payload_and_opens_exact_revision(cx: &mut gpui::TestAppContext) {
     let (view, cx, _, _) = fixture(cx);
@@ -115,6 +129,7 @@ fn question_grid_reflows_and_preserves_selection_and_context(cx: &mut gpui::Test
         });
         draw(cx);
         draw(cx);
+        open_compact_request("question-disclosure-0", cx);
         let key = view.read_with(cx, |view, cx| {
             question_key(&view.session.read(cx).state, &request)
         });
@@ -175,6 +190,7 @@ fn question_more_moves_the_answer_list_without_moving_the_footer(cx: &mut gpui::
     });
     draw(cx);
     draw(cx);
+    open_compact_request("question-disclosure-0", cx);
     let more = cx.debug_bounds("question-more-0").unwrap();
     let footer = cx.debug_bounds("questions-submit-0").unwrap();
     cx.simulate_click(more.center(), gpui::Modifiers::default());
@@ -226,6 +242,7 @@ fn extended_number_and_text_questions_render_defaults_validate_and_cancel(
         });
     });
     draw(cx);
+    open_compact_request("question-disclosure-0", cx);
     assert!(cx.debug_bounds("question-input-0-0").is_some());
     assert!(cx.debug_bounds("question-input-0-1").is_none());
     for (action, value) in [
@@ -439,11 +456,16 @@ fn pending_questions_stay_pinned_through_streaming_scrolling_and_collapse(
             cx.simulate_click(bounds.center(), gpui::Modifiers::default());
             draw(cx);
         };
+        assert!(cx.debug_bounds("question-row-0-0").is_none());
+        open_compact_request("question-disclosure-0", cx);
         click("question-option-0-0-1", cx);
         let panel = cx.debug_bounds("agent-questions").unwrap();
         let composer = cx.debug_bounds("codex-composer").unwrap();
         assert_eq!(panel.bottom(), composer.top());
-        assert!(panel.left() > composer.left() && panel.right() < composer.right());
+        assert_eq!(
+            (panel.left(), panel.right()),
+            (composer.left(), composer.right())
+        );
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.session.update(cx, |session, cx| {
@@ -492,8 +514,11 @@ fn pending_questions_stay_pinned_through_streaming_scrolling_and_collapse(
         assert!(cx.debug_bounds("question-row-0-0").is_none());
         let folded = cx.debug_bounds("agent-questions").unwrap();
         assert!(folded.size.height < panel.size.height);
-        assert_eq!(folded.bottom(), composer.top());
+        assert_eq!(folded.bottom() + gpui::px(SPACE_LG), composer.top());
         cx.simulate_keystrokes("space");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("space").unwrap(),
+        });
         draw(cx);
         assert_eq!(cx.debug_bounds("agent-questions").unwrap(), panel);
         click("question-disclosure-0", cx);
@@ -559,6 +584,7 @@ fn wrapped_question_actions_fit_the_pinned_panel_in_draft_and_review(
                 });
             });
             draw(cx);
+            open_compact_request("question-disclosure-0", cx);
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
                     let key = question_key(&view.session.read(cx).state, &request);
@@ -639,6 +665,7 @@ fn long_question_actions_and_receipts_stay_above_the_composer(cx: &mut gpui::Tes
             });
         });
         draw(cx);
+        open_compact_request("question-disclosure-0", cx);
         let key = view.read_with(cx, |view, cx| {
             question_key(&view.session.read(cx).state, &request)
         });
@@ -861,6 +888,8 @@ fn question_review_keeps_all_types_and_request_local_edits_for_both_providers(
             });
         });
         draw(cx);
+        open_compact_request("question-disclosure-1", cx);
+        open_compact_request("question-disclosure-0", cx);
         for index in 0..5 {
             for (row, selector) in [
                 "question-row-0-0",
@@ -961,6 +990,7 @@ fn question_pager_preserves_custom_drafts_and_edits_the_selected_review_row(
             });
         });
         draw(cx);
+        open_compact_request("question-disclosure-0", cx);
         let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
             let bounds = cx
                 .debug_bounds(selector)
@@ -1062,6 +1092,7 @@ fn grouped_questions_preserve_drafts_and_submit_all_answers(cx: &mut gpui::TestA
         });
     });
     draw(cx);
+    open_compact_request("question-disclosure-0", cx);
     cx.simulate_resize(gpui::size(gpui::px(600.0), gpui::px(480.0)));
     draw(cx);
     let composer = cx.debug_bounds("codex-composer").unwrap();
@@ -1208,6 +1239,8 @@ fn pending_approval_buttons_are_visible_and_clicks_emit_one_typed_response(
                 });
             });
             draw(cx);
+            assert!(cx.debug_bounds("approval-0-0").is_none());
+            open_compact_request("approval-review-0", cx);
             // Provider approval trays intentionally scroll within a bounded
             // area; reveal each action before checking visibility and routing.
             let controls = cx.debug_bounds("agent-controls").unwrap();
@@ -1329,10 +1362,9 @@ fn command_approval_inspection_keeps_decisions_available_and_routes_decline(
             });
         });
         draw(cx);
-        assert!(cx.debug_bounds("approval-inspection-0").is_none());
-        let inspect = cx.debug_bounds("approval-inspect-0").unwrap();
-        cx.simulate_click(inspect.center(), gpui::Modifiers::default());
-        draw(cx);
+        assert!(cx.debug_bounds("approval-0-0").is_none());
+        open_compact_request("approval-review-0", cx);
+
         let details = cx.debug_bounds("approval-inspection-0").unwrap();
         let controls = cx.debug_bounds("agent-controls").unwrap();
         let allow = cx.debug_bounds("approval-0-0").unwrap();
@@ -1482,9 +1514,12 @@ fn approval_edits_are_explicit_and_url_completion_is_separate(cx: &mut gpui::Tes
         });
     });
     draw(cx);
+    open_compact_request("elicitation-review-0", cx);
+    assert!(cx.debug_bounds("approval-review-0").is_some());
+    open_compact_request("approval-review-0", cx);
     assert!(
         actions.try_iter().next().is_none(),
-        "rendering must not accept an approval or complete a browser request"
+        "opening a review must not accept an approval or complete a browser request"
     );
     let key = view.read_with(cx, |view, cx| {
         CodexView::approval_key(&approval, view.session.read(cx).state.interaction_epoch)

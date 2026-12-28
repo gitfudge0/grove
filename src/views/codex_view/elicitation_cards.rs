@@ -10,7 +10,8 @@ use crate::views::tokens::{
     ICON_SM, OPACITY_DISABLED, RADIUS_PANEL, SPACE_2XL, SPACE_3XL, SPACE_LG, SPACE_SM, TEXT_SMALL,
 };
 use gpui::prelude::{
-    FluentBuilder, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
+    FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled,
 };
 use gpui::AppContext as _;
 use gpui::{div, App, Context, Focusable, Window};
@@ -102,6 +103,7 @@ impl CodexView {
             self.elicitation_drafts.insert(
                 key,
                 ElicitationDraft {
+                    review_open: false,
                     activity_anchor: request_anchor::RequestAnchor::new(
                         &self.agent_controls_scroll,
                         cx,
@@ -326,6 +328,38 @@ impl CodexView {
                 || request.server_name.clone(),
                 |agent| format!("{agent} · {}", request.server_name),
             );
+            if !draft.review_open {
+                let review = crate::views::components::notice_action(
+                    gpui::SharedString::from(format!("elicitation-review-{request_index}")),
+                    "View request",
+                    true,
+                    window,
+                    cx,
+                )
+                .with_focus_handle(draft.activity_anchor.focus.clone())
+                .debug_selector(move || format!("elicitation-review-{request_index}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(draft) = this.elicitation_drafts.get_mut(&key) {
+                        draft.review_open = true;
+                        draft.activity_anchor.focus.focus(window, cx);
+                        cx.notify();
+                    }
+                }));
+                panel = panel.child(
+                    status::compact_notice(
+                        format!("elicitation-notice-{request_index}"),
+                        StatusKind::NeedsInput,
+                        format!("{source} needs your input"),
+                        None,
+                        vec![review.into_any_element()],
+                        window,
+                        cx,
+                    )
+                    .id(("elicitation-compact", request_index))
+                    .anchor_scroll(Some(draft.activity_anchor.scroll.clone())),
+                );
+                continue;
+            }
             let mut group = div()
                 .id(("agent-elicitation", request_index))
                 .track_focus(&draft.activity_anchor.focus)

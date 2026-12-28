@@ -386,12 +386,14 @@ struct ElicitationFieldDraft {
     _subscription: Subscription,
 }
 struct ElicitationDraft {
+    review_open: bool,
     activity_anchor: request_anchor::RequestAnchor,
     fields: Vec<ElicitationFieldDraft>,
     submitting: bool,
 }
 
 struct ApprovalDraft {
+    review_open: bool,
     activity_anchor: request_anchor::RequestAnchor,
     input: Entity<InputState>,
     feedback: Entity<InputState>,
