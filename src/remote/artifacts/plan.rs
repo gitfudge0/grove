@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub token: Option<String>,
-    // Separate from workflow authority. Old clients see a read-only document.
+    // Separate from workflow authority, even when both actions are available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotation_token: Option<String>,
     pub revision: String,
@@ -131,7 +131,7 @@ pub(crate) fn metadata(
                 return None;
             }
             return Some(Plan {
-                annotation_token: None,
+                annotation_token: Some(artifact_token(reference)),
                 controls: None,
                 token: Some(change_token(reference, &doc)),
                 revision: doc.snapshot().fingerprint.clone(),
@@ -146,7 +146,7 @@ pub(crate) fn metadata(
         .find(|r| r.publication.as_ref() == Some(reference))?;
     let actionable = access >= Access::Agents && current(saved, plan);
     Some(Plan {
-        annotation_token: None,
+        annotation_token: actionable.then(|| artifact_token(reference)),
         controls: if actionable {
             controls(saved, plan)
         } else {
@@ -156,6 +156,18 @@ pub(crate) fn metadata(
         revision: plan.document.revision_id.clone(),
         change: None,
     })
+}
+
+pub(crate) fn can_annotate_workflow(saved: &SavedSession, reference: &Reference) -> bool {
+    if let Some(plan) = saved
+        .rich_plans
+        .revisions
+        .iter()
+        .find(|r| r.publication.as_ref() == Some(reference))
+    {
+        return current(saved, plan);
+    }
+    grove_core::artifacts::current_change(saved, reference).is_some()
 }
 
 // Called only after reading a non-workflow publication with verified provenance.
@@ -187,28 +199,67 @@ pub(crate) fn artifact_token(reference: &Reference) -> String {
     )
 }
 
-pub(crate) fn annotation_message(saved: &SavedSession, token: &str, text: &str) -> Result<String> {
+pub(crate) fn annotation_message(
+    saved: &SavedSession,
+    access: Access,
+    token: &str,
+    text: &str,
+) -> Result<String> {
     ensure!(
         !text.trim().is_empty() && text.len() <= 65536,
         "Enter a shorter, non-empty review"
     );
+    ensure!(access >= Access::Agents, "Read-only artifact");
     let scope = grove_core::visuals::digest(saved.key.as_bytes());
-    let reference = saved
-        .visuals
-        .iter()
-        .find(|r| r.scope == scope && artifact_token(r) == token)
-        .context("Reopen the artifact in its original session")?;
+    let publications = || {
+        saved.visuals.iter().chain(
+            saved
+                .rich_plans
+                .revisions
+                .iter()
+                .filter_map(|plan| plan.publication.as_ref()),
+        )
+    };
+    let matches = |r: &&Reference| r.scope == scope && artifact_token(r) == token;
+    // The host can publish a verified change just before the provider saves
+    // its receipt. Resolve that short-lived case through the same catalog as Open.
+    let retained;
+    let reference = if let Some(r) = publications().find(matches) {
+        r
+    } else {
+        ensure!(
+            access == Access::Development,
+            "Reopen the original artifact"
+        );
+        retained = grove_core::artifacts::remote_artifacts(saved, true);
+        retained
+            .iter()
+            .filter_map(|a| a.published_reference())
+            .find(matches)
+            .context("Reopen the artifact in its original session")?
+    };
     let (_, workflow) =
         grove_core::visuals::read_with_provenance(reference).map_err(anyhow::Error::msg)?;
-    ensure!(!workflow, "Use the workflow's own feedback controls");
+    if workflow {
+        ensure!(
+            metadata(saved, reference, access)
+                .and_then(|m| m.annotation_token)
+                .as_deref()
+                == Some(token),
+            "Reopen the latest artifact with permission to comment"
+        );
+    } else {
+        ensure!(
+            saved.visuals.contains(reference),
+            "Reopen the original artifact"
+        );
+    }
     let mut title = reference.title.clone();
     if title
         .rsplit_once(" · Revision ")
         .is_none_or(|(_, n)| n.parse::<usize>().is_err())
     {
-        let position = saved
-            .visuals
-            .iter()
+        let position = publications()
             .filter(|r| r.visual_id == reference.visual_id)
             .position(|r| r == reference)
             .unwrap_or_default()
@@ -346,6 +397,16 @@ mod tests {
             let row = super::super::row(&inventory[0], &saved).unwrap();
             assert_eq!(row.anchor, Some(anchor("answer")));
             let current = metadata(&saved, &reference, Access::Agents).unwrap();
+            assert!(can_annotate_workflow(&saved, &reference));
+            assert_eq!(current.annotation_token, Some(artifact_token(&reference)));
+            assert_ne!(current.annotation_token, current.token);
+            assert!(metadata(&saved, &reference, Access::View)
+                .unwrap()
+                .annotation_token
+                .is_none());
+            assert!(Command::Approve
+                .action(&saved, current.annotation_token.as_deref().unwrap())
+                .is_err());
             let controls = current.controls.as_ref().unwrap();
             assert!(controls.approve && controls.feedback && !controls.change_decisions);
             assert!(metadata(&saved, &reference, Access::View)
@@ -420,6 +481,11 @@ mod tests {
             newer.document.revision_id = "r2".into();
             newer.publication.as_mut().unwrap().publication_id = "publication2".into();
             saved.rich_plans.revisions.push(newer);
+            assert!(!can_annotate_workflow(&saved, &reference));
+            assert!(metadata(&saved, &reference, Access::Agents)
+                .unwrap()
+                .annotation_token
+                .is_none());
             assert!(metadata(&saved, &reference, Access::Agents)
                 .unwrap()
                 .controls
@@ -467,11 +533,11 @@ fn annotation_tokens_require_the_owned_publication_and_agent_access() {
         let control = annotation_metadata(&saved, &reference, Access::Agents).unwrap();
         assert!(control.token.is_none());
         let token = control.annotation_token.unwrap();
-        assert!(annotation_message(&saved, &token, "  ").is_err());
+        assert!(annotation_message(&saved, Access::Agents, &token, "  ").is_err());
         assert!(Command::Approve.action(&saved, &token).is_err());
         saved.visuals[0].revision_id = "r2".into();
         assert_ne!(token, artifact_token(&saved.visuals[0]));
-        assert!(annotation_message(&saved, &token, "Review").is_err());
+        assert!(annotation_message(&saved, Access::Agents, &token, "Review").is_err());
         saved.key = "fork".into();
         assert!(annotation_metadata(&saved, &saved.visuals[0], Access::Agents).is_none());
     }

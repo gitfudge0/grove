@@ -1381,7 +1381,7 @@ impl Host {
                         Op::Plan(token, command) => {
                             ensure!(grant.access>=Access::Agents && snap.saved.cwd==t.checkout,"Session unavailable");
                             if let artifacts::plan::Command::Annotation(text) = command {
-                                let message = artifacts::plan::annotation_message(&snap.saved, &token, &text)?;
+                                let message = artifacts::plan::annotation_message(&snap.saved, grant.access, &token, &text)?;
                                 return session.project_prompt(message, cx).map(|_| ()).map_err(anyhow::Error::msg);
                             }
                             let action = command.action(&snap.saved, &token)?;

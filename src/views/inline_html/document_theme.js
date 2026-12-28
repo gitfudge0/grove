@@ -2,7 +2,7 @@
 // the reader's choice on reduced-motion updates or repeated renders.
 (theme => {
     const root = document.documentElement;
-    if (!document.querySelector('meta[name="grove-document-layout"][content="shared"]')
+    if (!document.querySelector('meta[name="grove-document-layout"][content="shared"], html[data-grove-document-layout="shared"], header[data-document-kind]')
         || root.dataset.groveAppearance === theme) return;
     root.dataset.groveAppearance = theme;
     root.dataset.theme = theme;

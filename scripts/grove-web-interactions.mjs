@@ -308,7 +308,7 @@ async function testArtifactHandoffs({evaluate,until}){
       const previous=testLink.seq
       const action=label=>document.querySelector('#pane button[title="'+label+'"]')
       if('${label}'==='Send feedback'){
-        if(!document.querySelector('.workflowForm'))action('Feedback').click()
+        if(!document.querySelector('.workflowForm'))action('Comment').click()
         const form=document.querySelector('.workflowForm'),input=form.querySelector('textarea')
         input.value=${JSON.stringify(answer)}
         input.dispatchEvent(new Event('input'))
@@ -328,7 +328,7 @@ async function testArtifactHandoffs({evaluate,until}){
   const description={token:'description-r1',change:{markdown:'Description',preview:['example','Proposed body']}}
   const draft=await evaluate('document.querySelector("#draft").value')
   await evaluate('document.querySelector("#draft").value="A separate draft"')
-  await open({token:'pending',controls:{approve:false,feedback:true,decisions:[
+  await open({token:'pending',annotation_token:'pending-comment',controls:{approve:false,feedback:true,decisions:[
     {key:'choice',prompt:'Release?',options:[{id:'pilot',label:'Pilot'}]}, {key:'scope',prompt:'Which team?',options:[]}
   ]}})
   assert(await evaluate(`(()=>{
@@ -337,6 +337,7 @@ async function testArtifactHandoffs({evaluate,until}){
     const before=testLink.seq
     panel.querySelector('[title="Answer decisions"]').click()
     const form=panel.querySelector('form'),review=form.querySelector('.primary')
+    if(!panel.querySelector('[title="Comment"]')||form.querySelector(':scope > textarea'))return false
     if(!review.disabled||form.querySelector('input').checked)return false
     form.querySelector('input').click()
     if(!review.disabled)return false
@@ -357,6 +358,13 @@ async function testArtifactHandoffs({evaluate,until}){
   const [annotationId,annotationCommand]=await submit('Send feedback','Add a label\n\n• Keep it short')
   assert.deepEqual(annotationCommand,['read-comment',{Annotation:'1 comment on 1 target\n\n1. Whole artifact · Whole artifact\n• Add a label\n  \n  • Keep it short'}])
   await reply(annotationId,{Done:'Sent feedback'})
+  for(const workflow of [plan,review,description]){
+    const annotation_token=workflow.token+'-comment'
+    await open({...workflow,annotation_token})
+    const [id,command]=await submit('Send feedback','Check the heading')
+    assert.deepEqual(command,[annotation_token,{Annotation:'1 comment on 1 target\n\n1. Whole artifact · Whole artifact\n• Check the heading'}])
+    await reply(id,{Done:'Sent feedback'})
+  }
   await open(plan)
   assert.equal(await submit('Approve & implement',false),undefined)
   assert.equal(await submit('Send feedback','  '),undefined)

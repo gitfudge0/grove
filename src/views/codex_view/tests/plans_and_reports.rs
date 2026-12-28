@@ -1377,10 +1377,26 @@ fn verify_report_feedback_owner(
         "publication_id":"1".repeat(64),"visual_id":"1".repeat(64),
         "revision_id":"1".repeat(64),"source_digest":"2".repeat(64),"title":"Delivery report",
         "item_id":"tool","turn_id":"report-turn",
-        "presentation":{"mode":mode,"width":1000,"height":840}
+        "presentation":{"mode":if mode == "plan" {"document"} else {mode},"width":1000,"height":840}
     }))
     .unwrap();
-    response.saved.visuals.push(reference.clone());
+    let workflow = mode == "plan";
+    let reference = if workflow {
+        response.saved.rich_plans = serde_json::from_value(json!({"revisions":[{
+            "message_id":"first", "source":"plan", "assets":[],
+            "document":{"schema_version":1,"plan_id":"comments","revision_id":"r1",
+                "title":"Delivery report","markdown":"Release checks"}
+        }]}))
+        .unwrap();
+        grove_core::rich_plan::publish_missing(&mut response.saved);
+        response.saved.rich_plans.revisions[0]
+            .publication
+            .clone()
+            .unwrap()
+    } else {
+        response.saved.visuals.push(reference.clone());
+        reference
+    };
     updates.send(response.clone()).unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(40));
@@ -1389,6 +1405,7 @@ fn verify_report_feedback_owner(
         view.update(cx, |view, cx| {
             view.html.update(cx, |_, cx| {
                 cx.emit(crate::views::inline_html::ReportFeedback {
+                    workflow,
                     reference,
                     text: "Clarify the third result.".into(),
                 });
@@ -1474,6 +1491,13 @@ fn verify_report_feedback_owner(
             .clone()),
         "Keep the separate composer draft"
     );
+}
+
+#[gpui::test]
+fn plan_sidebar_feedback_uses_an_owned_prompt_without_approving(cx: &mut gpui::TestAppContext) {
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        verify_report_feedback_owner(provider, "plan", cx);
+    }
 }
 
 #[gpui::test]

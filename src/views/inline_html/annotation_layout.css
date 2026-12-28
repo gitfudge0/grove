@@ -1,5 +1,8 @@
 /* Preview only. Preserve Contents when the response dock is removed. */
 
+body.document-shared .nw-cbtn {
+  display: none !important;
+}
 body.document-shared {
   padding-bottom: 0;
 }

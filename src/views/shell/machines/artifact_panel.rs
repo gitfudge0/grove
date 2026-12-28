@@ -453,7 +453,8 @@ impl Machines {
                         let lifetime = std::rc::Rc::downgrade(&panel.lifetime);
                         let machines = cx.weak_entity();
                         let target = self.target.clone();
-                        let token = plan.annotation_token.clone().or_else(|| plan.token.clone());
+                        let annotation_token = plan.annotation_token.clone();
+                        let token = plan.token.clone();
                         let root = plan.annotation_token.as_deref().and_then(|token| {
                             let scope = token
                                 .split_once('.')
@@ -477,7 +478,14 @@ impl Machines {
                             annotation_draft: root,
                             draft: panel.drafts.entry(id).or_default().clone(),
                             dispatch: std::rc::Rc::new(move |command, handoff, cx| {
-                                let token = token.clone().ok_or("Read-only plan")?;
+                                let token = match &command {
+                                    crate::remote::artifacts::plan::Command::Annotation(_) => {
+                                        &annotation_token
+                                    }
+                                    _ => &token,
+                                }
+                                .clone()
+                                .ok_or("Read-only artifact")?;
                                 machines
                                     .update(cx, |host, cx| {
                                         if lifetime.upgrade().is_none()

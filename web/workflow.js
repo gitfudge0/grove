@@ -23,14 +23,16 @@ export function setupWorkflow({$,el,button,panelAction,agents,full,key,mutate,re
       box.disabled=true
       error.textContent=''
       try{
-        const result=await mutate({Plan:[token,command]},t,current)
+        const result=await mutate({Plan:[command.Annotation ? plan.annotation_token : token,command]},t,current)
         if(!current()||result.Done==null)return
         if(publish){
           body.replaceChildren(el('p','PR description updated. Reopen the result before making another update.'))
           delete draft.preview
           update.remove()
         }else{
-          drafts.delete(id)
+          if(command.Annotation&&draft.answers.size)draft.comment=''
+          else if(command.Feedback&&draft.comment&&plan.annotation_token)draft.answers.clear()
+          else drafts.delete(id)
           $('panel').close()
           returnToConversation()
         }
@@ -44,14 +46,15 @@ export function setupWorkflow({$,el,button,panelAction,agents,full,key,mutate,re
       bar.hidden=false
       bar.querySelector('button')?.focus()
     }
-    function feedback(){
+    function feedback(answering=false){
+      const questions=answering?decisions:[]
       bar.hidden=true
       const form=el('form',null,'workflowForm')
       body.replaceChildren(form)
-      const action=el('button',decisions.length?'Review response':'Send feedback','primary')
-      const update=()=>action.disabled=decisions.length?
-        decisions.some(d=>!draft.answers.get(d.key)?.value.trim()):!draft.comment.trim()
-      for(const decision of decisions){
+      const action=el('button',questions.length?'Review response':'Send to Session','primary')
+      const update=()=>action.disabled=questions.length?
+        questions.some(d=>!draft.answers.get(d.key)?.value.trim()):!draft.comment.trim()
+      for(const decision of questions){
         const field=el('fieldset')
         field.append(el('legend',decision.prompt))
         function option(label,value,description){
@@ -83,24 +86,25 @@ export function setupWorkflow({$,el,button,panelAction,agents,full,key,mutate,re
         form.append(field)
       }
       const comment=el('textarea')
-      comment.placeholder=decisions.length?'Additional feedback (optional)':'Feedback for this revision'
+      comment.placeholder=questions.length?'Additional feedback (optional)':'Feedback for this revision'
       comment.setAttribute('aria-label',comment.placeholder)
       comment.value=draft.comment
       comment.oninput=()=>{draft.comment=comment.value;update()}
       const footer=el('div',null,'actions')
       footer.append(button('Cancel',hide),action)
-      form.append(comment,footer)
+      if(!answering||!plan.annotation_token)form.append(comment)
+      form.append(footer)
       form.onsubmit=event=>{
         event.preventDefault()
         if(action.disabled)return
-        if(decisions.length)return review()
+        if(questions.length)return review()
         const text=draft.comment.trim()
-        if(plan.change)return send({Change:{Feedback:text}})
         if(plan.annotation_token){
           // Use the desktop's whole-artifact annotation envelope, including
           // indentation so a second paragraph cannot become a new target.
           return send({Annotation:'1 comment on 1 target\n\n1. Whole artifact · Whole artifact\n• '+text.replaceAll('\n','\n  ')})
         }
+        if(plan.change)return send({Change:{Feedback:text}})
         return send({Feedback:{answers:{},response:text}})
       }
       update()
@@ -114,10 +118,10 @@ export function setupWorkflow({$,el,button,panelAction,agents,full,key,mutate,re
         answers[d.key]=(answer.custom?'custom:':'option:')+answer.value
         summary.append(el('strong',d.prompt),el('p',answer.label))
       }
-      const response=draft.comment.trim()
+      const response=plan.annotation_token?'':draft.comment.trim()
       if(response)summary.append(el('p',response))
       summary.append(el('small','Sending these answers requests an updated plan. Implementation requires separate approval.'))
-      const footer=el('div',null,'actions'),edit=button('Edit',feedback)
+      const footer=el('div',null,'actions'),edit=button('Edit',()=>feedback(true))
       footer.append(edit,button('Send response',()=>send({Feedback:{answers,response}}),'primary'))
       body.replaceChildren(summary,footer)
       edit.focus()
@@ -135,8 +139,10 @@ export function setupWorkflow({$,el,button,panelAction,agents,full,key,mutate,re
       body.replaceChildren(el('strong',url),editor,footer)
       editor.focus()
     }
-    if(controls?.feedback||plan.change||plan.annotation_token)bar.append(
-      panelAction('message-circle',decisions.length?'Answer decisions':'Feedback',feedback))
+    if(plan.annotation_token||(!decisions.length&&(controls?.feedback||plan.change)))
+      bar.append(panelAction('message-circle','Comment',()=>feedback()))
+    if(controls?.feedback&&decisions.length)
+      bar.append(panelAction('message-circle','Answer decisions',()=>feedback(true)))
     const update=panelAction('edit','Update PR description',preview)
     if(plan.change){
       const copy=copyButton('Copy Markdown',plan.change.markdown,true)

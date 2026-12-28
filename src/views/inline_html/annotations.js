@@ -1471,14 +1471,6 @@
       }
     });
   listen("click", (e) => {
-    // Older shared documents still add section shortcuts. Route them to
-    // the same editor rather than leaving a draft in the retired dock.
-    const shortcut = e.target.closest?.(".nw-cbtn");
-    if (shortcut && !consumeClick) {
-      block(e);
-      openEditor(component(shortcut.parentElement));
-      return;
-    }
     if (view !== "comment" && !consumeClick) return;
     block(e);
     if (consumeClick) {

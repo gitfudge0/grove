@@ -445,7 +445,18 @@ fn change_rows_survive_the_gap_between_publication_and_provider_attachment() {
             assert!(
                 matches!(&first, Reply::Chunk { plan: Some(plan), .. } if plan.change.is_some() && plan.token.is_some())
             );
+            let token = artifacts::plan::artifact_token(&reference);
+            let comment = |saved: &SavedSession, access| {
+                artifacts::plan::annotation_message(saved, access, &token, "Check the heading")
+            };
+            assert!(comment(&saved, Access::Agents).is_err());
+            let before_attachment = comment(&saved, Access::Development).unwrap();
             grove_core::change_artifacts::attach(&mut saved, reference).unwrap();
+            assert_eq!(
+                comment(&saved, Access::Development).unwrap(),
+                before_attachment
+            );
+            assert!(comment(&saved, Access::Agents).is_err());
             assert_eq!(list(&saved, Access::Development), before);
             assert_eq!(read(&saved), first);
             assert_eq!(list(&saved, Access::View), before);

@@ -346,10 +346,14 @@ impl CodexView {
                 let valid = !feedback.text.trim().is_empty()
                     && !this.transcript_only()
                     && reference.scope == grove_core::visuals::digest(saved.key.as_bytes())
-                    && saved.visuals.contains(reference);
+                    && if feedback.workflow {
+                        crate::remote::artifacts::plan::can_annotate_workflow(saved, reference)
+                    } else {
+                        saved.visuals.contains(reference)
+                    };
                 let result = if let Some(viewer) = viewer.filter(|_| valid) {
                     let message = format!(
-                        "Feedback on report {} (revision {}):\n\n{}",
+                        "Feedback on artifact {} (revision {}):\n\n{}",
                         reference.title, reference.revision_id, feedback.text
                     );
                     this.session
@@ -360,7 +364,7 @@ impl CodexView {
                             reference: reference.clone(),
                         })
                 } else {
-                    Err("Reopen this report in its owning conversation to send feedback.".into())
+                    Err("Reopen this artifact in its owning conversation to send feedback.".into())
                 };
                 match result {
                     Err(error) => html.update(cx, |html, cx| {

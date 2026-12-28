@@ -117,12 +117,7 @@ impl HtmlArtifact {
         }
         let current = p.answers.get("version").and_then(|s| s.parse::<u64>().ok())
             == Some(self.annotations.version);
-        if !visible
-            || !self.annotations.list
-            || !current
-            || self.report_input.is_some()
-            || self.report_response.is_some()
-        {
+        if !visible || !self.annotations.list || !current {
             if matches!(p.action.as_str(), "send" | "addOverall") {
                 self.reject_comments("Comments changed. Check the list and try again.", true, cx);
             }
@@ -292,15 +287,6 @@ impl HtmlArtifact {
                         serde_json::Value::from(snapshot)
                     ));
                 }
-            }
-            "feedback"
-                if !flag("annotations")
-                    && self.report_input.is_none()
-                    && self.report_response.is_none()
-                    && !payload.response.trim().is_empty() =>
-            {
-                self.report_response = Some(payload.response);
-                cx.notify();
             }
             _ => {}
         }

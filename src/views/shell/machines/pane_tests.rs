@@ -297,8 +297,7 @@ fn artifact_handoff_closes_only_the_sending_viewer(cx: &mut gpui::TestAppContext
                         Response::Artifacts(Reply::Chunk {
                             plan: Some(Box::new(Plan {
                                 controls: None,
-                                annotation_token: (action == "annotation")
-                                    .then(|| "annotation".into()),
+                                annotation_token: Some("annotation".into()),
                                 token: (action != "annotation").then(|| "current".into()),
                                 revision: "r1".into(),
                                 change: (action == "regenerate").then(|| Change {

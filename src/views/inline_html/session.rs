@@ -771,7 +771,6 @@ impl HtmlSession {
             artifact.report_sending = false;
             match result {
                 Ok(()) => {
-                    artifact.report_input = None;
                     artifact.workflow_status.clear();
                 }
                 Err(error) => artifact.workflow_status = error,

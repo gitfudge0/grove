@@ -47,7 +47,7 @@ impl Pending {
             snap.status != provider::Status::Disconnected && !snap.reconnecting,
             "Reconnect the session before sending feedback"
         );
-        let message = artifacts::plan::annotation_message(&snap.saved, &token, &text)?;
+        let message = artifacts::plan::annotation_message(&snap.saved, g.access, &token, &text)?;
         let args = sessions::args(&rt.store, &snap.saved)?;
         let handle = agent.activate(args).clone();
         Ok(Self {
@@ -183,6 +183,16 @@ mod tests {
     #[test]
     #[ignore = "Sends one real Codex prompt. Requires a dedicated QA fixture and explicit opt-in."]
     fn live_codex_artifact_feedback() -> Result<()> {
+        live_feedback(Provider::Codex)
+    }
+
+    #[test]
+    #[ignore = "Sends one real Claude prompt. Requires a dedicated QA fixture and explicit opt-in."]
+    fn live_claude_artifact_feedback() -> Result<()> {
+        live_feedback(Provider::Claude)
+    }
+
+    fn live_feedback(provider: Provider) -> Result<()> {
         ensure!(std::env::var("GROVE_LIVE_COMMENT_QA").as_deref() == Ok("one-prompt"));
         let root = std::path::PathBuf::from(std::env::var("GROVE_CONFIG_DIR")?);
         ensure!(root.join("annotation-test-only").is_file());
@@ -193,12 +203,15 @@ mod tests {
         )
         .map_err(anyhow::Error::msg)?;
         ensure!(
-            saved.provider == Provider::Codex
-                && saved.thread_id.is_none()
-                && saved.visuals.len() == 1
+            saved.provider == provider && saved.thread_id.is_none() && saved.visuals.len() == 1
         );
         ensure!(std::path::Path::new(&saved.cwd) == root.parent().unwrap().join("Waymark"));
-        let reference = &saved.visuals[0];
+        let reference = saved
+            .rich_plans
+            .revisions
+            .first()
+            .and_then(|r| r.publication.as_ref())
+            .unwrap_or(&saved.visuals[0]);
         let token = artifacts::plan::artifact_token(reference);
         let path = saved.cwd.clone();
         let mut rt = Runtime::new(grove_core::storage::load()?);
@@ -251,18 +264,18 @@ mod tests {
             };
             let ok = agent.state.saved.items.iter().any(|item| {
                 item["type"] == "agentMessage"
-                    && item["text"]
-                        .as_str()
-                        .is_some_and(|s| s.trim() == "GROVE_FEEDBACK_OK")
+                    && item["text"].as_str().is_some_and(|s| {
+                        grove_core::review_brief::display_text(s).trim() == "GROVE_FEEDBACK_OK"
+                    })
             });
             if accepted && ok && !agent.state.status.busy() {
-                eprintln!("Live Codex replied GROVE_FEEDBACK_OK");
+                eprintln!("Live {provider:?} replied GROVE_FEEDBACK_OK");
                 rt.shutdown()?;
                 return Ok(());
             }
             thread::sleep(Duration::from_millis(100));
         }
         rt.shutdown()?;
-        bail!("No matching Codex reply")
+        bail!("No matching {provider:?} reply")
     }
 }

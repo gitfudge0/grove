@@ -14,9 +14,7 @@ use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled,
 };
-use gpui::{
-    div, App, AppContext as _, Bounds, Context, ElementId, EntityId, Focusable, Pixels, Window,
-};
+use gpui::{div, App, Bounds, Context, ElementId, EntityId, Pixels, Window};
 
 pub(super) fn recovery_action(
     id: &'static str,
@@ -331,7 +329,6 @@ impl Render for HtmlArtifact {
                         cx.notify();
                     })),
             );
-        let mut feedback_editor = None;
         let editable = expanded && self.accepts_feedback(cx);
         if editable {
             let label = match self.annotations.count {
@@ -354,79 +351,6 @@ impl Render for HtmlArtifact {
                         cx.notify();
                     })),
             );
-            if let Some(draft) = self.report_response.take() {
-                if self.report_input.is_none() {
-                    let input = cx.new(|cx| {
-                        gpui_component::input::InputState::new(window, cx)
-                            .auto_grow(2, 6)
-                            .placeholder("Comment on this artifact")
-                            .default_value(draft)
-                    });
-                    self.report_input = Some(input);
-                }
-            }
-            if let Some(input) = self.report_input.as_ref() {
-                feedback_editor =
-                    Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(rpx(SPACE_SM))
-                            .p(rpx(SPACE_SM))
-                            .child(
-                                crate::views::components::project_field_well(
-                                    input.focus_handle(cx).is_focused(window),
-                                    false,
-                                )
-                                .h_auto()
-                                .py(rpx(SPACE_SM))
-                                .flex_1()
-                                .child(
-                                    gpui_component::input::Input::new(input)
-                                        .file_drop_overlay(
-                                            crate::views::components::file_drop_overlay(),
-                                        )
-                                        .aria_label("Comment on this artifact")
-                                        .appearance(false)
-                                        .bordered(false)
-                                        .focus_bordered(false)
-                                        .p_0(),
-                                ),
-                            )
-                            .child(
-                                recovery_action(
-                                    "report-send",
-                                    "Send feedback",
-                                    "check",
-                                    window,
-                                    cx,
-                                )
-                                .disabled(self.report_sending)
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.submit_feedback(cx);
-                                    },
-                                )),
-                            )
-                            .child(
-                                document_action(
-                                    "report-cancel",
-                                    "Cancel feedback",
-                                    "close",
-                                    window,
-                                    cx,
-                                )
-                                .disabled(self.report_sending)
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.report_input = None;
-                                        this.workflow_status.clear();
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    );
-            }
         }
         if self.version.pending.is_some() {
             header = header.child(
@@ -691,7 +615,6 @@ impl Render for HtmlArtifact {
             .anchor_scroll((!expanded).then(|| self.anchor.clone()))
             .when(expanded, |card| {
                 card.child(header)
-                    .when_some(feedback_editor, gpui::ParentElement::child)
                     .when_some(version_notice, gpui::ParentElement::child)
             })
             .child(body)

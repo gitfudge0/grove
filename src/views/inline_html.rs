@@ -18,6 +18,7 @@ use native_surface::{surface_is_selected, NativeElement};
 
 mod document;
 mod remote_preview;
+mod workflow_comments;
 
 use document::{read_document, MAX_HTML_BYTES};
 
@@ -549,6 +550,7 @@ pub(super) struct OpenLocalFile(pub super::file_browser::FileTarget, pub String)
 impl gpui::EventEmitter<OpenLocalFile> for HtmlSession {}
 
 pub(super) struct ReportFeedback {
+    pub workflow: bool,
     pub reference: grove_core::visuals::Reference,
     pub text: String,
 }
@@ -568,6 +570,12 @@ struct DocumentResponse {
     action: String,
     response: String,
     answers: std::collections::BTreeMap<String, String>,
+}
+
+impl DocumentResponse {
+    fn is_annotation(&self) -> bool {
+        matches!(self.action.as_str(), "annotation-count" | "annotation-part")
+    }
 }
 
 #[derive(Default)]
@@ -809,8 +817,6 @@ struct HtmlArtifact {
     publication_failed: bool,
     workflow: bool,
     workflow_status: String,
-    report_input: Option<Entity<gpui_component::input::InputState>>,
-    report_response: Option<String>,
     report_sending: bool,
     annotations: AnnotationState,
     history: comment_history::History,
@@ -866,7 +872,7 @@ impl HtmlArtifact {
         artifact.workflow_actions_enabled = false;
         artifact.workflow_status = "Remote · Read only".into();
         if let Some(plan) = plan {
-            if plan.metadata.annotation_token.is_some() {
+            if plan.metadata.annotation_token.is_some() && plan.metadata.token.is_none() {
                 artifact.workflow_status.clear();
                 artifact.remote_plan = Some((plan, window.window_handle()));
             } else {
@@ -921,8 +927,6 @@ impl HtmlArtifact {
             publication_failed: false,
             workflow: false,
             workflow_status: String::new(),
-            report_input: None,
-            report_response: None,
             report_sending: false,
             annotations: AnnotationState::default(),
             history: comment_history::History::default(),
@@ -977,13 +981,6 @@ impl HtmlArtifact {
         }
         cx.notify();
     }
-    // Legacy section suggestions still require an explicit native confirmation.
-    fn submit_feedback(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = &self.report_input else {
-            return;
-        };
-        self.dispatch_feedback(input.read(cx).value().trim().to_owned(), cx);
-    }
     fn dispatch_feedback(&mut self, text: String, cx: &mut Context<Self>) {
         if text.is_empty() || self.report_sending || !self.accepts_feedback(cx) {
             return;
@@ -1010,9 +1007,13 @@ impl HtmlArtifact {
         } else if let Some(reference) = self.publication.clone() {
             self.workflow_status.clear();
             self.report_sending = true;
-            let _ = self
-                .session
-                .update(cx, |_, cx| cx.emit(ReportFeedback { reference, text }));
+            let _ = self.session.update(cx, |_, cx| {
+                cx.emit(ReportFeedback {
+                    reference,
+                    text,
+                    workflow: self.workflow,
+                })
+            });
         }
         cx.notify();
     }
@@ -1159,13 +1160,12 @@ impl HtmlArtifact {
     }
     fn accepts_feedback(&self, cx: &App) -> bool {
         if self.remote_title.is_some() {
-            return !self.workflow
-                && self
-                    .remote_plan
-                    .as_ref()
-                    .is_some_and(|(p, _)| p.metadata.annotation_token.is_some());
+            return self
+                .remote_plan
+                .as_ref()
+                .is_some_and(|(p, _)| p.metadata.annotation_token.is_some());
         }
-        !self.workflow
+        self.workflow_actions_enabled
             && self.publication.is_some()
             && self
                 .session
@@ -1188,7 +1188,7 @@ impl HtmlArtifact {
             .active
             .contains("<meta name=\"grove-document-layout\" content=\"shared\">");
         let published = self.publication.is_some() || self.remote_title.is_some();
-        self.report = !self.workflow && !shared_report && published;
+        self.report = !self.workflow && !uses_document_layout(&self.version.active) && published;
         if self.path.is_some()
             && self.publication.is_none()
             && integrated_report(&self.version.active)
@@ -1222,10 +1222,15 @@ impl HtmlArtifact {
                 self.workflow_actions_enabled, self.plan_review.as_ref().map_or("null",|(_,value)|value.as_str()), preference_script(cx.reduce_motion()), self.version.active
             )
         } else if shared_report {
-            format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><script>window.__groveReportFeedback={writable};</script><script>{}</script>{}", preference_script(cx.reduce_motion()), self.version.active)
+            format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><script>{}</script>{}", preference_script(cx.reduce_motion()), self.version.active)
         } else {
             sandboxed(&self.version.active, cx.reduce_motion())
         };
+        // Read-only downloads can lack action metadata. Update presentation
+        // independently of the verified workflow command channel.
+        if self.workflow || (published && uses_document_layout(&self.version.active)) {
+            workflow_comments::unify(&mut source);
+        }
         if writable {
             let identity = self
                 .remote_plan
@@ -1307,7 +1312,7 @@ impl HtmlArtifact {
                         .and_then(|s| s.native.take_workflow_response())
                         .and_then(|raw| serde_json::from_str::<DocumentResponse>(&raw).ok())
                     {
-                        if this.workflow {
+                        if this.workflow && !payload.is_annotation() {
                             this.remote_response(payload, cx);
                         } else if this.accepts_feedback(cx) {
                             this.stage_feedback(payload, cx);
@@ -1333,7 +1338,10 @@ impl HtmlArtifact {
                             .and_then(|s| s.native.take_workflow_response()),
                     ) {
                         if let Ok(payload) = serde_json::from_str::<DocumentResponse>(&raw) {
-                            if this.workflow && (visible || payload.action == "plan-draft") {
+                            if this.workflow
+                                && !payload.is_annotation()
+                                && (visible || payload.action == "plan-draft")
+                            {
                                 let _ = this.session.update(cx, |_, cx| {
                                     cx.emit(WorkflowAction {
                                         reference: reference.clone(),

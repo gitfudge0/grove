@@ -1488,7 +1488,9 @@ pub(in crate::views) fn remote_document_action(
                 .ok()
                 .unwrap();
             viewer.update(cx, |viewer, cx| {
-                if viewer.accepts_feedback(cx) {
+                if viewer.accepts_feedback(cx)
+                    && (action == "annotation" || viewer.annotations.list)
+                {
                     if action == "annotation" {
                         viewer.annotations.list = true;
                         viewer.sidebar_action(send_comments(0), true, cx);
@@ -1531,7 +1533,7 @@ fn remote_plan_drafts_are_private_and_approval_is_explicit(cx: &mut gpui::TestAp
                 annotation_draft: None,
                 metadata: Plan {
                     controls: None,
-                    annotation_token: None,
+                    annotation_token: Some("comments".into()),
                     token: Some("revision".into()),
                     revision: "r1".into(),
                     change: None,
@@ -1550,6 +1552,7 @@ fn remote_plan_drafts_are_private_and_approval_is_explicit(cx: &mut gpui::TestAp
     });
     cx.update(|_, cx| {
         viewer.update(cx, |artifact, cx| {
+            assert!(artifact.workflow && artifact.accepts_feedback(cx));
             let event = |action: &str| DocumentResponse {
                 action: action.into(),
                 response: "{}".into(),
@@ -1662,8 +1665,10 @@ fn annotation_sidebar_stays_with_its_publication_until_accepted(cx: &mut gpui::T
     artifact.update(cx, |a, cx| {
         assert!(a.accepts_feedback(cx));
         a.workflow = true;
+        assert!(a.accepts_feedback(cx));
+        a.set_actions_enabled(false, cx);
         assert!(!a.accepts_feedback(cx));
-        a.workflow = false;
+        a.set_actions_enabled(true, cx);
         let message = |action: &str, response: &str, flag: &str| DocumentResponse {
             action: action.into(),
             response: response.into(),
@@ -1679,10 +1684,8 @@ fn annotation_sidebar_stays_with_its_publication_until_accepted(cx: &mut gpui::T
         assert!(a.annotations.active);
         assert_eq!(a.annotations.count, 3);
         a.stage_feedback(message("approve", "Never dispatch", "annotations"), cx);
-        assert!(a.report_response.is_none());
         a.stage_feedback(message("feedback", "Review me", "annotations"), cx);
         a.stage_feedback(message("feedback", "Replace", "annotations"), cx);
-        assert!(a.report_response.is_none());
         assert!(!a.report_sending);
         assert!(a.annotations.list);
         a.sidebar_action(send_comments(0), true, cx);

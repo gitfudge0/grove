@@ -462,32 +462,19 @@ const claimRef = (c) => `${c.dataset.no || c.getAttribute('aux') || ''} ${words(
 const secLabel = (el) => { const c = el.closest?.('doc-claim'); if (c) return claimRef(c); const s = sectionOf(el); return s ? (s.hasAttribute('data-section') ? s.dataset.title : `§${s.dataset.sec} ${s.dataset.title}`) : ''; };
 
 /* ───────────────────────── comments ───────────────────────── */
-let pop = null, openDraftComment = null;
-function closePop() { if (openDraftComment) { openDraftComment = null; queuePlanDraft(); } pop?.remove(); pop = null; $$('.nw-cmark').forEach((e) => e.classList.remove('nw-cmark')); }
+let pop = null;
+function closePop() { pop?.remove(); pop = null; $$('.nw-cmark').forEach((e) => e.classList.remove('nw-cmark')); }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePop(); closeSheet(); } });
 document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target) && !e.composedPath().some((n) => n === pop)) closePop(); }, true);
 
-/** Open the comment popover for a target. key = stable id; label = human ref; anchor = element to position under; extra = optional node to show above the textarea */
-function openComment({ key, label, anchor, extra, onState }) {
+function openDetail(anchor, extra) {
   closePop();
-  const cur = S.comments[key]?.text || '';
-  const ta = h('textarea', { placeholder: 'Comment for Claude…' }); ta.value = cur;
-  if (nativePlan) ta.addEventListener('input', () => {
-    openDraftComment = {key, value: {label, text: ta.value, t: Date.now()}};
-    queuePlanDraft();
-  });
-  const del = h('button', { class: 'nw-btn danger', onclick: () => { delete S.comments[key]; onState?.(false); save(); closePop(); } }, 'Remove');
-  pop = h('div', { class: 'nw-pop', role: 'dialog' },
-    h('div', { class: 'ref' }, label), extra || null, ta,
-    h('div', { class: 'row' }, cur ? del : null, h('span', { class: 'sp' }), h('button', { class: 'nw-btn', onclick: closePop }, 'Cancel'),
-      h('button', { class: 'nw-btn primary', onclick: () => { const v = ta.value.trim(); if (v) { S.comments[key] = { label, text: v, t: Date.now() }; onState?.(true); } else { delete S.comments[key]; onState?.(false); } save(); closePop(); } }, 'Save')));
+  pop = h('div', { class: 'nw-pop', role: 'dialog' }, extra);
   document.body.append(pop);
   const r = anchor.getBoundingClientRect(); const pw = pop.offsetWidth;
   pop.style.left = clamp(r.left + window.scrollX, 8, window.scrollX + document.documentElement.clientWidth - pw - 8) + 'px';
   pop.style.top = (r.bottom + window.scrollY + 6) + 'px';
   anchor.classList?.add('nw-cmark');
-  setTimeout(() => ta.focus({ preventScroll: true }), 10);
-  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) pop.querySelector('.primary').click(); });
 }
 /** A read-only popover: what a pin on a mockup or screenshot points at. */
 function openNote({ anchor, num, title, html }) {
@@ -498,16 +485,6 @@ function openNote({ anchor, num, title, html }) {
   pop.style.left = clamp(r.left + window.scrollX - 12, window.scrollX + 8, window.scrollX + document.documentElement.clientWidth - pw - 8) + 'px';
   pop.style.top = (r.bottom + window.scrollY + 8) + 'px';
   anchor.classList.add('nw-cmark');
-}
-/** Make an element a comment target. */
-function commentable(el, key, label, { button = true, anchor, extra } = {}) {
-  el.dataset.nwT = key;
-  const set = (on) => el.classList.toggle('has-comment', on);
-  set(!!S.comments[key]);
-  const open = (ev) => { ev?.stopPropagation?.(); openComment({ key, label: typeof label === 'function' ? label() : label, anchor: anchor || el, extra: typeof extra === 'function' ? extra() : extra, onState: set }); };
-  if (button) { const b = h('button', { class: 'nw-cbtn', title: 'Comment', 'aria-label': 'Comment', onclick: open }, '+'); el.append(b); }
-  else el.addEventListener('click', (ev) => { if (ev.target.closest?.('a[href]')) return; open(ev); });
-  return open;
 }
 
 /* ───────────────────────── answers (forms inside doc-ask) ───────────────────────── */
@@ -699,12 +676,8 @@ function planAnswers() {
   return answers;
 }
 function draftPacket() {
-  const comments = Object.assign(Object.create(null), S.comments);
-  if (openDraftComment) {
-    if (openDraftComment.value.text) comments[openDraftComment.key] = openDraftComment.value;
-    else delete comments[openDraftComment.key];
-  }
-  return JSON.stringify({action: 'plan-draft', answers: planAnswers(), response: JSON.stringify(comments)});
+  // Keep unsent comments from earlier Grove versions with their original plan response.
+  return JSON.stringify({action: 'plan-draft', answers: planAnswers(), response: JSON.stringify(S.comments)});
 }
 function queuePlanDraft() {
   if (!restoredPlan || !nativePlan || globalThis.__groveWorkflowActionsEnabled === false) return;
@@ -719,7 +692,6 @@ function hydratePlanDraft() {
   const draft = state.draft;
   if (draft) {
     S.comments = Object.assign(Object.create(null), draft.comments);
-    for (const el of $$('[data-nw-t]')) el.classList.toggle('has-comment', !!S.comments[el.dataset.nwT]);
     for (const ask of $$('doc-ask')) {
       const value = draft.answers[ask.id] || '';
       const custom = ownControl(ask);
@@ -792,14 +764,16 @@ function refreshChrome() {
   const r = buildResponse(); const n = r.nChanged + r.nComments + r.nDrafts;
   const btn = bar.querySelector('.nw-respond'); btn.innerHTML = '';
   const ans = readAnswers(); const asks = $$('doc-ask'); const nTodo = asks.filter((a) => askTodo(a, ans)).length;
-  btn.append(r.nAsks || n ? 'Respond' : 'Comment', n ? h('span', { class: 'n' }, String(n)) : (asks.length && !nTodo ? h('span', { class: 'n ok' }, '✓') : ''));
+  btn.textContent = r.nAsks ? 'Review response' : 'Review saved response';
+  btn.hidden = !r.nAsks && !n;
+  bar.style.display = btn.hidden ? 'none' : '';
   const nx = bar.querySelector('.nw-next'); nx.hidden = !nTodo;
   const sectioned = document.body.classList.contains('document-sections');
   nx.textContent = sectioned ? 'Answer' : `${nTodo} to answer ↓`;
   nx.setAttribute('aria-label', nTodo ? `Answer the next decision (${nTodo} remaining)` : 'Answer the next decision');
   const status = $('.nw-dock-status', bar);
   if (status) {
-    const text = asks.length ? `${asks.length - nTodo} / ${asks.length} reviewed` : n ? `${n} feedback item${n === 1 ? '' : 's'}` : 'No feedback yet';
+    const text = asks.length ? `${asks.length - nTodo} / ${asks.length} reviewed` : '';
     if (status.textContent !== text) status.textContent = text;
   }
   asks.forEach((ask, i) => {
@@ -937,7 +911,6 @@ define('doc-code', (el) => {
     const lineNo = isDiff ? (cls === 'rem' || cls === 'hunk' ? null : lnA - 1) : start + i;
     const tr = h('tr', { class: cls }, h('td', { class: 'ln', 'data-ln': lineNo ?? (oldNo != null ? 'old' + oldNo : '') }, gutter), h('td', { class: 'src', html: codeHtml || ' ' }));
     rows.push(tr);
-    if (cls !== 'hunk') { const ref = lineNo != null ? `L${lineNo}` : `old L${oldNo} (removed)`; const key = `code:${file || el.id || 'snippet'}:${ref}`; const label = () => `${secLabel(el)} › ${file || el.getAttribute('title') || 'code'}:${ref}`; const tdLn = tr.firstChild; tr.dataset.nwT = key; if (S.comments[key]) tr.classList.add('has-comment'); tdLn.title = 'Comment on this line'; tdLn.addEventListener('click', () => openComment({ key, label: label(), anchor: tr, onState: (on) => tr.classList.toggle('has-comment', on) })); }
     if (lineNo != null && pins[lineNo]) { pins[lineNo].forEach((p) => { rows.push(pinRow(p)); p.remove(); }); delete pins[lineNo]; }
     if (cls === 'rem' && oldPins[oldNo]) { oldPins[oldNo].forEach((p) => { rows.push(pinRow(p)); p.remove(); }); delete oldPins[oldNo]; }
   });
@@ -1042,14 +1015,13 @@ define('doc-flow', (el) => {
     n.lines.forEach((ln) => { g.append(svg('text', { x: tx, y: ty }, ln)); ty += lh; }); ty -= 2; subs.forEach((ln) => { g.append(svg('text', { class: 'sub', x: tx, y: ty }, ln)); ty += slh; });
     if (n.detail.length || templates[n.id] || n.href) g.append(svg('text', { class: 'more', x: b.x + b.w - 10, y: b.y + 10 }, '…'));
     root.append(g);
-    const key = `flow:${el.id || $$('doc-flow').indexOf(el)}:${n.id}`;
-    if (S.comments[key]) g.classList.add('has-comment');
+    if (!g.classList.contains('has-detail')) { g.removeAttribute('tabindex'); return; }
     const open = () => {
       const extra = h('div', { style: 'margin:0 0 8px;font-size:14px' }, h('div', { style: 'font-weight:650;margin-bottom:4px' }, n.label.replace(/\n/g, ' '), n.sub ? h('small', { style: 'margin-left:6px;font-family:var(--mono)' }, n.sub) : null),
         n.detail.length ? h('div', { style: 'color:var(--ink-2);white-space:pre-wrap' }, n.detail.join('\n')) : null,
         templates[n.id] ? h('div', { style: 'margin-top:8px' }, templates[n.id].content.cloneNode(true)) : null,
         n.href ? h('a', { href: n.href, style: 'display:inline-block;margin-top:6px;font-size:13px', onclick: () => closePop() }, 'Jump to ' + n.href + ' →') : null);
-      openComment({ key, label: `${secLabel(el)} › diagram${el.getAttribute('caption') ? ' “' + words(el.getAttribute('caption'), 5) + '”' : ''} › node “${n.label.replace(/\n/g, ' ')}”`, anchor: g, extra, onState: (on) => g.classList.toggle('has-comment', on) });
+      openDetail(g, extra);
       requestAnimationFrame(() => { if (pop) { upgradeWithin(pop); } });
     };
     g.addEventListener('click', open); g.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
@@ -1088,8 +1060,6 @@ define('doc-seq', (el) => {
     if (s.lost) g.append(svg('text', { x: x2, y: ay + 1, style: 'fill:var(--red);font-weight:700' }, '✕'));
     g.append(svg('rect', { x: Math.min(x1, x2) - 4, y: y - 8, width: Math.abs(x2 - x1) + 8 || 60, height: textH + 30, fill: 'transparent', stroke: 'none' }));
     g.dataset.step = String(m.steps.slice(0, i + 1).filter((x) => x.kind === 'msg').length); root.append(g);
-    const key = `seq:${el.id || $$('doc-seq').indexOf(el)}:${i}`; if (S.comments[key]) g.classList.add('has-comment');
-    g.addEventListener('click', () => openComment({ key, label: `${secLabel(el)} › sequence › ${s.from} → ${s.to}${s.text ? ': ' + words(s.text, 6) : ''}`, anchor: g, onState: (on) => g.classList.toggle('has-comment', on) }));
     y += textH + (self ? 34 : 20);
   });
   const H = y + 16; W = Math.max(W, Math.ceil(maxRight + 16)); $$('.sdiv line', root).forEach((l) => l.setAttribute('x2', W - PAD + 10));
@@ -1148,12 +1118,9 @@ define('doc-schema', (el) => {
         h('td', { class: 'f' }, f.name), h('td', { class: 'ty' }, f.ref ? h('span', { class: 'sc-ref', 'data-ref': f.ref, onclick: (ev) => { ev.stopPropagation(); const t = cards[f.ref.split('.')[0]]; if (t) { t.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 900); } } }, '→ ' + f.ref) : h('span', { html: esc(f.type).replace(/([,|(])/g, '$1<wbr>') })), h('td', { class: 'fl' }, flags.join(' ')));
       rows.push(tr);
       if (f.note) rows.push(h('tr', { class: 'note' }, h('td', { colspan: 3, html: capHtml(f.note) })));
-      const key = `schema:${sid}:${e.name}.${f.name}`; if (S.comments[key]) tr.classList.add('has-comment');
-      tr.addEventListener('click', () => openComment({ key, label: `${secLabel(el)} › schema › ${e.name}.${f.name}`, anchor: tr, onState: (on) => tr.classList.toggle('has-comment', on) }));
     });
     const card = h('div', { class: 'sc-ent ' + (e.mark || ''), 'data-entity': e.name }, h('h5', null, e.name, e.note ? h('small', null, e.note) : null), h('table', null, h('tbody', null, rows)));
     cards[e.name] = card; grid.append(card);
-    commentable(card, `schema:${sid}:${e.name}`, () => `${secLabel(el)} › schema › ${e.name}`, { button: true });
   });
   $$(':scope > script', el).forEach((s) => s.remove()); [...el.childNodes].forEach((n) => { if (n.nodeType === 3) n.remove(); });
   el.prepend(el.getAttribute('label') ? h('div', { class: 'mk-label' }, el.getAttribute('label')) : '', grid, el.getAttribute('caption') ? h('div', { class: 'fig-cap', html: capHtml(el.getAttribute('caption')) }) : '');
@@ -1215,12 +1182,9 @@ define('doc-calls', (el) => {
         const nm = h('span', { class: 'cl-nm' + (n.isNew ? ' new' : '') }, view === 'english' ? (n.english || n.name) : n.name); names.set(n, nm); row.append(nm);
         if (n.note) row.append(h('span', { class: 'cl-note' }, n.note));
         if (n.loc) row.append(h('span', { class: 'cl-loc' }, n.loc));
-        if (S.comments[`calls:${cid}:${n.id}`]) row.classList.add('has-comment');
         const tpl = templates.get(n); const exc = excerptFor(n); if (tpl || exc) row.classList.add('has-detail');
         const acts = h('span', { class: 'cl-acts' });
-        const doComment = (ev) => { ev?.stopPropagation(); openComment({ key: `calls:${cid}:${n.id}`, label: label(n), anchor: row, onState: (on) => row.classList.toggle('has-comment', on) }); };
         const doStrike = (ev) => { ev?.stopPropagation(); if (self) { delete S.strikes[strikeKey(n)]; save(); render(); return; } const before = fileRows(); const reason = '';   /* no dialog: the artifact viewer blocks prompt(); the reader gives a reason with the row's comment */ S.strikes[strikeKey(n)] = { label: `${path(n)}${n.loc ? ' · ' + n.loc : ''}`, reason: reason.trim(), t: Date.now() }; const after = fileRows(); S.strikes[strikeKey(n)].drops = Object.keys(before).filter((f) => !after[f]); save(); render(); };
-        acts.append(h('button', { onclick: doComment }, '✎ comment'));
         if (n.mark !== ' ' && !n.gap) acts.append(h('button', { class: 'x', onclick: doStrike }, self ? 'restore' : '⊘ strike'));
         row.append(acts);
         if (!n.gap) row.addEventListener('click', (ev) => { if (ev.target.closest('.cl-acts')) return; if (tpl || exc) { open = open === n ? null : n; render(); } else { row.classList.add('cl-flash'); setTimeout(() => row.classList.remove('cl-flash'), 500); } $$('.cl-row.sel', rows).forEach((r) => r.classList.remove('sel')); rows.querySelector(`.cl-row[data-id="${n.id}"]`)?.classList.add('sel'); });   // a tapped row keeps its actions showing: touch screens have no hover
@@ -1290,14 +1254,13 @@ define('doc-machine', (el) => {
       else { const dir2 = x2 > x1 ? 1 : -1; const sx = dir2 > 0 ? x1 + NWID : x1, tx = dir2 > 0 ? x2 - 2 : x2 + NWID + 2; const sy = y1 + NH / 2 + (dup ? dup * 8 : 0), ty = y2 + NH / 2; d = `M${sx},${sy} C${sx + dir2 * 40},${sy} ${tx - dir2 * 40},${ty} ${tx},${ty}`; lx = (sx + tx) / 2 + (dir2 > 0 ? 6 : -6); ly = (sy + ty) / 2 + (ty > sy ? -8 : 10) + dup * 14; anchor = dir2 > 0 ? 'start' : 'end'; if (Math.abs(x2 - x1) > NWID + lay.GX + 10) { lx = (sx + tx) / 2; anchor = 'middle'; } }
       const mk = e.mark === 'new' ? 'nw-arr-new' : e.mark === 'gone' ? 'nw-arr-gone' : 'nw-arr';
       const tw = txt.length * 6.4 + 10; g.append(svg('path', { d, 'marker-end': `url(#${mk})` }), svg('rect', { class: 'lbl', x: anchor === 'start' ? lx - 4 : anchor === 'end' ? lx - tw + 4 : lx - tw / 2, y: ly - 8, width: tw, height: 15, rx: 3 }), svg('text', { x: lx, y: ly, style: `text-anchor:${anchor}` }, txt));
-      g.setAttribute('tabindex', '0'); edgeG.append(g);
-      const key = `machine:${name}:${e.from}-${e.ev}`; if (S.comments[key]) g.classList.add('has-comment'); g.addEventListener('click', () => openComment({ key, label: `${secLabel(el)} › ${title} › ${e.from} —${e.ev}→ ${e.to}`, anchor: g, onState: (on) => g.classList.toggle('has-comment', on) }));
+      edgeG.append(g);
       return g;
     });
     nodeEls = {};
     m.order.forEach((id) => { const st = m.states[id]; const [x, y] = pos[id]; const g = svg('g', { class: 'st' + (st.final ? ' final' : '') + (st.mark ? ' ' + st.mark : ''), 'data-state': id, tabindex: 0 });
       g.append(svg('rect', { x, y, width: NWID, height: NH, rx: NH / 2 }), svg('text', { x: x + NWID / 2, y: y + NH / 2 }, st.label)); if (st.bind.say) g.append(svg('title', null, st.bind.say)); nodeG.append(g); nodeEls[id] = g;
-      const key = `machine:${name}:${id}`; if (S.comments[key]) g.classList.add('has-comment'); g.addEventListener('click', () => { if (id === cur) return; const e = m.events.find((x) => x.from === cur && x.to === id && x.mark !== 'gone'); if (e) api.fire(e.ev); else api.goto(id); }); });
+      g.addEventListener('click', () => { if (id === cur) return; const e = m.events.find((x) => x.from === cur && x.to === id && x.mark !== 'gone'); if (e) api.fire(e.ev); else api.goto(id); }); });
     frame.innerHTML = ''; frame.append(root); root.style.width = '';
   };
   // ── chrome ──
@@ -1322,7 +1285,6 @@ define('doc-machine', (el) => {
           ? h('button', { class: 'mc-go' + (e.mark === 'new' ? ' new' : ''), onclick: (ev) => { ev.stopPropagation(); api.fire(e.ev); } }, way(e))
           : h('span', { class: 'mc-to' + (e.mark === 'new' ? ' new' : '') }, way(e))) : h('span', { class: 'mc-to' }, 'end')));
       card.addEventListener('click', (ev) => { if (ev.target.closest('button') || here) return; const e = m.events.find((x) => x.from === cur && x.to === id && x.mark !== 'gone'); if (e) api.fire(e.ev); else api.goto(id); });
-      commentable(card, `machine:${name}:${id}`, () => `${secLabel(el)} › ${title} › state “${st.label}”`);
       strip.append(card);
     });
   };
@@ -1379,16 +1341,11 @@ define('doc-machine', (el) => {
 });
 
 define('doc-tree', (el) => {
-  const m = NW.parseTree(srcOf(el)); const tid = el.id || $$('doc-tree').indexOf(el);
+  const m = NW.parseTree(srcOf(el));
   $$(':scope > script', el).forEach((s) => s.remove()); [...el.childNodes].forEach((n) => { if (n.nodeType === 3) n.remove(); });
-  const path = [];
   m.rows.forEach((r) => {
-    path.length = r.depth; path[r.depth] = r.name.replace(/\/$/, '');
     let guide = ''; for (let d = 1; d <= r.depth; d++) guide += d === r.depth ? (r.last[d] ? '└─ ' : '├─ ') : (r.last[d] ? '   ' : '│  ');
-    const full = path.filter(Boolean).join('/').replace(/\/+/g, '/');
     const row = h('div', { style: `--tr-depth:${r.depth}`, class: ['tr-row', r.dir && 'dir', r.mark === 'new' && 'add', r.mark === 'gone' && 'rem', r.mark === 'mod' && 'mod', r.mark === 'hl' && 'hl'].filter(Boolean).join(' ') }, h('span', null, h('span', { class: 'tr-guide' }, guide), h('span', { class: 'tr-name' }, r.name)), r.note ? h('span', { class: 'tr-note', title: r.note, html: capHtml(r.note) }) : null);
-    const key = `tree:${tid}:${full}`; if (S.comments[key]) row.classList.add('has-comment');
-    row.addEventListener('click', () => openComment({ key, label: `${secLabel(el)} › tree › ${full}`, anchor: row, onState: (on) => row.classList.toggle('has-comment', on) }));
     el.append(row);
   });
   if (el.getAttribute('caption')) el.append(h('div', { class: 'fig-cap tr-cap', html: capHtml(el.getAttribute('caption')) }));
@@ -1450,11 +1407,7 @@ define('doc-mock', (el) => {
     layer.style.cssText = `left:${(hostEl.offsetLeft + (fr.clientLeft || 0)) * s}px;top:${(hostEl.offsetTop + (fr.clientTop || 0)) * s}px;width:${hostEl.offsetWidth * s}px;height:${hostEl.offsetHeight * s}px`; placePins(); zoomBtn.hidden = s > 0.9; };
   const zoomBtn = mockZoomButton(stage, () => { const host2 = h('div'); const sh2 = host2.attachShadow({ mode: 'open' }); const rd = h('div', { class: 'nw-root ' + frame }); rd.append(...[...rootDiv.childNodes].map((n) => n.cloneNode(true))); sh2.append(h('style', null, MOCK_BASE)); if (shared) { const d = document.createElement('div'); d.innerHTML = shared; sh2.append(...d.childNodes); } sh2.append(rd); return h('div', { class: 'mk-frame ' + frame, style: `width:${W}px` }, bar ? bar.cloneNode(true) : null, host2); });
   new ResizeObserver(fit).observe(stage); new ResizeObserver(fit).observe(fr); requestAnimationFrame(fit); fit();
-  // data-ref targets inside the mock
-  sh.addEventListener('click', (ev) => { const t = ev.composedPath().find((n) => n.dataset?.ref); if (!t) return; ev.preventDefault(); ev.stopPropagation(); const ref = t.dataset.ref; const key = `mock:${mid}:${ref}`; openComment({ key, label: `${secLabel(el)} › mockup${label ? ' “' + label + '”' : ''} › ${ref}`, anchor: t, onState: (on) => t.classList.toggle('nw-on', on) }); });
-  $$('[data-ref]', rootDiv).forEach((t) => { if (S.comments[`mock:${mid}:${t.dataset.ref}`]) t.classList.add('nw-on'); t.title = t.dataset.ref; });
   sh.addEventListener('submit', (e) => e.preventDefault());
-  commentable(el, `mock:${mid}`, () => `${secLabel(el)} › mockup${label ? ' “' + label + '”' : ''}`);
 });
 define('doc-shot', (el) => {
   const src = el.getAttribute('src'); const label = el.getAttribute('label'); const sid = el.id || $$('doc-shot').indexOf(el);
@@ -1499,7 +1452,6 @@ define('doc-plan', (el) => {
     const flip = () => { st.depth = null; st.needs = false; const before = row.getBoundingClientRect().top; const on = !c.classList.contains('open'); setOpen(c, on); if (on) $$('doc-claim', c).forEach((k) => setOpen(k, true)); paint();   /* opening a claim opens every claim under it */ window.scrollBy(0, row.getBoundingClientRect().top - before); };
     row.addEventListener('click', (e) => { if (e.target.closest('button, a')) return; flip(); });
     row.addEventListener('keydown', (e) => { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); flip(); } });
-    commentable(row, `claim:${c.id}`, () => claimRef(c));
   });
   // control bar: open the whole tree to one depth, or only where an answer is needed
   const setDepth = (d) => { st.depth = d; st.needs = false; all.forEach((c) => setOpen(c, +c.dataset.l <= d)); paint(); };
@@ -1629,19 +1581,25 @@ function setupThemeToggle() {
 }
 initTheme();
 
-function mountResponseDock(toc, feedbackOff, shared) {
-  const contents = toc ? h('button', { type: 'button', class: 'nw-toc-btn', title: 'Contents', 'aria-label': 'Open document contents', onclick: () => openSheet('Contents', toc.make()) }, '☰') : null;
-  if (feedbackOff && !contents) return;
-  const controls = [contents,
-    !feedbackOff && h('button', { type: 'button', class: 'nw-next', hidden: '', title: 'Go to the next decision', onclick: nextAsk }),
-    !feedbackOff && h('button', { type: 'button', class: 'nw-respond', onclick: openResponse }, 'Respond')];
-  const dock = h('div', { class: 'nw-bar', 'data-readonly': feedbackOff },
-    shared ? h('div', { class: 'nw-dock-inner' },
-      h('span', { class: 'nw-dock-status', role: 'status', hidden: feedbackOff }),
-      h('div', { class: 'nw-dock-actions' }, controls)) : controls);
-  if (!shared && feedbackOff) contents.style.display = 'block';
-  bar = feedbackOff ? null : dock;
-  document.body.append(dock);
+function mountDocumentActions(toc, feedbackOff) {
+  const tools = $('body > .document-tools');
+  if (!tools) return;
+  tools.style.flexWrap = 'wrap';
+  if (toc) {
+    const contents = h('button', { type: 'button', class: 'nw-btn nw-toc-btn', 'aria-label': 'Open document contents', onclick: () => openSheet('Contents', toc.make()) }, 'Contents');
+    tools.insertBefore(contents, $('.theme-toggle', tools));
+    const update = () => { contents.hidden = toc.rail.getClientRects().length > 0; };
+    new ResizeObserver(update).observe(toc.rail);
+    update();
+  }
+  // Existing plan drafts can arrive after boot. Leave a response entry for
+  // those drafts without offering another way to add comments.
+  if (feedbackOff || !nativePlan) return;
+  bar = h('div', { class: 'nw-dock-actions' },
+    h('span', { class: 'nw-dock-status', role: 'status' }),
+    h('button', { type: 'button', class: 'nw-btn nw-next', hidden: '', title: 'Go to the next decision', onclick: nextAsk }),
+    h('button', { type: 'button', class: 'nw-btn primary nw-respond', hidden: '', onclick: openResponse }, 'Review response'));
+  tools.insertBefore(bar, $('.theme-toggle', tools));
 }
 
 /* ───────────────────────── boot ───────────────────────── */
@@ -1662,16 +1620,8 @@ function boot() {
   S.rawDefaults = readAnswers(true);
   S.defaults = readAnswers();
   if (S.loaded?.answers) writeAnswers(S.loaded.answers);
-  // block-level comment buttons
-  $$('main h2, main h3, main > p, main > section > p, section > p, article > p, main li, doc-note, doc-quote, main > .cols > .card, .tldr').forEach((el, i) => {
-    if (el.closest('doc-ask, doc-mock, template, .nw-sheet, doc-quote .q-body, nav') && !el.matches('doc-quote')) return;
-    if (el.matches('li') && el.parentElement.closest('li')) return;
-    const key = el.id ? 'el:' + el.id : `el:${el.tagName.toLowerCase()}:${i}`;
-    const label = () => { const s = secLabel(el); if (el.matches('h2')) return s || el.textContent.trim(); if (el.matches('h3')) return `${s} › ${el.textContent.replace(/#$/, '').trim()}`; if (el.matches('doc-quote')) return `${s} › quote from ${el.getAttribute('from') || el.getAttribute('via') || 'source'}`; if (el.matches('doc-note')) return `${s} › note “${words(el.textContent, 6)}”`; return `${s} › “${words((el.querySelector('h3,h4,strong')?.textContent || el.textContent).replace(/^\+/, ''), 8)}”`; };
-    commentable(el, key, label);
-  });
   const feedbackOff = document.body.dataset.feedback === 'off' || $('meta[name="htmlplan"][content~="readonly"]');
-  mountResponseDock(toc, !!feedbackOff, !!layout);
+  mountDocumentActions(toc, !!feedbackOff);
   if (!feedbackOff && 'IntersectionObserver' in window) {   // a decision counts as opened once most of it has been on screen for a moment, or the reader touches it
     const io = new IntersectionObserver((ents) => ents.forEach((en) => { const a = en.target; clearTimeout(a._seenT); if (en.isIntersecting) a._seenT = setTimeout(() => markSeen(a), 900); }), { threshold: 0.4 });
     $$('doc-ask').forEach((a) => { io.observe(a); a.addEventListener('pointerdown', () => markSeen(a)); });
