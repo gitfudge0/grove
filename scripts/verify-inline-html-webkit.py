@@ -64,6 +64,34 @@ def main():
 <input id="name" value="Original"><button id="count" onclick="this.textContent=Number(this.textContent)+1">0</button>
 <button id="tasks" onclick="document.body.dataset.tab='tasks'">Tasks</button><a href="#internal-anchor">Jump</a>
 <div style="height:2400px">Long document</div><div id="internal-anchor">Anchor</div></body></html>'''
+    annotations = repo/'src/views/inline_html'
+    # Load the actual sidebar only for its probe. Keep the fixture's conflicting
+    # document shortcuts away from the other keyboard and navigation checks.
+    source += '<script>window.startCommentTest = () => {'
+    shared = 'window.__groveAnnotationCSS=' + json.dumps((annotations/'annotations.css').read_text()) + ';'
+    shared += (annotations/'annotations.js').read_text().replace(
+        'root = host.attachShadow({ mode: "closed" })', 'root = window.testRoot = host.attachShadow({ mode: "closed" })')
+    source += shared
+    (output/'native-sidebar.html').write_text(
+        '<!doctype html><meta http-equiv="Content-Security-Policy" content="'+csp+'"><body><script>'
+        + (annotations/'comment_sidebar.js').read_text() + '</script><script>' + shared + '</script>')
+    source += """
+        window.__groveAnnotations.toggle();
+        window.__groveAnnotations.command("whole","");
+        window.comment = testRoot.querySelector('#noteInput');
+        comment.value = 'ABCD';
+        comment.setSelectionRange(2, 2);
+        const shortcuts = new AbortController();
+        for (const type of ['keydown', 'beforeinput', 'copy', 'cut', 'paste']) {
+            document.addEventListener(type, event => {
+                if (!event.target.matches('input,textarea')) event.preventDefault();
+            }, {capture:true, signal:shortcuts.signal});
+        }
+        window.finishCommentTest = () => {
+            shortcuts.abort();
+            window.__groveAnnotations.preview();
+        };
+    };</script>"""
     fixture = output/'native-fixture.html'
     fixture.write_text(source)
     binary = output/'verify-webkit'
@@ -97,6 +125,12 @@ def main():
         require(raw.get('editing_webkit_copy_cut_paste') is True, 'Command-C/X/V copy cut and paste real WebKit input')
         require(raw.get('editing_webkit_undo_redo') is True, 'Command-Z and Shift-Command-Z undo and redo native WebKit edits')
         require(raw.get('editing_undo_stack_owned') is True, 'WebKit editing uses dedicated clip undo stack distinct from host window')
+        require(raw.get('comment_save') is True, 'Command-Enter saves the edited comment to the list')
+        require(raw.get('comment_arrows') is True, 'arrow keys move the comment caret despite document shortcuts')
+        require(raw.get('comment_clipboard') is True, 'native copy and paste in the comment textarea')
+        require(raw.get('comment_function_keys') is True, 'reject stray arrow characters while preserving paste and composition')
+        for name in ('overall_added', 'script_send_blocked', 'sidebar_once', 'sidebar_retry', 'sidebar_history'):
+            require(raw.get(name) is True, 'native comment sidebar: ' + name)
         require(raw.get('dynamic_js') is True, 'self-contained author JavaScript retains eval and Function semantics')
         require(initial.get('doctype') == 'CSS1Compat' and initial.get('title') == 'Inline HTML native fixture', 'author HTML loaded in standards mode')
         require(initial.get('guard') == 'undefined' and initial.get('bridge') == [], 'no RTC constructor or native message bridge')

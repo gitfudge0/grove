@@ -1,4 +1,4 @@
-// Only a native confirmation can send these untrusted drafts.
+// The artifact owns selection and editing. Only the separate Grove sidebar can submit.
 (() => {
   "use strict";
   const catalog = {
@@ -25,6 +25,14 @@
     "status-success": '<circle cx="8" cy="8" r="6"/><path d="m5 8 2 2 4-4"/>',
     "status-failed":
       '<circle cx="8" cy="8" r="6"/><path d="m5.5 5.5 5 5m0-5-5 5"/>',
+
+    "arrow-up": '<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>',
+    "chev-down": '<path d="M4 6l4 4 4-4"/>',
+    "chev-right": '<path d="M6 4l4 4-4 4"/>',
+    "status-working": '<path d="M8 2a6 6 0 1 1-4.24 1.76"/>',
+    refresh:
+      '<path d="M13.5 5A5.5 5.5 0 0 0 4 3.5L2 5.5M2 2v3.5h3.5M2.5 11a5.5 5.5 0 0 0 9.5 1.5l2-2M14 14v-3.5h-3.5"/>',
+    "status-info": '<circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 4.5h.01"/>',
   };
   const page = document.body,
     host = document.createElement("div"),
@@ -45,7 +53,8 @@
     side = $("side"),
     scene = overlay;
   const general = { kind: "whole", key: "whole", name: "Whole artifact" };
-  let view = "preview",
+  let added = false,
+    view = "preview",
     mode = "select",
     panel = true,
     active = null,
@@ -56,6 +65,7 @@
     unfinished = [],
     deleted = null,
     status = "",
+    showPrevious = false,
     locked = false,
     seq = 0,
     noteID = 0,
@@ -65,19 +75,14 @@
     consumeClick = false,
     hovered = null;
   const previous = window.__groveTakeResponse;
-  let pending = null,
-    counts = null,
+  let counts = null,
     parts = [];
   window.__groveTakeResponse = () => {
     if (parts.length) return parts.shift();
-    if (pending && !counts) {
-      const p = pending;
-      pending = null;
-      return p;
-    }
     if (counts) {
       const p = counts;
       counts = null;
+      added = false;
       return p;
     }
     return previous?.() ?? null;
@@ -163,7 +168,7 @@
     t.notes.push(nextNote(text));
     return t;
   };
-  function showThreads(num, focus = true) {
+  function showThreads(num) {
     preserveEdit();
     cancelPick();
     panel = true;
@@ -172,11 +177,6 @@
     mode = "select";
     active = num || null;
     render();
-    const target = one(num ? "jump-" + num : "collapse");
-    if (target) {
-      if (num) scrollItem(num);
-      if (focus) focusAt(target, true);
-    }
   }
   function scrollItem(num) {
     const row = $("thread-" + num),
@@ -349,7 +349,7 @@
   }
   function pinLocation(rect, used, occupied) {
     const w = $("picker").clientWidth,
-      h = scene.clientHeight;
+      h = $("pins").clientHeight;
     const right = clamp(rect.x + rect.w - 6, 3, w - 32),
       left = clamp(rect.x - 22, 3, w - 32),
       above = clamp(rect.y - 22, 41, h - 32),
@@ -392,8 +392,14 @@
       found = new Set(),
       markHTML = document.createDocumentFragment(),
       current = currentAnchor();
-    const display = showMarks ? threads.slice() : [];
-    if (current && !display.some((t) => t.anchor.key === current.key))
+    const display = showMarks
+      ? threads.filter((t) => showPrevious || t.notes.some((n) => !n.sent))
+      : [];
+    if (
+      showMarks &&
+      current &&
+      !display.some((t) => t.anchor.key === current.key)
+    )
       display.push({ anchor: current, no: 0, notes: [] });
     for (const t of display) {
       const a = t.anchor,
@@ -419,7 +425,7 @@
           b.x + b.w >= 0 &&
           b.x < innerWidth
       );
-      if (!visible) continue;
+      if (!visible || visible.y >= $("pins").clientHeight) continue;
       const pos = pinLocation(visible, used, occupied);
       if (!pos) continue;
       found.add(t.no);
@@ -558,15 +564,6 @@
     if (a.kind === "area") return "Area · " + a.w + " × " + a.h + " px";
     return "Component · " + a.place;
   }
-  function reviewButton() {
-    return btn(
-      "review",
-      "edit",
-      "Review feedback",
-      "primary",
-      !unsent() || unfinished.length ? "disabled" : ""
-    );
-  }
   function noteActions(t, n, del = true) {
     return (
       '<div class="row">' +
@@ -597,49 +594,6 @@
         : editable
         ? noteActions(t, n)
         : "") +
-      "</div>"
-    );
-  }
-  function thread(t) {
-    const a = t.anchor;
-    const number = '<span class="tick" aria-hidden="true">' + t.no + "</span>";
-    const title =
-      '<span class="flex"><span class="line tmeta">' +
-      esc(scopeLine(a)) +
-      '</span><span class="target-name">' +
-      esc(a.kind === "area" ? a.place : a.name) +
-      "</span>" +
-      "</span>" +
-      locationMap(a);
-    const titleRow =
-      '<button type="button" class="jump" data-do="jump-' +
-      t.no +
-      '" aria-label="Go to target ' +
-      t.no +
-      ", " +
-      esc(a.name) +
-      '">' +
-      number +
-      title +
-      "</button>";
-    const stale =
-      a.kind !== "whole" && !anchorRects(a).length
-        ? '<div class="minor">Target is hidden in this view. Your original reference is saved.</div>'
-        : "";
-    return (
-      '<div class="thread' +
-      (active === t.no ? " focus" : "") +
-      '" id="' +
-      "thread-" +
-      t.no +
-      '"><div class="thread-top">' +
-      titleRow +
-      "</div>" +
-      stale +
-      t.notes.map((n) => noteRow(t, n)).join("") +
-      '<div class="addmore">' +
-      btn("add-" + t.no, "plus", "Add another") +
-      "</div>" +
       "</div>"
     );
   }
@@ -789,80 +743,6 @@
       "</div></div></div>"
     );
   }
-  function draftRow(e, i) {
-    return (
-      '<div class="thread"><div class="tmeta">Unfinished ' +
-      (e.noteId ? "edit" : "comment") +
-      '</div><div class="target-name">' +
-      esc(e.anchor.name) +
-      '</div><div class="note"><div class="text">' +
-      esc(e.value) +
-      "</div></div>" +
-      btn("resume-" + i, "edit", "Resume draft", "secondary") +
-      "</div>"
-    );
-  }
-  function renderSide() {
-    if (editing) {
-      side.innerHTML = editorMarkup();
-      return;
-    }
-    const receipt = deleted
-      ? '<div class="receipt">' +
-        glyph("trash") +
-        "<span>Comment deleted</span>" +
-        btn("undo", "restore", "Undo") +
-        "</div>"
-      : status
-      ? '<div class="receipt ok">' +
-        glyph("status-success") +
-        esc(status) +
-        "</div>"
-      : "";
-    const head =
-      '<div class="sidehead"><div class="line"><span class="title">Comments</span><span class="count">' +
-      total() +
-      '</span></div><div class="line">' +
-      small("whole", "plus", "Add a general comment") +
-      small("collapse", "collapse-right", "Hide comments") +
-      "</div></div>";
-    const ready = threads.length || unfinished.length;
-    const empty =
-      '<div class="empty">' +
-      glyph("message-circle") +
-      '<div class="title">Start a review</div><div class="minor">Highlight a phrase, click a component, or choose Area to mark a region.</div><div>' +
-      btn("whole", "edit", "Comment on whole artifact", "secondary") +
-      "</div></div>";
-    side.innerHTML =
-      head +
-      '<div class="sidebody"><div class="stream" tabindex="0" aria-label="Drafts by target">' +
-      (ready
-        ? unfinished.map(draftRow).join("") +
-          threads.map((t) => thread(t)).join("") +
-          sentOverall
-            .map(
-              (note) =>
-                '<div class="thread"><div class="minor">Overall note · Sent</div><div class="note"><div class="text">' +
-                esc(note) +
-                "</div></div></div>"
-            )
-            .join("")
-        : empty) +
-      "</div></div>" +
-      '<div class="foot">' +
-      receipt +
-      '<div class="minor">' +
-      (unfinished.length
-        ? "Finish or cancel " +
-          formatN(unfinished.length, "draft") +
-          " to review."
-        : total()
-        ? countText()
-        : "No comments yet") +
-      '</div><div class="actions">' +
-      reviewButton() +
-      "</div></div>";
-  }
   function saveNote() {
     const e = editing,
       v = $("noteInput")?.value.trim();
@@ -878,8 +758,6 @@
     status = n ? "Changes saved" : "Comment saved";
     speak(status + " on " + e.anchor.name + ". " + countText() + ".");
     render();
-    scrollItem(active);
-    focusAt(one("add-" + active), true);
   }
   function dismissEditor(keep) {
     if (!editing) return;
@@ -887,16 +765,7 @@
       t = findThread(e.anchor);
     if (keep) preserveEdit();
     else editing = null;
-    showThreads(t?.no, false);
-    const btnTarget =
-      keep && unfinished.length
-        ? one("resume-" + (unfinished.length - 1))
-        : t
-        ? one("add-" + t.no)
-        : e.anchor.kind === "whole"
-        ? one("whole")
-        : one("select");
-    focusAt(btnTarget, true);
+    showThreads(t?.no);
     speak(
       keep && unfinished.length ? "Unfinished draft kept." : "Editor closed."
     );
@@ -921,7 +790,6 @@
     unfinished = unfinished.filter((d) => d.noteId !== Number(nid));
     status = "";
     render();
-    focusAt(one("undo"), true);
     speak("Comment deleted. Undo available.");
   }
   function undo() {
@@ -933,60 +801,41 @@
     deleted = null;
     status = "Comment restored";
     render();
-    if (view === "comment") scrollItem(t.no);
-    focusAt(one("edit-" + t.no + "-" + n.id), true);
     speak("Comment restored.");
   }
-  // The native review and the outgoing message use the same ordered notes.
-  function reviewGroups() {
-    return threads
-      .filter((t) => t.notes.some((n) => !n.sent))
-      .map(({ no, anchor: a, notes }) => {
-        const section = a.el?.closest("section,article,main");
-        const title = section?.querySelector("h1,h2,h3,[role=heading]");
-        const heading =
-          title &&
-          Array.from(title.childNodes)
-            .filter(
-              (node) => !node.matches?.("button, [hidden], [aria-hidden=true]")
-            )
-            .map((node) =>
-              node.nodeType === Node.TEXT_NODE ? node.data : node.innerText
-            )
-            .join("")
-            .trim()
-            .slice(0, 96);
-        let label = a.name;
-        if (
-          a.kind === "component" &&
-          a.el &&
-          (label === a.el.localName || label === a.el.id)
-        ) {
-          const excerpt = a.el.innerText?.trim().replace(/\s+/g, " ");
-          if (excerpt)
-            label =
-              excerpt.length > 128 ? excerpt.slice(0, 127) + "…" : excerpt;
-        }
-        return {
-          no,
-          kind: a.kind,
-          label,
-          section: heading && heading !== label ? heading : "",
-          target:
-            (a.path || "") +
-            (a.kind === "text" ? " · offset " + a.start : "") +
-            (a.kind === "area" ? " · scroll " + a.scroll : ""),
-          area:
-            a.kind === "area"
-              ? {
-                  viewport: [a.sw, a.sh],
-                  selection: [a.x, a.y, a.w, a.h],
-                  boxes: a.map || [],
-                }
-              : null,
-          notes: notes.filter((n) => !n.sent).map((n) => n.text.trim()),
-        };
-      });
+  // Keep the visible label and section together with their target.
+  function describeAnchor(a) {
+    const section = a.el?.closest("section,article,main");
+    const title = section?.querySelector("h1,h2,h3,[role=heading]");
+    const heading =
+      title &&
+      Array.from(title.childNodes)
+        .filter(
+          (node) => !node.matches?.("button, [hidden], [aria-hidden=true]")
+        )
+        .map((node) =>
+          node.nodeType === Node.TEXT_NODE ? node.data : node.innerText
+        )
+        .join("")
+        .trim()
+        .slice(0, 96);
+    let label = a.name;
+    if (
+      a.kind === "component" &&
+      a.el &&
+      (label === a.el.localName || label === a.el.id)
+    ) {
+      const excerpt = a.el.innerText?.trim().replace(/\s+/g, " ");
+      if (excerpt)
+        label = excerpt.length > 128 ? excerpt.slice(0, 127) + "…" : excerpt;
+    }
+    return {
+      ...a,
+      label,
+      section: heading && heading !== label ? heading : "",
+      unavailable:
+        a.kind !== "whole" && !a.el?.isConnected && !anchorRects(a).length,
+    };
   }
 
   function dispatch(cmd) {
@@ -1021,9 +870,7 @@
         gotoTarget(a);
         break;
       case "pin": {
-        showThreads(Number(a), false);
-        scrollItem(a);
-        focusAt(one("add-" + a), innerWidth <= 635);
+        showThreads(Number(a));
         speak("Pin " + a + ". " + byNum(a).anchor.name);
         break;
       }
@@ -1059,52 +906,26 @@
       case "undo":
         undo();
         break;
-      case "review":
-        openReview();
-        break;
     }
   }
-  overlay.addEventListener("input", (ev) => {
-    const el = ev.target;
-    if (el.id === "noteInput" && editing) {
-      editing.value = el.value;
-      one("save").disabled = !el.value.trim();
-    }
-    notifyHost();
-  });
-  overlay.addEventListener("click", (ev) => {
-    const button = ev.target.closest("button[data-do]");
-    if (button && !button.disabled) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      dispatch(button.dataset.do);
-      return;
-    }
-  });
-
-  // Stage the review once. Only the native review action can send it.
-  function openReview() {
-    if (locked || !unsent() || editing || unfinished.length) return;
-    cancelPick();
-    const packet = JSON.stringify({
-      action: "feedback",
-      response: JSON.stringify(reviewGroups()),
-      answers: { annotations: "1", groups: "1" },
+  if (!window.__groveMountSidebar) {
+    overlay.addEventListener("input", (ev) => {
+      const el = ev.target;
+      if (el.id === "noteInput" && editing) {
+        editing.value = el.value;
+        one("save").disabled = !el.value.trim();
+      }
+      notifyHost();
     });
-    if (new TextEncoder().encode(packet).length > 65536) {
-      status = "Shorten this review before sending.";
-      render();
-      speak(status);
-      return;
-    }
-    notifyHost();
-    if (!JSON.parse(counts).answers.draft && !parts.length) {
-      status = "Save a smaller batch before reviewing.";
-      render();
-      return;
-    }
-    pending = packet;
-    locked = true;
+    overlay.addEventListener("click", (ev) => {
+      const button = ev.target.closest("button[data-do]");
+      if (button && !button.disabled) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        dispatch(button.dataset.do);
+        return;
+      }
+    });
   }
   function preview() {
     preserveEdit();
@@ -1121,19 +942,30 @@
   window.__groveAnnotations = {
     toggle,
     preview,
-    resume() {
-      locked = false;
-      showThreads(null, false);
-      focusAt(one("review"));
+    command(cmd, value) {
+      if (locked) return;
+      if (cmd === "addOverall" && value.trim()) {
+        deleted = null;
+        status = "";
+        added = true;
+        showThreads(append(general, value.trim()).no);
+      } else if (cmd === "history") {
+        showPrevious = value === "1";
+        paint();
+      } else if (cmd === "escape") preview();
+      else dispatch(cmd);
     },
-    accepted(overall) {
+    lock(value) {
+      locked = value;
+    },
+    accepted() {
       for (const thread of threads)
         for (const note of thread.notes) note.sent = true;
-      if (overall?.trim()) sentOverall.push(overall.trim());
       locked = false;
-      deleted = null;
-      status = "Sent to session";
-      preview();
+      deleted = active = null;
+      showPrevious = false;
+      status = "";
+      render();
     },
     clear() {
       sentOverall = [];
@@ -1153,20 +985,36 @@
     if (editing?.value.trim() && editing.value !== editing.original)
       incomplete.push(editing);
     if (!incomplete.length && !threads.length) return "";
-    return JSON.stringify({ threads, incomplete, sentOverall }, (key, value) =>
-      ["el", "range", "parts", "source", "key", "textContent"].includes(key)
-        ? undefined
-        : value
+    return JSON.stringify(
+      {
+        threads: threads.map((t) => ({
+          ...t,
+          anchor: describeAnchor(t.anchor),
+        })),
+        incomplete,
+        sentOverall,
+      },
+      (key, value) =>
+        ["el", "range", "parts", "source", "key", "textContent"].includes(key)
+          ? undefined
+          : value
     );
   }
   function notifyHost() {
+    if (locked) return;
     const answers = {
       active: view === "preview" ? "0" : "1",
+      list: view === "comment" && panel && !editing ? "1" : "0",
+      added: added ? "1" : "0",
+      selected: String(active || 0),
+      deleted: deleted ? "1" : "0",
+      status,
+      dark: document.documentElement.dataset.theme === "dark" ? "1" : "0",
       draft: snapshot(),
     };
     const packet = {
       action: "annotation-count",
-      response: String(total() + unfinished.length),
+      response: String(unsent() + unfinished.length),
       answers,
     };
     parts = [];
@@ -1295,13 +1143,19 @@
     const comment = view === "comment",
       wide = innerWidth > 635;
     notifyHost();
-    const width = comment && panel && wide ? "clamp(268px,31vw,330px)" : "0px";
+    document.documentElement.dataset.groveComments =
+      comment && panel ? (wide ? "side" : "under") : "none";
+    const width = comment && panel && wide ? "clamp(284px,31vw,330px)" : "0px";
     overlay.style.setProperty("--panel", width);
     const rule = comment
       ? "html{margin-right:" +
         width +
         "!important;padding-top:40px!important;padding-bottom:" +
-        (panel && !wide ? "min(45vh,420px)" : "0px") +
+        (panel && !wide
+          ? innerHeight <= 520
+            ? "62vh"
+            : "min(49vh,440px)"
+          : "0px") +
         "!important} body,body *{cursor:" +
         (mode === "area" ? "crosshair" : "default") +
         "!important;" +
@@ -1314,7 +1168,7 @@
     side.hidden = !comment || !panel;
     side.classList.toggle("editor", !!editing);
     $("picker").hidden = !comment;
-    if (!side.hidden) renderSide();
+    if (!side.hidden && editing) side.innerHTML = editorMarkup();
     else side.replaceChildren();
     $("picker").innerHTML = comment
       ? '<div class="tools"><div class="modes">' +
@@ -1362,16 +1216,115 @@
   function gotoTarget(no) {
     const t = byNum(no);
     if (!t) return;
-    showThreads(t.no, false);
+    showThreads(t.no);
     const a = t.anchor;
-    if (a.kind === "whole") {
-      focusAt(one("add-" + no), true);
-      return;
-    }
+    if (a.kind === "whole") return;
     if (a.el?.isConnected)
       a.el.scrollIntoView({ block: "center", inline: "nearest" });
     paint();
     focusAt($("pin-" + no) || one("jump-" + no));
+  }
+  if (!window.__groveMountSidebar)
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.isComposing || locked) return;
+        const el = root.activeElement || e.target;
+        if (e.key === "Escape" && (view !== "preview" || selectedRange)) {
+          block(e);
+          if (selectedRange || boxStart) {
+            cancelPick();
+            if (mode === "area") pickMode(mode);
+          } else if (editing) dismissEditor(true);
+          else if (mode === "area") pickMode("select");
+          else preview();
+          return;
+        }
+        if (el.matches?.("input,textarea,select,[contenteditable]")) {
+          if (
+            el === $("noteInput") &&
+            e.key === "Enter" &&
+            (e.ctrlKey || e.metaKey)
+          ) {
+            block(e);
+            saveNote();
+          }
+          return;
+        }
+        if (
+          !e.metaKey &&
+          !e.altKey &&
+          !e.ctrlKey &&
+          !e.shiftKey &&
+          e.key.toLowerCase() === "c" &&
+          !e.repeat
+        ) {
+          block(e);
+          toggle();
+          return;
+        }
+        if (
+          view === "comment" &&
+          e.target !== host &&
+          ["Enter", " "].includes(e.key)
+        ) {
+          const target = targetOf(el);
+          if (target) {
+            block(e);
+            openEditor(selectedQuote() || component(target));
+          }
+        }
+      },
+      true
+    );
+  // Outside the shadow tree the event target is a div, so even document
+  // shortcuts that exempt textareas can steal editing keys and clipboard
+  // events. Run after our Escape and save shortcuts, before document capture.
+  // Leave the WebView's native editing defaults and IME in control.
+  function keepEditorEvent(e) {
+    if (e.target !== host || !root.activeElement?.matches("textarea")) return;
+    if (e.type === "keydown" && e.key === "Escape" && !e.isComposing) return;
+    e.stopImmediatePropagation();
+    // AppKit represents the four arrow function keys with private-use
+    // characters. Reject a stray key insertion, never pasted or composed text.
+    if (
+      e.type === "beforeinput" &&
+      e.inputType === "insertText" &&
+      !e.isComposing &&
+      /^[\uF700-\uF703]$/.test(e.data)
+    )
+      e.preventDefault();
+  }
+  for (const type of [
+    "keydown",
+    "keypress",
+    "keyup",
+    "beforeinput",
+    "copy",
+    "cut",
+    "paste",
+  ])
+    window.addEventListener(type, keepEditorEvent, true);
+
+  if (window.__groveMountSidebar) {
+    window.__groveMountSidebar({
+      side,
+      overlay,
+      $,
+      one,
+      btn,
+      small,
+      glyph,
+      esc,
+      speak,
+      focusAt,
+      formatN,
+      locationMap,
+      scopeLine,
+      noteRow,
+      scrollItem,
+    });
+    return;
   }
   $("quick").addEventListener("pointerdown", (e) => e.preventDefault());
   function areaAt(p) {
@@ -1443,7 +1396,11 @@
     window.addEventListener(
       type,
       (e) => {
-        if (e.target === host || locked) return;
+        if (e.target === host) return;
+        if (locked) {
+          if (view === "comment") block(e);
+          return;
+        }
         fn(e);
       },
       true
@@ -1513,6 +1470,14 @@
       }
     });
   listen("click", (e) => {
+    // Older shared documents still add section shortcuts. Route them to
+    // the same editor rather than leaving a draft in the retired dock.
+    const shortcut = e.target.closest?.(".nw-cbtn");
+    if (shortcut && !consumeClick) {
+      block(e);
+      openEditor(component(shortcut.parentElement));
+      return;
+    }
     if (view !== "comment" && !consumeClick) return;
     block(e);
     if (consumeClick) {
@@ -1531,58 +1496,6 @@
       selectedRange = null;
     }
   });
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (e.isComposing || locked) return;
-      const el = root.activeElement || e.target;
-      if (e.key === "Escape" && (view !== "preview" || selectedRange)) {
-        block(e);
-        if (selectedRange || boxStart) {
-          cancelPick();
-          if (mode === "area") pickMode(mode);
-        } else if (editing) dismissEditor(true);
-        else if (mode === "area") pickMode("select");
-        else preview();
-        return;
-      }
-      if (el.matches?.("input,textarea,select,[contenteditable]")) {
-        if (
-          el === $("noteInput") &&
-          e.key === "Enter" &&
-          (e.ctrlKey || e.metaKey)
-        ) {
-          block(e);
-          saveNote();
-        }
-        return;
-      }
-      if (
-        !e.metaKey &&
-        !e.altKey &&
-        !e.ctrlKey &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === "c" &&
-        !e.repeat
-      ) {
-        block(e);
-        toggle();
-        return;
-      }
-      if (
-        view === "comment" &&
-        e.target !== host &&
-        ["Enter", " "].includes(e.key)
-      ) {
-        const target = targetOf(el);
-        if (target) {
-          block(e);
-          openEditor(selectedQuote() || component(target));
-        }
-      }
-    },
-    true
-  );
   let wide = innerWidth > 635;
   window.addEventListener("resize", () => {
     const nextWide = innerWidth > 635;
@@ -1611,8 +1524,19 @@
       "dark",
       document.documentElement.dataset.theme === "dark"
     );
+  const motion = () =>
+    overlay.classList.toggle(
+      "reduced",
+      document.documentElement.dataset.groveReduceMotion === "true" ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  motion();
+  window.addEventListener("grove:preferences", motion);
   theme();
-  new MutationObserver(theme).observe(document.documentElement, {
+  new MutationObserver(() => {
+    theme();
+    notifyHost();
+  }).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["data-theme"],
   });

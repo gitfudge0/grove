@@ -69,6 +69,7 @@ impl History {
             overall: overall.into(),
         })
     }
+    #[cfg(test)]
     pub(super) fn sent_notes(&self) -> Vec<(String, String)> {
         let Ok(snapshot) = serde_json::from_str::<serde_json::Value>(self.snapshot()) else {
             return Vec::new();
@@ -119,23 +120,6 @@ impl History {
             }
         }
         self.update(&draft.to_string(), "")
-    }
-}
-
-impl HtmlArtifact {
-    pub(super) fn persist_overall(&mut self, cx: &mut Context<Self>) {
-        if !self.annotations.reviewing || self.report_sending {
-            return;
-        }
-        let Some(input) = &self.report_input else {
-            return;
-        };
-        let overall = input.read(cx).value().to_string();
-        let snapshot = self.history.snapshot().to_owned();
-        if let Err(error) = self.history.update(&snapshot, &overall) {
-            self.workflow_status = error.to_string();
-            cx.notify();
-        }
     }
 }
 

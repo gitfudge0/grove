@@ -248,6 +248,9 @@ impl Render for HtmlArtifact {
                 ))
                 .into_any_element();
         }
+        if expanded && self.annotations.list && self.accepts_feedback(cx) {
+            self.prepare_sidebar(window, cx);
+        }
         let report = self.report;
         if self.last_status == Some(LoadStatus::Ready) {
             let script = document_preferences_script(window, report, expanded, cx.reduce_motion());
@@ -313,7 +316,7 @@ impl Render for HtmlArtifact {
                 document_action("html-preview", "Preview", "unified", window, cx)
                     .selected(!self.source && !self.annotations.active)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if this.annotations.active && !this.annotations.reviewing {
+                        if this.annotations.active && !this.report_sending {
                             this.annotation_script("window.__groveAnnotations?.preview?.()");
                         }
                         this.source = false;
@@ -339,11 +342,9 @@ impl Render for HtmlArtifact {
                 recovery_action("html-annotate", label, "message-circle", window, cx)
                     .debug_selector(|| "html-annotate".into())
                     .selected(!self.source && self.annotations.active)
-                    .disabled(
-                        self.last_status != Some(LoadStatus::Ready) || self.annotations.reviewing,
-                    )
+                    .disabled(self.last_status != Some(LoadStatus::Ready) || self.report_sending)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if this.annotations.reviewing || !this.accepts_feedback(cx) {
+                        if this.report_sending || !this.accepts_feedback(cx) {
                             return;
                         }
                         if !this.source || !this.annotations.active {
@@ -358,27 +359,13 @@ impl Render for HtmlArtifact {
                     let input = cx.new(|cx| {
                         gpui_component::input::InputState::new(window, cx)
                             .auto_grow(2, 6)
-                            .placeholder(if self.annotations.reviewing {
-                                "Overall note (optional)"
-                            } else {
-                                "Comment on this artifact"
-                            })
+                            .placeholder("Comment on this artifact")
                             .default_value(draft)
                     });
-                    if self.annotations.reviewing {
-                        self.overall_watch = Some(cx.observe(&input, |this, _, cx| {
-                            this.persist_overall(cx);
-                        }));
-                    }
                     self.report_input = Some(input);
                 }
             }
             if let Some(input) = self.report_input.as_ref() {
-                if self.annotations.reviewing {
-                    return self
-                        .annotation_review(input, title, window, cx)
-                        .into_any_element();
-                }
                 feedback_editor =
                     Some(
                         div()
@@ -439,20 +426,6 @@ impl Render for HtmlArtifact {
                                 )),
                             ),
                     );
-            } else {
-                header = header.child(
-                    document_action(
-                        "report-comment",
-                        "Comment on whole artifact",
-                        "edit",
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.report_response = Some(String::new());
-                        cx.notify();
-                    })),
-                );
             }
         }
         if self.version.pending.is_some() {
@@ -490,7 +463,7 @@ impl Render for HtmlArtifact {
                     .disabled(
                         self.annotations.active
                             || self.annotations.count > 0
-                            || self.annotations.reviewing,
+                            || self.report_sending,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.load(cx);
@@ -683,6 +656,9 @@ impl Render for HtmlArtifact {
                 standalone,
                 artifact: cx.entity_id(),
                 surface: surface.clone(),
+                sidebar: self.annotations.sidebar.clone().filter(|s| {
+                    editable && self.annotations.list && s.native.status() == LoadStatus::Ready
+                }),
                 paused: self.paused.clone(),
             });
         }
@@ -769,6 +745,7 @@ pub(super) struct NativeElement {
     pub(super) standalone: bool,
     pub(super) artifact: EntityId,
     pub(super) surface: Rc<Surface>,
+    pub(super) sidebar: Option<Rc<Surface>>,
     pub(super) paused: Rc<Cell<bool>>,
 }
 impl gpui::Element for NativeElement {
@@ -827,49 +804,49 @@ impl gpui::Element for NativeElement {
             || shell.is_some_and(|ui| ui.blocked)
             || gpui_component::Root::try_read(window, cx)
                 .is_some_and(|root| root.native_surface_blocked(cx));
-        if blocked
-            || self.surface.native.status() != LoadStatus::Ready
-            || clip.size.width <= Pixels::ZERO
-            || clip.size.height <= Pixels::ZERO
-        {
-            self.surface.native.hide();
-            return;
-        }
-        let generation = self.surface.generation.get().wrapping_add(1);
-        self.surface.generation.set(generation);
-        self.surface.native.show(bounds, *clip, window);
-        if !self.surface.initialized.replace(true) {
-            self.surface.native.report_theme(
-                "window.dispatchEvent(new Event('grove:activate-view'));",
-                false,
-            );
-        }
-        let panel = shell.and_then(|ui| ui.exclusion);
-        let tooltip = gpui_component::Root::try_read(window, cx)
-            .and_then(|root| root.native_surface_exclusion(cx));
-        self.surface.native.exclude(
-            bounds,
+        let Some(id) = id else { return };
+        let mut page = *clip;
+        let sidebar = self.sidebar.as_ref().map(|s| {
+            let (content, side) = super::comment_sidebar::split(bounds);
+            page = clip.intersect(&content);
+            (s, clip.intersect(&side))
+        });
+        let exclusion = merge_exclusions(
+            shell.and_then(|ui| ui.exclusion),
+            gpui_component::Root::try_read(window, cx)
+                .and_then(|root| root.native_surface_exclusion(cx)),
             *clip,
-            merge_exclusions(panel, tooltip, *clip),
-            window,
         );
-        let Some(id) = id else {
-            self.surface.native.hide();
-            return;
-        };
+        let surfaces = std::iter::once((&self.surface, page)).chain(sidebar);
+        let mut leases = Vec::new();
+        for (surface, visible) in surfaces {
+            if blocked
+                || surface.native.status() != LoadStatus::Ready
+                || visible.size.width <= Pixels::ZERO
+                || visible.size.height <= Pixels::ZERO
+            {
+                surface.native.hide();
+                continue;
+            }
+            let generation = surface.generation.get().wrapping_add(1);
+            surface.generation.set(generation);
+            surface.native.show(bounds, visible, window);
+            if !surface.initialized.replace(true) {
+                surface.native.report_theme(
+                    "window.dispatchEvent(new Event('grove:activate-view'));",
+                    false,
+                );
+            }
+            surface.native.exclude(bounds, visible, exclusion, window);
+            leases.push(SurfaceLease {
+                surface: surface.clone(),
+                generation,
+            });
+        }
         // Element arena objects are cleared AFTER presenting the current frame.
         // Keep the lease in GPUI's frame-owned state, not on the temporary
         // element or its request/prepaint data. It survives arena.clear and is
         // dropped only when a following frame omits this keyed surface.
-        window.with_element_state(id, |previous: Option<SurfaceLease>, _| {
-            drop(previous); // generation advanced above; cannot hide the new paint
-            (
-                (),
-                SurfaceLease {
-                    surface: self.surface.clone(),
-                    generation,
-                },
-            )
-        });
+        window.with_element_state(id, |_: Option<Vec<SurfaceLease>>, _| ((), leases));
     }
 }

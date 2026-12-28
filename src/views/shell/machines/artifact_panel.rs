@@ -157,10 +157,7 @@ impl Machines {
         }
         let current = pending.session.upgrade().is_some()
             && self.pending_workspace == self.target.local_workspace;
-        let Some(active) = pending
-            .viewer
-            .close(current.then(|| window.window_handle()), cx)
-        else {
+        let Some(active) = pending.viewer.finish(cx) else {
             return false;
         };
         if !current {

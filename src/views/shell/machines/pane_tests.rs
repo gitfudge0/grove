@@ -215,7 +215,7 @@ fn connected_pages_follow_access_and_preserve_the_conversation(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
+fn artifact_handoff_keeps_comments_open_and_closes_only_the_sending_workflow(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::remote::artifacts::{
@@ -368,7 +368,7 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
             panel.update(cx, |p, cx| p.receive(Update::Reply(response), w, cx));
             assert_eq!(cx.windows().contains(&sender), action == "annotation");
             if action == "annotation" {
-                assert_eq!(act(sender, "inspect", cx), (false, String::new()));
+                assert_eq!(act(sender, "inspect", cx), (true, String::new()));
             }
             assert!(cx.windows().contains(&other));
             assert_eq!(
@@ -385,10 +385,14 @@ fn artifact_handoff_waits_for_its_host_reply_and_closes_only_the_sender(
             cx.run_until_parked();
         }
         cx.update(|_, cx| {
-            assert!(
-                !cx.windows().contains(&sender),
-                "{provider:?} {action} stayed open"
+            assert_eq!(
+                cx.windows().contains(&sender),
+                action == "annotation",
+                "{provider:?} {action}"
             );
+            if action == "annotation" {
+                sender.update(cx, |_, w, _| w.remove_window()).unwrap();
+            }
             assert!(cx.windows().contains(&other));
             other.update(cx, |_, w, _| w.remove_window()).unwrap();
         });

@@ -776,6 +776,7 @@ fn native_html_surface_lease_survives_arena_clear_and_retires_when_omitted(
                     standalone: false,
                     artifact: cx.entity_id(),
                     surface: self.surface.clone(),
+                    sidebar: None,
                     paused: Rc::new(Cell::new(false)),
                 })
             })
@@ -1489,23 +1490,13 @@ pub(in crate::views) fn remote_document_action(
             viewer.update(cx, |viewer, cx| {
                 if viewer.accepts_feedback(cx) {
                     if action == "annotation" {
-                        if !viewer.annotations.reviewing {
-                            viewer.stage_feedback(
-                                DocumentResponse {
-                                    action: "feedback".into(),
-                                    answers: [("annotations".into(), "1".into())].into(),
-                                    response: "Please clarify".into(),
-                                },
-                                cx,
-                            );
-                            viewer.report_response.take();
-                            viewer.report_input = Some(
-                                cx.new(|cx| gpui_component::input::InputState::new(window, cx)),
-                            );
-                        }
-                        viewer.submit_feedback(cx);
+                        viewer.annotations.list = true;
+                        viewer.sidebar_action(send_comments(0), true, cx);
                     }
-                    return (!viewer.report_sending, viewer.workflow_status.clone());
+                    return (
+                        !viewer.report_sending,
+                        viewer.annotations.send_error.clone(),
+                    );
                 }
                 viewer.remote_response(
                     DocumentResponse {
@@ -1642,7 +1633,7 @@ fn remote_change_document_cannot_publish_or_approve_by_viewer_event(cx: &mut gpu
 }
 
 #[gpui::test]
-fn annotation_review_stays_with_its_publication_until_accepted(cx: &mut gpui::TestAppContext) {
+fn annotation_sidebar_stays_with_its_publication_until_accepted(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = link_fixture(cx);
     let session = fixture.read_with(cx, |fixture, _| fixture.session.clone());
     let mut reference = attachment_reference();
@@ -1678,7 +1669,12 @@ fn annotation_review_stays_with_its_publication_until_accepted(cx: &mut gpui::Te
             response: response.into(),
             answers: [(flag.into(), "1".into())].into(),
         };
-        a.stage_feedback(message("annotation-count", "3", "active"), cx);
+        let mut packet = message("annotation-count", "3", "active");
+        packet
+            .answers
+            .insert("draft".into(), r#"{"threads":[],"incomplete":[]}"#.into());
+        packet.answers.insert("list".into(), "1".into());
+        a.stage_feedback(packet, cx);
         a.stage_feedback(message("annotation-count", "-1", "active"), cx);
         assert!(a.annotations.active);
         assert_eq!(a.annotations.count, 3);
@@ -1686,38 +1682,44 @@ fn annotation_review_stays_with_its_publication_until_accepted(cx: &mut gpui::Te
         assert!(a.report_response.is_none());
         a.stage_feedback(message("feedback", "Review me", "annotations"), cx);
         a.stage_feedback(message("feedback", "Replace", "annotations"), cx);
-        assert_eq!(a.annotations.batch, "Review me");
-        assert_eq!(a.report_response.take().as_deref(), Some(""));
-        assert!(a.annotations.reviewing);
+        assert!(a.report_response.is_none());
         assert!(!a.report_sending);
+        assert!(a.annotations.list);
+        a.sidebar_action(send_comments(0), true, cx);
+        assert!(!a.report_sending, "stale click");
+        a.sidebar_action(send_comments(1), false, cx);
+        assert!(!a.report_sending, "hidden sender");
+        a.sidebar_action(send_comments(1), true, cx);
+        assert!(a.report_sending);
     });
-    cx.update(|window, cx| {
-        let input =
-            cx.new(|cx| gpui_component::input::InputState::new(window, cx).default_value("Edited"));
-        artifact.update(cx, |a, _| a.report_input = Some(input));
-        session.update(cx, |html, cx| {
-            html.finish_report_feedback(&reference, Err("Busy".into()), cx);
-        });
-        let a = artifact.read(cx);
-        assert_eq!(a.workflow_status, "Busy");
-        assert!(a.annotations.reviewing);
+    session.update(cx, |html, cx| {
+        html.finish_report_feedback(&reference, Err("Busy".into()), cx)
+    });
+    artifact.update(cx, |a, cx| {
+        assert!(!a.report_sending);
         assert_eq!(a.annotations.count, 3);
-        assert_eq!(
-            a.report_input.as_ref().unwrap().read(cx).value().as_str(),
-            "Edited"
-        );
-        session.update(cx, |html, cx| {
-            html.finish_report_feedback(&reference, Ok(()), cx);
-        });
-        let a = artifact.read(cx);
-        assert!(a.report_input.is_none());
-        assert!(!a.annotations.reviewing);
+        a.sidebar_action(send_comments(1), true, cx);
+        assert!(a.report_sending);
+    });
+    session.update(cx, |html, cx| {
+        html.finish_report_feedback(&reference, Ok(()), cx)
+    });
+    artifact.update(cx, |a, _| {
+        assert!(!a.report_sending);
         assert_eq!(a.annotations.count, 0);
     });
 }
 
+fn send_comments(version: u64) -> DocumentResponse {
+    DocumentResponse {
+        action: "send".into(),
+        answers: [("version".into(), version.to_string())].into(),
+        response: REVIEW_EXAMPLE.into(),
+    }
+}
+
 #[gpui::test]
-fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui::TestAppContext) {
+fn connected_annotation_sidebar_sends_once_without_a_second_editor(cx: &mut gpui::TestAppContext) {
     use crate::remote::artifacts::plan::{Command, Plan};
     cx.update(gpui_component::init);
     let calls = Rc::new(Cell::new(0));
@@ -1739,7 +1741,7 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
                 draft: std::rc::Rc::default(),
                 dispatch: Rc::new(move |command, handoff, _| {
                     assert!(handoff.is_some());
-                    assert!(matches!(command,Command::Annotation(ref s) if s.contains("Region at (243, 301)") && s.contains("offset 35") && s.ends_with("\n\nOverall note\nEdited review")));
+                    assert!(matches!(command,Command::Annotation(ref s) if s.contains("Region at (243, 301)") && s.contains("offset 35") && s.ends_with("Give this section more breathing room.")));
                     received.set(received.get() + 1);
                     Ok(())
                 }),
@@ -1765,52 +1767,16 @@ fn connected_annotation_review_sends_once_without_a_second_editor(cx: &mut gpui:
                 cx,
             );
         }
-        assert!(viewer.annotations.reviewing);
+        assert!(!viewer.report_sending);
+        viewer.annotations.list = true;
+        viewer.stage_feedback(send_comments(0), cx);
+        assert_eq!(calls.get(), 0, "publication cannot submit its own packet");
+        viewer.sidebar_action(send_comments(0), true, cx);
+        viewer.sidebar_action(send_comments(0), true, cx);
+        assert!(viewer.report_sending);
+        assert!(viewer.workflow_status.is_empty());
+        assert_eq!(calls.get(), 1);
     });
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert_eq!(calls.get(), 0);
-        viewer.update(cx, |viewer, cx| {
-            assert_eq!(
-                viewer
-                    .report_input
-                    .as_ref()
-                    .unwrap()
-                    .read(cx)
-                    .value()
-                    .as_str(),
-                ""
-            );
-            viewer.report_input = Some(cx.new(|cx| {
-                gpui_component::input::InputState::new(window, cx).default_value("Edited review")
-            }));
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-    });
-    let details = cx.debug_bounds("review-details").expect("target details");
-    cx.simulate_click(details.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
-    viewer.update(cx, |viewer, _| assert!(viewer.annotations.details));
-    assert_eq!(calls.get(), 0);
-    let send = cx
-        .debug_bounds("review-send")
-        .expect("single native review action");
-    assert!(cx.debug_bounds("review-back").is_some());
-    cx.simulate_click(send.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
-    assert_eq!(calls.get(), 1);
-    viewer.update(cx, |viewer, _| {
-        assert!(viewer.report_sending && !viewer.report_sent);
-        assert!(
-            viewer.workflow_status.is_empty(),
-            "progress belongs inside the send button"
-        );
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert_eq!(send, cx.debug_bounds("review-send").unwrap());
-    viewer.update(cx, super::HtmlArtifact::submit_feedback);
-    assert_eq!(calls.get(), 1);
 }
 
 const REVIEW_EXAMPLE: &str = r##"[
@@ -1837,130 +1803,19 @@ fn typed_review_preserves_anchors_and_rejects_invalid_viewports() {
 }
 
 #[test]
-#[ignore = "requires macOS Metal renderer; writes review captures to the temp directory"]
-#[cfg(target_os = "macos")]
-fn annotation_review_native_snapshots() {
-    use crate::remote::artifacts::plan::Plan;
-    use gpui::AppContext as _;
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        crate::platform::test_text_system(),
-        std::sync::Arc::new(crate::assets::Assets),
-        gpui_platform::current_headless_renderer,
-    );
-    cx.update(|cx| {
-        gpui_component::init(cx);
-        crate::fonts::register(cx).unwrap();
-        c::sync_component_theme(cx);
-        cx.set_reduce_motion(true);
-    });
-    let previous_theme = grove_core::theme::current().name.clone();
-    let previous_font = cx.update(|cx| gpui_component::Theme::global_mut(cx).font_size);
-    for appearance in ["dark", "light"] {
-        cx.update(|cx| {
-            assert!(grove_core::theme::set_by_name(&format!(
-                "grove-{appearance}"
-            )));
-            c::sync_component_theme(cx);
-        });
-        for (width, zoom) in [(800., 1.), (400., 1.), (400., 1.25)] {
-            cx.update(|cx| {
-                gpui_component::Theme::global_mut(cx).font_size =
-                    gpui::px(crate::zoom::REM_BASE * zoom);
-            });
-            let window = cx
-                .open_window(gpui::size(gpui::px(width), gpui::px(824.)), |window, cx| {
-                    let fixture = cx.new(|cx| {
-                        let scroll = ScrollHandle::new();
-                        let owner = cx.new(|_| HtmlSession::new(PathBuf::new(), scroll.clone()));
-                        let mut view = HtmlArtifact::new(
-                            String::new(),
-                            String::new(),
-                            None,
-                            owner.downgrade(),
-                            Rc::default(),
-                            scroll,
-                            cx,
-                        );
-                        view.remote_title = Some("A morning at low tide".into());
-                        view.remote_plan = Some((
-                            RemotePlan {
-                                annotation_draft: None,
-                                draft: std::rc::Rc::default(),
-                                metadata: Plan {
-                                    controls: None,
-                                    annotation_token: Some("review".into()),
-                                    token: None,
-                                    revision: "1".into(),
-                                    change: None,
-                                },
-                                dispatch: Rc::new(|_, _, _| unreachable!()),
-                            },
-                            window.window_handle(),
-                        ));
-                        view.history.update(r#"{"threads":[{"no":1,"anchor":{"name":"Before breakfast"},"notes":[{"text":"Keep the title short.","sent":true}]}]}"#,"").unwrap();
-                    view.stage_feedback(
-                            DocumentResponse {
-                                action: "feedback".into(),
-                                answers: [
-                                    ("annotations".into(), "1".into()),
-                                    ("groups".into(), "1".into()),
-                                ]
-                                .into(),
-                                response: REVIEW_EXAMPLE.into(),
-                            },
-                            cx,
-                        );
-                        view
-                    });
-                    cx.new(|cx| {
-                        gpui_component::Root::new(fixture, window, cx)
-                            .bordered(false)
-                            .bg(c::BG())
-                    })
-                })
-                .unwrap();
-            cx.run_until_parked();
-            cx.update_window(window.into(), |_, window, cx| {
-                let _ = window.draw(cx);
-            })
-            .unwrap();
-            let path = format!("/tmp/grove-review-groups-{appearance}-{width:.0}-{zoom:.2}.png");
-            cx.capture_screenshot(window.into())
-                .unwrap()
-                .save(&path)
-                .unwrap();
-            eprintln!("Review fixture: {path}");
-            for state in ["sending", "sent"] {
-                cx.update_window(window.into(), |_, window, cx| {
-                    let viewer = gpui_component::Root::read(window, cx)
-                        .view()
-                        .clone()
-                        .downcast::<HtmlArtifact>()
-                        .ok()
-                        .unwrap();
-                    viewer.update(cx, |viewer, cx| {
-                        viewer.report_sending = true;
-                        viewer.report_sent = state == "sent";
-                        cx.notify();
-                    });
-                    let _ = window.draw(cx);
-                })
-                .unwrap();
-                let path =
-                    format!("/tmp/grove-review-{state}-{appearance}-{width:.0}-{zoom:.2}.png");
-                cx.capture_screenshot(window.into())
-                    .unwrap()
-                    .save(&path)
-                    .unwrap();
-                eprintln!("Review fixture: {path}");
-            }
-            cx.update_window(window.into(), |_, window, _| window.remove_window())
-                .unwrap();
-        }
+fn comment_surfaces_partition_the_viewport() {
+    use gpui::{point, px, size};
+    for (w, h, sw, sh) in [
+        (1280., 850., 330., 850.),
+        (728., 760., 284., 760.),
+        (360., 800., 360., 392.),
+        (320., 500., 320., 310.),
+    ] {
+        let bounds = Bounds::new(point(px(12.), px(42.)), size(px(w), px(h)));
+        let (page, side) = comment_sidebar::split(bounds);
+        assert_eq!(side.size, size(px(sw), px(sh)));
+        assert_eq!(side.bottom_right(), bounds.bottom_right());
+        assert_eq!(page.origin, bounds.origin);
+        assert!(page.right() == side.left() || page.bottom() == side.top());
     }
-    cx.update(|cx| {
-        assert!(grove_core::theme::set_by_name(&previous_theme));
-        c::sync_component_theme(cx);
-        gpui_component::Theme::global_mut(cx).font_size = previous_font;
-    });
 }

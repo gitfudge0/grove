@@ -753,23 +753,23 @@ impl HtmlSession {
         cx: &mut Context<Self>,
     ) {
         self.publication(reference, cx).update(cx, |artifact, cx| {
+            if artifact.annotations.submitting {
+                if result.is_ok() {
+                    if let Err(e) = artifact.history.accepted() {
+                        artifact.reject_comments(
+                            &format!("Sent, but could not update comment history: {e}"),
+                            false,
+                            cx,
+                        );
+                        return;
+                    }
+                }
+                artifact.finish_comments(result, cx);
+                return;
+            }
             artifact.report_sending = false;
             match result {
                 Ok(()) => {
-                    if artifact.annotations.reviewing {
-                        if let Err(e) = artifact.history.accepted() {
-                            eprintln!("Could not save accepted comments: {e}");
-                        }
-                        let overall = artifact
-                            .report_input
-                            .as_ref()
-                            .map_or_default(|i| i.read(cx).value().to_string());
-                        artifact.annotation_script(&format!(
-                            "window.__groveAnnotations?.accepted?.({})",
-                            serde_json::Value::String(overall)
-                        ));
-                        artifact.annotations = super::AnnotationState::default();
-                    }
                     artifact.report_input = None;
                     artifact.workflow_status.clear();
                 }

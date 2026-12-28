@@ -19,6 +19,42 @@ static NSEvent *grove_html_edit_test_event(NSWindow *window, NSString *key, NSEv
         modifierFlags:modifiers timestamp:0 windowNumber:window.windowNumber
         context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0];
 }
+// Exercise the real shadow textarea while the document tries to consume
+// shortcuts. The caller saves and restores the pasteboard around this probe.
+static void grove_html_comment_probes(GroveHTMLDocument *doc, NSWindow *window, NSMutableDictionary *results) {
+    evaluate(doc.web, @"window.startCommentTest()");
+    pump(0.1);
+    BOOL arrows = YES;
+    for (NSUInteger i = 0; i < 2; i++) {
+        NSString *key = i ? @"\uF703" : @"\uF702";
+        [window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+            modifierFlags:NSEventModifierFlagNumericPad | NSEventModifierFlagFunction
+            timestamp:0 windowNumber:window.windowNumber context:nil characters:key
+            charactersIgnoringModifiers:key isARepeat:NO keyCode:i ? 124 : 123]];
+        pump(0.1);
+        arrows &= [evaluate(doc.web, @"comment.selectionStart") isEqual:@(i + 1)];
+        arrows &= [evaluate(doc.web, @"comment.value === 'ABCD' && comment.selectionStart === comment.selectionEnd") isEqual:@YES];
+    }
+    results[@"comment_arrows"] = @(arrows);
+    evaluate(doc.web, @"comment.setSelectionRange(1,3)");
+    BOOL copied = grove_html_route_edit_event(grove_html_edit_test_event(window, @"c", NSEventModifierFlagCommand));
+    pump(0.1);
+    copied &= [[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] isEqual:@"BC"];
+    evaluate(doc.web, @"comment.setSelectionRange(4,4)");
+    BOOL pasted = grove_html_route_edit_event(grove_html_edit_test_event(window, @"v", NSEventModifierFlagCommand));
+    pump(0.1);
+    results[@"comment_clipboard"] = @((BOOL)(copied && pasted && [evaluate(doc.web, @"comment.value") isEqual:@"ABCDBC"]));
+    results[@"comment_function_keys"] = evaluate(doc.web,
+        @"(()=>{const allowed=(data,inputType='insertText',isComposing=false)=>comment.dispatchEvent("
+         "new InputEvent('beforeinput',{data,inputType,isComposing,cancelable:true,composed:true,bubbles:true}));"
+         "return [0xf700,0xf701,0xf702,0xf703].every(code=>!allowed(String.fromCharCode(code)))"
+         "&& allowed('a') && allowed('\\uf702','insertFromPaste') && allowed('\\uf702','insertText',true)})()");
+    results[@"comment_save"] = evaluate(doc.web,
+        @"comment.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,composed:true,cancelable:true}));"
+        "window.savedComments=JSON.parse(__groveTakeResponse());"
+        "savedComments.answers.list==='1' && JSON.parse(savedComments.answers.draft).threads[0].notes[0].text==='ABCDBC'");
+    evaluate(doc.web, @"finishCommentTest()");
+}
 static void grove_html_keyboard_probes(GroveHTMLDocument *doc, NSWindow *window, NSMutableDictionary *results) {
     NSView *originalParent = doc.clip.superview;
     GroveHTMLEditProbe *host = [[GroveHTMLEditProbe alloc] initWithFrame:originalParent.bounds];
@@ -104,6 +140,7 @@ static void grove_html_keyboard_probes(GroveHTMLDocument *doc, NSWindow *window,
         results[@"editing_webkit_undo_redo"] = @((BOOL)(undone && redone));
         results[@"editing_undo_stack_owned"] = @((BOOL)(doc.web.undoManager == doc.clip.undoManager && doc.web.undoManager != hostUndo && hostUndo.canUndo == hostCouldUndo && hostUndo.canRedo == hostCouldRedo));
         results[@"editing_webkit_detail"] = @{ @"copied": @(copied), @"cut": @(cut), @"pasted": @(pasted), @"undone": @(undone), @"redone": @(redone) };
+        grove_html_comment_probes(doc, window, results);
     } @finally {
         [pasteboard clearContents];
         if (savedItems.count) [pasteboard writeObjects:savedItems];

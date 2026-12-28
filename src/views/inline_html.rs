@@ -8,6 +8,7 @@ use session::{browser_link_label, output_html_link};
 mod annotation_review;
 pub(super) use annotation_review::Area;
 mod comment_history;
+mod comment_sidebar;
 mod native_surface;
 #[cfg(all(test, target_os = "macos"))]
 use native_surface::recovery_action;
@@ -548,6 +549,7 @@ pub(super) struct OpenLocalFile(pub super::file_browser::FileTarget, pub String)
 impl gpui::EventEmitter<OpenLocalFile> for HtmlSession {}
 
 pub(super) struct ReportFeedback {
+    pub sidebar: bool,
     pub reference: grove_core::visuals::Reference,
     pub text: String,
 }
@@ -569,21 +571,19 @@ struct DocumentResponse {
     answers: std::collections::BTreeMap<String, String>,
 }
 
-/// Mirrors the toolbar only. Draft text and anchors live in the retained document.
-/// Web content can stage a suggestion but cannot submit the native field.
 #[derive(Default)]
 struct AnnotationState {
     active: bool,
     count: u32,
-    reviewing: bool,
-    batch: String,
-    groups: Vec<annotation_review::Group>,
-    details: bool,
-    show_sent: bool,
+    list: bool,
     parts: Option<String>,
     save_failed: bool,
-    sent: Vec<(String, String)>,
-    overall: String,
+    sidebar: Option<Rc<Surface>>,
+    version: u64,
+    pending_list: Option<String>,
+    submitting: bool,
+    send_error: String,
+    adding: bool,
 }
 
 fn attach_annotations(source: &mut String) {
@@ -734,11 +734,7 @@ pub(super) struct RemoteHandoff {
 }
 
 impl RemoteHandoff {
-    pub(super) fn close(
-        self,
-        return_to: Option<gpui::AnyWindowHandle>,
-        cx: &mut App,
-    ) -> Option<bool> {
+    pub(super) fn finish(self, cx: &mut App) -> Option<bool> {
         if let Some(mut history) = self.history.clone() {
             if let Err(error) = history.accepted() {
                 self.fail(
@@ -748,29 +744,12 @@ impl RemoteHandoff {
                 );
                 return None;
             }
-            // Keep the sending window visible just long enough to acknowledge
-            // the receipt. A manual close must never dismiss a reopened viewer.
             self.viewer
                 .update(cx, |viewer, cx| {
-                    viewer.report_sent = true;
-                    cx.notify();
+                    viewer.history = history;
+                    viewer.finish_comments(Ok(()), cx);
                 })
                 .ok()?;
-            let sender = self.window;
-            cx.spawn(async move |cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(600))
-                    .await;
-                let active = sender.update(cx, |_, window, _| {
-                    let active = window.is_window_active();
-                    window.remove_window();
-                    active
-                });
-                if let (Ok(true), Some(destination)) = (active, return_to) {
-                    let _ = destination.update(cx, |_, window, _| window.activate_window());
-                }
-            })
-            .detach();
             return Some(false);
         }
         self.window
@@ -784,6 +763,10 @@ impl RemoteHandoff {
 
     pub(super) fn fail(self, message: String, allow_retry: bool, cx: &mut App) {
         let _ = self.viewer.update(cx, |viewer, cx| {
+            if viewer.annotations.submitting {
+                viewer.reject_comments(&message, allow_retry, cx);
+                return;
+            }
             viewer.workflow_status = message;
             viewer.report_sending = !allow_retry;
             if viewer.workflow {
@@ -831,10 +814,8 @@ struct HtmlArtifact {
     report_input: Option<Entity<gpui_component::input::InputState>>,
     report_response: Option<String>,
     report_sending: bool,
-    report_sent: bool,
     annotations: AnnotationState,
     history: comment_history::History,
-    overall_watch: Option<gpui::Subscription>,
     workflow_actions_enabled: bool,
     last_plan_view: Option<std::time::Instant>,
     plan_review: Option<(grove_core::rich_plan::ReviewState, String)>,
@@ -945,10 +926,8 @@ impl HtmlArtifact {
             report_input: None,
             report_response: None,
             report_sending: false,
-            report_sent: false,
             annotations: AnnotationState::default(),
             history: comment_history::History::default(),
-            overall_watch: None,
             workflow_actions_enabled: true,
             last_plan_view: None,
             plan_review: None,
@@ -1000,66 +979,47 @@ impl HtmlArtifact {
         }
         cx.notify();
     }
-    // Only the native confirmation button calls this. No web response dispatches a command.
+    // Legacy section suggestions still require an explicit native confirmation.
     fn submit_feedback(&mut self, cx: &mut Context<Self>) {
-        if self.report_sending || !self.accepts_feedback(cx) {
-            return;
-        }
-        self.persist_overall(cx);
-        if self.annotations.reviewing && !self.history.current() {
-            self.workflow_status =
-                "Comments changed in another window. Reopen this artifact.".into();
-            cx.notify();
-            return;
-        }
         let Some(input) = &self.report_input else {
             return;
         };
-        let mut text = input.read(cx).value().trim().to_owned();
-        if self.annotations.reviewing {
-            text = if text.is_empty() {
-                self.annotations.batch.clone()
-            } else {
-                format!("{}\n\nOverall note\n{text}", self.annotations.batch)
-            };
-        }
-        if text.is_empty() {
+        self.dispatch_feedback(input.read(cx).value().trim().to_owned(), cx);
+    }
+    fn dispatch_feedback(&mut self, text: String, cx: &mut Context<Self>) {
+        if text.is_empty() || self.report_sending || !self.accepts_feedback(cx) {
             return;
-        }
-        if self.annotations.reviewing {
-            if let Some(revision) = self
-                .remote_plan
-                .as_ref()
-                .map(|(p, _)| p.metadata.revision.as_str())
-                .or_else(|| self.publication.as_ref().map(|r| r.revision_id.as_str()))
-            {
-                annotation_review::remember_layouts(revision, &self.annotations.groups, cx);
-            }
         }
         if let Some((plan, window)) = &self.remote_plan {
             let handoff = RemoteHandoff {
                 window: *window,
                 viewer: cx.weak_entity(),
-                history: self.annotations.reviewing.then(|| self.history.clone()),
+                history: self.annotations.submitting.then(|| self.history.clone()),
             };
             let command = crate::remote::artifacts::plan::Command::Annotation(text);
             match (plan.dispatch)(command, Some(handoff), cx) {
                 Ok(()) => {
                     self.report_sending = true;
-                    if self.annotations.reviewing {
+                    if self.annotations.submitting {
                         self.workflow_status.clear();
                     } else {
                         self.workflow_status = "Waiting for the host…".into();
                     }
                 }
+                Err(error) if self.annotations.submitting => self.reject_comments(&error, true, cx),
                 Err(error) => self.workflow_status = error,
             }
         } else if let Some(reference) = self.publication.clone() {
             self.workflow_status.clear();
             self.report_sending = true;
-            let _ = self
-                .session
-                .update(cx, |_, cx| cx.emit(ReportFeedback { reference, text }));
+            let sidebar = self.annotations.submitting;
+            let _ = self.session.update(cx, |_, cx| {
+                cx.emit(ReportFeedback {
+                    reference,
+                    text,
+                    sidebar,
+                })
+            });
         }
         cx.notify();
     }
@@ -1226,105 +1186,9 @@ impl HtmlArtifact {
         }
     }
 
-    fn stage_feedback(&mut self, payload: DocumentResponse, cx: &mut Context<Self>) {
-        let flagged = |key: &str| payload.answers.get(key).is_some_and(|value| value == "1");
-        match payload.action.as_str() {
-            "annotation-part" if !self.annotations.reviewing => {
-                if flagged("first") {
-                    self.annotations.parts = Some(String::new());
-                }
-                if let Some(parts) = &mut self.annotations.parts {
-                    if parts.len() + payload.response.len() <= 2 * 1024 * 1024 {
-                        parts.push_str(&payload.response);
-                    } else {
-                        self.annotations.parts = None;
-                    }
-                }
-            }
-            "annotation-count" => {
-                let Ok(count) = payload.response.parse::<u32>() else {
-                    return;
-                };
-                let active = flagged("active");
-                if !self.annotations.reviewing {
-                    let parts = self.annotations.parts.take();
-                    let snapshot = if flagged("segmented") {
-                        parts.as_ref()
-                    } else {
-                        payload.answers.get("draft")
-                    };
-                    if let Some(snapshot) = snapshot {
-                        match self.history.update(snapshot, &self.annotations.overall) {
-                            Err(error) => {
-                                self.annotations.save_failed = true;
-                                self.workflow_status = error.to_string();
-                                cx.notify();
-                            }
-                            Ok(()) if self.annotations.save_failed => {
-                                self.annotations.save_failed = false;
-                                self.workflow_status.clear();
-                                cx.notify();
-                            }
-                            Ok(()) => {}
-                        }
-                    } else if flagged("overflow") || flagged("segmented") {
-                        self.annotations.save_failed = true;
-                        self.workflow_status =
-                            "Comment history could not be saved. Reduce the draft size.".into();
-                        cx.notify();
-                    }
-                }
-                if (self.annotations.count, self.annotations.active) != (count, active) {
-                    self.annotations.count = count;
-                    self.annotations.active = active;
-                    cx.notify();
-                }
-            }
-            "feedback" => {
-                let annotations = flagged("annotations");
-                if annotations && self.annotations.save_failed {
-                    self.annotation_script("window.__groveAnnotations?.resume?.()");
-                    return;
-                }
-                if self.report_input.is_none()
-                    && self.report_response.is_none()
-                    && !payload.response.trim().is_empty()
-                {
-                    self.annotations.reviewing = annotations;
-                    if annotations {
-                        self.annotations.details = false;
-                        self.annotations.show_sent = false;
-                        self.annotations.sent = self.history.sent_notes();
-                        self.annotations.groups.clear();
-                        if flagged("groups") {
-                            let Some(groups) = annotation_review::decode(&payload.response) else {
-                                self.annotations.reviewing = false;
-                                self.workflow_status =
-                                    "Could not read comments. Review them again.".into();
-                                self.annotation_script("window.__groveAnnotations?.resume?.()");
-                                cx.notify();
-                                return;
-                            };
-                            self.annotations.batch = annotation_review::message(&groups);
-                            self.annotations.groups = groups;
-                        } else {
-                            self.annotations.batch = payload.response;
-                        }
-                        self.report_response = Some(self.annotations.overall.clone());
-                    } else {
-                        self.report_response = Some(payload.response);
-                    }
-                    cx.notify();
-                } else if annotations && !self.annotations.reviewing {
-                    self.annotation_script("window.__groveAnnotations?.resume?.()");
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn load(&mut self, cx: &mut Context<Self>) {
         self.surface = None;
+        self.annotations = AnnotationState::default();
         self.size_limit = None;
         let shared_report = self
             .version
@@ -1394,7 +1258,6 @@ impl HtmlArtifact {
                         self.workflow_status = format!("Could not load comments: {e}");
                     }
                 }
-                self.annotations.overall = self.history.overall().to_owned();
                 let encoded = serde_json::Value::String(self.history.snapshot().into())
                     .to_string()
                     .replace('<', "\\u003c");
@@ -1403,6 +1266,11 @@ impl HtmlArtifact {
                     "<script>window.__groveAnnotationDraft={encoded};</script>"
                 );
             }
+            source.push_str(concat!(
+                "<style>",
+                include_str!("inline_html/annotation_layout.css"),
+                "</style>"
+            ));
             attach_annotations(&mut source);
         }
         let Some(native) = NativeDocument::new(&source) else {
@@ -1435,8 +1303,11 @@ impl HtmlArtifact {
                     this.error = Some("Preview loading timed out".into());
                     this.surface = None;
                 }
-                let visible = expanded(&cx.entity(), cx);
-                if this.remote_plan.is_some() && status == Some(LoadStatus::Ready) {
+                let visible = this.remote_title.is_some() || expanded(&cx.entity(), cx);
+                if this.accepts_feedback(cx) {
+                    this.poll_sidebar(visible && !this.source, cx);
+                }
+                if visible && this.remote_plan.is_some() && status == Some(LoadStatus::Ready) {
                     if let Some(payload) = this
                         .surface
                         .as_ref()

@@ -19,6 +19,7 @@ static void pump(double seconds) {
     while (until.timeIntervalSinceNow > 0) [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
 }
 #include "inline-html-keyboard.inc"
+#include "inline-html-sidebar.inc"
 #include "inline-html-accessibility.inc"
 int main(int argc, const char **argv) {
     @autoreleasepool {
@@ -104,6 +105,7 @@ int main(int argc, const char **argv) {
         grove_html_destroy(handle);
         results[@"detached"] = @(doc.clip.superview == nil && doc.disposed);
         doc = nil;
+        probe_sidebar(window, [@(argv[1]).stringByDeletingLastPathComponent stringByAppendingPathComponent:@"native-sidebar.html"], results);
         pump(0.1);
         NSData *json = [NSJSONSerialization dataWithJSONObject:results options:NSJSONWritingPrettyPrinted error:nil];
         puts([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
