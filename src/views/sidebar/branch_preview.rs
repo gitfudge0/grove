@@ -203,7 +203,13 @@ impl Sidebar {
                 ICON_MD,
                 c::FG_DIM(),
             )))
-            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(
+                div()
+                    .when(!self.dashboard_open, gpui::Styled::flex_1)
+                    .min_w_0()
+                    .truncate()
+                    .child(label),
+            )
             .child(icon("chev-down", ICON_MD, c::FG_DIM()))
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 this.branch_hover(*hovered, window, cx);

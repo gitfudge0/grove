@@ -9,6 +9,39 @@ pub(super) fn page(root: &Path, name: &str, staged: bool, index: usize) -> Resul
         state.changed_files.iter().any(|s| s == name),
         "Refresh the changes list"
     );
+    let pieces = sections(root, name, staged)?;
+    let text = pieces
+        .get(index)
+        .context("Hunk unavailable or too large. Review the complete file.")?;
+    Ok(CheckoutPage {
+        text,
+        next: (index + 1 < pieces.len()).then_some(index + 1),
+        ..Default::default()
+    })
+}
+
+// Keep only offsets into Git's output. Large headers (especially long
+// paths) must not be duplicated once per hunk when opening a single page.
+struct Sections {
+    patch: String,
+    offsets: Vec<usize>,
+}
+
+impl Sections {
+    fn len(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    fn get(&self, index: usize) -> Option<String> {
+        let start = *self.offsets.get(index)?;
+        let end = *self.offsets.get(index + 1)?;
+        let header = &self.patch[..self.offsets[0]];
+        (header.len() + end - start <= 96 * 1024)
+            .then(|| format!("{header}{}", &self.patch[start..end]))
+    }
+}
+
+fn sections(root: &Path, name: &str, staged: bool) -> Result<Sections> {
     let mut args = vec![
         "--literal-pathspecs",
         "diff",
@@ -26,7 +59,7 @@ pub(super) fn page(root: &Path, name: &str, staged: bool, index: usize) -> Resul
     args.extend(["--", name]);
     let raw = git_output(root.to_str().context("Invalid checkout")?, &args)?;
     let patch =
-        std::str::from_utf8(&raw).context("Only UTF-8 text changes can be split into hunks")?;
+        String::from_utf8(raw).context("Only UTF-8 text changes can be split into hunks")?;
     let mut sections = patch.match_indices("\n@@ ").map(|(pos, _)| pos + 1);
     let first = sections
         .next()
@@ -40,22 +73,62 @@ pub(super) fn page(root: &Path, name: &str, staged: bool, index: usize) -> Resul
             && header.lines().count() == 4,
         "Stage file additions, deletions and mode changes as a whole"
     );
-    let start = if index == 0 {
-        first
-    } else {
-        sections.nth(index - 1).context("Hunk unavailable")?
+    let offsets = std::iter::once(first)
+        .chain(sections)
+        .chain(std::iter::once(patch.len()))
+        .collect();
+    Ok(Sections { patch, offsets })
+}
+
+/// A HEAD-to-worktree diff can interleave staged and unstaged edits. Its
+/// ordinal is not an index into either Git patch. Only enable exact matches.
+pub(super) fn targets(
+    root: &Path,
+    path: &str,
+    patch: &grove_core::diff::Patch,
+) -> Vec<Option<crate::remote::WorkingHunk>> {
+    use grove_core::diff::{parse_patch, Patch};
+    let Patch::Text { hunks: shown, .. } = patch else {
+        return vec![];
     };
-    let end = sections.next();
-    let text = format!("{header}{}", &patch[start..end.unwrap_or(patch.len())]);
-    ensure!(
-        text.len() <= 96 * 1024,
-        "Hunk too large. Review the complete file."
-    );
-    Ok(CheckoutPage {
-        text,
-        next: end.map(|_| index + 1),
-        ..Default::default()
-    })
+    if shown.len() < 2 {
+        return vec![];
+    }
+    let mut out = vec![None; shown.len()];
+    for staged in [false, true] {
+        let Ok(parts) = sections(root, path, staged) else {
+            continue;
+        };
+        for index in 0..parts.len() {
+            let Some(text) = parts.get(index) else {
+                continue;
+            };
+            let Patch::Text { hunks, .. } = parse_patch(&text) else {
+                continue;
+            };
+            let [part] = hunks.as_slice() else { continue };
+            // The original coordinates are stable for HEAD → index.
+            // The new coordinates are stable for index → working tree.
+            if let Some(i) = shown.iter().position(|h| {
+                (if staged {
+                    h.old_start == part.old_start
+                } else {
+                    h.new_start == part.new_start
+                }) && h.lines.len() == part.lines.len()
+                    && h.lines
+                        .iter()
+                        .zip(&part.lines)
+                        .all(|(a, b)| a.kind == b.kind && a.text == b.text)
+            }) {
+                out[i] = if out[i].is_some() {
+                    None
+                } else {
+                    Some((staged, index, prompt_digest(&text)))
+                };
+            }
+        }
+    }
+    out
 }
 
 pub(super) fn apply(
@@ -142,6 +215,18 @@ mod tests {
         assert!(!index.contains("first"));
         assert!(index.contains("second"));
         let staged = page(root, name, true, 0)?;
+        let combined = grove_core::diff::parse_patch(&String::from_utf8(git_output(
+            cwd,
+            &["diff", "HEAD", "--", name],
+        )?)?);
+        let mapped = targets(root, name, &combined);
+        assert_eq!(
+            mapped,
+            vec![
+                Some((false, 0, prompt_digest(&page(root, name, false, 0)?.text))),
+                Some((true, 0, prompt_digest(&staged.text)))
+            ]
+        );
         apply(root, name, true, 0, &prompt_digest(&staged.text))?;
         assert_eq!(git_output(cwd, &["diff", "--cached"])?, [] as [u8; 0]);
         assert_eq!(fs_err::read_to_string(root.join(name))?, edited);

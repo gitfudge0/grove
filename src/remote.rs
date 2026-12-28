@@ -7,7 +7,11 @@ mod catalog;
 pub use catalog::{ModelCatalog, ModelSettings};
 mod checkout;
 pub(crate) mod picker;
+#[cfg(not(grove_server))]
+pub(crate) use checkout::home::Snapshot as HomeGitSnapshot;
 pub(crate) use checkout::{Browse, CheckoutPage, Edit};
+/// Index side, side-relative hunk ordinal and digest of the exact Git patch.
+pub(crate) type WorkingHunk = (bool, usize, [u8; 32]);
 mod conversation;
 mod dispatch;
 pub(crate) use conversation::ConversationState;
@@ -365,6 +369,7 @@ pub struct State {
     pub local_sidebar: Option<local::Sidebar>,
     pub parity: bool,
     pub history_support: bool,
+    pub home_git: bool,
     pub draft_identity: String,
     /// Opaque, peer-scoped identities for persisted conversations only.
     pub session_identities: BTreeMap<u64, String>,

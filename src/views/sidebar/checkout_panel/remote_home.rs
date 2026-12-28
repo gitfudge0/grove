@@ -189,35 +189,11 @@ impl Sidebar {
                     .into_any_element();
             }
         };
-        self.refresh_remote_changes(cx);
-        let terminal = checkout.clone();
-        let mut tools = pane::stack().gap(rpx(SPACE_SM)).child(
-            checkout_row("checkout-terminal", "Open Terminal", "terminal", window, cx)
-                .px(rpx(SPACE_3XL))
-                .text_size(rpx(TEXT_BODY))
-                .on_click(move |_, w, cx| terminal.launch_from_home(None, w, cx)),
-        );
-        let scripts = checkout.scripts(cx);
-        if !scripts.is_empty() {
-            tools = tools.child(
-                CheckoutSection::Scripts
-                    .heading("remote-home-scripts-heading")
-                    .px(rpx(SPACE_3XL)),
-            );
-            for (i, (id, label)) in scripts.into_iter().enumerate() {
-                let source = checkout.clone();
-                tools = tools.child(
-                    div().id(("remote-home-script", i)).child(
-                        checkout_row("remote-script-action", label, "terminal", window, cx)
-                            .text_size(rpx(TEXT_BODY))
-                            .pl(rpx(CHECKOUT_LABEL_INSET + SPACE_MD))
-                            .pr(rpx(SPACE_3XL))
-                            .child(icon("play", ICON_MD, c::FG_DIM()))
-                            .on_click(move |_, w, cx| source.launch_from_home(Some(&id), w, cx)),
-                    ),
-                );
-            }
+        if checkout.supports_home_git(cx) {
+            self.update_home_changes(&checkout, window, cx);
+            return self.render_changes_body(checkout.branch, window, cx);
         }
+        self.refresh_remote_changes(cx);
         let action = |id, label: String, icon, query: Browse| {
             let source = checkout.clone();
             checkout_row(id, label, icon, window, cx)
@@ -249,26 +225,54 @@ impl Sidebar {
                 cx,
             ),
         };
-        let git_source = checkout.clone();
-        let git = checkout_row("remote-home-git", "Git actions", "list", window, cx)
-            .px(rpx(SPACE_3XL))
-            .text_size(rpx(TEXT_BODY))
-            .child(icon("chev-right", ICON_MD, c::FG_DIM()))
-            .on_click(move |_, w, cx| git_source.git_actions(w, cx));
         pane::stack()
             .child(div().py(rpx(SPACE_MD)).child(branch))
-            .child(pane::rule())
             .child(self.remote_change_rows(&checkout, window, cx))
-            .child(pane::rule())
-            .child(
-                pane::stack()
-                    .pt(rpx(SPACE_MD))
-                    .gap(rpx(SPACE_SM))
-                    .child(pr)
-                    .child(git),
-            )
-            .child(tools_heading(true))
-            .child(tools.mt(rpx(SPACE_SM)))
+            .child(pr)
+            .child(detail("Update the host to stage and commit here."))
+            .child(self.home_tools(window, cx))
             .into_any_element()
+    }
+
+    pub(super) fn home_tools(&self, window: &Window, cx: &Context<Self>) -> gpui::Div {
+        let checkout = self.checkout_panel.remote_source.as_ref();
+        let mut tools = pane::stack().gap(rpx(SPACE_SM)).child(
+            checkout_row("checkout-terminal", "Open Terminal", "terminal", window, cx)
+                .px(rpx(SPACE_2XL))
+                .text_color(c::FG_DIM())
+                .text_size(rpx(TEXT_BODY))
+                .when_some(checkout.cloned(), |button, terminal| {
+                    button.on_click(move |_, w, cx| terminal.launch_from_home(None, w, cx))
+                }),
+        );
+        let scripts = checkout.map_or_default(|source| source.scripts(cx));
+        if let Some(checkout) = checkout.filter(|_| !scripts.is_empty()) {
+            tools = tools.child(
+                CheckoutSection::Scripts
+                    .heading("remote-home-scripts-heading")
+                    .px(rpx(SPACE_3XL)),
+            );
+            for (i, (id, label)) in scripts.into_iter().enumerate() {
+                let source = checkout.clone();
+                tools = tools.child(
+                    div().id(("remote-home-script", i)).child(
+                        checkout_row("remote-script-action", label, "terminal", window, cx)
+                            .text_size(rpx(TEXT_BODY))
+                            .pl(rpx(CHECKOUT_LABEL_INSET + SPACE_MD))
+                            .pr(rpx(SPACE_3XL))
+                            .child(icon("play", ICON_MD, c::FG_DIM()))
+                            .on_click(move |_, w, cx| source.launch_from_home(Some(&id), w, cx)),
+                    ),
+                );
+            }
+        }
+        pane::stack()
+            .flex_shrink_0()
+            .child(
+                tools_heading(true)
+                    .px(rpx(SPACE_2XL))
+                    .font_weight(gpui::FontWeight::MEDIUM),
+            )
+            .child(tools.mt(rpx(SPACE_SM)))
     }
 }

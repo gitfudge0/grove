@@ -162,13 +162,18 @@ fn checkout_label(repo: &Repo) -> &'static str {
         Repo::Browse(Browse::Changes, _) | Repo::Status => "Refreshing changes…",
         Repo::Browse(Browse::Diff(_) | Browse::Hunk(..), _) | Repo::Diff => "Loading diff…",
         Repo::Browse(..) => "Loading commit history…",
-        Repo::Edit(Edit::Stage(_)) | Repo::Stage => "Staging changes…",
-        Repo::Edit(Edit::Unstage(_)) | Repo::Unstage => "Unstaging changes…",
+        Repo::Edit(Edit::Files { staged: false, .. } | Edit::Stage(_)) | Repo::Stage => {
+            "Staging changes…"
+        }
+        Repo::Edit(Edit::Files { staged: true, .. } | Edit::Unstage(_)) | Repo::Unstage => {
+            "Unstaging changes…"
+        }
         Repo::Edit(Edit::Hunk { staged: true, .. }) => "Unstaging hunk…",
         Repo::Edit(Edit::Hunk { staged: false, .. }) => "Staging hunk…",
         Repo::Edit(Edit::Publish(_)) => "Publishing branch…",
         Repo::Edit(Edit::Revert(_)) => "Reverting commit…",
-        Repo::Edit(Edit::Discard(_)) => "Discarding changes…",
+        Repo::Edit(Edit::RestoreEdits(_)) => "Restoring changes…",
+        Repo::Edit(Edit::Discard(_) | Edit::SaveEdits) => "Discarding changes…",
         Repo::Edit(Edit::Merge(_)) => "Merging pull request…",
         Repo::Commit(_) => "Creating commit…",
         Repo::Fetch => "Fetching…",

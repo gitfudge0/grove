@@ -2,6 +2,7 @@
 //! never a display name, project index or host path alone.
 pub(crate) mod catalog;
 mod files;
+pub(crate) mod home_git;
 mod local_workspace;
 mod picker;
 pub(super) mod registration;
@@ -1320,7 +1321,7 @@ mod tests {
         cx.update(crate::views::shell::tests::init);
         let (shell, cx) = cx.add_window_view(Shell::new);
         cx.simulate_resize(gpui::size(gpui::px(1340.), gpui::px(900.)));
-        let (tx, _rx) = mpsc::sync_channel(8);
+        let (tx, rx) = mpsc::sync_channel(8);
         let (hub, panel) = cx.update(|w, cx| {
             let hub = fleet(cx).unwrap();
             let service = hub.read(cx).service.clone();
@@ -1385,7 +1386,6 @@ mod tests {
             "checkout-branch-history",
             "checkout-changes-heading",
             "remote-home-pr",
-            "remote-home-git",
             "checkout-terminal",
             "remote-home-scripts-heading",
             "remote-script-action",
@@ -1403,6 +1403,145 @@ mod tests {
         assert!(cx.debug_bounds("session-tab-files").is_some());
         assert!(cx.debug_bounds("dashboard-header").is_none());
         assert!(cx.debug_bounds("session-tab-session").is_none());
+        let composer = cx
+            .debug_bounds("codex-composer-input")
+            .expect("Home composer");
+        cx.simulate_click(composer.center(), gpui::Modifiers::default());
+        cx.simulate_input("Keep this draft");
+        draw(cx);
+        let check_draft = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let side = shell.read(cx).sidebar.read(cx);
+                assert!(side.dashboard_visible());
+                assert_eq!(
+                    side.dashboard_draft_for_test(cx).as_deref(),
+                    Some("Keep this draft")
+                );
+            });
+        };
+        check_draft(cx);
+        // Enabling the host capability replaces the legacy summary in place.
+        while rx.try_recv().is_ok() {}
+        cx.update(|_, cx| {
+            panel.update(cx, |p, _| p.state.home_git = true);
+            hub.update(cx, |_, cx| cx.notify());
+        });
+        draw(cx);
+        let status = |snapshot: &home_git::Snapshot| {
+            let (_, client::Job::HomeBrowse(target, Browse::HomeStatus, reply)) =
+                rx.try_recv().unwrap()
+            else {
+                panic!("expected Home status")
+            };
+            assert_eq!(target.session, 0);
+            assert!(reply
+                .send(CheckoutPage {
+                    text: serde_json::to_string(snapshot).unwrap(),
+                    ..Default::default()
+                })
+                .is_ok());
+        };
+        let path = "src/main.rs";
+        let mut snapshot = home_git::Snapshot {
+            revision: "one".into(),
+            head: "tip".into(),
+            files: vec![grove_core::diff::FileChange {
+                path: path.into(),
+                status: grove_core::diff::Status::Modified,
+                added: 400,
+                removed: 0,
+            }],
+            unstaged: vec![path.into()],
+            upstream: Some("origin/main".into()),
+            ..Default::default()
+        };
+        for i in 1..30 {
+            let mut file = snapshot.files[0].clone();
+            file.path = format!("src/peer-{i}.rs");
+            file.added = 1;
+            snapshot.files.push(file);
+        }
+        status(&snapshot);
+        draw(cx);
+        let click = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            let center = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"))
+                .center();
+            cx.simulate_click(center, gpui::Modifiers::default());
+            draw(cx);
+        };
+        let (_, client::Job::HomeBrowse(_, Browse::PullRequest, reply)) = rx.try_recv().unwrap()
+        else {
+            panic!("expected attached PR lookup")
+        };
+        assert!(reply
+            .send(CheckoutPage {
+                pull_request: Some((42, "Open".into())),
+                text: "#42 Keep SIP connections alive".into(),
+                ..Default::default()
+            })
+            .is_ok());
+        draw(cx);
+        click("home-pr", cx);
+        click("home-pr", cx);
+        click("home-filter", cx);
+        cx.simulate_input("main.rs");
+        draw(cx);
+        assert!(cx.debug_bounds("changes-file-src/peer-1.rs").is_none());
+        cx.simulate_keystrokes("down right");
+        draw(cx);
+        let patch = || {
+            let (_, client::Job::HomeBrowse(_, Browse::WorkingPatch(file), reply)) =
+                rx.try_recv().unwrap()
+            else {
+                panic!("expected a working diff")
+            };
+            assert_eq!(file, path);
+            assert!(reply
+                .send(CheckoutPage {
+                    text: serde_json::to_string(&grove_core::diff::Patch::TooLarge {
+                        added: 400,
+                        removed: 0
+                    })
+                    .unwrap(),
+                    ..Default::default()
+                })
+                .is_ok());
+        };
+        patch();
+        draw(cx);
+        assert!(cx.debug_bounds("home-inline-diff").is_some());
+        click("changes-stage-src/main.rs", cx);
+        let (_, client::Job::Picker(request, reply)) = rx.try_recv().unwrap() else {
+            panic!("expected direct staging")
+        };
+        assert_eq!(request.target.checkout, "/repo");
+        assert_eq!(request.target.revision, "one");
+        assert!(
+            matches!(request.op, Op::Repository(Repo::Edit(Edit::Files {paths, staged:false})) if paths==[path])
+        );
+        assert!(reply.send(Response::Done("staged".into())).is_ok());
+        draw(cx);
+        snapshot.revision = "two".into();
+        snapshot.staged = std::mem::take(&mut snapshot.unstaged);
+        status(&snapshot);
+        draw(cx);
+        patch();
+        draw(cx);
+        for id in ["home-inline-diff", "home-commit", "checkout-terminal"] {
+            assert!(cx.debug_bounds(id).is_some(), "missing {id} after staging");
+        }
+        check_draft(cx);
+        let list = cx.debug_bounds("changed-files").unwrap();
+        let commit = cx.debug_bounds("home-commit").unwrap();
+        assert!(list.bottom() <= commit.top(), "commit overlaps file list");
+        assert!(
+            commit.bottom() <= cx.debug_bounds("commit-activity-footer").unwrap().top(),
+            "commit unreachable"
+        );
+        assert!(cx.debug_bounds("remote-home-git").is_none());
+        assert!(rx.try_recv().is_err());
         cx.update(|_, cx| {
             panel.update(cx, |p, _| p.access = Access::Agents);
             hub.update(cx, |_, cx| cx.notify());
@@ -1410,6 +1549,8 @@ mod tests {
         draw(cx);
         for id in [
             "remote-home-files",
+            "home-inline-diff",
+            "home-commit",
             "checkout-terminal",
             "remote-script-action",
             "session-tab-files",
@@ -1641,6 +1782,7 @@ pub(crate) struct RemoteCheckout {
     pub branch: String,
     connected: bool,
     pub history_support: bool,
+    home_git: bool,
     pub computer: String,
 }
 
@@ -1775,6 +1917,7 @@ fn checkout_source(
         connection: client.connection,
         target: target.clone(),
         history_support: state.history_support,
+        home_git: !connected && state.home_git,
         computer,
         connected,
         branch: if branch.is_empty() {
@@ -1832,7 +1975,7 @@ impl RemoteCheckout {
         }
     }
 
-    fn read_page(
+    pub(crate) fn read_page(
         &self,
         query: Browse,
         cx: &App,
@@ -1914,34 +2057,21 @@ impl RemoteCheckout {
             Err(e) => cx.emit(Attention(e.to_string())),
         });
     }
-    pub(crate) fn git_actions(&self, w: &mut Window, cx: &mut App) {
-        self.open(Destination::Git, w, cx);
-    }
-
     pub(crate) fn browse(&self, query: Browse, w: &mut Window, cx: &mut App) {
-        self.open(Destination::Browse(query), w, cx);
-    }
-
-    fn open(&self, destination: Destination, w: &mut Window, cx: &mut App) {
         if home_checkout(cx).as_ref() != Ok(self) {
             return;
         }
         let Some(hub) = fleet(cx) else { return };
         hub.update(cx, |_, cx| {
-            open_checkout(&self.panel, &self.target, destination, w, cx);
+            open_checkout(&self.panel, &self.target, query, w, cx);
         });
     }
-}
-
-enum Destination {
-    Git,
-    Browse(Browse),
 }
 
 fn open_checkout(
     panel: &Entity<Machines>,
     target: &Target,
-    destination: Destination,
+    query: Browse,
     w: &mut Window,
     cx: &mut Context<Fleet>,
 ) {
@@ -1950,29 +2080,7 @@ fn open_checkout(
             p.pending.is_none() && p.draft.is_none(),
             "Waiting for the computer"
         );
-        match destination {
-            Destination::Browse(query) => {
-                p.action(Ui::OpenCheckoutBrowse(target.clone(), query), w, cx)?;
-            }
-            Destination::Git => {
-                ensure!(
-                    p.confirm.is_none()
-                        && p.access == Access::Development
-                        && target.session == 0
-                        && target.generation == p.state.generation
-                        && p.state
-                            .checkouts
-                            .get(&target.project)
-                            .is_some_and(|rows| rows.iter().any(|row| row.0 == target.checkout)),
-                    "Choose an available checkout"
-                );
-                p.action(Ui::Select(target.clone()), w, cx)?;
-                p.checkout_tool = Some(CheckoutTool::Git);
-                // Status establishes the revision for Git actions. The shared
-                // summary and viewer issue their own non-authorizing reads.
-                p.send(Op::Repository(Repo::Status))?;
-            }
-        }
+        p.action(Ui::OpenCheckoutBrowse(target.clone(), query), w, cx)?;
         cx.notify();
         Ok::<_, anyhow::Error>(())
     });

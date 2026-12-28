@@ -1,5 +1,6 @@
 //! Run repository work off the GPUI thread. Commands are fixed argument lists.
 //! No force push, automatic conflict resolution or forced checkout removal.
+pub(crate) mod home;
 mod hunks;
 mod pages;
 use super::*;
@@ -28,6 +29,13 @@ pub(super) fn git_output(path: &str, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 pub(super) fn status(path: &str) -> Result<(String, String)> {
+    let (summary, revision, _) = capture_status(path)?;
+    Ok((summary, revision))
+}
+
+fn capture_status(
+    path: &str,
+) -> Result<(String, String, grove_core::checkout_git::CheckoutGitState)> {
     let bytes = git_output(
         path,
         &[
@@ -40,15 +48,17 @@ pub(super) fn status(path: &str) -> Result<(String, String)> {
     let mut hash = Sha256::new();
     hash.update(path);
     hash.update(&bytes);
+    let state =
+        grove_core::checkout_git::prepare_commit(Path::new(path)).map_err(anyhow::Error::msg)?;
     hash.update(
-        grove_core::checkout_git::prepare_commit(Path::new(path))
-            .map_err(anyhow::Error::msg)?
+        state
             .captured_identity()
             .context("Could not verify the working tree")?,
     );
     Ok((
         String::from_utf8_lossy(&bytes).into_owned(),
         format!("{:x}", hash.finalize()),
+        state,
     ))
 }
 fn files(root: &str, name: &str, read: bool) -> Result<String> {
@@ -100,6 +110,8 @@ pub(super) fn run(p: &Project, t: &Target, op: Repo) -> Result<Response> {
                 // Viewer reads never authorize subsequent edits.
                 | Browse::BranchHistory(_) | Browse::CommitDetails(_) | Browse::CommitPatch(..)
                 | Browse::WorkingFiles | Browse::WorkingPatch(_) | Browse::PickerInfo
+                // HomeStatus bounds its editable snapshot with its own revision checks.
+                | Browse::HomeStatus
         ) {
             String::new()
         } else {
@@ -229,14 +241,57 @@ mod tests {
         assert!(files(root, "..", false).is_err());
         target.revision = status(root).unwrap().1;
         assert!(perform(&target, Repo::Remove).is_err());
-        let bare = dir.join("origin.git");
-        git_output(root, &["init", "--bare", "origin.git"]).unwrap();
+        let remote = tempfile::tempdir().unwrap();
+        let bare = remote.path().join("origin.git");
+        git_output(
+            root,
+            &["init", "--bare", "-b", "main", bare.to_str().unwrap()],
+        )
+        .unwrap();
         git_output(root, &["remote", "add", "origin", bare.to_str().unwrap()]).unwrap();
         git_output(root, &["push", "-u", "origin", "main"]).unwrap();
-        for op in [Repo::Fetch, Repo::Pull, Repo::Push] {
-            target.revision = status(root).unwrap().1;
+        fs_err::write(dir.join("test.txt"), "outbound").unwrap();
+        for op in [Repo::Stage, Repo::Commit("outbound".into())] {
+            target.revision = home::snapshot(&dir).unwrap().revision;
             perform(&target, op).unwrap();
         }
+        let outgoing = home::snapshot(&dir).unwrap();
+        assert_eq!((outgoing.ahead, outgoing.behind), (1, 0));
+        assert!(outgoing.outgoing[0].ends_with(" outbound"));
+        target.revision = outgoing.revision;
+        perform(&target, Repo::Push).unwrap();
+        let peer = remote.path().join("peer");
+        let peer = peer.to_str().unwrap();
+        git_output(root, &["clone", bare.to_str().unwrap(), peer]).unwrap();
+        git_output(
+            peer,
+            &[
+                "-c",
+                "user.email=qa@example.invalid",
+                "-c",
+                "user.name=QA",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=disabled",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "inbound",
+            ],
+        )
+        .unwrap();
+        git_output(peer, &["push", "origin", "main"]).unwrap();
+        target.revision = home::snapshot(&dir).unwrap().revision;
+        perform(&target, Repo::Fetch).unwrap();
+        let incoming = home::snapshot(&dir).unwrap();
+        assert_eq!((incoming.ahead, incoming.behind), (0, 1));
+        assert!(incoming.incoming[0].ends_with(" inbound"));
+        target.revision = incoming.revision;
+        perform(&target, Repo::Pull).unwrap();
+        let clean = home::snapshot(&dir).unwrap();
+        assert_eq!((clean.ahead, clean.behind), (0, 0));
+        assert_eq!(clean.files.len(), 0);
         let linked = dir.join("linked");
         git_output(
             root,

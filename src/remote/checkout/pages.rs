@@ -1,5 +1,5 @@
 //! Paged, checkout-relative file and Git reads. Mutations rebuild their scope
-//! from the current host checkout before acting on an explicit confirmation.
+//! from the current host checkout before applying a revision-bound edit.
 use super::*;
 use grove_core::{checkout_git as local, checkout_pr as pr, diff, history};
 use std::fmt::Write as _;
@@ -21,6 +21,7 @@ pub(crate) enum Browse {
     Branches,
     Changes,
     WorkingFiles,
+    HomeStatus,
     PickerInfo,
     WorkingPatch(String),
     Diff(String),
@@ -39,6 +40,12 @@ pub(crate) enum Edit {
         digest: [u8; 32],
     },
     Unstage(String),
+    Files {
+        paths: Vec<String>,
+        staged: bool,
+    },
+    SaveEdits,
+    RestoreEdits(String),
     Publish(String),
     Revert(String),
     Discard(Vec<String>),
@@ -49,6 +56,11 @@ pub(crate) enum Edit {
 pub(crate) struct CheckoutPage {
     #[serde(default)]
     pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<(u64, String)>,
+    /// For each displayed hunk, the side, side-relative index and host digest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub working_hunks: Vec<Option<crate::remote::WorkingHunk>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub classifier: Option<diff::ChangeClassifier>,
     pub text: String,
@@ -61,7 +73,7 @@ fn git_result<T>(r: Result<T, String>) -> Result<T> {
     r.map_err(anyhow::Error::msg)
 }
 
-fn relative(root: &Path, name: &str) -> Result<std::path::PathBuf> {
+pub(super) fn relative(root: &Path, name: &str) -> Result<std::path::PathBuf> {
     ensure!(
         Path::new(name).components().all(|c| matches!(
             c,
@@ -229,16 +241,29 @@ impl Browse {
                 page.text = count.to_string();
                 vec![]
             }
+            Self::HomeStatus => {
+                ensure!(offset == 0, "Invalid checkout status range");
+                page.text = serde_json::to_string(&home::snapshot(root)?)?;
+                return Ok(page);
+            }
             Self::WorkingFiles | Self::WorkingPatch(_) => {
                 ensure!(offset == 0, "Invalid working changes range");
                 let files = diff::checked_changed_files(cwd).map_err(|_| {
                     anyhow::anyhow!("Could not read working changes. Refresh the checkout.")
                 })?;
                 page.text = if let Self::WorkingPatch(path) = self {
-                    let file = files
-                        .iter()
-                        .find(|file| file.path == *path)
-                        .context("File changed. Refresh working changes.")?;
+                    let Some(file) = files.iter().find(|file| file.path == *path) else {
+                        // The index can differ while the working copy matches HEAD.
+                        // Return no net hunks only for a current staged path.
+                        ensure!(git_result(local::inspect(root))?.staged_files.contains(path)
+                            && !files.iter().any(|f|matches!(&f.status,diff::Status::Renamed{from} if from==path)),
+                            "File changed. Refresh working changes.");
+                        page.text = serde_json::to_string(&diff::Patch::Text {
+                            hunks: Vec::new(),
+                            no_newline_at_eof: false,
+                        })?;
+                        return Ok(page);
+                    };
                     if file.status == diff::Status::Untracked {
                         let resolved = relative(root, path)?;
                         ensure!(
@@ -248,6 +273,9 @@ impl Browse {
                     }
                     let patch = diff::checked_file_patch(cwd, file)
                         .map_err(|_| anyhow::anyhow!("Could not read this working diff."))?;
+                    if file.status == diff::Status::Modified {
+                        page.working_hunks = hunks::targets(root, path, &patch);
+                    }
                     serde_json::to_string(&patch)?
                 } else {
                     // Keep the file array compatible with older controllers.
@@ -390,6 +418,7 @@ impl Browse {
                     page.text = "No pull request for this branch".to_string();
                     return Ok(page);
                 };
+                page.pull_request = Some((pr.number, pr.lifecycle().to_string()));
                 let label = merge_label(&pr);
                 page.text = format!(
                     "{label}\n{} · {} · {}",
@@ -436,6 +465,10 @@ impl Edit {
         match self {
             Self::Hunk { staged: true, .. } => "Unstage hunk",
             Self::Hunk { .. } => "Stage hunk",
+            Self::Files { staged: true, .. } => "Unstage matching files",
+            Self::Files { staged: false, .. } => "Stage matching files",
+            Self::SaveEdits => "Discard tracked edits",
+            Self::RestoreEdits(_) => "Undo discard",
             Self::Stage(_) => "Stage file",
             Self::Unstage(_) => "Unstage file",
             Self::Publish(_) => "Publish branch",
@@ -452,14 +485,15 @@ impl Edit {
             | Self::Revert(s)
             | Self::Merge(s) => s.clone(),
             Self::Hunk { path, index, .. } => format!("{path} · hunk {}", index.saturating_add(1)),
-            Self::Discard(paths) => paths.join("\n"),
+            Self::SaveEdits | Self::RestoreEdits(_) => return self.label().to_owned(),
+            Self::Files { paths, .. } | Self::Discard(paths) => paths.join("\n"),
         };
         format!("{}\n{scope}", self.label())
     }
 
     pub(super) fn apply(&self, root: &Path, revision: &str) -> Result<()> {
         let cwd = root.to_str().context("Invalid checkout")?;
-        let state = if matches!(self, Self::Discard(_)) {
+        let state = if matches!(self, Self::Discard(_) | Self::SaveEdits) {
             git_result(local::prepare_commit(root))?
         } else {
             git_result(local::inspect(root))?
@@ -475,6 +509,9 @@ impl Edit {
                 index,
                 digest,
             } => hunks::apply(root, path, *staged, *index, digest)?,
+            Self::Files { paths, staged } => home::edit_files(cwd, &state, paths, *staged)?,
+            Self::SaveEdits => home::save_edits(root, &state)?,
+            Self::RestoreEdits(oid) => home::restore_edits(root, &state, oid)?,
             Self::Stage(name) | Self::Unstage(name) => {
                 ensure!(state.changed_files.contains(name), "Refresh changed files");
                 if matches!(self, Self::Stage(_)) {

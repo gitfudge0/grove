@@ -160,6 +160,7 @@ impl Host {
                 parity: true,
                 picker_support: true,
                 history_support: grant.access == Access::Development,
+                home_git: grant.access == Access::Development,
                 artifact_support: true,
                 attachment_support: grant.access >= Access::Agents,
                 generation: self.generation.clone(),

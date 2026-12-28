@@ -457,8 +457,9 @@ fn parse_hunk_header(rest: &str) -> Option<(u32, u32, String)> {
     Some((old_start, new_start, header))
 }
 
-/// Preamble lines are skipped by virtue of appearing before any `@@` line opens a hunk.
-pub(crate) fn parse_patch(diff_text: &str) -> Patch {
+/// Parse a unified Git patch for both display and host-side hunk matching.
+/// Ignore the preamble before the first hunk header.
+pub fn parse_patch(diff_text: &str) -> Patch {
     if diff_text.contains("Binary files") {
         return Patch::Binary;
     }

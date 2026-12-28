@@ -1,5 +1,6 @@
 //! Checkout actions live beside the selected canvas, outside its scroll region.
 
+mod changes;
 mod git_operations;
 mod remote_home;
 use crate::views::shell::machines::fleet;
@@ -90,6 +91,7 @@ pub(super) struct CheckoutPanel {
     #[cfg(all(test, target_os = "linux"))]
     changes_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     remote_home: bool,
+    changes: changes::Changes,
     pub(super) remote_source: Option<fleet::RemoteCheckout>,
     remote_changes: Option<remote_home::Changes>,
     artifacts: artifacts::ConversationArtifacts,
@@ -570,6 +572,7 @@ impl Sidebar {
                 self.diff_observer = None;
                 self.diff_return_focus = None;
             }
+            self.checkout_panel.changes = changes::Changes::default();
             self.checkout_panel.remote_source = source;
             self.branch_peek_cache = None;
             self.branch_peek = None;
@@ -1732,7 +1735,11 @@ impl Sidebar {
             }
         }
         if remote_home {
-            card = card.child(self.render_remote_home(window, cx));
+            card = card
+                .h_full()
+                .min_h_0()
+                .py_0()
+                .child(self.render_remote_home(window, cx));
         }
         let tools_path = self
             .checkout_panel

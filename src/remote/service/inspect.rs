@@ -37,6 +37,7 @@ pub(super) fn inspect(
         picker_support: true,
         artifact_support: true,
         history_support: grant.access == Access::Development,
+        home_git: grant.access == Access::Development,
         attachment_support: grant.access >= Access::Agents,
         detailed_catalogs: true,
         ..Default::default()

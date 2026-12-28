@@ -242,6 +242,11 @@ impl Sidebar {
             frame,
         }
         .render(content, cx.listener(Self::pane_action), window, cx);
+        if self.checkout_panel.remote_home {
+            if let Some(reader) = self.render_changes_reader(window, cx) {
+                return self.render_changes_frame(reader, panel, frame, window, cx);
+            }
+        }
         if frame.single {
             self.checkout_panel.toggle_available = false;
             return panel;
