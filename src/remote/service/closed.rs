@@ -1,8 +1,63 @@
 //! Read-only workspace history. Resolve ownership on the runtime thread and
 //! hydrate transcripts on a worker. Reopen always goes through sessions::archive.
 use super::*;
+use crate::remote::worktrees::ReviewedWorktree;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::collections::{HashMap, HashSet};
+
+// A removed checkout drops out of Runtime::trees. Bind its closed sessions to
+// the authorizing workspace and project, never to whoever reuses the path.
+// Keep this alongside the archive so we need not rewrite provider journals.
+#[derive(Serialize, Deserialize)]
+struct RemovedCheckout {
+    workspace: u64,
+    project: String,
+    checkout: ReviewedWorktree,
+}
+
+fn marker(key: &str) -> Result<std::path::PathBuf> {
+    Ok(provider::session_history_dir()
+        .map_err(anyhow::Error::msg)?
+        .join(format!(
+            "{}.removed",
+            grove_core::visuals::digest(key.as_bytes())
+        )))
+}
+
+pub(super) fn remember_checkout(
+    saved: &SavedSession,
+    workspace: u64,
+    t: &Target,
+    checkout: &ReviewedWorktree,
+) -> Result<()> {
+    let record = RemovedCheckout {
+        workspace,
+        project: t.project.clone(),
+        checkout: checkout.clone(),
+    };
+    write_atomic_private(&marker(&saved.key)?, &serde_json::to_vec(&record)?)?;
+    Ok(())
+}
+
+// We archive before Git runs. A failed or interrupted deletion must still
+// permit reopening if the reviewed worktree (not a replacement) survives.
+fn removed_record(key: &str) -> Result<Option<RemovedCheckout>> {
+    let path = marker(key)?;
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let record: RemovedCheckout = serde_json::from_slice(&fs_err::read(path)?)?;
+    if std::path::Path::new(record.checkout.path()).is_dir()
+        && record.checkout.verify(&record.project).is_ok()
+    {
+        return Ok(None);
+    }
+    Ok(Some(record))
+}
+
+pub(super) fn removed_checkout(key: &str) -> bool {
+    !matches!(removed_record(key), Ok(None))
+}
 
 pub(super) struct Scope {
     workspace: u64,
@@ -50,6 +105,9 @@ impl Scope {
         if self.active.contains(&saved.key) {
             return None;
         }
+        if let Some(record) = removed_record(&saved.key).ok()? {
+            return self.removed_destination(saved, record);
+        }
         let (project, mut reopen) = if saved.project.is_empty() {
             if saved.projectless_workspace != Some(self.workspace)
                 || self.home.as_ref() != Some(&saved.cwd)
@@ -72,6 +130,30 @@ impl Scope {
                 ..Default::default()
             },
             reopen,
+        ))
+    }
+
+    fn removed_destination(
+        &self,
+        saved: &SavedSession,
+        record: RemovedCheckout,
+    ) -> Option<(Target, bool)> {
+        if self.workspace != record.workspace
+            || saved.cwd != record.checkout.path()
+            || saved.project.is_empty()
+            || !saved.roots.iter().all(|root| root.wt_path == saved.cwd)
+            || self.projects.get(&record.project)?.0 != record.project
+        {
+            return None;
+        }
+        Some((
+            Target {
+                generation: self.generation.clone(),
+                checkout: record.checkout.path,
+                project: record.project,
+                ..Target::default()
+            },
+            false,
         ))
     }
 

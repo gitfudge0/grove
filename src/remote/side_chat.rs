@@ -216,6 +216,12 @@ impl Chat {
 pub(super) struct Chats(BTreeMap<Key, Chat>);
 
 impl Chats {
+    pub(super) fn busy_in(&self, checkout: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(key, chat)| key.checkout == checkout && chat.busy())
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.0.values().any(Chat::busy)
     }

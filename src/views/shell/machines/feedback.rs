@@ -175,8 +175,9 @@ fn checkout_label(repo: &Repo) -> &'static str {
         Repo::Pull => "Pulling changes…",
         Repo::Push => "Pushing changes…",
         Repo::Worktrees => "Loading worktrees…",
-        Repo::Create(_) => "Creating worktree…",
-        Repo::Remove => "Removing worktree…",
+        Repo::PickerBases | Repo::PickerInspect => "Checking worktree…",
+        Repo::Create(_) | Repo::PickerCreate(..) => "Creating worktree…",
+        Repo::Remove | Repo::PickerRemove(..) => "Removing worktree…",
     }
 }
 

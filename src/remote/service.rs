@@ -241,6 +241,7 @@ mod changes;
 mod closed;
 mod feedback;
 mod inspect;
+pub(super) mod picker_sessions;
 mod registration;
 mod sessions;
 mod web;
@@ -512,8 +513,34 @@ impl Jobs {
                     Ok(Response::Catalog(Box::new(catalog)))
                 })?
             }
+            Op::Repository(op @ (Repo::PickerInspect | Repo::PickerBases)) => {
+                ensure!(self.0.len() < 8 && !busy, "Checkout is busy");
+                let project = p.context("Project required")?;
+                let sessions = if matches!(op, Repo::PickerInspect) {
+                    Some(picker_sessions::affected(rt, g, t)?.entries)
+                } else {
+                    None
+                };
+                thread::Builder::new().spawn(move || {
+                    ensure!(c.active(), "Disconnected");
+                    if let Some(sessions) = sessions {
+                        let mut review = picker::inspect(&project, &req.target)?;
+                        review.sessions = sessions;
+                        Ok(Response::PickerReview(review))
+                    } else {
+                        picker::bases(&project, &req.target).map(Response::PickerBases)
+                    }
+                })?
+            }
             Op::Repository(op)
-                if !matches!(op, Repo::Create(_) | Repo::Remove | Repo::Worktrees) =>
+                if !matches!(
+                    op,
+                    Repo::Create(_)
+                        | Repo::Remove
+                        | Repo::Worktrees
+                        | Repo::PickerCreate(..)
+                        | Repo::PickerRemove(..)
+                ) =>
             {
                 ensure!(self.0.len() < 8 && !busy, "Checkout is busy");
                 thread::Builder::new().spawn(move || {
@@ -551,6 +578,29 @@ fn dispatch(
     let started = |id| Response::Started(host.generation.clone(), id, req.id.clone());
     let done = || Response::Done("Dispatched to host".into());
     match req.op {
+        Op::Repository(Repo::PickerCreate(name, base)) => {
+            ensure!(c.active(), "Disconnected");
+            let result = picker::create(p.as_ref().context("Project required")?, t, &name, &base);
+            rt.refresh();
+            return result.map(Response::PickerDone);
+        }
+        Op::Repository(Repo::PickerRemove(review, discard)) => {
+            ensure!(
+                !host.side_chats.borrow().busy_in(&t.checkout),
+                "Wait for side chat to finish."
+            );
+            let result = picker_sessions::remove(
+                rt,
+                g,
+                &c,
+                p.as_ref().context("Project required")?,
+                t,
+                &review,
+                discard,
+            );
+            rt.refresh();
+            return result;
+        }
         Op::Repository(op) => {
             if matches!(op, Repo::Remove) {
                 ensure!(

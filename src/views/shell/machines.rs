@@ -974,6 +974,10 @@ impl Machines {
                 }
                 self.diagnostic = Some(msg);
             }
+            // Picker replies are normally delivered directly to the owning view.
+            Update::Reply(
+                Response::PickerReview(_) | Response::PickerBases(_) | Response::PickerDone(_),
+            ) => {}
             Update::Reply(Response::Denied) => {
                 let desktop = self.key == local::KEY;
                 if matches!(self.pending, Some(Op::RegisterProject { .. })) {

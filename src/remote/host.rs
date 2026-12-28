@@ -1,3 +1,4 @@
+mod picker_sessions;
 use super::*;
 use crate::{runtime::Runtime, settings::SettingsState};
 use gpui::{App, Entity};
@@ -6,6 +7,28 @@ use grove_core::{
     provider::{self, Action},
 };
 use std::fmt::Write as _;
+
+fn apply_inventory(
+    rt: &Runtime,
+    path: &str,
+    inventory: Vec<grove_core::git::Worktree>,
+    cx: &mut App,
+) {
+    let Some(idx) = cx
+        .global::<SettingsState>()
+        .store
+        .projects
+        .iter()
+        .position(|p| p.path == path)
+    else {
+        return;
+    };
+    let active = rt.state.read(cx).proj_idx();
+    rt.tree.update(cx, |tree, cx| {
+        tree.register_project_worktrees(idx, active, inventory);
+        cx.notify();
+    });
+}
 
 fn can_finish(access: Access, native: bool) -> bool {
     access == Access::Development || (native && access == Access::Agents)
@@ -135,6 +158,7 @@ impl Host {
             let delta = matches!(req.op, Op::InspectDelta);
             let mut s = State {
                 parity: true,
+                picker_support: true,
                 history_support: grant.access == Access::Development,
                 artifact_support: true,
                 attachment_support: grant.access >= Access::Agents,
@@ -801,6 +825,59 @@ impl Host {
             }
             Op::Repository(op) => {
                 let p = project.context("Select a host project")?.clone();
+                ensure!(
+                    !rt.projects.read(cx).is_worktree_removing(&t.checkout),
+                    "Worktree removal in progress."
+                );
+                if matches!(
+                    &op,
+                    Repo::PickerInspect
+                        | Repo::PickerBases
+                        | Repo::PickerCreate(..)
+                        | Repo::PickerRemove(..)
+                ) {
+                    ensure!(
+                        !p.archived
+                            && owner_of(&t.checkout).is_some_and(|owner| owner.path == p.path),
+                        "Checkout unavailable"
+                    );
+                }
+                if let Repo::PickerRemove(review, discard) = op {
+                    ensure!(
+                        !self.side_chats.borrow().busy_in(&t.checkout),
+                        "Wait for side chat to finish."
+                    );
+                    let projects = rt.projects.clone();
+                    let path = t.checkout.clone();
+                    projects
+                        .update(cx, |projects, cx| {
+                            projects.reserve_picker_removal(&p.path, &path, cx)
+                        })
+                        .map_err(anyhow::Error::msg)?;
+                    let removal = picker_sessions::Removal {
+                        runtime: runtime.clone(),
+                        workspace: grant.workspace,
+                        connection,
+                        project: p,
+                        target: t,
+                        review,
+                        discard,
+                    };
+                    cx.spawn(async move |cx| {
+                        let result = removal.run(cx).await;
+                        projects
+                            .update(cx, |projects, cx| projects.finish_picker_removal(&path, cx));
+                        let _ =
+                            reply.send(result.unwrap_or_else(|e| Response::Error(e.to_string())));
+                    })
+                    .detach();
+                    return Ok(None);
+                }
+                let sessions = if matches!(op, Repo::PickerInspect) {
+                    picker_sessions::affected(rt, grant.workspace, &t, cx)?.entries
+                } else {
+                    Vec::new()
+                };
                 if matches!(op, Repo::Remove) {
                     ensure!(
                         reg.sessions_in_worktree(&t.checkout).is_empty()
@@ -808,12 +885,26 @@ impl Host {
                         "Close sessions before removing this checkout"
                     );
                 }
-                let refresh = matches!(op, Repo::Create(_) | Repo::Remove | Repo::Worktrees);
+                let refresh = matches!(
+                    op,
+                    Repo::Create(_) | Repo::PickerCreate(..) | Repo::Remove | Repo::Worktrees
+                );
                 let rt = runtime.downgrade();
                 let path = p.path.clone();
                 let job = cx.background_executor().spawn(async move {
-                    let result = checkout::run(&p, &t, op)
-                        .unwrap_or_else(|e| Response::Error(e.to_string()));
+                    let result = match op {
+                        Repo::PickerBases => picker::bases(&p, &t).map(Response::PickerBases),
+                        Repo::PickerInspect => picker::inspect(&p, &t).map(|mut review| {
+                            review.sessions = sessions;
+                            Response::PickerReview(review)
+                        }),
+                        Repo::PickerCreate(name, base) if connection.active() => {
+                            picker::create(&p, &t, &name, &base).map(Response::PickerDone)
+                        }
+                        Repo::PickerCreate(..) => Err(anyhow::anyhow!("Disconnected")),
+                        _ => checkout::run(&p, &t, op),
+                    }
+                    .unwrap_or_else(|e| Response::Error(e.to_string()));
                     let inventory = refresh
                         .then(|| grove_core::git::list_worktrees_checked(&p.path).ok())
                         .flatten();
@@ -823,20 +914,7 @@ impl Host {
                     let (result, inventory) = job.await;
                     if let Some(inventory) = inventory {
                         let _ = rt.update(cx, |rt, cx| {
-                            let Some(idx) = cx
-                                .global::<SettingsState>()
-                                .store
-                                .projects
-                                .iter()
-                                .position(|p| p.path == path)
-                            else {
-                                return;
-                            };
-                            let active = rt.state.read(cx).proj_idx();
-                            rt.tree.update(cx, |tree, cx| {
-                                tree.register_project_worktrees(idx, active, inventory);
-                                cx.notify();
-                            });
+                            apply_inventory(rt, &path, inventory, cx);
                         });
                     }
                     let _ = reply.send(result);
@@ -1177,6 +1255,14 @@ impl Host {
                                     !owner.archived && projects.iter().any(|p| p.path == owner.path)
                                 }),
                         "Side chat checkout changed"
+                    );
+                }
+                if matches!(req.op, Op::SideQuestion(_)) {
+                    ensure!(
+                        !rt.projects.read(cx).is_worktree_removing(
+                            t.side_checkout.as_deref().unwrap_or(&t.checkout)
+                        ),
+                        "Worktree removal in progress."
                     );
                 }
                 let key = side_chat::Key::new(&connection.peer, grant.workspace, &t, parent)

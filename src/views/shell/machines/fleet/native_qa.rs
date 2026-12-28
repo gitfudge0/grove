@@ -117,6 +117,55 @@ fn remote_composer_native_qa() {
         }).unwrap();
         let (panel,mut snap,hub,sidebar)=retained.unwrap();
         cx.spawn(async move|cx|{
+            if std::env::var_os("GROVE_PICKER_QA").is_some() {
+                let (tx,rx)=mpsc::sync_channel(8);
+                cx.update_window(win.into(),|_,_,cx|{
+                    panel.update(cx,|p,_|{
+                        p.worker=Some(tx);
+                        p.state.picker_support=true;
+                        p.state.history_support=true;
+                        p.state.parity=true;
+                        p.state.workspace_identity="workspace-qa".into();
+                        p.state.checkouts.insert("/Grove".into(),vec![
+                            ("/Grove".into(),"main".into()),
+                            ("/Grove/drafts".into(),"feat/remote-connections".into()),
+                            ("/Grove/test".into(),"(detached)".into()),
+                            ("/Grove/tools".into(),"fix/toolbar".into()),
+                        ]);
+                        p.state.sessions[1].2="/Grove/drafts".into();
+                    });
+                    hub.update(cx,|_,cx|{cx.emit(Navigate::Home);cx.notify()});
+                }).unwrap();
+                std::thread::spawn(move || {
+                    use crate::remote::picker::{Base,Review};
+                    let bases=["feat/remote-connections","main","(detached)","develop","origin/main","v1.4.0","fix/toolbar"].into_iter().zip(["74a312e","8e317ac","2c11fb0","6c43b82","b82ea01","3311d2a","35cb5dd"]).map(|(name,sha)|Base{name:name.into(),sha:sha.into()}).collect::<Vec<_>>();
+                    while let Ok((_,job))=rx.recv(){
+                        if let client::Job::HomeBrowse(t,Browse::PickerInfo,reply)=job{
+                            let _=reply.send(CheckoutPage{text:if t.checkout.ends_with("/test"){"2"}else{"0"}.into(),preview:Some("2c11fb0".into()),..Default::default()});
+                            continue;
+                        }
+                        let client::Job::Picker(req,tx)=job else{continue};
+                        let dirty=req.target.checkout.ends_with("/test");
+                        let active=req.target.checkout.ends_with("/drafts");
+                        let res=match req.op{
+                            Op::Repository(Repo::PickerBases)=>Response::PickerBases(bases.clone()),
+                            Op::Repository(Repo::PickerInspect)=>Response::PickerReview(Review{
+                                branch:bases[if dirty{2}else if active{0}else{6}].name.clone(),revision:"test".into(),changed:if dirty{2}else{0},untracked:usize::from(dirty),ignored:0,
+                                bases:vec![bases[if dirty{2}else if active{0}else{6}].clone()],
+                                sessions:if active{vec![("1".into(),"Codex · Review reconnect logic".into()),("2".into(),"Claude · Test offline recovery".into())]}else{vec![]}
+                            }),
+                            _=>Response::Error("Read-only QA fixture".into()),
+                        };
+                        let _=tx.send(res);
+                    }
+                });
+                for _ in 0..1800 {
+                    cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                    if out.join("done").exists(){break}
+                }
+                cx.update(|cx|cx.quit());
+                return;
+            }
             if std::env::var_os("GROVE_REMOTE_FILES_QA").is_some() {
                 let (tx,rx)=mpsc::sync_channel(8);
                 cx.update_window(win.into(),|_,w,cx|{

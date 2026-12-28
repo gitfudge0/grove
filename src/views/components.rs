@@ -1140,6 +1140,38 @@ fn choice_target(
         .tab_index(0)
 }
 
+/// Inline acknowledgment for destructive actions. The owner handles activation.
+pub(crate) fn acknowledgment(id: &'static str, label: String, checked: bool) -> Stateful<Div> {
+    choice_target(id, label.clone(), true, checked)
+        .cursor_pointer()
+        .flex()
+        .items_start()
+        .gap(rpx(SPACE_LG))
+        .text_size(rpx(TEXT_BODY))
+        .text_color(c::FG())
+        .rounded(rpx(RADIUS_CONTROL))
+        .focus_visible(|s| s.bg(c::BG_HOVER()))
+        .child(FirstLineMark {
+            size: ICON_LG,
+            mark: div()
+                .size(rpx(ICON_LG))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(rpx(RADIUS_CONTROL))
+                .border_1()
+                .border_color(c::FG_DIM())
+                .bg(c::FIELD_FILL())
+                .when(checked, |s| {
+                    s.bg(c::FG())
+                        .border_color(c::FG())
+                        .child(crate::icons::icon("check", ICON_SM, c::BG()))
+                })
+                .into_any_element(),
+        })
+        .child(div().flex_1().min_w_0().child(label))
+}
+
 /// Neutral selectable row for native question forms. The owner supplies interaction.
 pub fn question_choice(
     id: impl Into<gpui::ElementId>,

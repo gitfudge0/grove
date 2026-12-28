@@ -432,6 +432,39 @@ impl ProjectService {
                 .insert(project.into(), ProjectRemoval::default());
         }
     }
+    /// Remote picker mutations use the same admission guard as Settings while
+    /// the host waits for provider and terminal shutdown off the foreground.
+    pub(crate) fn reserve_picker_removal(
+        &mut self,
+        project: &str,
+        path: &str,
+        cx: &App,
+    ) -> Result<(), String> {
+        self.ensure_not_removing(project)?;
+        self.ensure_no_inline_scripts(path, cx)?;
+        self.worktree_removals.insert(
+            path.into(),
+            WorktreeRemoval {
+                project_path: project.into(),
+                canonical_path: fs::canonicalize(path).map_err(|e| e.to_string())?,
+                stage: WorktreeRemovalStage::Stopping,
+                error: None,
+                reviewed: None,
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) fn stop_picker_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
+        self.kill_sessions(|meta| ids.contains(&meta.id), cx);
+        self.shell_owners.retain(|id, _| !ids.contains(id));
+    }
+
+    pub(crate) fn finish_picker_removal(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.worktree_removals.remove(path);
+        cx.notify();
+    }
+
     pub fn is_removing(&self, path: &str) -> bool {
         self.removals
             .get(path)
@@ -720,7 +753,7 @@ impl ProjectService {
     }
 }
 
-async fn wait_for_session_cleanup(
+pub(crate) async fn wait_for_session_cleanup(
     registry: &Entity<SessionRegistry>,
     cx: &mut gpui::AsyncApp,
 ) -> Result<(), String> {

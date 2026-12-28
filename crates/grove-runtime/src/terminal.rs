@@ -75,6 +75,11 @@ impl Terminal {
         })
     }
 
+    /// Wait for the shell to exit before removing its checkout.
+    pub fn terminate_and_wait(self) -> std::io::Result<()> {
+        self.pty.terminate_and_wait()
+    }
+
     pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
         ensure!(self.exit.is_none(), "Terminal exited");
         ensure!(bytes.len() <= 64 * 1024, "Input too large");

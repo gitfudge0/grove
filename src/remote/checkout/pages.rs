@@ -21,6 +21,7 @@ pub(crate) enum Browse {
     Branches,
     Changes,
     WorkingFiles,
+    PickerInfo,
     WorkingPatch(String),
     Diff(String),
     Hunk(String, bool),
@@ -202,6 +203,31 @@ impl Browse {
                         (name, status.to_string())
                     })
                     .collect()
+            }
+            Self::PickerInfo => {
+                let status = git_output(
+                    cwd,
+                    &[
+                        "status",
+                        "--porcelain=v2",
+                        "--branch",
+                        "--no-renames",
+                        "-z",
+                        "--untracked-files=all",
+                    ],
+                )?;
+                let mut count = 0;
+                for record in status.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+                    if let Some(hash) = record.strip_prefix(b"# branch.oid ") {
+                        if hash.len() >= 7 && hash.iter().all(u8::is_ascii_hexdigit) {
+                            page.preview = Some(String::from_utf8(hash[..7].to_vec())?);
+                        }
+                    } else if !record.starts_with(b"# ") {
+                        count += 1;
+                    }
+                }
+                page.text = count.to_string();
+                vec![]
             }
             Self::WorkingFiles | Self::WorkingPatch(_) => {
                 ensure!(offset == 0, "Invalid working changes range");

@@ -6,6 +6,7 @@ use grove_core::provider::Provider;
 const RING_STROKE: f32 = 2.;
 const RING_DIAMETER: f32 = 14.6;
 const EMPTY_MARK_WIDTH: f32 = 6.;
+const EMPTY_MARK_HEIGHT: f32 = 1.;
 
 #[derive(Clone, Copy)]
 struct Allowance {
@@ -142,7 +143,7 @@ impl Sidebar {
                     div()
                         .absolute()
                         .w(rpx(EMPTY_MARK_WIDTH))
-                        .h(rpx(1.))
+                        .h(rpx(EMPTY_MARK_HEIGHT))
                         .bg(c::FG_DIM())
                         .group_hover("neutral-control", |s| s.bg(c::FG())),
                 )

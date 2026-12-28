@@ -12,7 +12,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn git_output(path: &str, args: &[&str]) -> Result<Vec<u8>> {
+pub(super) fn git_output(path: &str, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(path)
@@ -27,7 +27,7 @@ fn git_output(path: &str, args: &[&str]) -> Result<Vec<u8>> {
     );
     Ok(output.stdout)
 }
-fn status(path: &str) -> Result<(String, String)> {
+pub(super) fn status(path: &str) -> Result<(String, String)> {
     let bytes = git_output(
         path,
         &[
@@ -99,7 +99,7 @@ pub(super) fn run(p: &Project, t: &Target, op: Repo) -> Result<Response> {
             Browse::Directory(_) | Browse::File(_) | Browse::Find(_)
                 // Viewer reads never authorize subsequent edits.
                 | Browse::BranchHistory(_) | Browse::CommitDetails(_) | Browse::CommitPatch(..)
-                | Browse::WorkingFiles | Browse::WorkingPatch(_)
+                | Browse::WorkingFiles | Browse::WorkingPatch(_) | Browse::PickerInfo
         ) {
             String::new()
         } else {

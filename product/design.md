@@ -865,7 +865,7 @@ headers.
 
 ## Work-first project access
 
-Settings → Projects is the single management destination for projects and
+Settings → Projects is the main management destination for projects and
 worktrees. The Home composer keeps its project and worktree pickers for choosing
 a destination. Manage projects opens the current workspace list. Manage worktrees
 opens Active in that same list, expands the current project, scrolls to it, and
@@ -874,8 +874,24 @@ show the current list with an explanation. Neither entry changes the composer dr
 Projects is not a primary sidebar destination. Legacy Projects and Sessions
 startup preferences land on New session.
 
-Add project and New worktree open nested forms in Settings → Projects from both
-the Settings list and Home shortcuts. Cancel returns to the source, restoring
+On Home, a computer with development access and picker support offers New and
+per-row deletion in the worktree picker. Other hosts keep their available
+selection and management actions. A compact branch row keeps its selected
+background when the checkmark gives way to a separate trash action on hover or
+keyboard navigation. Main never offers deletion. Right moves to the delete
+action and Left returns to selection. Escape backs out without switching.
+New keeps the draft in place while choosing a starting branch, tag or commit.
+Show the resolved revision, then select the new checkout only after success.
+Keep the full manager reachable.
+
+The picker’s attached deletion review names the checkout and any sessions to
+stop. Require explicit acknowledgment of changed, untracked or ignored files.
+Cancel receives focus first. Recheck the checkout and affected sessions before
+stopping them, preserve agent history and recheck Git state before deleting.
+Switch the selected destination to the main checkout only on confirmed removal.
+Keep other destinations, unsent text and attachments intact.
+
+Add project and the Settings worktree action open nested forms in Settings → Projects. Cancel returns to the source, restoring
 the Settings row, scroll and expansion where applicable. A successful creation
 or Use checkout returns to Home with the resulting checkout selected and the
 existing composer entity, draft, attachments and provider settings intact.

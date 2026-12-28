@@ -16,6 +16,7 @@ pub enum Job {
     Wake,
     Command(Request),
     // A manager review must not change the monitored checkout or claim a command reply.
+    Picker(Box<Request>, futures::channel::oneshot::Sender<Response>),
     WorktreeRevision(
         Target,
         futures::channel::oneshot::Sender<Result<String, String>>,
@@ -377,6 +378,21 @@ pub fn monitor(
                                 }
                             }
                             Ok(_) => (),
+                            Err(error) => {
+                                last = error.to_string();
+                                break;
+                            }
+                        }
+                    }
+                    Ok((generation, Job::Picker(request, reply))) => {
+                        if generation != connection || reply.is_canceled() {
+                            continue;
+                        }
+                        // Never retarget monitoring or replay a mutation on another connection.
+                        match client.call(&request) {
+                            Ok(response) => {
+                                let _ = reply.send(response);
+                            }
                             Err(error) => {
                                 last = error.to_string();
                                 break;

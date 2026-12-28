@@ -6,6 +6,7 @@ pub mod attachments;
 mod catalog;
 pub use catalog::{ModelCatalog, ModelSettings};
 mod checkout;
+pub(crate) mod picker;
 pub(crate) use checkout::{Browse, CheckoutPage, Edit};
 mod conversation;
 mod dispatch;
@@ -246,6 +247,10 @@ pub enum Repo {
     Remove,
     Files(String),
     Read(String),
+    PickerBases,
+    PickerInspect,
+    PickerCreate(String, picker::Base),
+    PickerRemove(picker::Review, bool),
 }
 impl Op {
     /// Passive reads do not claim control, record a receipt, or write the
@@ -261,7 +266,13 @@ impl Op {
                 | Self::History { .. }
                 | Self::TerminalPage(_)
                 | Self::Repository(
-                    Repo::Browse(..) | Repo::Diff | Repo::Status | Repo::Files(_) | Repo::Read(_)
+                    Repo::Browse(..)
+                        | Repo::Diff
+                        | Repo::Status
+                        | Repo::PickerBases
+                        | Repo::PickerInspect
+                        | Repo::Files(_)
+                        | Repo::Read(_)
                 )
                 | Self::Archive(
                     archive::Request::List(_)
@@ -366,6 +377,7 @@ pub struct State {
     /// Only advertised by hosts that validate scoped first prompts.
     pub scoped_start: bool,
     pub project_registration: bool,
+    pub picker_support: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub session_roots: BTreeMap<u64, Vec<String>>,
     pub session_cards: BTreeMap<u64, SessionCard>,
@@ -462,6 +474,9 @@ pub enum Response {
     State(Box<State>),
     Done(String),
     Repository(String, String, Vec<String>),
+    PickerReview(picker::Review),
+    PickerBases(Vec<picker::Base>),
+    PickerDone(String),
     Error(String),
     Denied,
 }
@@ -831,8 +846,9 @@ impl Op {
                 Repo::Pull => "Pull fast-forward only",
                 Repo::Push => "Push to upstream",
                 Repo::Worktrees => "Worktrees",
-                Repo::Create(_) => "Create worktree",
-                Repo::Remove => "Remove worktree",
+                Repo::PickerInspect | Repo::PickerBases => "Inspect worktree",
+                Repo::Create(_) | Repo::PickerCreate(..) => "Create worktree",
+                Repo::Remove | Repo::PickerRemove(..) => "Remove worktree",
             },
         }
     }

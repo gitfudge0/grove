@@ -103,6 +103,7 @@ pub(super) fn archive(
         !rt.sessions
             .values()
             .any(|s| matches!(&s.process,Process::Agent(a) if a.state.saved.key==saved.key))
+            && !closed::removed_checkout(&saved.key)
             && if t.project.is_empty() {
                 saved.project.is_empty()
                     && saved.cwd == t.checkout

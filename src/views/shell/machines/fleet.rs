@@ -3,6 +3,7 @@
 pub(crate) mod catalog;
 mod files;
 mod local_workspace;
+mod picker;
 pub(super) mod registration;
 mod scope;
 pub(crate) mod worktrees;
@@ -142,6 +143,7 @@ pub(crate) struct Fleet {
     local_choices: HashMap<u64, Choice>,
     loading_local_models: bool,
     checkout_focus: FocusHandle,
+    tree_picker: Option<Entity<picker::PickerView>>,
     scope_picker: Option<Entity<ScopePicker>>,
     registration: Option<Entity<registration::Registration>>,
     selected: Option<String>,
@@ -290,6 +292,7 @@ impl Shell {
                 local_choices: HashMap::new(),
                 loading_local_models: false,
                 checkout_focus: cx.focus_handle(),
+                tree_picker: None,
                 scope_picker: None,
                 registration: None,
                 selected: local::enabled().then(|| local::KEY.to_owned()),
@@ -741,12 +744,25 @@ impl Picker {
         } else {
             gpui::Anchor::TopLeft
         };
-        picker_trigger(self.id, mark, self.label.clone(), w, cx)
-            .when(self.id == "remote-tree", |button| {
+        let button = picker_trigger(self.id, mark, self.label.clone(), w, cx).when(
+            self.id == "remote-tree",
+            |button| {
                 button
                     .debug_selector(|| "remote-tree".into())
                     .with_focus_handle(hub.read(cx).checkout_focus.clone())
-            })
+            },
+        );
+        if self.id == "remote-tree" {
+            if let Some(k) = key.as_ref().filter(|k| {
+                hub.read(cx).clients.get(*k).is_some_and(|panel| {
+                    let p = panel.read(cx);
+                    p.online && p.access == Access::Development && p.state.picker_support
+                })
+            }) {
+                return picker::attach(button, hub.clone(), k.clone(), cx);
+            }
+        }
+        button
             .dropdown_menu_with_anchor(anchor, move |menu, w, _| {
                 let mut menu =
                     components::dropdown_menu(menu, w).check_side(gpui_component::Side::Right);

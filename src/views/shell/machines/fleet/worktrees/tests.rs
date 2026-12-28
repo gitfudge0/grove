@@ -642,3 +642,124 @@ fn manager_preserves_current_choice_until_use(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
 }
+
+#[gpui::test]
+fn picker_reviews_without_switching_and_requires_discard(cx: &mut gpui::TestAppContext) {
+    use crate::remote::picker::Review;
+    cx.update(crate::views::shell::tests::init);
+    let (_shell, cx) = cx.add_window_view(Shell::new);
+    let (hub, rx) = cx.update(connect);
+    cx.update(|_, cx| {
+        hub.read(cx).clients["test"]
+            .clone()
+            .update(cx, |p, _| p.state.picker_support = true);
+    });
+    draw(cx);
+    click(cx, "remote-tree");
+    draw(cx);
+    assert!(cx.debug_bounds("picker-remove-0").is_none());
+    assert_eq!(
+        cx.debug_bounds("picker-row-1").unwrap().size.height,
+        gpui::px(MENU_ROW_H)
+    );
+    click(cx, "picker-remove-1");
+    let (_, client::Job::Picker(req, tx)) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    assert!(matches!(req.op, Op::Repository(Repo::PickerInspect)));
+    let review = Review {
+        branch: "feat/remote-connections".into(),
+        revision: "verified".into(),
+        changed: 1,
+        untracked: 0,
+        ignored: 0,
+        bases: vec![],
+        sessions: vec![],
+    };
+    assert!(tx.send(Response::PickerReview(review.clone())).is_ok());
+    draw(cx);
+    click(cx, "picker-submit");
+    assert!(rx.try_recv().is_err());
+    click(cx, "picker-discard");
+    click(cx, "picker-submit");
+    let (_, client::Job::Picker(delete, tx)) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    assert_eq!(delete.target.checkout, req.target.checkout);
+    assert!(matches!(delete.op,Op::Repository(Repo::PickerRemove(r,true)) if r==review));
+    cx.update(|_, cx| {
+        assert_eq!(
+            hub.read(cx).choices["test"].target.checkout,
+            req.target.checkout
+        )
+    });
+    assert!(tx
+        .send(Response::PickerDone(req.target.project.clone()))
+        .is_ok());
+    draw(cx);
+    cx.update(|_, cx| {
+        assert_eq!(
+            hub.read(cx).choices["test"].target.checkout,
+            req.target.project
+        )
+    });
+}
+
+#[gpui::test]
+fn picker_creation_preserves_base_across_retry_and_selects_on_success(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::remote::picker::Base;
+    cx.update(crate::views::shell::tests::init);
+    let (_shell, cx) = cx.add_window_view(Shell::new);
+    let (hub, rx) = cx.update(connect);
+    cx.update(|_, cx| {
+        hub.read(cx).clients["test"]
+            .clone()
+            .update(cx, |p, _| p.state.picker_support = true);
+    });
+    let bases = vec![
+        Base {
+            name: "topic".into(),
+            sha: "1234567".into(),
+        },
+        Base {
+            name: "main".into(),
+            sha: "56789ab".into(),
+        },
+    ];
+    let reply = |response: Response| {
+        let (_, client::Job::Picker(req, tx)) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(tx.send(response).is_ok());
+        req.op
+    };
+    draw(cx);
+    click(cx, "remote-tree");
+    draw(cx);
+    click(cx, "picker-new");
+    assert!(matches!(
+        reply(Response::PickerBases(bases.clone())),
+        Op::Repository(Repo::PickerBases)
+    ));
+    draw(cx);
+    cx.simulate_input("sidebar polish");
+    draw(cx);
+    click(cx, "picker-base");
+    click(cx, "picker-base-1");
+    click(cx, "picker-submit");
+    assert!(
+        matches!(reply(Response::Error("Busy".into())),Op::Repository(Repo::PickerCreate(name,b)) if name=="sidebar polish" && b==bases[1])
+    );
+    draw(cx);
+    click(cx, "picker-retry");
+    reply(Response::PickerBases(bases.clone()));
+    draw(cx);
+    click(cx, "picker-submit");
+    assert!(
+        matches!(reply(Response::PickerDone("/new-tree".into())),Op::Repository(Repo::PickerCreate(_,b)) if b==bases[1])
+    );
+    draw(cx);
+    cx.update(|_, cx| assert_eq!(hub.read(cx).choices["test"].target.checkout, "/new-tree"));
+}

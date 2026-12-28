@@ -34,6 +34,7 @@ pub(super) fn inspect(
         projectless_home: sessions::home(rt, grant.workspace),
         scoped_start: grant.access == Access::Development,
         parity: true,
+        picker_support: true,
         artifact_support: true,
         history_support: grant.access == Access::Development,
         attachment_support: grant.access >= Access::Agents,
