@@ -38,11 +38,16 @@ fn tmux() -> Command {
     c.args(["-u", "-L"]);
     // Unit tests exercise real tmux history/copy mode. A live Grove client can
     // resize panes on the production socket, invalidating fixed viewport
-    // fixtures and changing the user's paste buffer. Each test process gets
-    // its own server and default configuration instead.
+    // fixtures and changing the user's paste buffer. Isolate each test thread
+    // too: after the last session closes, a new client on that socket can
+    // reach the previous test's server while it is still exiting.
     #[cfg(test)]
-    c.arg(format!("grove-selftest-{}", std::process::id()))
-        .args(["-f", "/dev/null"]);
+    c.arg(format!(
+        "grove-selftest-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ))
+    .args(["-f", "/dev/null"]);
     #[cfg(not(test))]
     c.arg(SOCKET);
     c.env("LC_ALL", "en_US.UTF-8");
@@ -1006,7 +1011,7 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let socket = format!("grove-refresh-recreated-{}", std::process::id());
+        let socket = dir.path().join("tmux.sock");
         let key = "GROVE_TEST_STALE_STARTUP";
         let previous = [key.to_string()].into_iter().collect();
         for attempt in 0..2 {
@@ -1027,7 +1032,9 @@ mod tests {
             .unwrap();
             let mut command = Command::new("tmux");
             command
-                .args(["-L", &socket, "-f", "/dev/null"])
+                .arg("-S")
+                .arg(&socket)
+                .args(["-f", "/dev/null"])
                 .env(key, "stale-startup");
             assert!(run_script_command(command, &input).unwrap().success());
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -1035,11 +1042,25 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
             let output = fs_err::read_to_string(output_path);
-            let _ = Command::new("tmux")
-                .args(["-L", &socket, "kill-server"])
+            let stopped = Command::new("tmux")
+                .arg("-S")
+                .arg(&socket)
+                .arg("kill-server")
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .status();
+                .status()
+                .unwrap();
+            assert!(stopped.success());
+            // kill-server can return while the old server still accepts
+            // clients. The socket file itself can outlive the server.
+            #[cfg(unix)]
+            {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+                    assert!(Instant::now() < deadline, "tmux server did not stop");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
             assert_eq!(output.unwrap(), "unset");
         }
     }

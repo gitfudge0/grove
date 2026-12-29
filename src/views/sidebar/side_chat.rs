@@ -819,7 +819,7 @@ impl Sidebar {
                     )
                     .disabled(!supported)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.retry_side_chat(retry_key.clone(), window, cx)
+                        this.retry_side_chat(retry_key.clone(), window, cx);
                     }))
                     .into_any_element(),
                 );

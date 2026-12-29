@@ -1140,7 +1140,7 @@ fn destination_recovery_preserves_the_draft_and_never_sends(cx: &mut gpui::TestA
             view.update(cx, |view, cx| {
                 view.submit(window, cx);
                 assert!(view.attachment_blocked(cx));
-            })
+            });
         });
         let dismiss = cx.debug_bounds("notice-dismiss-tools").unwrap();
         cx.simulate_click(dismiss.center(), gpui::Modifiers::default());
@@ -1176,7 +1176,7 @@ fn destination_recovery_preserves_the_draft_and_never_sends(cx: &mut gpui::TestA
         draw(cx);
         view.read_with(cx, |view, cx| {
             assert!(view.input.read(cx).value().contains("Keep my text"));
-            assert!(view.images.is_empty());
+            assert_eq!(view.images, Vec::<String>::new());
             assert!(!view.attachment_blocked(cx));
         });
         assert!(!actions

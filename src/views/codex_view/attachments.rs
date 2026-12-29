@@ -206,7 +206,7 @@ impl CodexView {
                                 }
                                 if let Some(hub) = fleet::fleet(cx) {
                                     hub.update(cx, |f, cx| {
-                                        f.restore_attachment_computer(source.as_deref(), pair, cx)
+                                        f.restore_attachment_computer(source.as_deref(), pair, cx);
                                     });
                                 }
                             }

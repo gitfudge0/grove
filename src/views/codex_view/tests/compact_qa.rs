@@ -202,7 +202,7 @@ fn compact_notice_native_snapshots() {
                     }
                     "error" => {
                         state.error =
-                            Some("The selected model is unavailable for this account.".into())
+                            Some("The selected model is unavailable for this account.".into());
                     }
                     "disconnected" => state.status = Status::Disconnected,
                     _ => {}

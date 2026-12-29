@@ -115,7 +115,7 @@ impl Removal {
             let registry = runtime.read(cx).registry.clone();
             let projects = runtime.read(cx).projects.clone();
             projects.update(cx, |service, cx| {
-                service.stop_picker_sessions(&affected.ids, cx)
+                service.stop_picker_sessions(&affected.ids, cx);
             });
             Ok((registry, affected.keys))
         })?;

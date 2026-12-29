@@ -366,14 +366,23 @@ fn mixed_table_attachment_history_reuses_geometry_and_preserves_selection(
         for (width, rem) in [(1000., 16.), (420., 16.), (420., 22.)] {
             cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
             cx.update(|_, cx| gpui_component::Theme::global_mut(cx).font_size = gpui::px(rem));
-            for _ in 0..4 {
-                cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
-                frame(cx);
-            }
-            measured_slot::MATERIALIZED.with(|count| count.set(0));
-            cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
-            frame(cx);
-            let materialized = measured_slot::MATERIALIZED.with(Cell::get);
+            // Parallel tests can change the process-wide theme. That invalidates
+            // every slot's inherited text style, so only compare frames warmed
+            // and measured under the same theme. Never retry based on row count.
+            let materialized = (0..8)
+                .find_map(|_| {
+                    let theme = grove_core::theme::generation();
+                    for _ in 0..4 {
+                        cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+                        frame(cx);
+                    }
+                    measured_slot::MATERIALIZED.with(|count| count.set(0));
+                    cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+                    frame(cx);
+                    (theme == grove_core::theme::generation())
+                        .then(|| measured_slot::MATERIALIZED.with(Cell::get))
+                })
+                .expect("transcript measurement needs a stable theme");
             assert!(materialized < 15,
                     "{provider:?} width={width} rem={rem}: settled frame materialized {materialized} rows");
             let extent = view.read_with(cx, |view, _| view.scroll.max_offset());

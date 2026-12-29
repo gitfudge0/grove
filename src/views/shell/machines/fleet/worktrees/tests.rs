@@ -691,7 +691,7 @@ fn picker_reviews_without_switching_and_requires_discard(cx: &mut gpui::TestAppC
         assert_eq!(
             hub.read(cx).choices["test"].target.checkout,
             req.target.checkout
-        )
+        );
     });
     assert!(tx
         .send(Response::PickerDone(req.target.project.clone()))
@@ -701,7 +701,7 @@ fn picker_reviews_without_switching_and_requires_discard(cx: &mut gpui::TestAppC
         assert_eq!(
             hub.read(cx).choices["test"].target.checkout,
             req.target.project
-        )
+        );
     });
 }
 

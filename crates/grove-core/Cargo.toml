@@ -10,7 +10,7 @@ description = "Grove's domain layer — git/tmux/session/storage/theme/upgrade a
 
 [dependencies]
 portable-pty.workspace = true
-keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 jiff = "0.2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json.workspace = true

@@ -395,7 +395,7 @@ impl PickerView {
                     .child(base),
             )
             .when(self.expanded, |s| s.child(self.base_choices(w, cx)))
-            .when_some(self.feedback(w, cx), |s, note| s.child(note))
+            .when_some(self.feedback(w, cx), gpui::ParentElement::child)
             .child(self.actions("Create and select", false, w, cx))
     }
 
@@ -470,8 +470,7 @@ impl PickerView {
                 let sha = review
                     .bases
                     .first()
-                    .map(|b| short_sha(&b.sha))
-                    .unwrap_or_default();
+                    .map_or_else(String::new, |b| short_sha(&b.sha));
                 format!("Delete detached worktree {sha}?")
             } else {
                 format!("Delete worktree “{}”?", review.branch)
@@ -524,7 +523,7 @@ impl PickerView {
         } else {
             body = body.child(title("Delete worktree?"));
         }
-        body.when_some(self.feedback(w, cx), |s, note| s.child(note))
+        body.when_some(self.feedback(w, cx), gpui::ParentElement::child)
             .child(self.actions(label, true, w, cx))
     }
 

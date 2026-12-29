@@ -82,7 +82,7 @@ impl HtmlArtifact {
                 }
                 return;
             }
-            _ => return,
+            LoadStatus::Loading => return,
         }
         if let Some(script) = self.annotations.pending_list.take() {
             side.native.report_theme(&script, false);
@@ -170,7 +170,7 @@ impl HtmlArtifact {
     }
 
     pub(super) fn reject_comments(&mut self, message: &str, retry: bool, cx: &mut Context<Self>) {
-        self.annotations.send_error = message.to_owned();
+        message.clone_into(&mut self.annotations.send_error);
         self.report_sending = !retry;
         self.annotations.submitting = !retry;
         if retry {

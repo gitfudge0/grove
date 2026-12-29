@@ -161,8 +161,8 @@ impl PickerView {
             success: String::new(),
             focus,
             danger_focus,
-            scroll: Default::default(),
-            bases_scroll: Default::default(),
+            scroll: gpui::ScrollHandle::default(),
+            bases_scroll: gpui::ScrollHandle::default(),
             job: None,
             changes: HashMap::new(),
             _summaries: summaries,
@@ -379,7 +379,7 @@ impl PickerView {
                     self.index = 0;
                     self.query.read(cx).focus_handle(cx).focus(w, cx);
                 } else {
-                    self.focus.focus(w, cx)
+                    self.focus.focus(w, cx);
                 }
             }
             Action::Base(i) => {
@@ -397,7 +397,7 @@ impl PickerView {
                 self.notice.clear();
                 if self.page == Page::Create || !self.delete_focused {
                     self.index = usize::MAX;
-                    self.delete_focused = false
+                    self.delete_focused = false;
                 }
                 self.page = Page::List;
                 self.focus.focus(w, cx);
@@ -409,10 +409,14 @@ impl PickerView {
                 Page::List => self.dismiss(w, cx),
             },
             Action::Submit if self.valid(cx) => {
-                let op = match self.page {
-                    Page::Create => Repo::PickerCreate(self.value(cx), self.base.clone().unwrap()),
-                    Page::Remove => Repo::PickerRemove(self.review.clone().unwrap(), self.discard),
-                    Page::List => return,
+                let op = match (self.page, &self.base, &self.review) {
+                    (Page::Create, Some(base), _) => {
+                        Repo::PickerCreate(self.value(cx), base.clone())
+                    }
+                    (Page::Remove, _, Some(review)) => {
+                        Repo::PickerRemove(review.clone(), self.discard)
+                    }
+                    _ => return,
                 };
                 self.fetch(op, cx);
             }
@@ -511,7 +515,7 @@ impl PickerView {
                     _ => {
                         s.notice =
                             "Worktree action unavailable. Check access and reopen the picker."
-                                .into()
+                                .into();
                     }
                 }
                 cx.notify();
