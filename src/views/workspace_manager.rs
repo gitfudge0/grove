@@ -1,26 +1,37 @@
 //! Persistent workspace selection and management.
 use super::status::{self, StatusKind};
 use super::{components::header_control_with_label_tooltip, motion, rpx, tokens::*};
-use crate::{icons::icon, theme as c};
+use crate::{icons::icon, settings::SettingsState, theme as c};
 use gpui::{
     div, prelude::*, App, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
     Subscription, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use grove_core::storage::Workspaces;
 
-const MENU_W: f32 = 238.0;
+const TRIGGER_MAX_W: f32 = 238.0;
+const MENU_W: f32 = 262.0;
+const WORKSPACE_ROW_H: f32 = 32.0;
+const MENU_RADIUS: f32 = 11.0;
+const MENU_HEADING_H: f32 = 31.0;
+const MENU_HEADING_LINE_H: f32 = 16.0;
 const CREATE_W: f32 = 432.0;
 const MANAGER_W: f32 = 648.0;
 const ROW_H: f32 = 28.0;
 const FIELD_H: f32 = 60.0;
 const FIELD_INSET: f32 = 14.0;
 const SELECTOR_H: f32 = 32.0;
-const MENU_LEADING_W: f32 = 24.0;
-const MENU_STATUS_W: f32 = 48.0;
-const MENU_TRAILING_W: f32 = 28.0;
 
-use crate::settings::SettingsState;
-use grove_core::storage::Workspaces;
+fn workspace_row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+    super::components::dropdown_row(id)
+        .h(rpx(WORKSPACE_ROW_H))
+        .px(rpx(SPACE_XL))
+        .gap(rpx(SPACE_XL))
+        .rounded(rpx(RADIUS_GROUP))
+        .text_size(rpx(TEXT_TITLE))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(c::FG_DIM().blend(c::alpha(c::FG(), 0.4)))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Panel {
@@ -476,7 +487,7 @@ impl WorkspaceManager {
             .when(!menu, |el| el.gap(rpx(SPACE_LG)))
             .border_1()
             .border_color(c::BORDER())
-            .rounded(rpx(if menu { RADIUS_CHROME } else { RADIUS_PANEL }))
+            .rounded(rpx(if menu { MENU_RADIUS } else { RADIUS_PANEL }))
             .bg(if menu { c::SURFACE_RAISED() } else { c::BG() })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
@@ -495,15 +506,20 @@ impl WorkspaceManager {
             .size_full(),
         );
         if menu {
-            panel = panel.role(gpui::Role::Menu).aria_label("Switch workspace");
+            panel = panel
+                .shadow_md()
+                .role(gpui::Role::Menu)
+                .aria_label("Switch workspace");
             panel = panel.child(
                 div()
                     .flex_shrink_0()
-                    .px(rpx(SPACE_LG))
-                    .pt(rpx(SPACE_MD))
-                    .pb(rpx(SPACE_LG))
-                    .text_size(rpx(TEXT_MICRO))
-                    .text_color(c::FG_MUTE())
+                    .px(rpx(SPACE_XL))
+                    .pt(rpx(SPACE_LG))
+                    .h(rpx(MENU_HEADING_H))
+                    .line_height(rpx(MENU_HEADING_LINE_H))
+                    .text_size(rpx(TEXT_SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c::FG_DIM())
                     .child("Switch workspace"),
             );
             let mut rows = div()
@@ -513,17 +529,23 @@ impl WorkspaceManager {
                 .track_scroll(&self.menu_scroll);
             for (index, row) in self.state.rows.iter().enumerate() {
                 let id = row.id;
+                let active = self.state.active == id;
                 rows = rows.child(
-                    super::components::dropdown_row(("workspace", id))
+                    workspace_row(("workspace", id))
                         .debug_selector(move || format!("workspace-choice-{id}"))
                         .aria_label(row.name.clone())
-                        .aria_selected(self.state.active == id)
-                        .when(self.state.active == id, |el| el.bg(c::MENU_HOVER()))
+                        .aria_selected(active)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c::FG())
                         .when(self.keyboard_navigation && self.selected == index, |el| {
                             el.bg(c::MENU_HOVER())
                         })
-                        .when(!self.keyboard_navigation, |el| {
-                            el.hover(|s| s.text_color(c::FG()))
+                        .when(active, |el| {
+                            el.bg(c::MENU_HOVER().blend(c::alpha(c::FG(), 0.08)))
+                                .font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .when(!active && !self.keyboard_navigation, |el| {
+                            el.hover(|s| s.bg(c::MENU_HOVER()))
                         })
                         .on_mouse_move(cx.listener(move |this, _, _, cx| {
                             if this.panel == Panel::Menu
@@ -534,27 +556,20 @@ impl WorkspaceManager {
                                 cx.notify();
                             }
                         }))
-                        .child(
-                            div()
-                                .w(rpx(MENU_LEADING_W))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon("folder", ICON_SM, c::FG_DIM())),
-                        )
+                        .child(icon(
+                            "folder",
+                            ICON_LG,
+                            if active { c::FG() } else { c::FG_DIM() },
+                        ))
                         .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
-                        .child(div().w(rpx(MENU_STATUS_W)).flex_shrink_0())
                         .child(
                             div()
-                                .w(rpx(MENU_TRAILING_W))
+                                .w(rpx(ICON_LG))
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .when(self.state.active == id, |el| {
-                                    el.child(icon("check", ICON_SM, c::FG()))
-                                }),
+                                .when(active, |el| el.child(icon("check", ICON_LG, c::FG()))),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.select(id, window, cx);
@@ -577,7 +592,7 @@ impl WorkspaceManager {
             .enumerate()
             {
                 actions = actions.child(
-                    super::components::dropdown_row(("workspace-action", offset))
+                    workspace_row(("workspace-action", offset))
                         .debug_selector(move || format!("workspace-action-{offset}"))
                         .aria_label(label)
                         .when(
@@ -598,15 +613,7 @@ impl WorkspaceManager {
                                 cx.notify();
                             }
                         }))
-                        .child(
-                            div()
-                                .w(rpx(MENU_LEADING_W))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(glyph, ICON_SM, c::FG_DIM())),
-                        )
+                        .child(icon(glyph, ICON_LG, c::FG_DIM()))
                         .child(div().flex_1().min_w_0().truncate().child(label))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open(destination, window, cx);
@@ -620,14 +627,14 @@ impl WorkspaceManager {
                 );
                 let position = self.state.rows.len() + 2 + index;
                 actions = actions.child(
-                    super::components::dropdown_row(("machine-link", index))
+                    workspace_row(("machine-link", index))
                         .aria_label(label.clone())
                         .when(
                             self.keyboard_navigation && self.selected == position,
                             |el| el.bg(c::MENU_HOVER()),
                         )
                         .when(!self.keyboard_navigation, |el| {
-                            el.hover(|s| s.text_color(c::FG()))
+                            el.hover(|s| s.bg(c::BG_HOVER()).text_color(c::FG()))
                         })
                         .on_mouse_move(cx.listener(move |this, _, _, cx| {
                             if this.selected != position || this.keyboard_navigation {
@@ -636,13 +643,7 @@ impl WorkspaceManager {
                                 cx.notify();
                             }
                         }))
-                        .child(
-                            div()
-                                .w(rpx(MENU_LEADING_W))
-                                .flex()
-                                .justify_center()
-                                .child(icon("window-maximize", ICON_SM, c::FG_DIM())),
-                        )
+                        .child(icon("monitor", ICON_LG, c::FG_DIM()))
                         .child(div().flex_1().min_w_0().truncate().child(label))
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.machine(index, window, cx)),
@@ -944,7 +945,7 @@ impl Render for WorkspaceManager {
                         .px(rpx(SPACE_2XL))
                         .relative()
                         .min_w_0()
-                        .max_w(rpx(MENU_W))
+                        .max_w(rpx(TRIGGER_MAX_W))
                         .flex()
                         .items_center()
                         .gap(rpx(SPACE_MD))
@@ -1377,8 +1378,12 @@ mod tests {
         assert!(f32::from(popup.size.height) > APPBAR_H);
         assert!(f32::from(popup.top()) >= APPBAR_H);
         assert!(popup.contains(&create.center()));
-        assert_eq!(f32::from(create.size.height), MENU_ROW_H);
-        assert_eq!(f32::from(manage.size.height), MENU_ROW_H);
+        let choice = cx.debug_bounds("workspace-choice-1").unwrap();
+        assert_eq!(f32::from(popup.size.width), 262.0);
+        assert_eq!(f32::from(choice.size.height), 32.0);
+        assert_eq!(f32::from(create.top() - choice.bottom()), 9.0);
+        assert_eq!(f32::from(create.size.height), 32.0);
+        assert_eq!(f32::from(manage.size.height), 32.0);
         assert_eq!(create.bottom(), manage.top());
         cx.simulate_mouse_down(
             create.center(),
