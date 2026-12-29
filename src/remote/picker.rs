@@ -301,13 +301,18 @@ mod tests {
         const CHILD: &str = "GROVE_PICKER_BASE_CHILD";
         let Some(home) = std::env::var_os(CHILD) else {
             let root = tempfile::tempdir()?;
+            // Exercise the path alias used by macOS temporary directories on all Unix hosts.
+            let home = root.path().join("home");
+            let real_home = root.path().join("real-home");
+            fs_err::create_dir(&real_home)?;
+            std::os::unix::fs::symlink(&real_home, &home)?;
             let status = std::process::Command::new(std::env::current_exe()?)
                 .args([
                     "--exact",
                     std::thread::current().name().context("test name")?,
                 ])
-                .env(CHILD, root.path())
-                .env("HOME", root.path())
+                .env(CHILD, &home)
+                .env("HOME", &home)
                 .status()?;
             ensure!(status.success(), "Isolated test failed");
             return Ok(());

@@ -427,10 +427,13 @@ fn add_worktree_impl(
     }
     let root = root.map_or_else(worktrees_root, |path| Ok(path.to_path_buf()))?;
     create_private_dir(&root)?;
-    let dest = root.join(worktree_dir).join(name);
-    if let Some(parent) = dest.parent() {
-        create_private_dir(parent)?;
-    }
+    let parent = root.join(worktree_dir);
+    create_private_dir(&parent)?;
+    // Git records the resolved parent on Unix (e.g. /var -> /private/var).
+    // Return the same identity that worktree list will report after creation.
+    #[cfg(unix)]
+    let parent = fs::canonicalize(parent)?;
+    let dest = parent.join(name);
     let dest_str = dest.to_string_lossy().to_string();
 
     tracing::debug!(
