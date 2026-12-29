@@ -971,6 +971,10 @@ fn dispatch(
                     vec![Action::ClearConversation]
                 }
                 Op::Session(SessionCommand::Compact) => vec![Action::Compact],
+                Op::Session(SessionCommand::Reconnect) => {
+                    agent.reconnect(args)?;
+                    return Ok(done());
+                }
                 Op::Session(cmd) => vec![cmd.action(snap)?],
                 Op::Stop => vec![Action::Interrupt],
                 Op::Respond(reply) => vec![reply.action(snap, g.access)?],

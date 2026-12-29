@@ -725,10 +725,15 @@ impl Actor {
                 };
             }
             Action::Reconnect => {
+                // A delayed second click must not kill a replacement process
+                // during initialization or interrupt a newly admitted turn.
+                if self.state.reconnecting || self.state.status.busy() {
+                    return Err("Wait for Claude Code to finish before reconnecting.".into());
+                }
                 self.queue_ready = false;
                 self.state.reconnecting = true;
                 if let Err(error) = self.start() {
-                    self.state.reconnecting = false;
+                    self.fail(error.clone());
                     return Err(error);
                 }
             }

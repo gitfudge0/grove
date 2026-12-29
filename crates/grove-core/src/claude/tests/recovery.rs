@@ -679,3 +679,50 @@ fn remote_queue_edit_is_atomic_and_stale_actions_do_not_override_local_changes()
     assert_eq!(actor.state.queue_edit, Some(61));
     assert_eq!(actor.state.queued_prompts[0].text, "after");
 }
+
+#[test]
+fn failed_reconnect_keeps_the_original_identity_and_history_across_restart() {
+    let mut a = actor();
+    a.state.saved.thread_id = Some("original".into());
+    a.state.saved.draft = "unsent".into();
+    a.state
+        .saved
+        .items
+        .push(json!({"type":"userMessage","id":"q","content":[{"type":"text","text":"first"}]}));
+    a.fail("transport disconnected".into());
+    a.startup_validation = Some(Arc::new(|| Err("offline".into())));
+    assert!(a.action(Action::Reconnect).is_err());
+    assert_eq!(a.state.status, Status::Disconnected);
+    assert!(!a.state.reconnecting);
+    let restored = provider::recover_saved_for_test(&a.state.saved);
+    assert_eq!(restored.key, a.state.saved.key);
+    assert_eq!(restored.items, a.state.saved.items);
+    assert_eq!(restored.draft, "unsent");
+    let command = launch_command(&[], &restored).unwrap();
+    let args: Vec<_> = command.get_args().collect();
+    assert!(args.windows(2).any(|v| v == ["--resume", "original"]));
+    assert!(!args.iter().any(|arg| *arg == "--fork-session"));
+    let mut resumed = actor_with_saved(restored);
+    resumed.message(json!({"type":"system","subtype":"init","session_id":"other","parent_tool_use_id":"child"})).unwrap();
+    assert!(resumed
+        .message(json!({"type":"system","subtype":"init","session_id":"other"}))
+        .is_err());
+    assert_eq!(resumed.state.saved.thread_id.as_deref(), Some("original"));
+    assert_eq!(resumed.state.saved.items, a.state.saved.items);
+    resumed.state.saved.thread_id = None;
+    assert!(launch_command(&[], &resumed.state.saved).is_err());
+    resumed.state.saved.items.clear();
+    assert!(launch_command(&[], &resumed.state.saved).is_ok());
+}
+
+#[test]
+fn stale_claude_reconnect_cannot_replace_starting_or_busy_process() {
+    let mut a = actor();
+    let _reader = transport(&mut a);
+    for status in [Status::Starting, Status::Working, Status::Waiting] {
+        a.state.status = status;
+        assert!(a.action(Action::Reconnect).is_err());
+        assert!(a.process.is_some());
+        assert_eq!(a.state.status, status);
+    }
+}

@@ -199,7 +199,14 @@ pub(super) fn launch_command_profile(
                 .arg("--fork-session");
         }
     } else if let Some(id) = &saved.thread_id {
+        if id.trim().is_empty() {
+            return Err("Cannot resume Claude Code with an empty session ID.".into());
+        }
         command.arg("--resume").arg(id);
+    } else if provider::has_conversation(&saved.items) {
+        // An unscoped launch creates a new provider conversation behind the
+        // retained transcript. Only an empty session may start that way.
+        return Err("The original Claude session ID is missing. History is preserved. Start a new conversation to continue.".into());
     }
     if let Some(model) = &saved.composer.model {
         command.arg("--model").arg(model);

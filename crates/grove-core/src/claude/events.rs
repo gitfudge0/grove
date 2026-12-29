@@ -64,6 +64,14 @@ impl Actor {
                 // transcript only after initialize succeeds.
             } else if let Some(primary) = &self.state.saved.thread_id {
                 if primary != session {
+                    // Ignore unrelated child events, but do not keep sending
+                    // prompts to a process that initialized a different root.
+                    if value["type"] == "system"
+                        && value["subtype"] == "init"
+                        && value["parent_tool_use_id"].is_null()
+                    {
+                        return Err("Claude Code opened a different session. Reconnect to the original conversation.".into());
+                    }
                     return Ok(());
                 }
             } else {

@@ -74,6 +74,27 @@ impl Agent {
         &connection.handle
     }
 
+    /// A replacement actor starts its own transport. Only a surviving actor
+    /// needs an explicit reconnect. Reserve the attempt before the next poll.
+    pub fn reconnect(&mut self, args: Vec<String>) -> Result<()> {
+        anyhow::ensure!(
+            matches!(self.state.status, Status::Disconnected | Status::Failed)
+                && !self.state.reconnecting,
+            "Already connected or reconnecting"
+        );
+        if let Some(connection) = &self.transport {
+            connection
+                .handle
+                .send(Action::Reconnect)
+                .map_err(Error::msg)?;
+        } else {
+            self.activate(args);
+        }
+        self.state.status = Status::Starting;
+        self.state.reconnecting = true;
+        Ok(())
+    }
+
     pub fn submit(
         &mut self,
         args: Vec<String>,
@@ -116,6 +137,7 @@ impl Agent {
             Err(mpsc::TryRecvError::Empty) => false,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.transport = None;
+                self.state.reconnecting = false;
                 self.state.status = Status::Disconnected;
                 true
             }
@@ -181,6 +203,32 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reconnect_reserves_one_attempt_per_disconnected_actor() {
+        for provider in [Provider::Claude, Provider::Codex] {
+            let mut agent = Agent::dormant(SavedSession::empty(
+                "original".into(),
+                provider,
+                "test".into(),
+                "/tmp".into(),
+            ));
+            let (handle, rx) = Handle::channel();
+            let (tx, updates) = grove_core::latest::channel();
+            agent.transport = Some(Connection { handle, updates });
+            agent.state.status = Status::Disconnected;
+            agent.reconnect(vec![]).unwrap();
+            assert!(agent.reconnect(vec![]).is_err());
+            assert!(matches!(rx.try_recv(), Ok(Action::Reconnect)));
+            assert!(rx.try_recv().is_err());
+            assert!(agent.blocks_upgrade());
+            drop(tx);
+            assert!(agent.poll());
+            assert_eq!(agent.state.status, Status::Disconnected);
+            assert!(!agent.state.reconnecting);
+            assert_eq!(agent.state.saved.key, "original");
+        }
+    }
+
     #[test]
     fn upgrades_wait_for_codex_and_claude_work_and_unsettled_turns() {
         for provider in [Provider::Codex, Provider::Claude] {
