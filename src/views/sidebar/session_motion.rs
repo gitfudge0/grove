@@ -426,14 +426,14 @@ impl Sidebar {
                             .child(div().min_w_0().truncate().child(card.status)),
                     )
                     .when_some(card.tasks.as_ref(), |line, tasks| {
-                        line.child(div().flex_1().min_w_0())
-                            .child(task_glance::count_progress(
-                                id.raw(),
-                                tasks.done,
-                                tasks.total,
-                                card.compact_meter,
-                            ))
-                            .child(div().flex_shrink_0().w(rpx(super::SESSION_DONE_W)))
+                        line.child(task_glance::count_progress(
+                            id.raw(),
+                            tasks.done,
+                            tasks.total,
+                            card.compact_meter,
+                        ))
+                        .child(div().flex_1().min_w_0())
+                        .child(div().flex_shrink_0().w(rpx(super::SESSION_DONE_W)))
                     }),
             )
             .children(card.scope.iter().flat_map(|scope| {
@@ -450,7 +450,7 @@ impl Sidebar {
             .h_auto()
             .min_h(rpx(SESSION_LIST_CARD_H))
             .px(rpx(SPACE_LG))
-            .py(rpx(SPACE_MD))
+            .py(rpx(SPACE_LG))
             .rounded(rpx(RADIUS_CHROME))
             .bg(if card.selected {
                 super::session_selection_fill()

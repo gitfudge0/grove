@@ -235,7 +235,9 @@ function navigation(s){
     for(const {label,cards} of ordered){
       if(!cards.length)continue
       const heading=el('small')
-      heading.append(icon(grouped?'git-branch':'status-'+statusIcons.get(label)),el('span',label))
+      if(grouped)heading.append(icon('git-branch'))
+      else heading.dataset.activity=statusIcons.get(label)
+      heading.append(el('span',label))
       list.append(heading,...cards)
     }
     if(!s.sessions.length)list.append(el('p','No sessions yet'))

@@ -1245,7 +1245,7 @@ build/install passed and the installed binary matched the build byte for byte.
 
 ## Sidebar activity group headings
 
-The expanded sidebar uses semantic marks beside activity group headings.
+The expanded sidebar uses colored text for activity group headings and status icons on session rows.
 macOS Metal and Chromium fixtures exercise Codex and Claude sessions in light
 and dark themes. Check live activity transitions with both providers and
 confirm native Windows and Linux rendering at normal and increased zoom.

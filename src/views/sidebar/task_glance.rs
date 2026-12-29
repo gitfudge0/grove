@@ -186,9 +186,9 @@ impl Sidebar {
     }
 }
 
-/// The sidebar row's "3/7 ▬" cell: beside project identity in list cards, trailing in tree rows.
+/// Tree rows keep a compact trailing meter without the list separator.
 pub(super) fn row_progress(id: SessionId, glance: &TaskGlance) -> AnyElement {
-    count_progress(id.raw(), glance.done, glance.total, true)
+    progress_cell(id.raw(), glance.done, glance.total, true, false)
 }
 
 // Reserve the full approval label and Done slot before widening the meter.
@@ -197,7 +197,17 @@ const LIST_METER_W: f32 = 40.;
 const METER_SEGMENT_RADIUS: f32 = 1.;
 
 pub(super) fn count_progress(id: u64, done: usize, total: usize, compact: bool) -> AnyElement {
+    progress_cell(id, done, total, compact, true)
+}
+
+fn progress_cell(id: u64, done: usize, total: usize, compact: bool, inline: bool) -> AnyElement {
     div()
+        .when(inline, |cell| {
+            cell.ml(rpx(SPACE_SM))
+                .pl(rpx(SPACE_LG))
+                .border_l_1()
+                .border_color(c::BORDER_STRONG())
+        })
         .id(("session-tasks", id))
         .debug_selector(move || format!("session-tasks-{id}"))
         .flex_shrink_0()

@@ -130,7 +130,8 @@ fn session_list_native_snapshots() {
                 // Hold the logical viewport constant so zoom does not auto-collapse
                 // the rail or scroll the last card out of this expanded-list fixture.
                 let scale = rem / crate::zoom::REM_BASE;
-                let window = cx.open_window(gpui::size(gpui::px(1000.0 * scale), gpui::px(620.0 * scale)), |window, cx| {
+                let height = 720.0;
+                let window = cx.open_window(gpui::size(gpui::px(1000.0 * scale), gpui::px(height * scale)), |window, cx| {
                         let runtime = cx.new(Runtime::new);
                         let registry = runtime.read(cx).registry.clone();
                         runtime.read(cx).tree.clone().update(cx, |tree, _| {
@@ -256,6 +257,10 @@ fn session_list_native_snapshots() {
                         assert!(
                             bounds.size.width > gpui::px(0.0) && bounds.size.height > gpui::px(0.0),
                             "session {id} must actually render before capture"
+                        );
+                        assert!(
+                            bounds.bottom() <= gpui::px((height - HEAD_H) * scale),
+                            "session {id} footer must fit above the sidebar footer"
                         );
                     }
                 });

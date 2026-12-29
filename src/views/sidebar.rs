@@ -117,7 +117,7 @@ const SESSION_META_LINE_H: f32 = 14.0;
 /// Single-line reference to a multi-checkout session under a secondary worktree group.
 const SESSION_REFERENCE_ROW_H: f32 = 32.0;
 const SESSION_LIST_CARD_H: f32 =
-    SPACE_MD * 2. + SESSION_LIST_HEADER_H + SPACE_SM + SESSION_LIST_TITLE_H + CHROME_CONTROL_H;
+    SPACE_LG * 2. + SESSION_LIST_HEADER_H + SPACE_SM + SESSION_LIST_TITLE_H + CHROME_CONTROL_H;
 const SESSION_DONE_W: f32 = 52.;
 const SESSION_LIST_HEADER_H: f32 = 20.0;
 const SESSION_LIST_TITLE_H: f32 = 20.0;

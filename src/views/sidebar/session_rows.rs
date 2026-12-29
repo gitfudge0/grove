@@ -11,8 +11,8 @@ use super::{
 };
 use crate::views::tokens::{
     CHROME_CONTROL_H, CONTROL_H, ICON_LG, ICON_MD, ICON_SM, ICON_XS, MOTION_FAST_MS, RADIUS_CHROME,
-    SIDEBAR_CONTENT_INSET, SIDEBAR_ICON_SLOT, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS,
-    TEXT_MICRO, TEXT_SMALL, TEXT_TITLE,
+    SIDEBAR_CONTENT_INSET, SIDEBAR_ICON_SLOT, SPACE_3XL, SPACE_LG, SPACE_SM, SPACE_XS, TEXT_MICRO,
+    TEXT_SMALL, TEXT_TITLE,
 };
 use gpui::prelude::{FluentBuilder, InteractiveElement, IntoElement, ParentElement, Styled};
 use gpui::{div, AnyElement, App, Context, StatefulInteractiveElement, Window};
@@ -94,7 +94,7 @@ impl ListCard {
             .h_auto()
             .min_h(rpx(SESSION_LIST_CARD_H))
             .px(rpx(SPACE_LG))
-            .py(rpx(SPACE_MD))
+            .py(rpx(SPACE_LG))
             .rounded(rpx(RADIUS_CHROME))
             .when(selected, |row| {
                 row.child(
@@ -239,8 +239,8 @@ impl ListCard {
                                 format!("session-status-list-{key}-{status}"),
                                 cx,
                             ))
-                            .child(div().flex_1().min_w_0())
                             .children(tasks)
+                            .child(div().flex_1().min_w_0())
                             .child(
                                 div()
                                     .w(rpx(super::SESSION_DONE_W))
@@ -875,7 +875,7 @@ impl Sidebar {
     pub(super) fn terminals(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut panel = div().flex().flex_col().flex_shrink_0().child(
             div()
-                .h(rpx(ROW_H))
+                .h(rpx(super::HEAD_H))
                 .px(rpx(SIDEBAR_CONTENT_INSET))
                 .flex()
                 .items_center()

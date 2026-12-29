@@ -300,7 +300,7 @@ impl Sidebar {
                     }
                 }))
                 .w_full()
-                .h(rpx(ROW_H))
+                .h(rpx(HEAD_H))
                 .justify_start()
                 .gap(rpx(SPACE_2XL))
                 .px(rpx(SPACE_LG))
@@ -466,6 +466,7 @@ impl Sidebar {
         } else {
             fleet::session_rows(self.connected.as_ref(), cx)
         };
+        let mut group_gap = SPACE_3XL;
         for SessionGroup {
             label,
             local: ids,
@@ -479,57 +480,54 @@ impl Sidebar {
             if ids.is_empty() && refs.is_empty() && remote.is_empty() {
                 continue;
             }
-            {
-                sessions = sessions.child(
-                    div()
-                        .px(rpx(SPACE_LG))
-                        .h(rpx(ROW_H))
-                        .text_size(rpx(TEXT_SMALL))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(c::alpha(c::FG(), 0.8))
-                        .flex()
-                        .items_center()
-                        .gap(rpx(SPACE_MD))
-                        .child(if grouping == SessionGrouping::Worktrees {
-                            icon("git-branch", ICON_MD, c::FG_DIM()).into_any_element()
-                        } else {
-                            status_icon_sized(
-                                format!("sidebar-group-{label}").into(),
-                                &label,
-                                ICON_MD,
-                                cx,
-                            )
-                        })
-                        .child(div().flex_1().min_w_0().truncate().child(label.clone())),
-                );
-            }
+            let color = match grouping {
+                SessionGrouping::Activity => crate::views::status::session_kind(&label).color(),
+                SessionGrouping::Worktrees => c::FG_DIM(),
+            };
+            sessions = sessions.child(
+                div()
+                    .mt(rpx(group_gap))
+                    .mb(rpx(SPACE_XS))
+                    .px(rpx(SPACE_LG))
+                    .h(rpx(SPACE_20))
+                    .text_size(rpx(TEXT_SMALL))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .flex()
+                    .items_center()
+                    .gap(rpx(SPACE_MD))
+                    .when(grouping == SessionGrouping::Worktrees, |heading| {
+                        heading.child(icon("git-branch", ICON_MD, color))
+                    })
+                    .child(div().flex_1().min_w_0().truncate().child(label.clone())),
+            );
+            group_gap = SPACE_20 + SPACE_MD;
+            let mut cards = div().flex().flex_col().gap(rpx(SPACE_MD));
             for id in ids {
                 if let Some(row) = self.departing_session_row(id, &label, cx) {
-                    sessions = sessions.child(row);
+                    cards = cards.child(row);
                     continue;
                 }
                 if let Some(meta) = self.runtime.read(cx).registry.read(cx).meta(id).cloned() {
                     count += 1;
                     let row = self.session_row(&meta, true, None, false, window, cx);
-                    sessions = sessions.child(self.session_motion_row(id, row));
+                    cards = cards.child(self.session_motion_row(id, row));
                 } else if let Some(row) = self.exiting_session_row(id, cx) {
                     count += 1;
-                    sessions = sessions.child(self.session_motion_row(id, row));
+                    cards = cards.child(self.session_motion_row(id, row));
                 }
             }
             for row in remote {
-                sessions = sessions.child(self.remote_session_row(
-                    row,
-                    self.context_width(window, cx),
-                    cx,
-                ));
+                cards =
+                    cards.child(self.remote_session_row(row, self.context_width(window, cx), cx));
                 count += 1;
             }
             for id in refs {
                 if let Some(meta) = self.runtime.read(cx).registry.read(cx).meta(id).cloned() {
-                    sessions = sessions.child(self.session_reference_row(&meta, &label, cx));
+                    cards = cards.child(self.session_reference_row(&meta, &label, cx));
                 }
             }
+            sessions = sessions.child(cards);
         }
         if count == 0 && !showing_history {
             sessions = sessions.child(
@@ -543,7 +541,7 @@ impl Sidebar {
         let terminal_section = div()
             .id("single-terminals-scroll")
             .debug_selector(|| "single-terminals-scroll".into())
-            .mb(rpx(SPACE_LG + SPACE_MD))
+            .mb(rpx(SPACE_20 + SPACE_XS))
             .flex_shrink_0()
             .max_h(gpui::relative(0.3))
             .overflow_y_scroll()
@@ -1049,8 +1047,8 @@ mod tests {
                 .unwrap();
             assert!(done.right() <= card.right());
             let progress = cx.debug_bounds("session-tasks-1").unwrap();
-            assert!(status.right() <= progress.left());
-            assert_eq!(progress.right() + gpui::px(SPACE_SM), done.left());
+            assert_eq!(status.right() + gpui::px(SPACE_LG), progress.left());
+            assert!(progress.right() + gpui::px(SPACE_SM) <= done.left());
             assert!(computer.left() > title.left());
             assert!(computer.bottom() <= title.top() && title.bottom() <= status.top());
             for pair in [computer, project, worktree, provider].windows(2) {
@@ -1344,7 +1342,7 @@ mod tests {
                 assert!(control.left() >= heading.left() && control.right() <= heading.right());
                 assert!(control.top() >= heading.top() && control.bottom() <= heading.bottom());
             }
-            assert_eq!(home.size.height, gpui::px(ROW_H));
+            assert_eq!(home.size.height, gpui::px(HEAD_H));
             let worktrees = cx.debug_bounds("session-group-worktrees").unwrap();
             assert_eq!(grid.left() - worktrees.right(), gpui::px(SPACE_XL));
             assert_eq!(grid.size.width, gpui::px(STEPPER_BTN_W));

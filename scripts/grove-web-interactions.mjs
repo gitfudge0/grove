@@ -1407,7 +1407,12 @@ async function testSessionCards({send,evaluate,capture}){
   assert(await evaluate('(()=>{const button=document.querySelector('+JSON.stringify(done)+');button.focus();return document.activeElement===button})()'))
   await settle()
   assert(await evaluate('document.querySelector("#sessions .status-approval")!==null'))
-  assert(await evaluate('document.querySelector("#sessions small .status-attention")!==null'))
+  assert(await evaluate(`(()=>{
+    const heading=document.querySelector('#sessions small[data-activity=attention]')
+    const next=heading.nextElementSibling
+    return !heading.querySelector('.icon')&&getComputedStyle(heading).color===getComputedStyle(next.querySelector('.status')).color&&
+      next.getBoundingClientRect().top-heading.getBoundingClientRect().bottom===2
+  })()`))
   assert.deepEqual(await evaluate(`(()=>{
     const rail=document.querySelector('#workspace'),original=rail.style.getPropertyValue('--sidebar')
     const meter=document.querySelector('#sessions .sessionTasks span')
@@ -1415,10 +1420,11 @@ async function testSessionCards({send,evaluate,capture}){
     try {
       return [260,300].map(width=>{
         rail.style.setProperty('--sidebar',width+'px')
-        return [meter.offsetWidth,meter.firstChild.offsetWidth,label.scrollWidth<=label.clientWidth]
+        const gap=meter.parentElement.getBoundingClientRect().left-label.getBoundingClientRect().right
+        return [meter.offsetWidth,meter.firstChild.offsetWidth,label.scrollWidth<=label.clientWidth,gap]
       })
     } finally { rail.style.setProperty('--sidebar',original) }
-  })()`),[[16,12,true],[40,30,true]])
+  })()`),[[16,12,true,8],[40,30,true,8]])
   assert.equal(await evaluate('getComputedStyle(document.activeElement).opacity'),'1')
   await capture('web-session-actions')
   await publish('Working')
