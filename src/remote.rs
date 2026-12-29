@@ -686,6 +686,8 @@ fn serve_authenticated(
         }
         let result = match rx.recv_timeout(timeout) {
             Err(mpsc::RecvTimeoutError::Timeout) if passive => {
+                // Reject late replies before the client can observe the timeout.
+                drop(rx);
                 Response::Error("The server took too long to respond. Try again.".into())
             }
             result => result?,
