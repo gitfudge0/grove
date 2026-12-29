@@ -828,7 +828,10 @@ fn transcript_match(items: &grove_core::provider::TranscriptItems, query: &str) 
         })
 }
 
-pub(super) fn history_match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+pub(in crate::views) fn history_match_ranges(
+    text: &str,
+    query: &str,
+) -> Vec<std::ops::Range<usize>> {
     if query.is_empty() {
         return Vec::new();
     }

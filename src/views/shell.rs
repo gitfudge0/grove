@@ -31,7 +31,7 @@ pub(super) const MAC_FIXED_HEADER_W: f32 = MAC_CAPTION_END + CHROME_CONTROL_H + 
 
 const SWITCHER_TOP: f32 = APPBAR_TOTAL_H + SPACE_3XL * 2.0;
 const SWITCHER_MIN_H: f32 = APPBAR_H * 3.0 + SPACE_2XL;
-const SWITCHER_MAX_H: f32 = MODAL_SCROLL_MAX_H + APPBAR_H * 3.0;
+const SWITCHER_MAX_H: f32 = 528.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SwitchTarget {
@@ -110,6 +110,7 @@ pub struct Shell {
     switcher_selection: Option<(u64, SwitchTarget)>,
     switcher_filter: switcher::Filter,
     switcher_menu: Option<switcher::PreviousSearch>,
+    switcher_history: Vec<switcher::PreviousSearch>,
     switcher_return_focus: Option<FocusHandle>,
     switcher_new_session_focus: FocusHandle,
     switcher_input: Entity<InputState>,
@@ -180,7 +181,7 @@ impl Shell {
                     if this.switcher_query == query {
                         return;
                     }
-                    this.switcher_query = query;
+                    this.set_switcher_query(query);
                     this.reset_switcher_selection(cx);
                 }
             });
@@ -303,6 +304,7 @@ impl Shell {
             switcher_selection: None,
             switcher_filter: switcher::Filter::All,
             switcher_menu: None,
+            switcher_history: Vec::new(),
             switcher_return_focus: None,
             switcher_new_session_focus: cx.focus_handle(),
             switcher_input,

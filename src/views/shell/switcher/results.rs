@@ -29,13 +29,13 @@ impl Counts {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Section {
-    Titles,
     Workspaces,
+    Titles,
     Sessions,
     Needs,
     Unread,
-    Review,
     Working,
+    Review,
     Ready,
 }
 
@@ -48,6 +48,9 @@ pub(in crate::views::shell) struct SwitcherRow {
     pub(in crate::views::shell) icon: &'static str,
     pub(super) status: String,
     pub(super) detail: String,
+    pub(super) project: String,
+    pub(super) project_path: String,
+    pub(super) worktree: String,
     pub(super) age: Option<Duration>,
     pub(super) unread: bool,
 }
@@ -97,11 +100,15 @@ fn age(timestamp: Option<u64>) -> Option<Duration> {
     timestamp.map(|seconds| now.saturating_sub(Duration::from_secs(seconds)))
 }
 
-fn context(workspace: &str, project: &str, path: &str, branch: &str) -> String {
-    let checkout = std::path::Path::new(path)
+fn checkout_name<'a>(path: &'a str, branch: &'a str) -> &'a str {
+    std::path::Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or(path);
+        .unwrap_or(branch)
+}
+
+fn context(workspace: &str, project: &str, path: &str, branch: &str) -> String {
+    let checkout = checkout_name(path, branch);
     let mut parts = vec![workspace];
     for part in [project, checkout, branch] {
         if !part.is_empty() && parts.last() != Some(&part) {
@@ -138,6 +145,9 @@ impl Shell {
                 target: SwitchTarget::Session(id),
                 title,
                 context: context(workspaces.name(workspace), &meta.project, &meta.wt_path, ""),
+                project: meta.project.clone(),
+                project_path: meta.wt_path.clone(),
+                worktree: checkout_name(&meta.wt_path, "").to_owned(),
                 icon: session_icon(meta.agent),
                 status: status.into(),
                 detail,
@@ -170,6 +180,9 @@ impl Shell {
                 },
                 title: card.title,
                 context: context(name, &card.project, checkout, &card.branch),
+                project: card.project,
+                project_path: target.project,
+                worktree: checkout_name(checkout, &card.branch).to_owned(),
                 icon: session_icon(card.agent),
                 status: card.status,
                 detail,
@@ -195,10 +208,14 @@ impl Shell {
     pub(super) fn switcher_results(&self, cx: &App) -> Results {
         let workspaces = workspaces(cx);
         let menu = self.switcher_menu.as_ref();
-        let query = self.switcher_query.trim();
+        let query = self
+            .switcher_query
+            .strip_prefix('@')
+            .unwrap_or(&self.switcher_query)
+            .trim();
         let search = terms(query);
         let mut folders = Vec::new();
-        let exact = if menu.is_some() || self.switcher_preview_workspace.is_none() {
+        let exact = if menu.is_none() && self.switcher_preview_workspace.is_none() {
             self.exact_workspace(cx)
         } else {
             None
@@ -219,6 +236,9 @@ impl Shell {
                     target: SwitchTarget::Workspace(workspace.id),
                     title: workspace.name.clone(),
                     context: String::new(),
+                    project: String::new(),
+                    project_path: String::new(),
+                    worktree: String::new(),
                     icon: "folder",
                     status: String::new(),
                     detail: String::new(),
@@ -255,25 +275,17 @@ impl Shell {
                 let _ = write!(folder.context, " · {} unread", n.unread);
             }
         }
-        let single = folders.first().filter(|_| folders.len() == 1);
-        let scope = if menu.is_some() {
-            if let Some(row) = single {
-                Some(row.workspace)
-            } else {
-                return Results {
-                    rows: folders,
-                    ..Default::default()
-                };
-            }
-        } else {
-            self.switcher_preview_workspace.or(exact)
-        };
-        let session_terms = menu.map_or(search, |back| terms(&back.query));
+        if menu.is_some() {
+            return Results {
+                rows: folders,
+                ..Default::default()
+            };
+        }
+        let scope = self.switcher_preview_workspace.or(exact);
+        let session_terms = search;
         rows.retain(|row| scope.is_none_or(|id| id == row.workspace));
-        let empty_workspace = rows.is_empty()
-            && session_terms.is_empty()
-            && menu.is_none()
-            && self.switcher_filter == Filter::All;
+        let empty_workspace =
+            rows.is_empty() && session_terms.is_empty() && self.switcher_filter == Filter::All;
         let mut counts = Counts::default();
         rows.retain(|row| {
             if !session_terms.is_empty()
@@ -301,14 +313,13 @@ impl Shell {
         });
         // Stable ties keep sidebar order. Never use a position as an activation identity.
         rows.sort_by_key(|row| (row.section, row.age.unwrap_or(Duration::MAX)));
-        if !session_terms.is_empty() || menu.is_some() {
+        if !session_terms.is_empty() {
             for row in &mut rows {
-                row.section =
-                    if menu.is_none() && exact.is_none() && matches(&session_terms, &row.title) {
-                        Section::Titles
-                    } else {
-                        Section::Sessions
-                    };
+                row.section = if exact.is_none() && matches(&session_terms, &row.title) {
+                    Section::Titles
+                } else {
+                    Section::Sessions
+                };
             }
             rows.append(&mut folders);
             rows.sort_by_key(|row| row.section);

@@ -35,6 +35,7 @@ pub(crate) mod remote_workflow;
 mod script_preview;
 mod session_diff;
 mod session_history;
+pub(super) use session_history::history_match_ranges;
 mod session_motion;
 mod session_navigation;
 mod session_placement;

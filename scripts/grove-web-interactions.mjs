@@ -196,6 +196,10 @@ export async function testLayout({send,evaluate,capture,until}) {
     Object.assign(card,{project:'Grove',branch:'drafts',title:'Restore unsent messages',agent:'Codex',status:'Done'})
     state.sessions.push([id+1,'Filter archived sessions','/Grove/search','/Grove'])
     state.session_cards[id+1]={...card,title:'Filter archived sessions',branch:'search',agent:'Claude'}
+    state.switcher_updates={
+      [id]:{completion:[0,1],preview:'Saved the draft'},
+      [id+1]:{completion:[0,2],preview:'Review the archive filters'}
+    }
     state.workspace_identity='layout-fixture'
     state.computer='Office Mac'
     state.workspace='Grove'
@@ -221,6 +225,17 @@ export async function testLayout({send,evaluate,capture,until}) {
   })()`)
   assert.equal(await evaluate('document.querySelector(".work summary").textContent'),'Worked for 1m 24s')
   assert.equal(await evaluate('document.querySelector(".prose strong").textContent'),'All 12 tests passed.')
+  // The selected Codex session is seen. Previewing Claude must leave it unread.
+  await evaluate('document.getElementById("workspaceButton").click()')
+  await evaluate('document.querySelector("#switchFilters button:last-of-type").click()')
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#switchResults .switchTitle"),el=>el.textContent)'),['Filter archived sessions'])
+  await evaluate('document.getElementById("switchScope").click()')
+  await evaluate('document.querySelector("#switchResults [data-peer]").click()')
+  assert.equal(await evaluate('document.querySelector("#switchResults .switchMessage").textContent'),'Review the archive filters')
+  assert.equal(await evaluate('document.querySelector("#switchResults .status").textContent'),'Unread')
+  await capture('switcher-unread')
+  await evaluate('document.getElementById("switcher").close()')
+  await until('document.activeElement.id==="workspaceButton"')
   for(const [width,height] of [[1440,738],[1440,900],[1280,800],[1100,720],[1080,738],[1024,768],[820,600],[819,600],[768,1024],[390,844]]){
     await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<800})
     for(const value of ['light','dark']){

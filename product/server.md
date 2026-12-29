@@ -185,8 +185,8 @@ Use a dedicated origin, without unrelated services on the same hostname.
 Select the workspace name in the sidebar, then **Connect workspace**. On the
 host, select the other workspace before generating its pairing code. Confirm
 the number and access level separately for each connection. The switcher
-searches sessions across approved connections. Tab previews a workspace and
-Enter opens the selected row. Each tab remembers its selection and keeps text
+searches sessions across approved connections. Enter or Tab previews a workspace. Enter opens a selected session and
+Control or Command Enter opens its workspace directly. Each tab remembers its selection and keeps text
 drafts separate by connection. Disconnect browser signs out all connections
 on this origin. The host can revoke each connection individually.
 

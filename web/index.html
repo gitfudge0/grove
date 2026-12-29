@@ -216,9 +216,28 @@
    </div>
  </dialog>
  <dialog id="switcher" aria-label="Switch workspace or session">
-   <div class="switchSearch"><span data-icon="search"></span><input id="switchQuery" role="combobox" aria-label="Search workspaces and sessions" aria-controls="switchResults" aria-expanded="true" placeholder="Workspace or session" autocomplete="off"><button id="closeSwitcher" data-icon="close" aria-label="Close switcher"></button></div>
-   <div id="switchResults" role="listbox"></div>
-   <div class="actions"><small>↑ ↓ navigate　Tab show sessions　Enter open　Esc close</small><button id="addWorkspace" data-icon="plus">Connect workspace</button></div>
+   <div class="switchSearch">
+     <span data-icon="search"></span>
+     <input id="switchQuery" role="combobox" aria-label="Search workspaces and sessions" aria-controls="switchResults" aria-autocomplete="list" aria-expanded="true" autocomplete="off" spellcheck="false">
+     <button hidden id="clearSwitch" data-icon="close">Clear</button>
+     <button id="closeSwitcher" data-icon="close" aria-label="Close switcher"></button>
+   </div>
+   <div class="switchTools">
+     <button id="switchScope"></button>
+     <div id="switchFilters" role="group" aria-label="Filter sessions">
+       <button data-icon="list" aria-keyshortcuts="Alt+1">All<small></small></button>
+       <button data-icon="status-attention" aria-keyshortcuts="Alt+2">Needs you<small></small></button>
+       <button data-icon="status-dot" aria-keyshortcuts="Alt+3">Unread<small></small></button>
+       <kbd id="filterHint">Shift ← →</kbd>
+     </div>
+   </div>
+   <div id="switchResults" role="listbox" aria-label="Destinations"></div>
+   <div class="actions">
+     <small><kbd>↑ ↓</kbd> Move</small>
+     <small id="switchEnter"></small><small id="switchEscape"></small>
+     <button id="switchDirect" hidden></button>
+     <button id="addWorkspace" data-icon="plus">Connect workspace</button>
+   </div>
  </dialog>
  <dialog id="panel" aria-labelledby="panelTitle">
     <header><button id="back" data-icon="arrow-left">Back</button><strong id="panelTitle"></strong><button id="close" data-icon="close" aria-label="Close"></button></header>

@@ -1,6 +1,31 @@
 use super::*;
 use grove_core::agent::Agent;
 
+// Expose a short message only when the same grant can see the request.
+fn switcher_update(
+    snap: &grove_core::provider::Snapshot,
+    access: Access,
+) -> Option<local::NavigationActivity> {
+    let completion = snap
+        .live_review_completion()
+        .map(|id| (snap.cleared_conversations, id));
+    let has_request =
+        !snap.approvals.is_empty() || !snap.questions.is_empty() || !snap.elicitations.is_empty();
+    let preview = if access >= Access::Agents
+        && (has_request || snap.review_completion().is_some())
+        && !crate::remote::interactions::Requests::capture(snap, access).needs_host(snap)
+    {
+        local::activity_preview(snap).0
+    } else {
+        String::new()
+    };
+    (completion.is_some() || !preview.is_empty()).then_some(local::NavigationActivity {
+        completion,
+        preview,
+        updated_at: None,
+    })
+}
+
 pub(super) fn inspect(
     host: &Host,
     rt: &Runtime,
@@ -163,6 +188,11 @@ pub(super) fn inspect(
                         );
                     }
                 }
+                if active && connection.peer != local::KEY {
+                    if let Some(update) = switcher_update(snap, grant.access) {
+                        s.switcher_updates.insert(id, update);
+                    }
+                }
                 if active && !snap.saved.key.is_empty() {
                     let target = Target {
                         checkout: cwd.clone(),
@@ -308,6 +338,14 @@ fn sidebar_only_previews_visible_local_cards_and_tracks_task_revisions() {
             .approvals
             .push(json!({"id":1,"params":{"reason":"Check staging","command":"hidden command"}}));
     }
+    if let Process::Agent(agent) = &rt.sessions[&other].process {
+        assert!(switcher_update(&agent.state, Access::View).is_none());
+        let update = switcher_update(&agent.state, Access::Development).unwrap();
+        assert_eq!(update.preview, "Check staging");
+        assert!(!serde_json::to_string(&update)
+            .unwrap()
+            .contains("hidden command"));
+    }
     let host = crate::remote::tests::host();
     let grant = Grant {
         workspace: 1,
@@ -341,6 +379,8 @@ fn sidebar_only_previews_visible_local_cards_and_tracks_task_revisions() {
         assert_eq!(s.finishable_sessions, [first]);
         assert!(!s.session_identities.contains_key(&other));
         assert!(!s.session_cards.contains_key(&mixed));
+        assert!(!s.switcher_updates.contains_key(&mixed));
+        assert!(!s.switcher_updates.contains_key(&other));
         let payload = serde_json::to_string(&s).unwrap();
         assert!(!payload.contains("hidden conversation"));
         assert!(!payload.contains("hidden command"));

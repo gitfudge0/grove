@@ -7,11 +7,19 @@ use crate::{
     views::{components, motion, rpx, status, tokens::*},
 };
 use gpui::{div, prelude::*, AnyElement, Div, FontWeight, MouseButton, Stateful};
-use gpui_component::input::{Backspace, Input, MoveLeft, MoveRight};
+use gpui_component::input::{Backspace, Input, MoveLeft, MoveRight, SelectLeft, SelectRight};
 use results::Counts;
 
-const OWNER_MAX_W: f32 = 146.;
-const COMPACT_OWNER_MAX_W: f32 = 90.;
+fn key_hint(text: &'static str) -> Div {
+    div()
+        .flex_shrink_0()
+        .px(rpx(SPACE_SM))
+        .rounded(rpx(RADIUS_CONTROL))
+        .bg(c::alpha(c::FG(), 0.07))
+        .text_size(rpx(TEXT_MICRO))
+        .font_weight(FontWeight::MEDIUM)
+        .child(text)
+}
 
 fn control(id: impl Into<gpui::ElementId>, label: String, selected: bool) -> Stateful<Div> {
     let recipe = components::DENSE_ACTION_RECIPE;
@@ -22,7 +30,7 @@ fn control(id: impl Into<gpui::ElementId>, label: String, selected: bool) -> Sta
         .group("neutral-control")
         .cursor_pointer()
         .min_w_0()
-        .h(rpx(recipe.height))
+        .h(rpx(recipe.height + SPACE_SM))
         .px(rpx(recipe.padding_x))
         .rounded(rpx(recipe.radius))
         .flex()
@@ -33,9 +41,7 @@ fn control(id: impl Into<gpui::ElementId>, label: String, selected: bool) -> Sta
         .text_color(if selected { c::FG() } else { c::FG_DIM() })
         .border_1()
         .border_color(c::alpha(c::FG(), 0.))
-        .when(selected, |el| {
-            el.bg(c::BG_HL()).border_color(c::BORDER_STRONG())
-        })
+        .when(selected, |el| el.bg(c::alpha(c::FG(), 0.09)))
         .hover(|el| el.bg(c::BG_HOVER()).text_color(c::FG()))
         .active(|el| el.bg(c::BG_HL()))
 }
@@ -80,105 +86,15 @@ impl Shell {
         .when(show_name, |el| {
             el.max_w(rpx(MODAL_W_SM / 2.))
                 .child(label(format!("Open {name}")))
+                .child(key_hint(if cfg!(target_os = "macos") {
+                    "⌘ Enter"
+                } else {
+                    "Ctrl Enter"
+                }))
         })
         .on_click(cx.listener(move |this, _, w, cx| {
             this.open_switcher_target(SwitchTarget::Workspace(id), id, w, cx);
         }))
-    }
-
-    fn workspace_strip(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let all = self.switcher_preview_workspace.is_none();
-        let list = &workspaces(cx).rows;
-        let slots = if width >= MODAL_W_XL {
-            3
-        } else if width >= MODAL_W_SM - APPBAR_H {
-            2
-        } else {
-            1
-        };
-        let mut visible = list.iter().take(slots).cloned().collect::<Vec<_>>();
-        if let Some(id) = self.switcher_preview_workspace {
-            if !visible.iter().any(|w| w.id == id) {
-                if let Some(row) = list.iter().find(|w| w.id == id) {
-                    visible.pop();
-                    visible.push(row.clone());
-                }
-            }
-        }
-        div()
-            .flex()
-            .items_center()
-            .gap(rpx(SPACE_SM))
-            .px(rpx(SPACE_LG))
-            .py(rpx(SPACE_LG))
-            .border_b_1()
-            .border_color(c::BORDER_SOFT())
-            .flex_shrink_0()
-            .child(
-                control(
-                    "switcher-all-workspaces",
-                    "Search all workspaces".into(),
-                    all,
-                )
-                .debug_selector(|| "switcher-all-workspaces".into())
-                .aria_selected(all)
-                .flex_shrink_0()
-                .child(icon(
-                    if all { "workspaces" } else { "arrow-left" },
-                    ICON_SM,
-                    c::FG_DIM(),
-                ))
-                .child("All workspaces")
-                .on_click(cx.listener(|this, _, w, cx| this.preview(None, w, cx))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(rpx(SPACE_SM))
-                    .children(visible.into_iter().map(|ws| {
-                        let id = ws.id;
-                        let selected = self.switcher_preview_workspace == Some(id);
-                        div()
-                            .flex()
-                            .items_center()
-                            .min_w_0()
-                            .child(
-                                control(
-                                    ("switcher-workspace", id),
-                                    format!("Show sessions in {}", ws.name),
-                                    selected,
-                                )
-                                .debug_selector(move || format!("switcher-workspace-{id}"))
-                                .aria_selected(selected)
-                                .px(rpx(SPACE_MD))
-                                .child(icon("folder", ICON_SM, c::FG_DIM()))
-                                .child(label(ws.name.clone()))
-                                .on_click(cx.listener(
-                                    move |this, _, w, cx| {
-                                        this.preview(Some(id), w, cx);
-                                    },
-                                )),
-                            )
-                            .when(width >= MODAL_W_LG, |pair| {
-                                pair.child(self.open_workspace_button(id, false, cx))
-                            })
-                    })),
-            )
-            .child(
-                control(
-                    "switcher-more",
-                    "Find a workspace".into(),
-                    self.switcher_menu.is_some(),
-                )
-                .debug_selector(|| "switcher-more".into())
-                .flex_shrink_0()
-                .child(icon("chev-down", ICON_SM, c::FG_DIM()))
-                .child("More")
-                .on_click(cx.listener(|this, _, w, cx| this.toggle_workspaces(w, cx))),
-            )
     }
 
     fn filters(&self, counts: &Counts, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -188,7 +104,9 @@ impl Shell {
             .flex_shrink_0()
             .gap(rpx(SPACE_SM))
             .px(rpx(SPACE_LG))
-            .pb(rpx(SPACE_LG));
+            .py(rpx(SPACE_LG))
+            .bg(c::BG_RAIL())
+            .when(narrow, |el| el.flex_col());
         if self.switcher_menu.is_some() {
             return bar.child(
                 control("switcher-back", "Back to sessions".into(), false)
@@ -197,48 +115,75 @@ impl Shell {
                     .on_click(cx.listener(|this, _, w, cx| this.toggle_workspaces(w, cx))),
             );
         }
-        bar.children(
-            [
-                (
-                    Filter::All,
-                    "switcher-all",
-                    "All",
-                    "list",
-                    counts.total,
-                    c::FG_DIM(),
-                ),
-                (
-                    Filter::Needs,
-                    "switcher-needs",
-                    "Needs you",
-                    "status-attention",
-                    counts.needs,
-                    c::STATUS_WARNING(),
-                ),
-                (
-                    Filter::Unread,
-                    "switcher-unread",
-                    "Unread",
-                    "status-dot",
-                    counts.unread,
-                    c::STATUS_INFO(),
-                ),
-            ]
-            .into_iter()
-            .map(|(filter, id, name, glyph, n, color)| {
-                let selected = filter == self.switcher_filter;
-                let text = format!("{name} {n}");
-                control(id, text.clone(), selected)
-                    .debug_selector(move || id.into())
-                    .aria_selected(selected)
-                    .when(narrow, |el| el.px(rpx(SPACE_SM)))
-                    .child(icon(glyph, ICON_SM, color))
-                    .child(label(text))
-                    .on_click(
-                        cx.listener(move |this, _, w, cx| this.filter_sessions(filter, w, cx)),
-                    )
-            }),
+        let scope = self
+            .switcher_preview_workspace
+            .map(|id| workspaces(cx).name(id))
+            .unwrap_or("All workspaces");
+        let scope_button = control(
+            "switcher-more",
+            format!("Browse workspaces, {scope}"),
+            false,
         )
+        .debug_selector(|| "switcher-more".into())
+        .child(icon("workspaces", ICON_MD, c::FG_DIM()))
+        .child(label(scope.to_owned()).text_color(c::FG()))
+        .child(key_hint("@"))
+        .when(self.switcher_query.is_empty() && !narrow, |el| {
+            el.child(key_hint("← →"))
+        })
+        .on_click(cx.listener(|this, _, w, cx| this.toggle_workspaces(w, cx)));
+        let filters = div()
+            .flex()
+            .items_center()
+            .gap(rpx(SPACE_SM))
+            .children(
+                [
+                    (
+                        Filter::All,
+                        "switcher-all",
+                        "All",
+                        "list",
+                        counts.total,
+                        c::FG_DIM(),
+                    ),
+                    (
+                        Filter::Needs,
+                        "switcher-needs",
+                        "Needs you",
+                        "status-attention",
+                        counts.needs,
+                        c::STATUS_WARNING(),
+                    ),
+                    (
+                        Filter::Unread,
+                        "switcher-unread",
+                        "Unread",
+                        "status-dot",
+                        counts.unread,
+                        c::STATUS_INFO(),
+                    ),
+                ]
+                .into_iter()
+                .map(|(filter, id, name, glyph, n, color)| {
+                    let selected = filter == self.switcher_filter;
+                    let text = format!("{name} {n}");
+                    control(id, text.clone(), selected)
+                        .debug_selector(move || id.into())
+                        .aria_selected(selected)
+                        .when(narrow, |el| el.px(rpx(SPACE_SM)))
+                        .child(icon(glyph, ICON_SM, color))
+                        .child(label(text))
+                        .on_click(
+                            cx.listener(move |this, _, w, cx| this.filter_sessions(filter, w, cx)),
+                        )
+                }),
+            )
+            .when(self.switcher_query.is_empty(), |el| {
+                el.child(key_hint("Shift ← →").text_color(c::FG_DIM()))
+            });
+        bar.child(scope_button)
+            .when(!narrow, |el| el.child(div().flex_1()))
+            .child(filters)
     }
 
     fn switcher_row(
@@ -250,111 +195,154 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = row.workspace;
-        let folder = !row.target.is_session();
-        let name = workspaces(cx).name(id).to_owned();
+        let name = workspaces(cx).name(id);
         let target = row.target;
-        let glyph = icon(row.icon, ICON_MD, c::FG_DIM());
-        let mut body = div()
-            .flex_1()
+        let folder = !target.is_session();
+        let query = self
+            .switcher_query
+            .trim()
+            .trim_start_matches('@')
+            .to_lowercase();
+        let matched = |text: &str| {
+            let ranges = crate::views::sidebar::history_match_ranges(text, &query);
+            let style = gpui::HighlightStyle {
+                background_color: Some(c::BORDER_STRONG()),
+                color: Some(c::FG()),
+                ..Default::default()
+            };
+            gpui::StyledText::new(text.to_owned())
+                .with_highlights(ranges.into_iter().map(|range| (range, style)))
+        };
+        let mut body = div().flex_1().min_w_0().flex().flex_col();
+        let title = div()
             .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(rpx(SPACE_XS));
-        let title = label(row.title.clone())
-            .flex_1()
-            .text_size(rpx(TEXT_BODY))
-            .font_weight(FontWeight::MEDIUM);
-        let mut top = div().flex().items_center().gap(rpx(SPACE_LG)).child(title);
+            .truncate()
+            .text_size(rpx(TEXT_TITLE))
+            .line_height(rpx(SPACE_20))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(matched(&row.title));
         if folder {
-            if id == workspaces(cx).active {
-                top = top
-                    .child(icon("check", ICON_SM, c::FG_DIM()))
-                    .child("Current");
-            }
+            body = body.child(title).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(rpx(SPACE_SM))
+                    .text_color(c::FG_DIM())
+                    .child(label(row.context.clone()))
+                    .when(id == workspaces(cx).active, |el| {
+                        el.child(icon("check", ICON_SM, c::FG_DIM()))
+                            .child("Current")
+                    }),
+            );
         } else {
-            let ws = control(
-                ("switcher-owner", index),
-                format!("Show sessions in {name}"),
-                false,
-            )
-            .px(rpx(SPACE_SM))
-            .h(rpx(SPACE_20))
-            .max_w(rpx(if narrow {
-                COMPACT_OWNER_MAX_W
-            } else {
-                OWNER_MAX_W
-            }))
-            .child(icon("folder", ICON_SM, c::FG_DIM()))
-            .child(label(name))
-            .on_click(cx.listener(move |this, _, w, cx| {
-                cx.stop_propagation();
-                this.preview(Some(id), w, cx);
-            }));
-            top = top.child(ws);
-            if let Some(age) = row.age {
-                top = top.child(
+            let mut meta = div()
+                .flex()
+                .items_center()
+                .gap(rpx(SPACE_SM))
+                .h(rpx(SPACE_20))
+                .text_size(rpx(TEXT_MICRO))
+                .text_color(c::FG_DIM());
+            if self.switcher_preview_workspace.is_none() {
+                meta = meta.child(icon("workspaces", ICON_SM, c::FG_DIM())).child(
                     div()
-                        .flex_shrink_0()
-                        .text_color(c::FG_DIM())
-                        .child(crate::views::sidebar::elapsed_short(age)),
+                        .min_w_0()
+                        .truncate()
+                        .child(matched(name))
+                        .mr(rpx(SPACE_SM)),
                 );
             }
-        }
-        body = body.child(top);
-        let mut detail = div()
-            .flex()
-            .min_w_0()
-            .gap(rpx(SPACE_SM))
-            .items_center()
-            .text_color(c::FG_DIM());
-        if !folder {
+            if !row.project.is_empty() {
+                meta = meta
+                    .child(components::project_symbol_for_path(
+                        &row.project_path,
+                        ICON_SM,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(matched(&row.project))
+                            .mr(rpx(SPACE_SM)),
+                    );
+            }
+            if !row.worktree.is_empty() {
+                meta = meta
+                    .child(icon("git-branch", ICON_SM, c::FG_DIM()))
+                    .child(div().min_w_0().truncate().child(matched(&row.worktree)));
+            }
+            meta = meta
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(icon(row.icon, ICON_LG, c::FG_DIM())),
+                );
             let kind = if row.unread {
                 status::StatusKind::Info
             } else {
                 status::session_kind(&row.status)
             };
-            let status_text = if row.unread && row.status == "Plan ready" {
-                "Unread · Plan ready"
-            } else if row.unread {
-                "Unread"
+            let state = if row.unread { "Unread" } else { &row.status };
+            let detail = if row.unread && row.status == "Plan ready" && row.detail.is_empty() {
+                "Plan ready"
             } else {
-                &row.status
+                &row.detail
             };
             let mark = if row.unread {
-                icon("status-dot", ICON_SM, kind.color()).into_any_element()
+                icon("status-dot", ICON_MD, kind.color()).into_any_element()
             } else {
-                status::mark(format!("switcher-status-{target:?}"), kind, ICON_SM, cx)
+                status::mark(
+                    format!("switcher-status-{id}-{target:?}"),
+                    kind,
+                    ICON_MD,
+                    cx,
+                )
             };
-            detail = detail.child(mark).child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(kind.color())
-                    .child(status_text.to_owned()),
-            );
+            let footer = div()
+                .flex()
+                .items_center()
+                .min_h(rpx(CHROME_CONTROL_H))
+                .gap(rpx(SPACE_SM))
+                .text_color(c::FG_DIM())
+                .child(mark)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(rpx(TEXT_MICRO))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(kind.color())
+                        .child(state.to_owned()),
+                )
+                .when(!detail.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .ml(rpx(SPACE_SM))
+                            .border_l_1()
+                            .border_color(c::BORDER())
+                            .pl(rpx(SPACE_LG))
+                            .line_height(rpx(CARD_LINE_SM_H))
+                            .line_clamp(if selected { 3 } else { 1 })
+                            .child(matched(detail)),
+                    )
+                });
+            body = body
+                .child(meta)
+                .child(title.mt(rpx(SPACE_SM)))
+                .child(footer);
         }
-        let description = if row.detail.is_empty() {
-            row.context
-                .strip_prefix(workspaces(cx).name(id))
-                .and_then(|s| s.strip_prefix(" / "))
-                .unwrap_or(&row.context)
-        } else {
-            &row.detail
-        };
         let aria = format!(
-            "{} · {} · {} · {}{}",
+            "{} · {} · {} · {} · {}{}",
             row.title,
             row.context,
+            row.icon,
             row.status,
             row.detail,
             if row.unread { " · Unread" } else { "" }
         );
-        if narrow && !folder && !row.detail.is_empty() {
-            body = body
-                .child(detail)
-                .child(label(description.to_owned()).text_color(c::FG_DIM()));
-        } else {
-            body = body.child(detail.child(label(description.to_owned()).flex_1()));
-        }
         let item = div()
             .id(gpui::SharedString::from(format!(
                 "session-switcher-row-{id}-{target:?}"
@@ -367,23 +355,30 @@ impl Shell {
             .min_w_0()
             .flex_1()
             .flex()
-            .items_start()
+            .items_center()
             .gap(rpx(SPACE_LG))
             .rounded(rpx(RADIUS_GROUP))
             .text_color(c::FG())
             .text_size(rpx(TEXT_SMALL))
             .px(rpx(ROW_PX))
-            .py(rpx(ROW_PY))
-            .border_1()
-            .border_color(c::alpha(c::FG(), 0.))
-            .when(selected, |el| el.bg(c::BG_HL()).border_color(c::FG_DIM()))
+            .py(rpx(ROW_PY + SPACE_XS))
+            .when(!selected && row.status == "Needs you", |el| {
+                el.bg(c::AMBER_ROW_TINT())
+            })
+            .when(selected, |el| el.bg(c::alpha(c::FG(), 0.09)))
             .when(!selected, |el| el.hover(|style| style.bg(c::BG_HOVER())))
-            .child(components::description_icon(glyph))
+            .when(folder, |el| el.child(icon("folder", ICON_LG, c::FG_DIM())))
             .child(body)
+            .when(folder && !narrow, |el| {
+                el.child(label("Preview").text_color(c::FG_DIM()))
+            })
             .on_click(cx.listener(move |this, _, w, cx| this.choose(target.clone(), id, w, cx)));
         div()
             .flex()
             .items_center()
+            .when(folder, |el| {
+                el.debug_selector(move || format!("switcher-workspace-{id}"))
+            })
             .child(item)
             .when(folder, |line| {
                 line.child(self.open_workspace_button(id, false, cx))
@@ -428,7 +423,14 @@ impl Shell {
                     .child("New session")
                     .on_click(cx.listener(|this, _, w, cx| this.new_session_from_switcher(w, cx))),
             );
-        } else if scope.is_some() && self.switcher_menu.is_none() {
+        } else if !no_search {
+            panel = panel.child(
+                control("switcher-reset-search", "Clear search".into(), false)
+                    .child(icon("close", ICON_SM, c::FG_DIM()))
+                    .child("Clear search")
+                    .on_click(cx.listener(|this, _, w, cx| this.clear_search(w, cx))),
+            );
+        } else if scope.is_some() && self.switcher_filter == Filter::All {
             panel = panel.child(
                 control("switcher-broaden", "Search all workspaces".into(), false)
                     .child(icon("workspaces", ICON_SM, c::FG_DIM()))
@@ -467,23 +469,35 @@ impl Shell {
         let top = SWITCHER_TOP.min((height - SWITCHER_MIN_H - APPBAR_H * 3.).max(SPACE_LG));
         let max_h = SWITCHER_MAX_H.min((height - top - SPACE_LG).max(0.));
         let compact = max_h < SWITCHER_MIN_H + APPBAR_H * 2.;
-        let narrow = width < MODAL_W_MD;
+        let narrow = width < MODAL_W_LG;
         let search = components::search_field_well(
             self.switcher_input
                 .read(cx)
                 .focus_handle(cx)
                 .is_focused(window),
         )
+        .rounded_none()
+        .border_color(c::alpha(c::FG(), 0.))
         .id("session-switcher-search")
         // The input handles movement actions before raw key events reach the overlay.
-        .capture_action(cx.listener(|this, _: &MoveLeft, w, cx| {
-            this.step_workspace(false, w, cx);
-            cx.stop_propagation();
-        }))
-        .capture_action(cx.listener(|this, _: &MoveRight, w, cx| {
-            this.step_workspace(true, w, cx);
-            cx.stop_propagation();
-        }))
+        .when(self.switcher_query.is_empty(), |el| {
+            el.capture_action(cx.listener(|this, _: &MoveLeft, w, cx| {
+                this.step_workspace(false, w, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &MoveRight, w, cx| {
+                this.step_workspace(true, w, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &SelectLeft, w, cx| {
+                this.step_filter(false, w, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &SelectRight, w, cx| {
+                this.step_filter(true, w, cx);
+                cx.stop_propagation();
+            }))
+        })
         .capture_action(cx.listener(|this, _: &Backspace, w, cx| {
             if this.can_clear_scope() {
                 this.preview(None, w, cx);
@@ -493,7 +507,7 @@ impl Shell {
             }
         }))
         .flex_1()
-        .child(icon("search", ICON_MD, c::FG_DIM()))
+        .child(icon("search", ICON_LG, c::FG_DIM()))
         .child(
             Input::new(&self.switcher_input)
                 .file_drop_overlay(components::file_drop_overlay())
@@ -501,7 +515,7 @@ impl Shell {
                 .appearance(false)
                 .bordered(false)
                 .focus_bordered(false)
-                .text_size(rpx(TEXT_BODY))
+                .text_size(rpx(TEXT_TITLE))
                 .text_color(c::FG())
                 .p_0(),
         )
@@ -509,9 +523,7 @@ impl Shell {
             el.child(
                 components::header_control("switcher-clear", "Clear search")
                     .child(icon("close", ICON_SM, c::FG_DIM()))
-                    .on_click(
-                        cx.listener(|this, _, w, cx| this.update_search(String::new(), w, cx)),
-                    ),
+                    .on_click(cx.listener(|this, _, w, cx| this.clear_search(w, cx))),
             )
         });
         let mut list = div()
@@ -521,8 +533,6 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.switcher_scroll)
-            .border_t_1()
-            .border_color(c::BORDER_SOFT())
             .px(rpx(SPACE_LG))
             .pb(rpx(SPACE_LG));
         if rows.is_empty() {
@@ -531,8 +541,13 @@ impl Shell {
         let mut last = None;
         for (i, row) in rows.into_iter().enumerate() {
             let section = row.section;
-            let mut entry = div();
-            if last != Some(section) {
+            let mut entry = div().when(
+                last == Some(section) || self.switcher_filter != Filter::All,
+                |el| el.pt(rpx(SPACE_MD)),
+            );
+            if last != Some(section)
+                && (self.switcher_filter == Filter::All || self.switcher_menu.is_some())
+            {
                 let title = if section == Section::Sessions && last == Some(Section::Titles) {
                     "More matching sessions"
                 } else {
@@ -546,42 +561,37 @@ impl Shell {
                         .text_color(c::FG_DIM())
                         .child(title),
                 );
-                last = Some(section);
             }
+            last = Some(section);
             list =
                 list.child(entry.child(self.switcher_row(i, row, selected == Some(i), narrow, cx)));
         }
-        let escape = if self.switcher_menu.is_some() {
-            "Back"
-        } else if self.switcher_preview_workspace.is_some() {
-            "All workspaces"
+        let action = if previewing {
+            "Preview"
+        } else if results.empty_workspace {
+            "New session"
         } else {
-            "Close"
+            "Open session"
         };
         let footer = div()
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(rpx(SPACE_SM))
+            .gap(rpx(SPACE_MD))
             .px(rpx(SPACE_2XL))
-            .py(rpx(SPACE_LG))
-            .border_t_1()
-            .border_color(c::BORDER_SOFT())
+            .py(rpx(SPACE_XL))
+            .bg(c::BG_RAIL())
             .text_size(rpx(TEXT_SMALL))
             .text_color(c::FG_DIM())
-            .child(label(if narrow {
-                "← →  Workspaces    ↑ ↓  Sessions".to_owned()
-            } else {
-                let action = if previewing {
-                    "Preview"
-                } else if results.empty_workspace {
-                    "New session"
-                } else {
-                    "Open"
-                };
-                format!("← →  Workspaces    ↑ ↓  Sessions    Enter  {action}    Esc  {escape}")
-            }))
+            .when(!narrow, |el| el.child(key_hint("↑ ↓")).child("Move"))
+            .when(selected.is_some() || results.empty_workspace, |el| {
+                el.child(key_hint("Enter").text_color(c::FG()))
+                    .child(label(action).text_color(c::FG()))
+            })
+            .when(!narrow || direct.is_none(), |el| {
+                el.child(key_hint("Esc")).child(label(self.escape_label()))
+            })
+            .child(div().flex_1())
             .when_some(direct, |el, id| {
                 el.child(self.open_workspace_button(id, true, cx))
             });
@@ -589,7 +599,7 @@ impl Shell {
             .id("session-switcher")
             .debug_selector(|| "session-switcher".into())
             .w(rpx(width))
-            .max_h(rpx(max_h))
+            .h(rpx(max_h))
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -598,29 +608,29 @@ impl Shell {
             .border_color(c::BORDER())
             .bg(c::SURFACE_RAISED())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(self.workspace_strip(width, cx))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(rpx(SPACE_SM))
-                    .p(rpx(SPACE_LG))
+                    .px(rpx(SPACE_LG))
+                    .py(rpx(SPACE_MD))
+                    .when(
+                        self.switcher_input
+                            .read(cx)
+                            .focus_handle(cx)
+                            .is_focused(window),
+                        |el| el.bg(c::BG_HOVER()),
+                    )
                     .flex_shrink_0()
                     .child(search)
-                    .child(
-                        control("switch-machines", "Computers".into(), false)
-                            .child(icon("window-maximize", ICON_SM, c::FG_DIM()))
-                            .when(!narrow, |el| el.child("Computers"))
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.close_switcher(w, cx);
-                                this.open_machines(w, cx);
-                            })),
-                    )
-                    .child(
-                        components::header_control("switcher-close", "Close switcher")
-                            .child(icon("close", ICON_SM, c::FG_DIM()))
-                            .on_click(cx.listener(|this, _, w, cx| this.close_switcher(w, cx))),
-                    ),
+                    .when(self.switcher_query.is_empty(), |el| {
+                        el.child(
+                            components::header_control("switcher-close", "Close switcher")
+                                .child(icon("close", ICON_SM, c::FG_DIM()))
+                                .on_click(cx.listener(|this, _, w, cx| this.close_switcher(w, cx))),
+                        )
+                    }),
             )
             .when(!compact, |panel| {
                 panel.child(self.filters(&results.counts, narrow, cx))

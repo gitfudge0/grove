@@ -72,37 +72,85 @@
 
 #rail #workspaceButton {width:auto;padding:0 4px;font-size:14px}
 #switcher {
-  width:min(560px,100vw - 16px);max-height:min(600px,100dvh - min(80px,10dvh) - 8px);
-  margin:min(80px,10dvh) auto auto;color:var(--ink);background:var(--surface);
-  border:1px solid var(--line);border-radius:12px;padding:0;box-shadow:0 8px 32px #0002;
+  --chosen:light-dark(#e5e5e8,#303033);
+  width:min(640px,100vw - 16px);max-height:min(600px,100dvh - min(80px,10dvh) - 8px);
+  margin:min(80px,10dvh) auto auto;color:var(--muted);background:light-dark(var(--bg),var(--surface));
+  border:1px solid var(--seam);border-radius:12px;padding:0;font:12px/18px Grove,sans-serif;
 }
 #switcher[open] {display:flex;flex-direction:column}
 #switcher::backdrop {background:#0005}
-.switchSearch {display:flex;align-items:center;gap:8px;padding:4px 8px 4px 16px;flex:none;border-bottom:1px solid var(--line)}
-.switchSearch>span {display:flex;color:var(--muted)}
-#switchQuery {min-width:0;flex:1;border:0;padding:8px 0;outline:none;background:transparent;font-size:14px}
-#switchResults {overflow:auto;padding:8px;overscroll-behavior:contain;overflow-wrap:anywhere}
-#switchResults>small {display:block;padding:16px 12px 8px}
-#switchResults>small:first-child {padding-top:8px}
-.switchWorkspace,.switchEmpty {display:flex;align-items:center}
-#switchResults [role=option] {width:100%;min-width:0;padding:8px 12px;gap:12px;justify-content:start;min-height:36px;border-radius:6px;text-align:left;color:var(--muted)}
-#switchResults [aria-selected=true] {background:var(--active);color:var(--ink)}
-#switchResults [role=option]:hover {background:var(--hover);color:var(--ink)}
-.switchLabel {flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.switchLabel>* {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#switchResults .status,.switchCurrent {display:flex;align-items:center;gap:4px;flex:none;font-size:12px}
-.switchCurrent .icon {width:12px;height:12px}
-.switchEmpty {padding:8px 12px;justify-content:space-between;gap:8px}
-.switchEmpty button {border:1px solid var(--line);flex:none;font-size:12px}
-#switcher .actions small {font-size:11px}
-@media(max-width:560px){
-  .switchCurrent span {display:none}
-  #switchResults [role=option] {gap:6px;padding-inline:8px}
-  .switchWorkspace .grantAccess {font-size:11px}
-  .switchEmpty {flex-wrap:wrap}
-  .showSessions,#closeSwitcher {min-width:40px}
+#switcher button {font-size:12px;padding:0 8px;gap:5px;min-height:28px}
+#switcher button:is(:hover,:focus-visible) {color:var(--ink)}
+#switcher button:focus-visible {outline-color:var(--muted)}
+#switcher kbd {display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;
+  border-radius:4px;padding:0 5px;font:500 11px Grove,sans-serif;background:var(--hover);white-space:nowrap}
+.switchSearch,.switchTools,#switchFilters,.switchEmpty,#switcher .actions small,.switchMeta {
+  display:flex;align-items:center;gap:4px;
 }
-#switcher .actions {border-top:1px solid var(--line);justify-content:space-between;padding:8px 16px}
+.switchSearch {height:52px;padding:0 12px 0 18px;gap:10px;flex:none}
+.switchSearch:focus-within {background:var(--hover)}
+.switchSearch>span {display:flex}
+.switchSearch>span .icon {width:18px;height:18px;color:var(--ink)}
+#switchQuery {min-width:0;flex:1;border:0;padding:0;outline:none;color:var(--ink);background:transparent;font-size:15px}
+#switchQuery::placeholder {color:var(--muted)}
+.switchTools {padding:8px 10px;flex-wrap:wrap;background:var(--rail)}
+.switchTools .icon {width:12px;height:12px}
+#switchScope {margin-right:auto;color:var(--ink);max-width:100%}
+#switchFilters button[aria-pressed=true] {background:var(--chosen);color:var(--ink)}
+#switchFilters .status-attention {color:var(--warning)}
+#switchFilters .status-dot {color:var(--accent)}
+#switchResults {height:382px;overflow:auto;padding:0 8px 8px;overscroll-behavior:contain;overflow-wrap:anywhere}
+#switchResults>small {display:block;padding:12px 10px 5px;font-weight:500}
+#switchResults [role=option] {width:100%;padding:9px 13px;gap:9px;justify-content:start;min-height:36px;border-radius:6px;text-align:left}
+#switchResults .attention {background:color-mix(in srgb,var(--warning) 12%,transparent)}
+#switchResults [role=option]:hover {background:var(--hover)}
+#switchResults [aria-selected=true],#switchResults [aria-selected=true]:hover {background:var(--chosen);color:var(--ink)}
+#switchResults mark {background:color-mix(in srgb,var(--ink) 18%,transparent);color:var(--ink);border-radius:2px}
+.switchLabel {flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.switchLabel>span,.switchTitle {font-size:14px;font-weight:500;line-height:20px;color:var(--ink)}
+.switchSummary,.switchSummary span {display:flex;align-items:center;gap:4px}
+.switchSummary {gap:9px;flex-wrap:wrap;line-height:17px}
+.switchSummary .icon {width:12px;height:12px}
+.switchSummary :has(.status-attention) {color:var(--warning)}
+.switchSummary :has(.status-dot) {color:var(--accent)}
+.switchLabel>span,.switchTitle,.switchMeta span,#switchScope span,#switchDirect span {
+  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+#switchResults .switchSession {display:block}
+.switchSession+.switchSession {margin-top:6px}
+.switchMeta {height:20px;font-size:11px;line-height:16px;color:var(--muted)}
+.switchMeta .icon {width:12px;height:12px}
+.switchMeta span+.icon {margin-left:5px}
+.switchMeta .icon:last-child {width:16px;height:16px;margin-left:auto;color:var(--muted)}
+.switchTitle {display:block;margin-top:4px;font-weight:600}
+.switchState {display:flex;align-items:center;gap:8px;min-height:24px;margin-top:2px}
+.switchSession .status {flex:none;font-weight:500;line-height:16px}
+.switchSession .status:has(.status-dot) {color:var(--accent)}
+.switchMessage {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  text-align:left;line-height:16px;color:var(--muted);border-left:1px solid var(--seam);padding-left:8px}
+[aria-selected=true] .switchMessage {white-space:normal;overflow-wrap:anywhere}
+.switchSession .status .icon {width:14px;height:14px}
+.switchEmpty {padding:8px 12px;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.switchEmpty button {background:var(--chosen);color:var(--ink)}
+#switcher .actions {padding:9px 12px;min-height:48px;gap:10px;background:var(--rail);flex-wrap:wrap}
+#switcher .actions small {flex:none}
+#switchEnter,#switchDirect {color:var(--ink)}
+#switchEnter kbd {background:var(--chosen)}
+#switchDirect {margin-left:auto;max-width:44%}
+#switchDirect[hidden]+button {margin-left:auto}
+@media(max-width:610px){
+  .switchTools {justify-content:center;padding:6px}
+  #switchScope {width:100%}
+  #switcher #switchFilters button {padding-inline:5px;gap:4px}
+  #switcher kbd,#switcher .actions small {display:none}
+  #switchResults [role=option] {gap:6px;padding-inline:8px}
+  #switcher .actions {padding:4px;gap:4px}
+  #switchDirect {margin-left:0;margin-right:auto;max-width:calc(100% - 160px)}
+  #closeSwitcher {min-width:40px}
+  #switchQuery {font-size:16px}
+  .switchState {display:block}
+  .switchMessage {display:block;border:0;padding:0;margin-top:2px}
+}
 .registration {display:flex;flex-direction:column;gap:16px}
 .registration p {font-size:12px;color:var(--muted)}
 .registration label {display:grid;gap:6px}

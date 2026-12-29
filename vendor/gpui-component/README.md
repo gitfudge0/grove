@@ -299,3 +299,8 @@ Applied to `ui/src` (source, not manifests):
     inside a cell. Plain text separates contributing cells with tabs and rows
     with newlines. A single cell copies as inline Markdown, while multi-cell
     selections keep the selected columns and their original alignment.
+
+28. **Expose horizontal selection actions to input hosts.**
+    Re-export SelectLeft and SelectRight alongside MoveLeft and MoveRight so the
+    switcher can intercept Shift+Arrow only while its search field is empty.
+    The input's bindings and default text selection behavior are unchanged.

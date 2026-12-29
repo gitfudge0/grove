@@ -27,6 +27,7 @@ mod search;
 mod selection;
 mod state;
 
+pub use crate::actions::{SelectLeft, SelectRight};
 pub(crate) use clear_button::*;
 pub use content_type::*;
 pub use cursor::*;

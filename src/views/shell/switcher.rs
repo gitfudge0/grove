@@ -9,6 +9,9 @@ use results::{Section, SwitcherRow};
 
 pub(super) struct PreviousSearch {
     query: String,
+    scope: Option<u64>,
+    filter: Filter,
+    menu: Option<Box<PreviousSearch>>,
     selection: Option<(u64, SwitchTarget)>,
 }
 
@@ -63,43 +66,101 @@ impl Shell {
         self.reset_switcher_selection(cx);
     }
 
-    // The workspace lookup is consumed by navigation even after Down has
-    // moved the highlight off the workspace and onto one of its sessions.
-    fn workspace_lookup(&self, cx: &App) -> Option<u64> {
-        if self.switcher_menu.is_none() && self.switcher_preview_workspace.is_some() {
-            return None;
+    fn take_search(&mut self) -> PreviousSearch {
+        PreviousSearch {
+            query: std::mem::take(&mut self.switcher_query),
+            scope: self.switcher_preview_workspace,
+            filter: self.switcher_filter,
+            selection: self.switcher_selection.take(),
+            menu: self.switcher_menu.take().map(Box::new),
         }
-        match self.switcher_selection {
-            Some((id, SwitchTarget::Workspace(_))) => Some(id),
-            _ => self.exact_workspace(cx),
+    }
+
+    fn restore_search(&mut self, previous: PreviousSearch, w: &mut Window, cx: &mut Context<Self>) {
+        self.switcher_menu = previous.menu.map(|menu| *menu);
+        self.switcher_preview_workspace = previous.scope;
+        self.update_search(previous.query, w, cx);
+        // A deliberately changed filter can exclude the old result. Use the
+        // first filtered result, except that workspace rows are unfiltered.
+        if previous.filter != self.switcher_filter && self.switcher_menu.is_none() {
+            return;
         }
+        if let Some(selection) = previous.selection {
+            // Never translate an old index into a new destination after a refresh.
+            self.switcher_selection = Some(selection);
+            if let Some(i) = self.selected_index(&self.switcher_results(cx).rows) {
+                self.switcher_scroll.scroll_to_item(i);
+            }
+        }
+    }
+
+    pub(super) fn set_switcher_query(&mut self, query: String) {
+        if !query.starts_with('@') {
+            self.switcher_menu = None;
+        } else if self.switcher_menu.is_none() {
+            self.switcher_menu = Some(self.take_search());
+        }
+        self.switcher_query = query;
     }
 
     fn toggle_workspaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(previous) = self.switcher_menu.take() {
-            self.update_search(previous.query, window, cx);
-            self.switcher_selection = previous.selection;
-            if let Some(i) = self.selected_index(&self.switcher_results(cx).rows) {
-                self.switcher_scroll.scroll_to_item(i);
-            }
+            self.restore_search(previous, window, cx);
         } else {
-            self.switcher_menu = Some(PreviousSearch {
-                query: std::mem::take(&mut self.switcher_query),
-                selection: self.switcher_selection.take(),
-            });
-            self.update_search(String::new(), window, cx);
+            self.switcher_menu = Some(self.take_search());
+            self.update_search("@".into(), window, cx);
+        }
+    }
+
+    fn clear_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.switcher_query == "@" {
+            self.toggle_workspaces(w, cx);
+        } else {
+            let text = if self.switcher_menu.is_some() {
+                "@"
+            } else {
+                ""
+            };
+            self.update_search(text.into(), w, cx);
         }
     }
 
     fn preview(&mut self, workspace: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
-        let lookup = self.workspace_lookup(cx).is_some();
-        let query = match self.switcher_menu.take() {
-            Some(back) => back.query,
-            None if lookup => String::new(),
-            None => std::mem::take(&mut self.switcher_query),
+        // Opening a result drills into its sessions. Cycling through workspaces
+        // instead replaces the scope in place without adding a history entry.
+        let query = if workspace.is_some() && !self.switcher_query.is_empty() {
+            let previous = self.take_search();
+            self.switcher_history.push(previous);
+            String::new()
+        } else {
+            self.switcher_history.clear();
+            std::mem::take(&mut self.switcher_query)
         };
         self.switcher_preview_workspace = workspace;
         self.update_search(query, window, cx);
+    }
+
+    fn escape_label(&self) -> &'static str {
+        if !self.switcher_query.is_empty() && self.switcher_query != "@" {
+            "Clear"
+        } else if self.switcher_menu.is_some() || !self.switcher_history.is_empty() {
+            "Back"
+        } else if self.switcher_preview_workspace.is_some() {
+            "All workspaces"
+        } else if self.switcher_filter != Filter::All {
+            "Show all"
+        } else {
+            "Close"
+        }
+    }
+
+    fn step_filter(&mut self, right: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let filter = match (self.switcher_filter, right) {
+            (Filter::All, true) | (Filter::Unread, false) => Filter::Needs,
+            (Filter::Needs, true) | (Filter::All, false) => Filter::Unread,
+            (Filter::Unread, true) | (Filter::Needs, false) => Filter::All,
+        };
+        self.filter_sessions(filter, w, cx);
     }
 
     fn filter_sessions(&mut self, filter: Filter, w: &mut Window, cx: &mut Context<Self>) {
@@ -117,9 +178,7 @@ impl Shell {
 
     fn step_workspace(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) {
         let items = &workspaces(cx).rows;
-        let current = self
-            .workspace_lookup(cx)
-            .or(self.switcher_preview_workspace);
+        let current = self.switcher_preview_workspace;
         let index = items
             .iter()
             .position(|w| Some(w.id) == current)
@@ -129,7 +188,7 @@ impl Shell {
         self.preview(next.checked_sub(1).map(|i| items[i].id), window, cx);
     }
 
-    fn step_session(
+    fn step_result(
         &mut self,
         down: bool,
         rows: &[SwitcherRow],
@@ -138,21 +197,19 @@ impl Shell {
     ) {
         self.switcher_input
             .update(cx, |input, cx| input.focus(window, cx));
-        let current = self.selected_index(rows);
-        let mut sessions = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.target.is_session());
-        let next = if down {
-            sessions.find(|(i, _)| current.is_none_or(|old| *i > old))
-        } else {
-            sessions.rfind(|(i, _)| current.is_none_or(|old| *i < old))
+        if rows.is_empty() {
+            return;
+        }
+        let count = rows.len();
+        let i = match (self.selected_index(rows), down) {
+            (Some(i), true) => (i + 1) % count,
+            (Some(i), false) => (i + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count - 1,
         };
         self.switcher_error = None;
-        if let Some((i, row)) = next {
-            self.switcher_selection = Some(row.identity());
-            self.switcher_scroll.scroll_to_item(i);
-        }
+        self.switcher_selection = Some(rows[i].identity());
+        self.switcher_scroll.scroll_to_item(i);
         cx.notify();
     }
 
@@ -170,6 +227,7 @@ impl Shell {
         }
         self.switcher_return_focus = window.focused(cx);
         self.switcher_open = true;
+        self.switcher_history.clear();
         self.switcher_preview_workspace = None;
         self.switcher_filter = Filter::All;
         self.switcher_menu = None;
@@ -304,21 +362,37 @@ impl Shell {
                 };
                 self.filter_sessions(filter, window, cx);
             }
-            "m" if key.modifiers.alt => {
-                self.close_switcher(window, cx);
-                self.open_machines(window, cx);
-            }
             "escape" if event.is_held => {}
-            "escape" if self.switcher_menu.is_some() => self.toggle_workspaces(window, cx),
-            "escape" if self.switcher_preview_workspace.is_some() => self.preview(None, window, cx),
-            "escape" => self.close_switcher(window, cx),
+            "escape" if !self.switcher_query.is_empty() => self.clear_search(window, cx),
+            "escape" => {
+                if let Some(previous) = self.switcher_history.pop() {
+                    self.restore_search(previous, window, cx);
+                } else if self.switcher_preview_workspace.is_some() {
+                    self.preview(None, window, cx);
+                } else if self.switcher_filter != Filter::All {
+                    self.filter_sessions(Filter::All, window, cx);
+                } else {
+                    self.close_switcher(window, cx);
+                }
+            }
             "backspace" if !modified && !event.is_held && self.can_clear_scope() => {
                 self.preview(None, window, cx);
             }
-            "left" | "right" if !modified => self.step_workspace(key.key == "right", window, cx),
+            "left" | "right"
+                if self.switcher_query.is_empty()
+                    && !key.modifiers.alt
+                    && !key.modifiers.control
+                    && !key.modifiers.platform =>
+            {
+                if key.modifiers.shift {
+                    self.step_filter(key.key == "right", window, cx);
+                } else {
+                    self.step_workspace(key.key == "right", window, cx);
+                }
+            }
             "up" | "down" if !modified => {
                 let results = self.switcher_results(cx);
-                self.step_session(key.key == "down", &results.rows, window, cx);
+                self.step_result(key.key == "down", &results.rows, window, cx);
             }
             "tab" if self.switcher_new_session_focus.is_focused(window) => {
                 self.switcher_input

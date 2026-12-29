@@ -387,6 +387,9 @@ pub struct State {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub session_roots: BTreeMap<u64, Vec<String>>,
     pub session_cards: BTreeMap<u64, SessionCard>,
+    /// Only for grant-visible sessions. Never include the desktop's cross-workspace index.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub switcher_updates: BTreeMap<u64, local::NavigationActivity>,
     pub finishable_sessions: Vec<u64>,
     pub attachment_support: bool,
     pub artifact_support: bool,

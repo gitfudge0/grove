@@ -16,7 +16,7 @@ import {setupHistory} from './history.js'
 import {setupRequests} from './requests.js'
 import {setupQueue} from './queue.js'
 import {setupComposer,setupInterrupt} from './composer.js'
-import {workspaceSwitcher} from './workspaces.js'
+import {workspaceSwitcher,markSessionSeen} from './workspaces.js'
 import {icons,symbols} from './icons.js'
 import {setupAgents} from "./agents.js"
 import {readOnlyTranscript,setupTranscript,preserveInteger,splitReference} from './transcript.js'
@@ -336,7 +336,7 @@ function switchWorkspace(peer,next){
   reset(true)
   connect()
 }
-const showSwitcher=workspaceSwitcher({button,el,icon,statusLine,filename,handle,socket,blank,current:()=>({...session,state}),
+const showSwitcher=workspaceSwitcher({button,el,icon,statusLine,projectIcon,handle,socket,blank,current:()=>({...session,state}),
   create:({peer,state:s})=>{
     const remembered=peer===session.peer?target:JSON.parse(storage.getItem('grove:target:'+peer)||'null')
     const destination=remembered?.generation===s.generation?remembered:
@@ -775,6 +775,7 @@ function render(s,controls) {
   $('workspaceButton').disabled=false
   $('network').textContent='Connected'
   $('network').removeAttribute('data-offline')
+  if(target.session&&!document.hidden&&!$('switcher').open)markSessionSeen(session.peer,s)
   navigation(s)
   $('intro').hidden=!!target.session
   $('targets').hidden=!!target.session

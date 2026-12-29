@@ -405,7 +405,7 @@ fn empty_switcher_keeps_workspace_and_new_session_action_visible(cx: &mut gpui::
         window.dispatch_action(Box::new(k::SwitchSession), cx);
     });
     draw(cx);
-    assert!(cx.debug_bounds("switcher-workspace-1").is_some());
+    assert!(cx.debug_bounds("switcher-more").is_some());
     cx.update(|_, cx| {
         assert_eq!(
             shell.read(cx).sidebar.read(cx).visible_session_targets(cx),
@@ -789,94 +789,38 @@ fn settings_from_connected_panel_preserves_selection(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn vertical_keys_visit_only_sessions_and_horizontal_keys_preview_without_committing(
-    cx: &mut gpui::TestAppContext,
-) {
+fn switcher_workspace_search_previews_then_restores_highlight(cx: &mut gpui::TestAppContext) {
     cx.update(init);
     let (shell, cx) = cx.add_window_view(Shell::new);
-    let [local, remote] = cx.update(|_, cx| add_duplicate_sessions(&shell, cx));
-    let second = cx.update(|_, cx| {
-        let registry = shell.read(cx).runtime.read(cx).registry.clone();
-        registry.update(cx, |r, cx| {
-            let id = r.insert_meta(
-                "navigation".into(),
-                "/grove-shell-navigation-test".into(),
-                Agent::Claude,
-            );
-            r.set_restored_title(id, Some("Update keyboard bindings".into()));
-            cx.notify();
-            id
-        })
-    });
+    let [_, remote] = cx.update(|_, cx| add_duplicate_sessions(&shell, cx));
     draw(cx);
-    for menu in [false, true] {
-        cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
-        draw(cx);
-        if menu {
-            let more = cx.debug_bounds("switcher-more").unwrap();
-            cx.simulate_click(more.center(), gpui::Modifiers::default());
-            draw(cx);
-        }
-        cx.simulate_input("Grove");
-        draw(cx);
-        let order = cx.update(|_, cx| {
-            let s = shell.read(cx);
-            assert_eq!(s.switcher_menu.is_some(), menu);
-            assert_eq!(s.switcher_selection, Some((1, SwitchTarget::Workspace(1))));
-            let results = s.switcher_rows(cx);
-            let ids = results
-                .iter()
-                .filter_map(|row| match row.target {
-                    SwitchTarget::Session(id) => Some(id),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(ids.len(), 2);
-            assert!(ids.contains(&local) && ids.contains(&second));
-            ids
-        });
-        for (key, id) in [
-            ("down", order[0]),
-            ("down", order[1]),
-            ("down", order[1]),
-            ("up", order[0]),
-            ("up", order[0]),
-        ] {
-            cx.simulate_keystrokes(key);
-            draw(cx);
-            cx.update(|w, cx| {
-                let s = shell.read(cx);
-                assert_eq!(s.switcher_selection, Some((1, SwitchTarget::Session(id))));
-                assert!(s.switcher_input.read(cx).focus_handle(cx).is_focused(w));
-            });
-        }
-        cx.simulate_keystrokes("right");
-        draw(cx);
-        cx.update(|_, cx| {
-            let s = shell.read(cx);
-            assert_eq!(s.switcher_query, "");
-            assert!(s.switcher_menu.is_none());
-            assert_eq!(s.switcher_preview_workspace, Some(2));
-            assert_eq!(
-                s.switcher_selection,
-                Some((2, SwitchTarget::Session(remote)))
-            );
-        });
-        cx.simulate_keystrokes("escape escape");
-        draw(cx);
-    }
     cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
     draw(cx);
-    cx.simulate_input("release");
-    cx.simulate_keystrokes("right right");
+    cx.simulate_input("Platform");
     draw(cx);
     cx.update(|_, cx| {
         let s = shell.read(cx);
+        assert_eq!(s.switcher_selection, Some((2, SwitchTarget::Workspace(2))));
+        assert_eq!(s.switcher_rows(cx)[1].target, SwitchTarget::Session(remote));
+    });
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    cx.update(|_, cx| {
+        assert_eq!(
+            shell.read(cx).switcher_selection,
+            Some((2, SwitchTarget::Session(remote)))
+        )
+    });
+    cx.simulate_keystrokes("up enter");
+    draw(cx);
+    cx.update(|w, cx| {
+        let s = shell.read(cx);
+        assert_eq!(s.switcher_preview_workspace, Some(2));
         assert_eq!(
             s.switcher_selection,
             Some((2, SwitchTarget::Session(remote)))
         );
-        assert_eq!(s.switcher_query, "release");
+        assert!(s.switcher_input.read(cx).focus_handle(cx).is_focused(w));
         assert_eq!(
             cx.global::<crate::settings::SettingsState>()
                 .store
@@ -885,14 +829,113 @@ fn vertical_keys_visit_only_sessions_and_horizontal_keys_preview_without_committ
             1
         );
     });
-    cx.simulate_keystrokes("left enter");
+    cx.simulate_keystrokes("escape");
     draw(cx);
     cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert_eq!(s.switcher_query, "Platform");
+        assert_eq!(s.switcher_selection, Some((2, SwitchTarget::Workspace(2))));
+        assert!(s.switcher_preview_workspace.is_none());
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.simulate_input("@");
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert!(s.switcher_menu.is_some());
+        assert_eq!(s.switcher_rows(cx).len(), 2);
+        assert!(s
+            .switcher_rows(cx)
+            .iter()
+            .all(|row| matches!(row.target, SwitchTarget::Workspace(_))));
+    });
+    cx.simulate_keystrokes("up tab");
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert_eq!(s.switcher_preview_workspace, Some(2));
         assert_eq!(
-            shell.read(cx).sidebar.read(cx).selected_session(),
-            Some(local)
+            s.switcher_selection,
+            Some((2, SwitchTarget::Session(remote)))
         );
     });
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert_eq!(s.switcher_query, "@");
+        assert_eq!(s.switcher_selection, Some((2, SwitchTarget::Workspace(2))));
+    });
+}
+
+#[gpui::test]
+fn switcher_shift_arrows_cycle_filters_and_keep_them_across_previews(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::switcher::Filter;
+    cx.update(init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    let [_, remote] = cx.update(|_, cx| add_duplicate_sessions(&shell, cx));
+    cx.update(|_, cx| {
+        let activity = shell.read(cx).runtime.read(cx).activity.clone();
+        activity.update(cx, |store, cx| {
+            store.set_state_for_test(remote, ActivityState::Done);
+            cx.notify();
+        });
+    });
+    draw(cx);
+    cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
+    draw(cx);
+    for (key, filter, scope) in [
+        ("shift-right", Filter::Needs, None),
+        ("shift-right", Filter::Unread, None),
+        ("right", Filter::Unread, Some(1)),
+        ("right", Filter::Unread, Some(2)),
+        ("escape", Filter::Unread, None),
+        ("left", Filter::Unread, Some(2)),
+        ("right", Filter::Unread, None),
+        ("shift-right", Filter::All, None),
+        ("shift-left", Filter::Unread, None),
+        ("shift-left", Filter::Needs, None),
+        ("shift-left", Filter::All, None),
+    ] {
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        cx.update(|w, cx| {
+            let s = shell.read(cx);
+            assert_eq!(s.switcher_filter, filter, "after {key}");
+            assert_eq!(s.switcher_preview_workspace, scope, "after {key}");
+            if filter == Filter::Unread {
+                assert_eq!(
+                    s.switcher_selection,
+                    (scope != Some(1)).then_some((2, SwitchTarget::Session(remote)))
+                );
+            }
+            assert!(s.switcher_input.read(cx).focus_handle(cx).is_focused(w));
+            assert_eq!(
+                cx.global::<crate::settings::SettingsState>()
+                    .store
+                    .workspaces
+                    .active,
+                1
+            );
+        });
+    }
+    cx.simulate_input("release");
+    draw(cx);
+    cx.simulate_keystrokes("left shift-left");
+    draw(cx);
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert_eq!(s.switcher_query, "release");
+        assert_eq!(s.switcher_filter, Filter::All);
+        assert_eq!(s.switcher_preview_workspace, None);
+        assert_eq!(s.switcher_input.read(cx).selected_value().as_str(), "s");
+    });
+    cx.simulate_keystrokes("right");
+    draw(cx);
+    cx.update(|_, cx| assert_eq!(shell.read(cx).switcher_preview_workspace, None));
 }
 
 #[gpui::test]
@@ -904,6 +947,9 @@ fn workspace_name_previews_and_arrow_opens_without_activating_a_session(
     let [_, other] = cx.update(|_, cx| add_duplicate_sessions(&shell, cx));
     draw(cx);
     cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
+    draw(cx);
+    let more = cx.debug_bounds("switcher-more").unwrap();
+    cx.simulate_click(more.center(), gpui::Modifiers::default());
     draw(cx);
     let ws = cx.debug_bounds("switcher-workspace-2").unwrap();
     cx.simulate_click(ws.center(), gpui::Modifiers::default());
@@ -924,7 +970,7 @@ fn workspace_name_previews_and_arrow_opens_without_activating_a_session(
             1
         );
     });
-    cx.simulate_keystrokes("backspace");
+    cx.simulate_keystrokes("escape");
     draw(cx);
     cx.update(|_, cx| assert_eq!(shell.read(cx).switcher_preview_workspace, None));
     let arrow = cx.debug_bounds("switcher-open-2").unwrap();
