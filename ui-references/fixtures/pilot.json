@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "design_system": "grove",
-  "contract_hash": "b5dd57558c14e384702e6e7d69db26939cf34b867f7b49aab4c94287541c7eb7",
+  "contract_hash": "d0859380d7de05cd6f88a6b5a22a1e9242f91c506860622d9efdea124fd0860c",
   "owners": {
-    "build.rs": "7d2b06201509934d7a82eeb77f4877d8f8a946e50bf2f93222892cc56d97d4db",
-    "native-engine": "6f4bda82038524cb8bdd913b37a6134a1d57b6560513c3256544432a943f086e",
-    "product/design.md": "97b3a2eb84db99f445658c1578562c0d51a4302c23b639e131202b566dc5a669",
+    "build.rs": "36ed2bc8b99e11e2010793260bc7e40893b26b80130414a812e23d18d8f89e24",
+    "native-engine": "d6500c638c6632f7f3cc625ba0456cdce489bc38a27f45fc975a95d1696f40db",
+    "product/design.md": "7e8797ab09b4ffa8d7ec247dd9b558f81c2e816bdd344ca28ed9c18409ae72de",
     "reference/compose": "f75aaf5446ae2869b50138183415a2858a425a69b03589c70fbb747ade351626",
-    "reference/contract": "348f75327a797c1227b94b6ba72aa36b606826b4af22de17147ea6d6f1c6f24d",
+    "reference/contract": "7fbe0ad5f05f44c6b41023d6a2c2133cd63759736db02f706663c8e3a6052c36",
     "reference/generate": "d00c82fe10d5358060c46c56eec69b834ca5e49d95e0f85744469050bdd38348",
     "reference/generated-recipe": "a6dac5a47404adc4533634807868380c39aab1ff1a30446406dd546286e37be3",
     "reference/html": "35d2b8b17383fc51100bbfde2d1719271463bec14731ef8d25f6505d41d95f7c",
@@ -24,14 +24,14 @@
     "src/icon_catalog.rs": "3805729b9ed03a31a5c5493b6683b21452eed8b80e5c7d445b1fcab32f95c07a",
     "src/icons.rs": "03ed6d09c944e54b204c3e3b30837c3d18fe93cfb9af95e43ccfe8e7f305f089",
     "src/theme.rs": "926bb1454aa948484cef77e835dc65fcb512818f25c7cbfd2117a208eec9acc4",
-    "src/views/components.rs": "c45a4cc157be1304f70aa47f8b61a296d7b527aa8b7cfe8ae729ecf866009a2a",
+    "src/views/components.rs": "990cd6817506cee17be66ba46ef617ae2b2d3a53f1dba018137ecffd6f1f7097",
     "src/views/tokens.rs": "bc26925034cca832078abd5525c788133d5be05fead1dee70bd28d7c580d9951",
     "vendor/button": "1d5c4d36bc2737e7a6e34f30e862fa57878ac3b2507465099d1a17aed2e78749",
     "vendor/button_icon": "c06691783cc32da565c3caf88cd895840225e44b952403c16e92427509df3758",
     "vendor/icon": "5eff4a7bf6e088c290f796da09511943a172d26b9851924e331a0a7adf1a671a",
     "vendor/spinner": "2382b14913ad80f0493b03e92047b876fe80eabf2aa2182230eaa39273f0dfef",
     "vendor/styled": "7dc2d4bef4bdbf980f18d40f1a1c3149e391771da8e86ceda97d4b028fdfde60",
-    "workspace-manifest": "4e4010ca0331efe03eb7749d88df3e1f953be29b38bd04b92e2ca2fe48ce55a7"
+    "workspace-manifest": "b5fc22524366b4fb1b8ce356ac5ed43345a95ed39f7de118483ee171c610bbff"
   },
   "fixture": {
     "viewport": {
