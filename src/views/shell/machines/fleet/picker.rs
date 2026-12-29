@@ -409,10 +409,14 @@ impl PickerView {
                 Page::List => self.dismiss(w, cx),
             },
             Action::Submit if self.valid(cx) => {
-                let op = match self.page {
-                    Page::Create => Repo::PickerCreate(self.value(cx), self.base.clone().unwrap()),
-                    Page::Remove => Repo::PickerRemove(self.review.clone().unwrap(), self.discard),
-                    Page::List => return,
+                let op = match (self.page, &self.base, &self.review) {
+                    (Page::Create, Some(base), _) => {
+                        Repo::PickerCreate(self.value(cx), base.clone())
+                    }
+                    (Page::Remove, _, Some(review)) => {
+                        Repo::PickerRemove(review.clone(), self.discard)
+                    }
+                    _ => return,
                 };
                 self.fetch(op, cx);
             }

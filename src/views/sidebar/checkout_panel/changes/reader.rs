@@ -381,7 +381,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<Sidebar>,
 ) -> AnyElement {
-    if reader.active.as_ref().is_none_or(|p| {
+    if reader.active.as_ref().is_some_and(|p| {
         p.path != path
             || p.rem != window.rem_size()
             || !Rc::ptr_eq(&p.patch, &patch) && p.patch != patch
@@ -389,10 +389,11 @@ pub(super) fn render(
         if let Some(page) = reader.active.take() {
             reader.places.insert(page.path.clone(), page.bookmark(cx));
         }
-        let bookmark = reader.places.remove(path).unwrap_or_default();
-        reader.active = Some(Page::new(path, patch, bookmark, window, cx));
     }
-    let page = reader.active.as_mut().unwrap();
+    let page = reader.active.get_or_insert_with(|| {
+        let bookmark = reader.places.remove(path).unwrap_or_default();
+        Page::new(path, patch, bookmark, window, cx)
+    });
     if std::mem::take(&mut reader.focus_on_open) {
         page.focus.focus(window, cx);
     }
