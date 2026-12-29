@@ -28,6 +28,23 @@ const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_DIRECTORY_ENTRIES: usize = 2000;
 const SOURCE_LINE_HEIGHT: f32 = 20.;
+const TREE_ROW_H: f32 = CONTROL_H + SPACE_XS;
+const TREE_HEADER_H: f32 = 42.;
+const TREE_STEP: f32 = 14.;
+const MAX_TREE_INDENT: usize = 7;
+
+/// Let the stem yield first, keeping a short distinguishing tail with the extension.
+/// Match web/files.js. A leading dot alone does not introduce an extension.
+fn filename_parts(name: &str) -> (&str, &str) {
+    let Some(dot) = name.rfind('.').filter(|&dot| dot > 0) else {
+        return (name, "");
+    };
+    let split = name[..dot]
+        .rfind('_')
+        .filter(|&i| i > 0 && name[i..].chars().count() <= 12)
+        .unwrap_or(dot);
+    name.split_at(split)
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct FileTarget {
@@ -669,6 +686,28 @@ impl FileBrowser {
             .as_ref()
             .is_some_and(|target| target.path == path);
         let (glyph, color) = file_icon(&path, directory, expanded);
+        let depth = entry.depth.min(MAX_TREE_INDENT);
+        let inset = SPACE_LG + depth as f32 * TREE_STEP;
+        let (stem, suffix) = if directory {
+            (name.as_str(), "")
+        } else {
+            filename_parts(&name)
+        };
+        let label = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .child(div().min_w_0().truncate().child(stem.to_owned()))
+            .when(!suffix.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(gpui::relative(0.7))
+                        .truncate()
+                        .child(suffix.to_owned()),
+                )
+            });
+        let full_name = name.clone();
         let row = header_control_frame(
             SharedString::from(format!("file-row-{}", path.display())),
             SharedString::from(name.clone()),
@@ -679,24 +718,43 @@ impl FileBrowser {
         .tab_index(0)
         .focus_visible(|s| s.bg(c::BG_HOVER()))
         .w_full()
-        .h(rpx(CONTROL_H))
-        .pl(rpx(SPACE_LG + entry.depth as f32 * SPACE_2XL))
+        .relative()
+        .h(rpx(TREE_ROW_H))
+        .pl(rpx(if directory {
+            inset
+        } else {
+            inset + ICON_SM + SPACE_MD
+        }))
         .pr(rpx(SPACE_LG))
-        .gap(rpx(SPACE_SM))
+        .gap(rpx(SPACE_MD))
+        .text_size(rpx(TEXT_SMALL))
+        .text_color(c::FG())
         .justify_start()
+        .tooltip(move |window, cx| {
+            super::components::tooltip(full_name.clone(), window).build(window, cx)
+        })
         .when(selected, |row| row.bg(c::BG_HOVER()))
-        .when(directory, |row| row.aria_expanded(expanded))
+        .when(selected || expanded, |row| {
+            row.font_weight(gpui::FontWeight::MEDIUM)
+        })
+        .children((0..depth).map(|level| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(rpx(SPACE_LG + ICON_SM / 2. + level as f32 * TREE_STEP))
+                .border_l_1()
+                .border_color(c::BORDER())
+        }))
+        .when(directory, |row| {
+            row.aria_expanded(expanded).child(icon(
+                if expanded { "chev-down" } else { "chev-right" },
+                ICON_SM,
+                c::FG_DIM(),
+            ))
+        })
         .child(icon(glyph, ICON_MD, color))
-        .child(
-            div().flex_1().min_w_0().truncate().child(
-                entry
-                    .path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
-        )
+        .child(label)
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
             mouse_focus.focus(window, cx);
         })
@@ -879,15 +937,17 @@ impl FileBrowser {
                             .flex_1()
                             .min_h_0()
                             .justify_start()
-                            .px(rpx(SPACE_LG))
-                            .py(rpx(SPACE_2XL))
-                            .gap(rpx(SPACE_XS))
+                            .pb(rpx(SPACE_2XL))
+                            .gap(rpx(SPACE_MD))
                             .overflow_hidden()
                             .child(
                                 div()
                                     .debug_selector(|| "file-explorer-checkout".into())
-                                    .px(rpx(SPACE_LG))
-                                    .pb(rpx(SPACE_LG))
+                                    .px(rpx(SPACE_3XL))
+                                    .h(rpx(TREE_HEADER_H))
+                                    .flex_shrink_0()
+                                    .border_b_1()
+                                    .border_color(c::BORDER_SOFT())
                                     .flex()
                                     .items_center()
                                     .gap(rpx(SPACE_SM))
@@ -906,6 +966,7 @@ impl FileBrowser {
                             .child(
                                 div()
                                     .id("file-explorer-scroll")
+                                    .px(rpx(SPACE_LG))
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
@@ -1217,6 +1278,23 @@ impl Render for FileBrowser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filenames_keep_distinguishing_endings() {
+        for (name, tail) in [
+            ("conversation_draft_restoration_focus.rs", "_focus.rs"),
+            ("conversation_draft_restoration_restart.rs", "_restart.rs"),
+            ("file.rs", ".rs"),
+            ("long_extremelylongsuffix.rs", ".rs"),
+            (".gitignore", ""),
+            ("README", ""),
+            ("文_件.txt", "_件.txt"),
+        ] {
+            let (stem, suffix) = filename_parts(name);
+            assert_eq!(suffix, tail);
+            assert_eq!(format!("{stem}{suffix}"), name);
+        }
+    }
+
     struct ExplorerFixture {
         browser: gpui::Entity<FileBrowser>,
         _observer: gpui::Subscription,

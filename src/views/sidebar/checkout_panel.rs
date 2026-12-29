@@ -335,21 +335,62 @@ impl Sidebar {
             None => "Changes".to_owned(),
         };
         // The section title also opens the complete diff. Category rows stay independent.
-        let mut changes_row = if inline {
-            let heading = match self.checkout_panel.frame {
-                Some(frame) if frame.width < pane::MIN_WIDTH => "Edits",
-                Some(frame) if frame.width < pane::DEFAULT_WIDTH => "Local edits",
+        let conversation = self.checkout_panel.frame.is_some() && !self.dashboard_open;
+        let stacked = conversation
+            && totals.is_some()
+            && self
+                .checkout_panel
+                .frame
+                .is_some_and(|frame| frame.width < pane::DEFAULT_WIDTH);
+        let changes_row = if inline {
+            let label = match self.checkout_panel.frame {
+                Some(frame) if !conversation && frame.width < pane::MIN_WIDTH => "Edits",
+                Some(frame) if !conversation && frame.width < pane::DEFAULT_WIDTH => "Local edits",
                 _ => "Local changes",
-            }
-            .to_owned();
-            checkout_section_link(
+            };
+            let title = checkout_link_title("checkout-changes", label.to_owned(), "diff");
+            let button = checkout_link_button(
                 "checkout-changes",
                 format!("View {changes_label}"),
-                heading,
-                "diff",
                 window,
                 cx,
-            )
+            );
+            let stats = totals.map(|(added, removed)| {
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_end()
+                    .gap(rpx(SPACE_SM))
+                    .when_some(summary, |stats, summary| {
+                        let count = match (conversation, summary.files) {
+                            (true, 1) => "1 file".to_owned(),
+                            (true, count) => format!("{count} files"),
+                            (false, count) => count.to_string(),
+                        };
+                        stats.child(
+                            div()
+                                .text_size(rpx(TEXT_MICRO))
+                                .debug_selector(|| "checkout-file-count".into())
+                                .text_color(if conversation { c::FG_DIM() } else { c::FG() })
+                                .child(count),
+                        )
+                    })
+                    .child(change_stat_counts(added, removed, stat_widths))
+            });
+            if stacked {
+                button.h(rpx(ROW_H + CARD_LINE_SM_H)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap(rpx(SPACE_XS))
+                        .child(title.flex_none().w_full())
+                        .children(stats),
+                )
+            } else {
+                button.child(title).children(stats)
+            }
         } else {
             checkout_loading_row(
                 "checkout-changes",
@@ -359,23 +400,11 @@ impl Sidebar {
                 window,
                 cx,
             )
+            .when_some(totals, |row, (added, removed)| {
+                row.child(change_stat_counts(added, removed, stat_widths))
+            })
         }
         .disabled(!enabled);
-        if let Some((added, removed)) = totals {
-            if inline {
-                if let Some(summary) = summary {
-                    changes_row = changes_row.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(rpx(TEXT_MICRO))
-                            .debug_selector(|| "checkout-file-count".into())
-                            .text_color(c::FG())
-                            .child(summary.files.to_string()),
-                    );
-                }
-            }
-            changes_row = changes_row.child(change_stat_counts(added, removed, stat_widths));
-        }
         #[cfg(all(test, target_os = "linux"))]
         let changes_row = changes_row.child({
             let bounds = self.checkout_panel.changes_bounds.clone();
@@ -1823,7 +1852,10 @@ impl Sidebar {
             card = card.child(pane::rule().my(rpx(SPACE_SM)));
         }
         if let Some(pr) = pr_section {
-            card = card.child(pr);
+            card = card.child(pr).when(
+                pane_state.is_some() && !self.dashboard_open && has_git,
+                |card| card.child(div().h(rpx(SPACE_LG)).flex_shrink_0()),
+            );
         }
         if has_git {
             card = card
@@ -2134,11 +2166,9 @@ pub(in crate::views) fn checkout_divider(id: &'static str) -> gpui::Stateful<gpu
         .my(rpx(SPACE_LG))
 }
 
-fn checkout_section_link(
+fn checkout_link_button(
     id: &'static str,
     accessible: String,
-    title: String,
-    glyph: &'static str,
     window: &Window,
     cx: &App,
 ) -> gpui_component::button::Button {
@@ -2150,26 +2180,29 @@ fn checkout_section_link(
         .h(rpx(ROW_H))
         .pl(rpx(SPACE_2XL))
         .pr(rpx(SPACE_SM))
+}
+
+fn checkout_link_title(id: &'static str, title: String, glyph: &'static str) -> gpui::Div {
+    div()
+        .flex()
+        .min_w_0()
+        .flex_1()
+        .items_center()
+        .gap(rpx(SPACE_SM))
+        .child(
+            div().w(rpx(ICON_LG)).flex_shrink_0().child(
+                icon(glyph, ICON_MD, c::FG_DIM()).debug_selector(move || format!("{id}-icon")),
+            ),
+        )
         .child(
             div()
-                .flex()
+                .debug_selector(move || format!("{id}-label"))
                 .min_w_0()
-                .flex_1()
-                .items_center()
-                .gap(rpx(SPACE_SM))
-                .child(div().w(rpx(ICON_LG)).flex_shrink_0().child(
-                    icon(glyph, ICON_MD, c::FG_DIM()).debug_selector(move || format!("{id}-icon")),
-                ))
-                .child(
-                    div()
-                        .debug_selector(move || format!("{id}-label"))
-                        .min_w_0()
-                        .truncate()
-                        .text_size(rpx(TEXT_SMALL))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(c::FG())
-                        .child(title),
-                ),
+                .truncate()
+                .text_size(rpx(TEXT_SMALL))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(c::FG())
+                .child(title),
         )
 }
 

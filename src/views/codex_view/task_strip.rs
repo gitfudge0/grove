@@ -507,9 +507,12 @@ impl SessionTasks {
             .items_start()
             .gap(rpx(SPACE_LG))
             .py(rpx(SPACE_LG))
+            .mx(-rpx(SPACE_LG))
+            .px(rpx(SPACE_LG))
             .rounded(rpx(RADIUS_CONTROL))
             .text_size(rpx(TEXT_BODY))
             .line_height(rpx(CARD_LINE_SM_H))
+            .when(current, |row| row.bg(c::BG_HOVER()))
             .text_color(if current { c::FG() } else { c::FG_DIM() })
             .child(
                 div()

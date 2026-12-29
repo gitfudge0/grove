@@ -512,21 +512,38 @@ try{
   await evaluate('document.getElementById("panel").close()')
   console.log('PASS categorized file totals and working diff')
   await evaluate('document.querySelector("#filesTab").click()')
-  await until('document.querySelector("#filesPage")?.innerText.includes("sample.txt")')
+  // The stem and suffix truncate independently, so innerText can include a newline.
+  const visibleFile=name=>until(`[...document.querySelectorAll('#filesPage .treeLabel')].some(label=>
+    label.textContent===${JSON.stringify(name)} && label.offsetWidth>0 &&
+    label.parentElement.getAttribute('aria-label')===label.textContent)`)
+  await visibleFile('sample.txt')
   assert(!await evaluate('document.querySelector("#filesPage").innerText.includes(".git")'))
   if(!network){
     const dir=join(project,'sources')
     mkdirSync(dir)
     for(let i=0;i<51;i++)writeFileSync(join(dir,'entry-'+i+'.txt'),'Entry '+i)
+    const longName='conversation_draft_restoration_restart.rs'
+    writeFileSync(join(dir,longName),'fixture')
+    writeFileSync(join(dir,'file_browser.rs'),'fixture')
     const source='<h1>Display as source</h1>\n'+'楓'.repeat(34000)+'\nLast line'
     writeFileSync(join(dir,'source.html'),source)
     writeFileSync(join(dir,'image.png'),readFileSync(join(root,'preview.png')))
     await until('!!document.querySelector(".treeRow[title=sources]")')
     await click('sources')
-    await until('document.querySelector("#filesPage").innerText.includes("source.html")')
+    await visibleFile('source.html')
+    await visibleFile(longName)
+    for(const [name,suffix] of [[longName,'_restart.rs'],['file_browser.rs','_browser.rs']]){
+      const bounds=await evaluate(`(()=>{
+        const row=document.querySelector(${JSON.stringify('[title="sources/'+name+'"]')})
+        const tail=row.querySelector('.treeTail')
+        return [tail.textContent,tail.scrollWidth<=tail.clientWidth,
+          tail.getBoundingClientRect().right<=row.getBoundingClientRect().right]
+      })()`)
+      assert.deepEqual(bounds,[suffix,true,true])
+    }
     await evaluate('document.querySelector(".treeRow[title=sources]").focus()')
     writeFileSync(join(dir,'added.txt'),'Changed outside the browser')
-    await until('document.querySelector("#filesPage").innerText.includes("added.txt")')
+    await visibleFile('added.txt')
     assert(await evaluate('document.activeElement.title==="sources" && document.activeElement.ariaExpanded==="true"'))
     await capture('web-expanded-directory')
     await click('source.html')

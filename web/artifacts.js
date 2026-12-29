@@ -19,10 +19,10 @@ function metadata(row){
     seconds<86400?Math.floor(seconds/3600)+'h ago':Math.floor(seconds/86400)+'d ago'
   return kind(row)+' · '+age
 }
-export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key,state,target,agents,ready,current}){
-  const page=$('artifactsPage'),plans=$('planShortcuts'),tab=$('artifactsTab')
+export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key,state,target,ready,current}){
+  const page=$('artifactsPage'),tab=$('artifactsTab')
   const preferences=new Map()
-  let active,stream=Promise.resolve(),pendingPlans
+  let active,stream=Promise.resolve()
   // The authenticated connection owns a single inventory cursor. A request
   // for a different session would also discard a partially read document.
   function transfer(read){
@@ -52,6 +52,7 @@ export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key
     return box
   }
   function collection(root,rows,prefs,open){
+    const session=root===page
     const filter=el('label',null,'outputFilter'),input=el('input'),results=el('div')
     input.type='search'
     input.placeholder='Filter session artifacts'
@@ -86,8 +87,14 @@ export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key
             control.dataset.output='open-'+row.id
             control.title='Open '+row.title+', version '+version+', in Grove'
             control.setAttribute('aria-label',control.title)
-            label.append(el('strong',row.title),el('small',(row!==latest?'Version '+version+' · ':'')+metadata(row)))
-            control.append(icon(glyph(row)),label)
+            if(session&&row!==latest){
+              control.append(icon('history'),el('strong',row.title),el('small','v'+version))
+            }else{
+              const prefix=row!==latest?'Version '+version+' · ':''
+              const suffix=session&&expanded&&count>1?' · Latest':''
+              label.append(el('strong',row.title),el('small',prefix+metadata(row)+suffix))
+              control.append(icon(glyph(row)),label)
+            }
             return control
           }
           const toggle=button('',()=>{
@@ -99,13 +106,15 @@ export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key
           toggle.title=(expanded?'Collapse':'Expand')+' details and versions of '+latest.title
           toggle.setAttribute('aria-label',toggle.title)
           toggle.setAttribute('aria-expanded',String(expanded))
+          if(session&&count>1)toggle.append('v'+count)
           toggle.append(icon(expanded?'chev-down':'chev-right'))
-          if(count>1)toggle.append(String(count))
+          if(!session&&count>1)toggle.append(String(count))
           line.append(action(latest,count),toggle)
           block.append(line)
           if(expanded){
             const detail=el('div',null,'outputDetails')
-            detail.append(el('p',latest.title),el('small','Version '+count+' · '+metadata(latest)))
+            if(session)detail.append(el('small',count>1?'Earlier versions':'Opens in Grove'))
+            else detail.append(el('p',latest.title),el('small','Version '+count+' · '+metadata(latest)))
             versions.slice(1).forEach((row,index)=>detail.append(action(row,count-index-1)))
             block.append(detail)
           }
@@ -125,16 +134,6 @@ export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key
     tab.classList.toggle('unseen',!!prefs.unread.size)
     tab.setAttribute('aria-label',prefs.unread.size?'Artifacts, new outputs':'Artifacts')
   }
-  function shortcuts(){
-    plans.replaceChildren()
-    if(!agents()||!active?.rows||!pendingPlans?.length)return
-    for(const [row] of groups(active.rows)){
-      if(!row.is_plan||!pendingPlans.includes(row.anchor))continue
-      const link=tool(row.title,'list',()=>openArtifact(row))
-      link.setAttribute('aria-label','Open plan '+row.title)
-      plans.append(link)
-    }
-  }
   function observe(s){
     if(!s.artifact_support||!s.conversation){
       if(active)reset()
@@ -149,11 +148,6 @@ export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key
       mark()
     }
     active.revision=revision
-    const pending=s.conversation.pending_plan_anchors
-    if(JSON.stringify(pendingPlans)!==JSON.stringify(pending)){
-      pendingPlans=pending
-      shortcuts()
-    }
   }
   function load(){
     const view=active
@@ -175,7 +169,6 @@ export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key
       view.loaded=revision
       view.rows=rows
       view.render()
-      shortcuts()
       mark()
       return rows
     }).catch(error=>{
@@ -235,10 +228,9 @@ export function setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key
     }
   }
   function reset(clear){
-    active=pendingPlans=null
+    active=null
     if(clear)preferences.clear()
     page.replaceChildren()
-    plans.replaceChildren()
     tab.classList.remove('unseen')
     tab.setAttribute('aria-label','Artifacts')
   }

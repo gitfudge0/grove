@@ -2,6 +2,14 @@
 // remote Markdown or HTML document is source text, never browser content.
 const maxEntries=2000,maxBytes=2*1024*1024
 const encoder=new TextEncoder()
+// Match native filename_parts. Let the stem truncate before the distinguishing tail.
+function filenameParts(name){
+  const dot=name.lastIndexOf('.')
+  if(dot<=0)return [name,'']
+  const part=name.lastIndexOf('_',dot)
+  const split=part>0&&Array.from(name.slice(part)).length<=12?part:dot
+  return [name.slice(0,split),name.slice(split)]
+}
 function nextPage({next},offset,count){
   if(next!=null&&(!count||next!==offset+count))throw Error('Invalid file page. Reopen Files to retry.')
   return next
@@ -88,8 +96,16 @@ export function setupFiles({$,el,icon,button,tool,key,target,browse,filename,pan
     const row=button('',()=>folder?toggle(!root.opened.has(path)):preview(path,row),'treeRow')
     row.style.setProperty('--depth',Math.min(depth,7))
     row.title=path
-    row.append(icon(folder?'folder':'file'),el('span',filename(path)))
-    if(!folder)return {row,folder}
+    const name=filename(path)
+    if(!folder){
+      const [stem,tail]=filenameParts(name),label=el('span',null,'treeLabel')
+      label.append(el('span',stem))
+      if(tail)label.append(el('span',tail,'treeTail'))
+      row.setAttribute('aria-label',name)
+      row.append(icon('file'),label)
+      return {row,folder}
+    }
+    row.append(el('span',name))
     const children=el('div')
     const dir=directory(path,children,depth+1)
     function toggle(open){
@@ -97,7 +113,7 @@ export function setupFiles({$,el,icon,button,tool,key,target,browse,filename,pan
       else root.opened.delete(path)
       children.hidden=!open
       row.setAttribute('aria-expanded',String(open))
-      row.firstChild.replaceWith(icon(open?'folder-open':'folder'))
+      row.replaceChildren(icon(open?'chev-down':'chev-right'),icon(open?'folder-open':'folder'),row.lastChild)
       if(open)dir.read()
     }
     row.onkeydown=event=>{

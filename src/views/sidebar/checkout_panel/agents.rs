@@ -4,7 +4,7 @@ use super::{
     c, checkout_action, checkout_row, icon, rpx, status_icon_sized, Agent, Selection, Sidebar,
 };
 use crate::views::tokens::{
-    ICON_MD, ICON_SM, SPACE_2XL, SPACE_LG, SPACE_SM, TEXT_BODY, TEXT_MICRO, TEXT_SMALL,
+    ICON_MD, SPACE_3XL, SPACE_LG, SPACE_SM, TEXT_BODY, TEXT_MICRO, TEXT_SMALL,
 };
 use gpui::prelude::{
     FluentBuilder, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -91,7 +91,7 @@ impl super::AgentDisclosure {
             .child(
                 div()
                     .h(rpx(AGENT_ROW_H))
-                    .px(rpx(SPACE_2XL))
+                    .px(rpx(SPACE_3XL))
                     .flex()
                     .items_center()
                     .text_size(rpx(TEXT_MICRO))
@@ -155,7 +155,7 @@ impl super::AgentDisclosure {
                 .icon_only()
                 .w_full()
                 .h(rpx(AGENT_ROW_H))
-                .px(rpx(SPACE_2XL))
+                .px(rpx(SPACE_3XL))
                 .child(
                     div()
                         .flex()
@@ -163,24 +163,18 @@ impl super::AgentDisclosure {
                         .gap(rpx(SPACE_SM))
                         .w_full()
                         .min_w_0()
-                        .text_size(rpx(TEXT_MICRO))
+                        .text_size(rpx(TEXT_SMALL))
                         .text_color(c::FG_DIM())
-                        .child(icon("chev-down", ICON_SM, c::FG_DIM()).when(
-                            show_previous,
-                            |glyph| {
-                                glyph.with_transformation(gpui::Transformation::rotate(
-                                    gpui::percentage(0.5),
-                                ))
+                        .child(icon(
+                            if show_previous {
+                                "chev-down"
+                            } else {
+                                "chev-right"
                             },
+                            ICON_MD,
+                            c::FG_DIM(),
                         ))
-                        .child(format!("Previous agents ({})", previous.len()))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(rpx(SPACE_LG))
-                                .border_t_1()
-                                .border_color(c::BORDER_SOFT()),
-                        ),
+                        .child(format!("Previous agents ({})", previous.len())),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     change(
@@ -351,18 +345,21 @@ pub(in crate::views) fn checkout_agent_row(
         .focus_visible(|style| style.bg(c::BG_HOVER()))
         .hover(|style| style.text_color(c::FG()))
         .aria_label(detail.clone())
-        .px(rpx(SPACE_2XL))
+        .px(rpx(SPACE_3XL))
         .py(rpx(SPACE_SM))
         .flex()
         .items_center()
-        .gap(rpx(SPACE_SM))
+        .gap(rpx(SPACE_LG))
         .min_w_0()
         .text_size(rpx(TEXT_BODY))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(c::FG_DIM())
         .line_height(rpx(AGENT_LINE_H))
         .child(
-            crate::views::components::description_icon(icon(provider, ICON_SM, c::FG()))
+            div()
+                .size(rpx(ICON_MD))
+                .flex_shrink_0()
+                .child(icon(provider, ICON_MD, c::FG()))
                 .debug_selector(move || format!("checkout-agent-glyph-{glyph_id}")),
         )
         .child(
@@ -405,6 +402,9 @@ pub(in crate::views) fn checkout_agent_row(
                                     ICON_MD,
                                     cx,
                                 ))
+                                .text_color(
+                                    crate::views::status::session_kind(presentation.status).color(),
+                                )
                                 .child(presentation.status),
                         ),
                 )

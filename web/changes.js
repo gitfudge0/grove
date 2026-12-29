@@ -15,7 +15,11 @@ export function checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,d
   const expanded=new Set()
   function totals(row,items,count=true){
     const sum=field=>items.reduce((n,f)=>n+(f[field]||0),0)
-    if(count)row.append(el('span',items.length,'fileCount'))
+    if(count){
+      const label=row===summary&&panel.classList.contains('conversationChanges')?
+        items.length+(items.length===1?' file':' files'):items.length
+      row.append(el('span',label,'fileCount'))
+    }
     const added=sum('added'),removed=sum('removed')
     row.append(el('span',added?'+'+added:'','additions'),el('span',removed?'−'+removed:'','deletions'))
     return row
@@ -162,7 +166,7 @@ export function checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,d
     const {project,checkout:path,session}=target()
     const scripts=state.project_scripts?.[project]||[]
     const name=state.checkouts[project]?.find(([p])=>p===path)?.[1]||state.session_cards[session]?.branch||'Commit history'
-    const next=JSON.stringify([name,scripts,!!state.conversation])
+    const next=JSON.stringify([name,scripts,!!state.conversation,!!session])
     if(next===stamp)return
     stamp=next
     function section(...items){
@@ -170,8 +174,14 @@ export function checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,d
       block.append(...items)
       return block
     }
-    const shortcuts=[section(tool('Terminal','terminal',launch),tool('Worktrees','across-worktrees',worktrees))]
-    if(scripts.length)shortcuts.push(section(el('strong','Scripts'),...scripts.map(([id,name])=>tool(name,'play',()=>script(id,name)))))
+    panel.classList.toggle('conversationChanges',!!session)
+    const launchers=[tool('Terminal','terminal',launch),tool('Worktrees','across-worktrees',worktrees)]
+    const shortcuts=[session?section(el('strong','Tools'),...launchers):section(...launchers)]
+    if(scripts.length){
+      const actions=[el('strong','Scripts'),...scripts.map(([id,name])=>tool(name,'play',()=>script(id,name)))]
+      if(session)shortcuts[0].append(...actions)
+      else shortcuts.push(section(...actions))
+    }
     branch.replaceChildren(icon('git-branch'),el('span',name))
     branch.title='View commit history for '+name
     const title=el('div',null,'branchLine')
@@ -183,7 +193,13 @@ export function checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,d
       local.append(overflow('local'))
       pull.append(overflow('pr'))
     }
-    const blocks=[section(title),section(local,status,categories),section(pull),section(tool('Git actions','chev-right',checkout))]
+    const git=tool('Git actions',session?'git':'chev-right',checkout)
+    const blocks=[section(title),section(local,status,categories)]
+    if(session){
+      git.className='gitActions'
+      git.append(icon('chev-right'))
+      blocks.push(section(pull,git))
+    }else blocks.push(section(pull),section(git))
     panel.replaceChildren(...(session?[...blocks,...shortcuts]:[...shortcuts,...blocks]))
     refresh()
   }

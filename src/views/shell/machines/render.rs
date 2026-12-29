@@ -355,11 +355,9 @@ impl Render for Machines {
                 let tasks = active
                     .view
                     .update(cx, crate::views::codex_view::CodexView::session_tasks);
-                let plan = self.render_session_plan(w, cx);
                 pane::stack()
                     .min_h_full()
                     .child(tasks)
-                    .children(plan)
                     .children(agents)
                     .child(div().flex_1())
                     .when(session_details, |d| d.child(self.session_details(w, cx)))

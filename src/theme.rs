@@ -352,12 +352,12 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 /// Ordered commit-density colors on the card surface. Resolve every frame so
 /// switching themes updates every cell and its legend together.
 pub fn CONTRIBUTION_HEATMAP() -> [Hsla; 5] {
-    contribution_heatmap(FIELD_FILL().into(), BLUE().into(), FG().into()).map(Into::into)
+    contribution_heatmap(FIELD_FILL().into(), GREEN().into(), FG().into()).map(Into::into)
 }
 
-fn contribution_heatmap(surface: Rgba, info: Rgba, foreground: Rgba) -> [Rgba; 5] {
+fn contribution_heatmap(surface: Rgba, accent: Rgba, foreground: Rgba) -> [Rgba; 5] {
     let empty = mix(surface, foreground, 0.06);
-    let mut endpoint = mix(info, foreground, 0.65);
+    let mut endpoint = accent;
     if contrast(empty, endpoint) < 7.0 {
         // Some light palettes deliberately use a soft foreground. Extend the
         // activity hue toward the higher-contrast neutral instead of allowing
@@ -369,10 +369,10 @@ fn contribution_heatmap(surface: Rgba, info: Rgba, foreground: Rgba) -> [Rgba; 5
         } else {
             white
         };
-        let mut amount = 0.65;
+        let mut amount = 0.0;
         while contrast(empty, endpoint) < 7.0 && amount < 1.0 {
             amount = (amount + 0.05_f32).min(1.0);
-            endpoint = mix(info, pole, amount);
+            endpoint = mix(accent, pole, amount);
         }
     }
     let max = contrast(empty, endpoint);
@@ -1106,7 +1106,7 @@ mod tests {
             let chrome = ResolvedChrome::from_theme(&item.terminal());
             let colors = contribution_heatmap(
                 chrome.color(ChromeRole::Field).into(),
-                chrome.color(ChromeRole::Info).into(),
+                chrome.color(ChromeRole::Success).into(),
                 chrome.color(ChromeRole::Foreground).into(),
             );
             let contrasts = colors.map(|color| contrast(colors[0], color));

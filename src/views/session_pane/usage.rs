@@ -54,7 +54,7 @@ pub(crate) fn occupancy(usage: provider::ContextUsage) -> Div {
     let color = if usage.percent() >= WARNING_PERCENT {
         c::AMBER()
     } else {
-        c::FG_DIM()
+        c::BLUE()
     };
     let meter = div()
         .id("session-context-meter")

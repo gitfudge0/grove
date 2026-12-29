@@ -96,6 +96,7 @@ impl Sidebar {
             || icon("refresh", ICON_SM, c::FG_DIM()).into_any_element(),
             |f| super::action_feedback::mark("contribution-refresh-mark", f, ICON_SM, cx),
         );
+        let conversation = self.checkout_panel.frame.is_some() && !self.dashboard_open;
         let mut card = div()
             .id("commit-activity")
             .debug_selector(|| "commit-activity".into())
@@ -119,7 +120,7 @@ impl Sidebar {
                             header.child(div().id("contribution-account-scope").debug_selector(|| "contribution-account".into())
                                 .text_size(rpx(TEXT_MICRO)).text_color(c::FG_DIM()).truncate()
                                 .tooltip(|window, cx| tooltip("Account-wide GitHub contributions for the last four months in your local timezone. GitHub contribution rules and account access apply.", window).build(window, cx))
-                                .child(format!("@{}", activity.login)))
+                                .child(if conversation { format!("@{} · All repositories", activity.login) } else { format!("@{}", activity.login) }))
                         }))
                     .child(
                         form_action(

@@ -2,7 +2,6 @@
 use super::*;
 use crate::remote::artifacts::{Reply, Request as Read, Row, MAX_BYTES};
 use crate::views::{
-    components::transcript_action,
     inline_html::RemoteHandoff,
     session_pane::{
         self as pane,
@@ -666,62 +665,6 @@ impl Machines {
             );
         }
         Some(outputs)
-    }
-
-    /// An actionable plan can also be reached from Session. All prior versions
-    /// remain in Artifacts. The host decides which actions the opened plan grants.
-    pub(super) fn render_session_plan(
-        &self,
-        w: &Window,
-        cx: &Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        if !self.artifacts_available()
-            || matches!(self.artifacts.pending, Some((_, Read::List { .. })))
-        {
-            return None;
-        }
-        let pending = &self.state.conversation.as_ref()?.pending_plan_anchors;
-        if self.access < Access::Agents || pending.is_empty() {
-            return None;
-        }
-        let mut plans = self
-            .artifacts
-            .rows
-            .chunk_by(|a, b| a.group == b.group)
-            .map(|versions| &versions[0])
-            .filter(|row| row.is_plan && row.anchor.as_ref().is_some_and(|a| pending.contains(a)))
-            .peekable();
-        plans.peek()?;
-        let mut section = render::checkout_body();
-        for plan in plans {
-            let open = self.output_action();
-            let id = plan.id.clone();
-            section = section.child(
-                transcript_action(
-                    format!("remote-plan-{id}"),
-                    format!("Open plan {}", plan.title),
-                    false,
-                    w,
-                    cx,
-                )
-                .icon_only()
-                .justify_start()
-                .w_full()
-                .min_w_0()
-                .gap(rpx(SPACE_LG))
-                .child(crate::icons::icon("list", ICON_MD, c::FG_DIM()).flex_shrink_0())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(c::FG())
-                        .child(plan.title.clone()),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| open(this, &id, window, cx))),
-            );
-        }
-        Some(section.into_any_element())
     }
 }
 

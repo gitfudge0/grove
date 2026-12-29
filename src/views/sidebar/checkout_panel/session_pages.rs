@@ -197,15 +197,11 @@ impl Sidebar {
             .codex_views
             .get(&id)
             .map(|view| view.update(cx, crate::views::codex_view::CodexView::session_tasks));
-        let plan = self.render_checkout_plan(w, cx);
         let agents = self.render_checkout_agents(w, cx);
         let usage = self.render_context_panel(w, cx);
         pane::stack()
             .min_h_full()
             .children(tasks)
-            .when_some(plan, |section, plan| {
-                section.child(pane::rule()).child(plan)
-            })
             .when_some(agents, |section, agents| {
                 section
                     .child(pane::rule().debug_selector(|| "checkout-agents-divider".into()))

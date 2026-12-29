@@ -54,7 +54,7 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     const stamp=JSON.stringify([provider,u,details,identity,age,windows])
     if(stamp===contextStamp)return
     contextStamp=stamp
-    model.replaceChildren(icon(provider.toLowerCase()),el('span',identity))
+    model.replaceChildren(icon(provider.toLowerCase()),el('span',identity===provider?identity:provider+' · '+identity))
     if(age)model.append(el('small','Measured '+age))
     percent.hidden=meter.hidden=!u?.window
     if(u?.window){
@@ -114,7 +114,7 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     more.replaceChildren(icon('plus'),disclosure.all?'Show fewer':'Show '+(active.length-limit)+' more')
     history.hidden=!previous.length
     history.setAttribute('aria-expanded',String(!!disclosure.previous))
-    history.replaceChildren(icon(disclosure.previous?'chev-up':'chev-down'),'Previous agents ('+previous.length+')')
+    history.replaceChildren(icon(disclosure.previous?'chev-down':'chev-right'),'Previous agents ('+previous.length+')')
   }
   const peek=el('section',null,'agentPeek')
   peek.popover='manual'

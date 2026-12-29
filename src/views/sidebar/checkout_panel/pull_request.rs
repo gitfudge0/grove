@@ -170,14 +170,17 @@ impl Sidebar {
                 );
                 let single = self.checkout_panel.frame.is_some();
                 let link = if single {
-                    super::checkout_section_link(
+                    super::checkout_link_button(
                         "checkout-pr",
                         format!("Open pull request {title}"),
-                        format!("PR {title}"),
-                        "git-pull-request",
                         window,
                         cx,
                     )
+                    .child(super::checkout_link_title(
+                        "checkout-pr",
+                        format!("PR {title}"),
+                        "git-pull-request",
+                    ))
                 } else {
                     checkout_row("checkout-pr", title.clone(), "git-pull-request", window, cx)
                 }

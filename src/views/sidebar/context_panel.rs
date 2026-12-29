@@ -206,35 +206,14 @@ impl Sidebar {
             .w_full()
             .items_center()
             .gap(rpx(SPACE_LG))
-            .child(
-                icon(
-                    state.saved.provider.agent().icon_name(),
-                    ICON_MD,
-                    c::FG_DIM(),
-                )
-                .flex_shrink_0(),
-            )
+            .child(icon("chart-pie", ICON_MD, c::FG_DIM()).flex_shrink_0())
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
-                    .text_size(rpx(TEXT_BODY))
+                    .text_size(rpx(TEXT_SMALL))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(title),
             );
-        if let Some(usage) = usage {
-            header = header.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(rpx(TEXT_SMALL))
-                    .text_color(if usage.percent() >= WARNING_PERCENT {
-                        c::AMBER()
-                    } else {
-                        c::FG_DIM()
-                    })
-                    .child(format!("{}% used", usage.percent())),
-            );
-        }
         if state.saved.provider == Provider::Claude {
             let owner = format!("context-{}-{:?}", id.raw(), session.entity_id());
             let previous = self.context_panel.feedback.get(&owner, "context");
@@ -302,6 +281,20 @@ impl Sidebar {
                     })),
             );
         }
+        if let Some(usage) = usage {
+            header = header.child(
+                div()
+                    .ml_auto()
+                    .flex_shrink_0()
+                    .text_size(rpx(TEXT_SMALL))
+                    .text_color(if usage.percent() >= WARNING_PERCENT {
+                        c::AMBER()
+                    } else {
+                        c::FG()
+                    })
+                    .child(format!("{}% used", usage.percent())),
+            );
+        }
         panel = panel.child(header);
         let source = match details.map(|details| details.source) {
             Some(ContextMeasurement::Estimate) => "Estimated breakdown",
@@ -324,6 +317,25 @@ impl Sidebar {
         if !provenance.is_empty() {
             let _ = write!(identity, " · {provenance}");
         }
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(rpx(SPACE_LG))
+                .child(
+                    icon(
+                        state.saved.provider.agent().icon_name(),
+                        ICON_MD,
+                        c::FG_DIM(),
+                    )
+                    .flex_shrink_0(),
+                )
+                .child(
+                    text(identity)
+                        .debug_selector(|| "session-context-identity".into())
+                        .min_w_0(),
+                ),
+        );
         if let Some(usage) = usage {
             panel = panel.child(usage::occupancy(usage));
         } else {
@@ -331,11 +343,6 @@ impl Sidebar {
                 "Usage has not been reported yet. Instructions and tools also take space.",
             ));
         }
-        panel = panel.child(
-            text(identity)
-                .debug_selector(|| "session-context-identity".into())
-                .min_w_0(),
-        );
         if state.compacting {
             panel = panel.child(text(
                 "Summarizing older conversation. Waiting for a new measurement.",
@@ -673,7 +680,7 @@ mod tests {
             let heading = cx.debug_bounds("session-context-header").unwrap();
             let meter = cx.debug_bounds("session-context-meter").unwrap();
             let identity = cx.debug_bounds("session-context-identity").unwrap();
-            assert!(heading.bottom() <= meter.top() && meter.bottom() <= identity.top());
+            assert!(heading.bottom() <= identity.top() && identity.bottom() <= meter.top());
             assert_eq!(heading.left(), meter.left());
             assert_eq!(heading.right(), meter.right());
         };

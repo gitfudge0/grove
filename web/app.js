@@ -876,7 +876,7 @@ const changes=checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,dif
 views.set('changes',changes)
 const sessionPane=setupSessionPane({$,el,icon,agents,full,storage,key,target:()=>target,agentPanel,views})
 const workflow=setupWorkflow({$,el,button,panelAction,agents,full,key,mutate,returnToConversation:sessionPane.revealConversation})
-const artifacts=setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key,state:()=>state,target:()=>target,agents,
+const artifacts=setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key,state:()=>state,target:()=>target,
   ready:()=>ready,current:n=>n===paneVersion&&$('panel').open})
 views.set('artifacts',artifacts)
 views.set('files',setupFiles({$,el,icon,button,tool,key,target:()=>target,browse,filename,pane:sessionPane,ready:()=>ready}))

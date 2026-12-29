@@ -340,7 +340,7 @@ fn hidden_header_reacts_to_in_place_task_transitions(cx: &mut gpui::TestAppConte
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
-fn changes_uses_one_row_for_each_summary_and_one_files_target(cx: &mut gpui::TestAppContext) {
+fn changes_keeps_one_link_per_summary_and_stacks_counts_when_narrow(cx: &mut gpui::TestAppContext) {
     let repo = checkout();
     let path = repo.path().to_str().unwrap();
     fs_err::write(repo.path().join("README.md"), "A change").unwrap();
@@ -374,6 +374,13 @@ fn changes_uses_one_row_for_each_summary_and_one_files_target(cx: &mut gpui::Tes
             assert_eq!(title.center().y, link.center().y);
             assert_eq!(link.center().y, menu.center().y);
             assert!(link.right() <= menu.left());
+        }
+        let label = bounds(cx, "checkout-changes-label");
+        let count = bounds(cx, "checkout-file-count");
+        if width < pane::DEFAULT_WIDTH {
+            assert!(label.bottom() <= count.top(), "{label:?} {count:?}");
+        } else {
+            assert!(label.right() <= count.left(), "{label:?} {count:?}");
         }
         assert!(cx.debug_bounds("checkout-files").is_none());
         assert!(cx.debug_bounds("checkout-tools").is_none());
@@ -658,10 +665,44 @@ fn local_pane_native_snapshots() {
     assert!(!config.exists());
     fs_err::create_dir_all(&config).unwrap();
     let repo = checkout();
-    fs_err::create_dir(repo.path().join("src")).unwrap();
-    for name in ["Cargo.toml", "README.md", "src/main.rs"] {
+    let panel = "src/views/sidebar/checkout_panel";
+    let tests = repo.path().join(panel).join("tests");
+    for dir in [
+        "assets",
+        "crates",
+        "product",
+        "src/remote",
+        "src/views/components",
+        "src/views/file_browser",
+        "web",
+    ] {
+        fs_err::create_dir_all(repo.path().join(dir)).unwrap();
+    }
+    for dir in ["artifacts", "changes", "tests"] {
+        fs_err::create_dir_all(repo.path().join(panel).join(dir)).unwrap();
+    }
+    for name in [
+        "Cargo.toml",
+        "README.md",
+        "src/main.rs",
+        "src/views/file_browser.rs",
+        "src/views/sidebar.rs",
+        "src/views/sidebar/checkout_panel.rs",
+        "src/views/sidebar/files.rs",
+    ] {
         fs_err::write(repo.path().join(name), "").unwrap();
     }
+    for name in [
+        "agents.rs",
+        "artifacts.rs",
+        "changes.rs",
+        "session_pages.rs",
+    ] {
+        fs_err::write(repo.path().join(panel).join(name), "").unwrap();
+    }
+    let selected = tests.join("conversation_draft_restoration_restart.rs");
+    fs_err::write(&selected, "").unwrap();
+    fs_err::write(tests.join("conversation_draft_restoration_focus.rs"), "").unwrap();
     let git = checkout_git::inspect(repo.path()).unwrap();
     let path = repo.path().to_str().unwrap();
     let summary = ChangeSummary {
@@ -778,6 +819,7 @@ fn local_pane_native_snapshots() {
             "minimum",
             "maximum",
             "files",
+            "files-minimum",
             "chat",
             "closed",
             "home-closed",
@@ -785,6 +827,9 @@ fn local_pane_native_snapshots() {
             "home-pr-open",
             "home-files",
         ] {
+            if state == "files-minimum" && label != "desktop" {
+                continue;
+            }
             if label == "live-task" && !matches!(state, "session" | "changes") {
                 break;
             }
@@ -835,8 +880,27 @@ fn local_pane_native_snapshots() {
                         "home-files" | "files" => {
                             side.checkout_panel.pane_width = None;
                             side.toggle_files(w, cx);
+                            if label == "desktop" && state == "files" {
+                                let id = side.pane_session(cx).unwrap();
+                                let browser = side.codex_views[&id].read(cx).file_browser.clone();
+                                browser.update(cx, |browser, cx| {
+                                    browser.open(
+                                        crate::views::file_browser::FileTarget {
+                                            path: selected.clone(),
+                                            line: None,
+                                            transcript_link: false,
+                                        },
+                                        w,
+                                        cx,
+                                    )
+                                });
+                            }
                         }
-                        "chat" => side.toggle_side_chat(w, cx),
+                        "files-minimum" => side.checkout_panel.pane_width = Some(pane::MIN_WIDTH),
+                        "chat" => {
+                            side.checkout_panel.pane_width = None;
+                            side.toggle_side_chat(w, cx);
+                        }
                         "closed" => {
                             side.toggle_side_chat(w, cx);
                             side.toggle_session_panel(w, cx);

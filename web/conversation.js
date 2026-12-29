@@ -115,7 +115,7 @@ export function tasks(row,phase,jump,disclosure={}){
   fill.style.width=100*done/plan.length+'%'
   meter.append(fill)
   if(done===plan.length)meter.classList.add('complete')
-  header.append(icon('chev-right'),node('span','Tasks'),node('span',done+'/'+plan.length,'task-count'),meter)
+  header.append(icon('chev-right'),node('span','Tasks'),node('span',done+(jump?' of ':'/')+plan.length,'task-count'),meter)
   list.append(header)
   if(row.explanation)list.append(node('p',row.explanation))
   // Only fold a continuous prefix, keeping out-of-order completions in context.

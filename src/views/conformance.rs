@@ -554,14 +554,15 @@ fn disclosure_buttons_keep_icons_before_their_labels() {
             "src/views/sidebar/checkout_panel/agents.rs",
             "\"checkout-agents-previous\",",
             ".on_click(",
-            ".child(icon(\"chev-down\"",
-            ".child(format!(\"Previous agents",
+            r#".child(icon(ifshow_previous{"chev-down"}else{"chev-right"}"#,
+            ".child(format!(\"Previousagents",
         ),
     ] {
         let text = source(file);
         let button = text.split_once(start).unwrap().1.split_once(end).unwrap().0;
+        let compact: String = button.chars().filter(|ch| !ch.is_whitespace()).collect();
         assert!(
-            button.find(icon).unwrap() < button.find(label).unwrap(),
+            compact.find(icon).unwrap() < compact.find(label).unwrap(),
             "{file}: disclosure icon must precede label"
         );
         assert!(

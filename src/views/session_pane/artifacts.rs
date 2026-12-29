@@ -13,12 +13,9 @@ use gpui_component::{
 use grove_core::artifacts::FileOpening;
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
-const TILE: f32 = CONTROL_H + SPACE_LG;
+const FILTER_HEIGHT: f32 = CONTROL_H + SPACE_LG;
 const FILTER: &str = "Filter session artifacts";
-const SECTION_TOP: f32 = 13.;
-const SECTION_BOTTOM: f32 = 14.;
 const TITLE_LINE: f32 = 18.;
-const TILE_GAP: f32 = 9.;
 
 #[derive(Clone, Default)]
 pub(crate) struct OutputState(Rc<RefCell<Preferences>>);
@@ -61,14 +58,23 @@ impl Revision<'_> {
         }
     }
 
-    fn metadata(&self) -> String {
+    fn metadata(&self, latest: bool) -> String {
+        let mut label = self.kind.to_owned();
         if self.stale {
-            format!("{} · Source changed", self.kind)
+            label.push_str(" · Source changed");
         } else if self.updated_at > 0 {
-            format!("{} · {}", self.kind, relative_message_time(self.updated_at))
-        } else {
-            self.kind.to_owned()
+            label.push_str(" · ");
+            label.push_str(&relative_message_time(self.updated_at));
         }
+        match self.file {
+            Some(FileOpening::Browser) => label.push_str(" · Browser"),
+            Some(FileOpening::External) => label.push_str(" · External app"),
+            _ => {}
+        }
+        if latest {
+            label.push_str(" · Latest");
+        }
+        label
     }
 
     fn matches(&self, query: &str) -> bool {
@@ -138,10 +144,7 @@ pub(crate) fn empty(glyph: &'static str, title: &'static str, body: &'static str
 }
 
 fn section() -> Div {
-    super::stack()
-        .px(rpx(SPACE_3XL))
-        .pt(rpx(SECTION_TOP))
-        .pb(rpx(SECTION_BOTTOM))
+    super::stack().px(rpx(SPACE_3XL)).py(rpx(SPACE_2XL))
 }
 
 impl OutputState {
@@ -194,7 +197,7 @@ impl OutputState {
         let focused = focus.is_focused(window);
         let field = components::search_field_well(focused)
             .debug_selector(|| "checkout-artifact-filter".into())
-            .h(rpx(TILE))
+            .h(rpx(FILTER_HEIGHT))
             .px(rpx(SPACE_LG))
             .gap(rpx(SPACE_SM))
             .when(focused, |field| field.border_color(c::BORDER_STRONG()))
@@ -250,7 +253,7 @@ impl OutputState {
             .debug_selector(|| "checkout-artifacts".into())
             .text_size(rpx(TEXT_BODY))
             .text_color(c::FG())
-            .child(section().child(field));
+            .child(section().pb_0().child(field));
 
         let (files, documents): (Vec<_>, Vec<_>) = rows
             .chunk_by(|a, b| a.group == b.group)
@@ -278,22 +281,19 @@ impl OutputState {
                         .items_center()
                         .justify_between()
                         .h(rpx(CONTROL_H + SPACE_XS))
-                        .mb(rpx(SPACE_MD))
+                        .mb(rpx(SPACE_SM))
+                        .text_size(rpx(TEXT_SMALL))
                         .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
                         .child(
                             div()
                                 .text_color(c::FG_DIM())
-                                .text_size(rpx(TEXT_SMALL))
+                                .text_size(rpx(TEXT_MICRO))
                                 .child(groups.len().to_string()),
                         ),
                 );
             divided = true;
-            let mut row_rule = false;
             for (position, versions) in groups {
-                let item = self.history(position, versions, cx, open.clone());
-                section = section
-                    .child(item.when(row_rule, |d| d.border_t_1().border_color(c::BORDER_SOFT())));
-                row_rule = !self.0.borrow().expanded.contains(versions[0].group);
+                section = section.child(self.history(position, versions, cx, open.clone()));
             }
             page = page.child(section);
         }
@@ -321,14 +321,14 @@ impl OutputState {
         .aria_expanded(expanded)
         .w_auto()
         .min_w(rpx(CONTROL_H))
-        .px(rpx(SPACE_SM))
         .gap(rpx(SPACE_SM))
+        .text_size(rpx(TEXT_MICRO))
+        .when(count > 1, |d| d.child(format!("v{count}")))
         .child(icon(
             if expanded { "chev-down" } else { "chev-right" },
             ICON_SM,
             c::FG_DIM(),
         ))
-        .when(count > 1, |d| d.child(count.to_string()))
         .on_click(cx.listener(move |_, _, _, cx| {
             output.toggle(&group);
             cx.notify();
@@ -338,10 +338,14 @@ impl OutputState {
             .debug_selector(|| "checkout-artifact-row".into())
             .flex_1()
             .h_auto()
-            .gap(rpx(TILE_GAP))
+            .items_start()
             .child(
-                components::description_icon(icon(latest.glyph(), ICON_LG, c::FG_DIM()))
-                    .size(rpx(TILE)),
+                div()
+                    .h(rpx(TITLE_LINE))
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .child(icon(latest.glyph(), ICON_MD, c::FG_DIM())),
             )
             .child(
                 div()
@@ -352,7 +356,8 @@ impl OutputState {
                     .gap(rpx(SPACE_XS))
                     .child(
                         div()
-                            .truncate()
+                            .whitespace_normal()
+                            .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
                             .debug_selector(move || format!("checkout-artifact-title-{position}"))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .line_height(rpx(TITLE_LINE))
@@ -360,11 +365,15 @@ impl OutputState {
                     )
                     .child(
                         div()
-                            .truncate()
+                            .whitespace_normal()
                             .text_size(rpx(TEXT_MICRO))
                             .line_height(rpx(SPACE_3XL))
-                            .text_color(c::FG_DIM())
-                            .child(latest.metadata()),
+                            .text_color(if latest.stale {
+                                c::AMBER()
+                            } else {
+                                c::FG_DIM()
+                            })
+                            .child(latest.metadata(expanded && count > 1)),
                     ),
             )
             .when(
@@ -388,15 +397,10 @@ impl OutputState {
                     .child(toggle),
             );
         if expanded {
-            let prefix = if count > 1 {
-                format!("Latest · v{count} · ")
-            } else {
-                String::new()
-            };
             let mut details = div()
-                .ml(rpx(TILE / 2.))
+                .ml(rpx(ICON_MD / 2.))
                 .pl(rpx(SPACE_2XL + SPACE_XS))
-                .mt(rpx(SPACE_LG))
+                .mt(rpx(SPACE_SM))
                 .min_w_0()
                 .border_l_1()
                 .border_color(c::BORDER_SOFT())
@@ -405,8 +409,11 @@ impl OutputState {
                 .child(
                     div()
                         .py(rpx(SPACE_SM))
-                        .child(format!("{prefix}Opens in {}", latest.destination())),
-                );
+                        .child(format!("Opens in {}", latest.destination())),
+                )
+                .when(count > 1, |d| {
+                    d.child(div().py(rpx(SPACE_XS)).child("Earlier versions"))
+                });
             for (offset, version) in versions.iter().enumerate().skip(1) {
                 let number = count - offset;
                 details = details.child(
@@ -414,13 +421,16 @@ impl OutputState {
                         .action(number, cx, open.clone())
                         .debug_selector(|| "checkout-artifact-version".into())
                         .text_size(rpx(TEXT_SMALL))
-                        .h(rpx(CONTROL_H + SPACE_XS))
+                        .h_auto()
+                        .min_h(rpx(CONTROL_H + SPACE_SM))
+                        .gap(rpx(SPACE_MD))
                         .child(icon("history", ICON_SM, c::FG_DIM()).flex_shrink_0())
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
+                                .whitespace_normal()
+                                .py(rpx(SPACE_SM))
                                 .child(version.title.to_owned()),
                         )
                         .child(
@@ -446,6 +456,24 @@ impl OutputState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_distinguishes_latest_external_and_stale_outputs() {
+        let mut row = Revision {
+            id: "html",
+            group: "doc",
+            title: "Draft",
+            kind: "HTML",
+            updated_at: 0,
+            file: Some(FileOpening::Browser),
+            stale: false,
+        };
+        assert_eq!(row.metadata(true), "HTML · Browser · Latest");
+        row.file = None;
+        row.kind = "Review";
+        row.stale = true;
+        assert_eq!(row.metadata(false), "Review · Source changed");
+    }
 
     #[test]
     fn badge_tracks_unseen_identities_within_the_owning_session() {

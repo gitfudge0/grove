@@ -1,7 +1,7 @@
 // Mirror session_pane::Frame and Navigation. Keep each page mounted while a
 // conversation is open. A tool can return to the last page without replacing it.
 const destinations=[
-  ['session','Session','list'],['changes','Changes','git-branch'],
+  ['session','Session','list'],['changes','Changes','diff'],
   ['artifacts','Artifacts','gallery'],['files','Files','folder'],['chat','Side chat','message-circle']
 ]
 const tool=id=>id==='chat'||id==='files'

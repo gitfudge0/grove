@@ -1138,7 +1138,7 @@ async function testTranscript({evaluate,capture,send,until}){
         $('.activity details').open,!!$('.activity .failed'),restoreDisabled,$('#draft').value===draft,
         $('.message-map').getBoundingClientRect().right<=$('#feed').getBoundingClientRect().left]
     })()`)
-    assert.deepEqual(result,['Keep my text','Answer',[5,7,5,7],'Checking 2\n\n**Answer** 2',true,'Tasks1/1',true,true,true,true,true,true])
+    assert.deepEqual(result,['Keep my text','Answer',[5,7,5,7],'Checking 2\n\n**Answer** 2',true,'Tasks1 of 1',true,true,true,true,true,true])
     await capture('web-transcript-'+provider)
     const center=selector=>evaluate(`(()=>{
       const node=document.querySelector("${selector}")
@@ -1158,9 +1158,9 @@ async function testTranscript({evaluate,capture,send,until}){
           rect('#sessionPage').right-rect('.tasks').right,
           rect('.tasks summary .chev-right').left-rect('.task-row [role=img]').left,
           rect('.tasks summary span').left-rect('.task-title').left,
-          rect('.task-meter').right<=rect('.task-row').right]
+          rect('.task-meter').width===0]
       })()`)
-      assert.deepEqual(layout,[0,0,0,-4,true])
+      assert.deepEqual(layout,[0,0,0,0,true])
     }
     const compact='document.querySelector("#composer").classList.contains("browsing") && document.querySelector(".tasks").open && document.querySelector("#draft").offsetHeight===24'
     assert(await evaluate(compact))
@@ -1536,7 +1536,7 @@ async function testHeaderTasks({send,evaluate,capture}){
     assert(await evaluate('document.querySelector(".earlierTasks summary").textContent==="36 completed"&&!document.querySelector(".earlierTasks").open'))
     await evaluate('document.querySelector(".earlierTasks summary").click()')
     await publish('Done',37)
-    assert(await evaluate('document.querySelector(".earlierTasks").open&&document.querySelector(".task-count").textContent==="37/37"'))
+    assert(await evaluate('document.querySelector(".earlierTasks").open&&document.querySelector(".task-count").textContent==="37 of 37"'))
     await evaluate('document.querySelector(".earlierTasks summary").click()')
     await tick()
     await publish('Idle',0)

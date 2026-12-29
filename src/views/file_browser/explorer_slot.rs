@@ -76,8 +76,8 @@ impl Element for ExplorerSlot {
     ) -> (LayoutId, ()) {
         let mut style = gpui::Style::default();
         style.size.width = gpui::relative(1.).into();
-        style.size.height = rpx(CONTROL_H).into();
-        style.min_size.height = rpx(CONTROL_H).into();
+        style.size.height = rpx(TREE_ROW_H).into();
+        style.min_size.height = rpx(TREE_ROW_H).into();
         style.flex_shrink = 0.;
         (window.request_layout(style, [], cx), ())
     }

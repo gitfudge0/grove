@@ -280,7 +280,11 @@ impl Sidebar {
                 .child(
                     crate::views::components::checkout_register_frame()
                         .when(self.checkout_panel.frame.is_some(), |row| {
-                            row.pl(rpx(CHECKOUT_LABEL_INSET + SPACE_MD))
+                            row.pl(rpx(if self.dashboard_open {
+                                CHECKOUT_LABEL_INSET + SPACE_MD
+                            } else {
+                                SPACE_3XL
+                            }))
                         })
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector.clone())
