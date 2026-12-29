@@ -122,7 +122,7 @@ pub(super) fn remove(
         match stopped.process {
             Process::Agent(agent) => {
                 closed::remember_checkout(&agent.state.saved, g.workspace, t, &identity)
-                    .context("Could not link the archived chat. Worktree retained.")?
+                    .context("Could not link the archived chat. Worktree retained.")?;
             }
             Process::Terminal(term) => term
                 .terminate_and_wait()
@@ -161,7 +161,7 @@ mod tests {
         let dir = std::path::PathBuf::from(root).canonicalize()?;
         assert_eq!(config_dir()?.canonicalize()?, dir);
         let project = dir.join("main");
-        std::fs::create_dir(&project)?;
+        fs_err::create_dir(&project)?;
         let repo = project.to_str().context("test path")?;
         git_output(repo, &["init", "-q", "-b", "main"])?;
         git_output(
@@ -221,7 +221,7 @@ mod tests {
             );
             saved.title = Some("Test conversation".into());
             // Simulate interruption between archive and the final Git check.
-            std::fs::create_dir_all(provider::session_history_dir().unwrap())?;
+            fs_err::create_dir_all(provider::session_history_dir().unwrap())?;
             closed::remember_checkout(&saved, grant.workspace, &target, &identity)?;
             assert!(!closed::removed_checkout(&saved.key));
             rt.restore(saved);
@@ -273,7 +273,7 @@ mod tests {
             let Response::Closed(rows, _) = scope.read(
                 &connection,
                 grant.access,
-                archive::Request::Search("".into(), 0),
+                archive::Request::Search(String::new(), 0),
             )?
             else {
                 unreachable!()

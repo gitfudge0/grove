@@ -232,7 +232,7 @@ impl CodexView {
                     )
                     .tab_index(0)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.retry_dashboard_preparation(retry, window, cx)
+                        this.retry_dashboard_preparation(retry, window, cx);
                     }))
                     .into_any_element(),
             );

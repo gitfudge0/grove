@@ -161,8 +161,8 @@ impl PickerView {
             success: String::new(),
             focus,
             danger_focus,
-            scroll: Default::default(),
-            bases_scroll: Default::default(),
+            scroll: gpui::ScrollHandle::default(),
+            bases_scroll: gpui::ScrollHandle::default(),
             job: None,
             changes: HashMap::new(),
             _summaries: summaries,
@@ -379,7 +379,7 @@ impl PickerView {
                     self.index = 0;
                     self.query.read(cx).focus_handle(cx).focus(w, cx);
                 } else {
-                    self.focus.focus(w, cx)
+                    self.focus.focus(w, cx);
                 }
             }
             Action::Base(i) => {
@@ -397,7 +397,7 @@ impl PickerView {
                 self.notice.clear();
                 if self.page == Page::Create || !self.delete_focused {
                     self.index = usize::MAX;
-                    self.delete_focused = false
+                    self.delete_focused = false;
                 }
                 self.page = Page::List;
                 self.focus.focus(w, cx);
@@ -511,7 +511,7 @@ impl PickerView {
                     _ => {
                         s.notice =
                             "Worktree action unavailable. Check access and reopen the picker."
-                                .into()
+                                .into();
                     }
                 }
                 cx.notify();

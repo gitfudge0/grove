@@ -1783,7 +1783,7 @@ fn connected_annotation_sidebar_sends_once_without_a_second_editor(cx: &mut gpui
         viewer.sidebar_action(send_comments(0), true, cx);
         viewer.sidebar_action(send_comments(0), true, cx);
         assert!(viewer.report_sending);
-        assert!(viewer.workflow_status.is_empty());
+        assert_eq!(viewer.workflow_status, "");
         assert_eq!(calls.get(), 1);
     });
 }

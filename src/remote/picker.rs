@@ -66,9 +66,10 @@ pub(crate) fn bases(p: &Project, t: &Target) -> Result<Vec<Base>> {
         let Some(name) = fields.next().filter(|s| !s.is_empty() && s.len() <= 256) else {
             continue;
         };
-        let sha = match (fields.next(), fields.next(), fields.next(), fields.next()) {
-            (Some("commit"), Some(sha), _, _) | (_, _, Some("commit"), Some(sha)) => sha,
-            _ => continue,
+        let ((Some("commit"), Some(sha), _, _) | (_, _, Some("commit"), Some(sha))) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            continue;
         };
         let base = Base {
             name: name.to_owned(),
@@ -163,7 +164,7 @@ fn removal_snapshot(path: &str, hash: &mut Sha256) -> Result<(usize, usize, usiz
                 meta.len() <= remaining,
                 "Too much ignored data to verify. Clean the worktree first."
             );
-            let mut input = std::fs::File::open(file)?.take(meta.len() + 1);
+            let mut input = fs_err::File::open(file)?.take(meta.len() + 1);
             let mut content = Sha256::new();
             ensure!(
                 std::io::copy(&mut input, &mut content)? == meta.len(),
@@ -268,7 +269,7 @@ mod tests {
     fn fixture() -> Result<(tempfile::TempDir, Project, Target)> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().canonicalize()?.join("repo");
-        std::fs::create_dir(&path)?;
+        fs_err::create_dir(&path)?;
         let root = path.to_str().context("fixture path")?;
         git_output(root, &["init", "-b", "main"])?;
         for (key, value) in [
@@ -280,7 +281,7 @@ mod tests {
         ] {
             git_output(root, &["config", key, value])?;
         }
-        std::fs::write(path.join(".gitignore"), "ignored\n")?;
+        fs_err::write(path.join(".gitignore"), "ignored\n")?;
         git_output(root, &["add", ".gitignore"])?;
         git_output(root, &["commit", "-m", "initial"])?;
         let project = serde_json::from_value(serde_json::json!({"name":"sample","path":root}))?;
@@ -363,9 +364,9 @@ mod tests {
         git_output(&p.path, &["worktree", "lock", path])?;
         assert!(validate_remove(&p, &linked, &clean, false).is_err());
         git_output(&p.path, &["worktree", "unlock", path])?;
-        std::fs::write(folder.join(".gitignore"), "ignored\nother\n")?;
-        std::fs::write(folder.join("new"), "first")?;
-        std::fs::write(folder.join("ignored"), "first")?;
+        fs_err::write(folder.join(".gitignore"), "ignored\nother\n")?;
+        fs_err::write(folder.join("new"), "first")?;
+        fs_err::write(folder.join("ignored"), "first")?;
         assert!(remove(&p, &linked, &clean, true).is_err());
         let review = inspect(&p, &linked)?;
         assert_eq!(
@@ -378,7 +379,7 @@ mod tests {
         assert!(remove(&p, &linked, &review, false).is_err());
         for file in ["new", "ignored"] {
             let before = inspect(&p, &linked)?;
-            std::fs::write(folder.join(file), "other")?;
+            fs_err::write(folder.join(file), "other")?;
             assert!(remove(&p, &linked, &before, true).is_err());
             assert!(folder.is_dir());
         }

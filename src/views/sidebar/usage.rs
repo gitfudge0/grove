@@ -417,7 +417,7 @@ mod tests {
         );
         let session = cx.new(|cx| crate::entities::codex_session::CodexSession::history(saved, cx));
         registry.update(cx, |registry, _| {
-            registry.attach_codex(id, session.clone(), Handle::channel().0)
+            registry.attach_codex(id, session.clone(), Handle::channel().0);
         });
         sidebar.selection = Some(Selection::Session(id));
         sidebar.dashboard_open = false;

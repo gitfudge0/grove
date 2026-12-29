@@ -887,7 +887,8 @@ impl PopupMenu {
             let first = clickable.next();
             self.selected_index
                 .and_then(|selected| {
-                    first.filter(|ix| *ix > selected)
+                    first
+                        .filter(|ix| *ix > selected)
                         .or_else(|| clickable.find(|ix| *ix > selected))
                 })
                 .or(first)

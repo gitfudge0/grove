@@ -1014,7 +1014,7 @@ impl HtmlArtifact {
                     reference,
                     text,
                     workflow: self.workflow,
-                })
+                });
             });
         }
         cx.notify();

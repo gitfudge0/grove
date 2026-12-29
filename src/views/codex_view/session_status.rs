@@ -160,6 +160,8 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
+        // Keep the full copy width. On compact panes actions follow the brief.
+        const STACK_ACTIONS_AT: f32 = 568.;
         if self.transcript_only() || state.session_status() != "Review" {
             return None;
         }
@@ -198,7 +200,7 @@ impl CodexView {
                 )
                 .debug_selector(|| "session-review-disclosure".into())
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_expansion("session-review-disclosure", cx)
+                    this.toggle_expansion("session-review-disclosure", cx);
                 }))
                 .into_any_element(),
             );
@@ -232,8 +234,6 @@ impl CodexView {
             }))
             .into_any_element(),
         );
-        // Keep the full copy width. On compact panes actions follow the brief.
-        const STACK_ACTIONS_AT: f32 = 568.;
         let layout = if width <= STACK_ACTIONS_AT {
             status::NoticeLayout::Stacked
         } else {
@@ -322,7 +322,7 @@ impl CodexView {
                     cwd.clone(),
                     args.clone(),
                     window.focused(cx),
-                ))
+                ));
             }));
         let dismiss = notice_action("notice-dismiss-tools", "Dismiss", false, window, cx)
             .debug_selector(|| "notice-dismiss-tools".into())
@@ -431,12 +431,10 @@ impl CodexView {
                 "Usage resets in a minute.".to_owned()
             } else if seconds < 3600 {
                 format!("Usage resets in {} minutes.", (seconds + 59) / 60)
+            } else if seconds == 3600 {
+                "Usage resets in about an hour.".to_owned()
             } else {
-                if seconds == 3600 {
-                    "Usage resets in about an hour.".to_owned()
-                } else {
-                    format!("Usage resets in about {} hours.", (seconds + 3599) / 3600)
-                }
+                format!("Usage resets in about {} hours.", (seconds + 3599) / 3600)
             };
             content = content.child(
                 div()
@@ -457,7 +455,7 @@ impl CodexView {
                     cx,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_menu(super::ComposerMenu::Model, window, cx)
+                    this.open_menu(super::ComposerMenu::Model, window, cx);
                 }))
                 .into_any_element(),
             );
