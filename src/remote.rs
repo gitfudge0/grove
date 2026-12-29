@@ -263,6 +263,7 @@ impl Op {
         matches!(
             self,
             Self::Inspect
+                | Self::Session(SessionCommand::ChangeMenu { .. })
                 | Self::InspectDelta
                 | Self::Receipt(_)
                 | Self::OlderSide(_)

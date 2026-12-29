@@ -50,6 +50,7 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
         "/changes.js" => (JS, include_bytes!("../../../../web/changes.js")),
         "/history.js" => (JS, include_bytes!("../../../../web/history.js")),
         "/app.js" => (JS, include_bytes!("../../../../web/app.js")),
+        "/themes.js" => (JS, include_bytes!("../../../../web/themes.js")),
         "/icons.js" => (JS, ICONS.as_bytes()),
         "/response-markdown.js" => (JS, include_bytes!("../../../../web/response-markdown.js")),
         "/conversation.js" => (JS, include_bytes!("../../../../web/conversation.js")),

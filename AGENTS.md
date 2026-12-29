@@ -1,8 +1,10 @@
 # AGENTS.md
 
-- For Grove UI changes, HTML reference/mock authoring, screenshot/mock implementation, and visual review, load
-  [grove-ui](.agents/skills/grove-ui/SKILL.md) before editing. It defines the
-  native inspection and interaction-state checks that prevent layout drift.
+- For native or web Grove UI changes, shared behavior or payload changes affecting either client, HTML reference/mock authoring, screenshot/mock implementation, and visual review, load
+  [grove-ui](.agents/skills/grove-ui/SKILL.md) before editing or reviewing.
+  Follow its [native and web parity checks](product/ui-acceptance.md#native-and-web-parity).
+  Trace both clients even for a one-sided diff. Report evidence for each and
+  flag unresolved differences before claiming completion.
 - By default, run `./install.sh` once after the final code changes at the
   selected delivery endpoint. Run relevant code checks before delivery;
   documentation/skill-only changes need no build or installation. Release only

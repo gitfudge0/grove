@@ -1,6 +1,6 @@
 ---
 name: grove-ui
-description: Implement and review Grove native UI, including navigation, forms, menus, settings, transcript/composer, task docks, plan artifacts, and HTML reports, against the shared design contract and affected interaction states.
+description: Implement and review Grove native and web UI for parity, including navigation, forms, menus, settings, transcript/composer, task docks, plan artifacts, and HTML reports, against the shared design contract and affected interaction states.
 ---
 
 # Grove UI
@@ -10,6 +10,12 @@ Before implementing, mocking, delegating or reviewing Grove UI, read the
 [design contract](../../../product/design.md). The contract owns UI invariants;
 current native owners supply exact geometry, colors and component behavior.
 Explicit user direction takes precedence over default guidance.
+
+Apply the [native and web parity checks](../../../product/ui-acceptance.md#native-and-web-parity)
+before changing or reviewing either client and again at delivery. Include changes
+to shared state, access or commands that affect what users see or can do.
+The production browser client lives in `web/`. HTML mocks and component
+references cannot establish browser client behavior.
 
 ## Establish the target and scope
 

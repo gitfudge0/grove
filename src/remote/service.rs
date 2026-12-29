@@ -458,6 +458,25 @@ impl Jobs {
             .any(|job| job.project.as_ref() == Some(&t.project));
         let project = matches!(req.op, Op::Repository(_)).then(|| t.project.clone());
         let worker = match req.op {
+            Op::Session(SessionCommand::ChangeMenu { pull_request }) => {
+                ensure!(
+                    self.0.len() < 8 && g.access == Access::Development,
+                    "Checkout unavailable"
+                );
+                let session = rt
+                    .sessions
+                    .get(&t.session)
+                    .filter(|s| s.cwd == t.checkout)
+                    .context("Session unavailable")?;
+                let Process::Agent(agent) = &session.process else {
+                    bail!("Agent required")
+                };
+                let scope = artifacts::Scope::new(g, t.session, &agent.state.saved);
+                let running = self.2.running(rt, g.workspace);
+                thread::Builder::new().spawn(move || {
+                    changes::menu(&c, scope, req.target.checkout, pull_request, running)
+                })?
+            }
             Op::Suggest(query) => {
                 ensure!(
                     self.0.len() < 8 && query.len() <= 1024,

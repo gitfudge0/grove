@@ -143,7 +143,74 @@ impl Analysis {
     }
 }
 
+// Resolve the attached PR and read canonical snapshots off the runtime thread.
+pub(super) fn menu(
+    c: &Connection,
+    scope: artifacts::Scope,
+    checkout: String,
+    pull_request: bool,
+    running: Vec<(u64, Source, bool)>,
+) -> Result<Response> {
+    ensure!(c.active(), "Disconnected");
+    let source = Source {
+        scope: if pull_request {
+            session::attached(&checkout).map_err(anyhow::Error::msg)?
+        } else {
+            Scope::Local
+        },
+        checkout,
+    }
+    .normalized()
+    .map_err(anyhow::Error::msg)?;
+    let mut rows = Vec::new();
+    let mut documents = Vec::new();
+    for review in [true, false] {
+        if let Some((id, _, _)) = running
+            .iter()
+            .find(|(_, s, r)| *s == source && *r == review)
+        {
+            rows.push(serde_json::json!({"session":id}));
+            continue;
+        }
+        let document = if review {
+            Reviews::open()
+                .and_then(|s| s.load(&source))
+                .map(|v| v.map(|r| Document::Review(Arc::new(r))))
+        } else {
+            Descriptions::open()
+                .and_then(|s| s.load(&source))
+                .map(|v| v.map(|d| Document::Description(Arc::new(d))))
+        }
+        .map_err(anyhow::Error::msg)?;
+        if let Some(doc) = document {
+            let id = grove_core::identity::random_id().map_err(anyhow::Error::msg)?;
+            rows.push(serde_json::json!({"id":id,"title":doc.title()}));
+            documents.push((id, doc));
+        } else {
+            rows.push(serde_json::Value::Null);
+        }
+    }
+    ensure!(c.active(), "Disconnected");
+    c.artifacts
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Transfer unavailable"))?
+        .set_changes(scope, documents);
+    Ok(Response::Done(serde_json::to_string(&rows)?))
+}
+
 impl Analyses {
+    pub(super) fn running(&self, rt: &Runtime, workspace: u64) -> Vec<(u64, Source, bool)> {
+        self.0
+            .iter()
+            .filter(|(id, _)| {
+                rt.sessions
+                    .get(id)
+                    .is_some_and(|s| rt.visible(workspace, s))
+            })
+            .map(|(&id, a)| (id, a.source.clone(), a.review))
+            .collect()
+    }
+
     pub(super) fn active(&self) -> bool {
         !self.0.is_empty()
     }
@@ -425,6 +492,49 @@ fn change_rows_survive_the_gap_between_publication_and_provider_attachment() {
                 };
                 rows
             };
+            // The originating conversation can reopen the canonical document
+            // without submitting a prompt or receiving the retained session key.
+            let origin =
+                SavedSession::empty(random(), provider, "trees".into(), source.checkout.clone());
+            let lookup = |running| {
+                let scope = artifacts::Scope::new(
+                    &Grant {
+                        workspace: 1,
+                        access: Access::Development,
+                    },
+                    1,
+                    &origin,
+                );
+                let Response::Done(rows) =
+                    menu(&connection, scope, source.checkout.clone(), false, running).unwrap()
+                else {
+                    panic!("Expected menu rows")
+                };
+                serde_json::from_str::<serde_json::Value>(&rows).unwrap()
+            };
+            let index = usize::from(!review);
+            assert_eq!(
+                lookup(vec![(9, source.clone(), review)])[index],
+                json!({"session":9})
+            );
+            let rows = lookup(vec![]);
+            let id = rows[index]["id"].as_str().unwrap().to_owned();
+            let read = Request::Read { id, offset: 0 };
+            assert!(
+                matches!(serve(&origin, Access::Development, read.clone()), Reply::Chunk {total, ..} if total > 0)
+            );
+            let restricted = artifacts::Scope::new(
+                &Grant {
+                    workspace: 1,
+                    access: Access::Agents,
+                },
+                1,
+                &origin,
+            );
+            assert!(matches!(
+                artifacts::serve(&connection, restricted, read, Some(&origin)),
+                Response::Error(_)
+            ));
             // A read-only grant still requires the provider's attached receipt.
             for access in [Access::View, Access::Agents] {
                 assert_eq!(list(&saved, access), [] as [artifacts::Row; 0]);

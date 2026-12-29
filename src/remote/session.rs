@@ -14,11 +14,14 @@ pub enum Command {
     Fork { id: String, restore: bool },
     Rewind { id: String, files: bool },
     Changes(String),
+    ChangeMenu { pull_request: bool },
 }
 impl Command {
     pub(super) fn access(&self) -> Access {
         match self {
-            Self::Changes(_) | Self::Rewind { files: true, .. } => Access::Development,
+            Self::Changes(_) | Self::ChangeMenu { .. } | Self::Rewind { files: true, .. } => {
+                Access::Development
+            }
             _ => Access::Agents,
         }
     }

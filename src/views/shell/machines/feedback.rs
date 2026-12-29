@@ -89,7 +89,7 @@ fn operation_label(op: &Op, attachments: bool) -> Option<&'static str> {
             SessionCommand::RegenerateTitle => "Regenerating title…",
             SessionCommand::Fork { .. } => "Forking session…",
             SessionCommand::Rewind { .. } => "Rewinding session…",
-            SessionCommand::Changes(_) => "Loading changes…",
+            SessionCommand::Changes(_) | SessionCommand::ChangeMenu { .. } => "Loading changes…",
         },
         Op::Suggest(_) => "Loading suggestions…",
         Op::History { .. } => "Loading earlier messages…",

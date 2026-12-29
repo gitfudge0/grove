@@ -16,7 +16,7 @@ pub(super) fn home(rt: &Runtime, workspace: u64) -> Option<String> {
 
 pub(super) fn allows_home(op: &Op) -> bool {
     match op {
-        Op::Session(SessionCommand::Changes(_))
+        Op::Session(SessionCommand::Changes(_) | SessionCommand::ChangeMenu { .. })
         | Op::Plan(_, artifacts::plan::Command::Change(_)) => false,
         Op::Launch(agent) => matches!(agent.as_str(), "Claude" | "Codex"),
         Op::Catalog { .. }

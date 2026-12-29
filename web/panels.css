@@ -60,7 +60,7 @@
 #terminal {padding:8px 16px}
 #termBar {gap:4px;margin-bottom:8px}
 #termBar input {flex:1;min-width:min(140px,100%)}
-#terminal canvas {display:block;font-family:var(--mono);cursor:text;background:#1a1b26}
+#terminal canvas {display:block;font-family:var(--mono);cursor:text;background:var(--bg)}
 #terminal .screen {overflow:auto;padding:2px}
 #terminal canvas:focus {outline:1px solid var(--accent);outline-offset:1px}
 @media(max-width:800px){

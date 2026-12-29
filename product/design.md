@@ -1,6 +1,6 @@
 # Grove design system contract
 
-This is the normative UI contract for Grove’s native Rust/GPUI app. It records approved hierarchy, component roles, interaction states, and exceptions. The executable source owns exact values: [tokens](../src/views/tokens.rs), [semantic colors](../src/theme.rs), [shared controls](../src/views/components.rs), [icons](../src/icons.rs), and [motion](../src/views/motion.rs). These are requirements, not claims that every runtime state has been verified. Use source inspection and native checks to assess implementation; report any mismatch. Latest explicit user direction takes precedence; reconcile the contract in the same change.
+This is the normative UI contract for Grove’s native Rust/GPUI app and shared browser surfaces. It records approved hierarchy, component roles, interaction states, and exceptions. The executable source owns exact values: [tokens](../src/views/tokens.rs), [semantic colors](../src/theme.rs), [shared controls](../src/views/components.rs), [icons](../src/icons.rs), and [motion](../src/views/motion.rs). These are requirements, not claims that every runtime state has been verified. Use source inspection and native checks to assess implementation; report any mismatch. Latest explicit user direction takes precedence; reconcile the contract in the same change.
 
 Use the [project UI skill](../.agents/skills/grove-ui/SKILL.md) for implementation and verification. Codex and Claude share that procedure.
 
@@ -33,6 +33,11 @@ connection state beside the active destination.
 - On Home, keep destination controls below the composer and omit a separate connected-computer activity list. The standard picker reflects the selected computer’s models and settings. Attachment chips belong to their destination. Keep the draft available when transfer fails or confirmation is lost.
 
 ## Foundations
+
+- The browser sidebar offers the native theme catalog. Remember the selection
+  across workspaces on that browser origin. Until a choice is made, follow
+  system light or dark appearance. Changing the palette repaints the current
+  terminal frame, including scrollback, without changing the host desktop.
 
 - One app-level theme setting chooses from a single list of standalone light and dark themes. Workspace and project views never override it. Grove Light and Grove Dark preserve the established appearance; legacy System/Dark/Light settings migrate to matching Grove defaults, with explicit saved theme identity taking precedence. Main canvas, sidebar and appbar/statusbar strips are opaque. Native editors, Markdown, diffs, selection, and terminal ANSI/default colors follow the same resolved theme generation. Explicit terminal RGB colors and intrinsic assets retain their authored colors. Ordinary authored HTML retains its own styling.
 

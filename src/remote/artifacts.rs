@@ -114,6 +114,7 @@ pub(super) struct Transfer {
     scope: Option<Scope>,
     list: Option<(usize, std::vec::IntoIter<Row>)>,
     download: Option<Download>,
+    changes: Vec<(String, grove_core::change_artifacts::ResultDocument)>,
 }
 
 // A published plan is immutable. Both the receipt and the inventory can
@@ -220,6 +221,20 @@ const STALE: &str = "Artifact unavailable or changed. Refresh the list.";
 const TOO_LARGE: &str = "Artifact exceeds the 64 MiB transfer limit.";
 
 impl Transfer {
+    pub(super) fn set_changes(
+        &mut self,
+        scope: Scope,
+        changes: Vec<(String, grove_core::change_artifacts::ResultDocument)>,
+    ) {
+        if self.scope.as_ref() != Some(&scope) {
+            *self = Self {
+                scope: Some(scope),
+                ..Default::default()
+            };
+        }
+        self.changes = changes;
+    }
+
     fn respond(
         &mut self,
         scope: Scope,
@@ -264,41 +279,49 @@ impl Transfer {
                 if offset == 0 {
                     self.download = None;
                     let saved = snapshot.ok_or(STALE)?;
-                    let entry = remote_artifacts(saved, full)
-                        .into_iter()
-                        .find(|a| id(a, published_plan(a, saved)) == selected)
-                        .ok_or(STALE)?;
-                    let plan;
-                    let document = if let Some(reference) = entry.published_reference() {
-                        let (html, workflow) = grove_core::visuals::read_with_provenance(reference)
-                            .map_err(|_| STALE)?;
-                        if workflow {
-                            plan = plan::metadata(
-                                saved,
-                                reference,
-                                self.scope.as_ref().ok_or(STALE)?.access,
-                            );
-                        } else {
-                            plan = plan::annotation_metadata(
-                                saved,
-                                reference,
-                                self.scope.as_ref().ok_or(STALE)?.access,
-                            );
-                        }
-                        OpenDocument::Html(html)
+                    let (plan, bytes) = if let Some((_, doc)) =
+                        self.changes.iter().find(|(id, _)| full && *id == selected)
+                    {
+                        (None, doc.html().into_bytes())
                     } else {
-                        plan = None;
-                        entry.open_document().map_err(|_| STALE)?
-                    };
-                    let bytes = match document {
-                        OpenDocument::Html(html) => html.into_bytes(),
-                        OpenDocument::Local(path) if full => {
-                            if path.metadata().map_err(|_| STALE)?.len() > MAX_BYTES as u64 {
-                                return Err(TOO_LARGE);
+                        let entry = remote_artifacts(saved, full)
+                            .into_iter()
+                            .find(|a| id(a, published_plan(a, saved)) == selected)
+                            .ok_or(STALE)?;
+                        let plan;
+                        let document = if let Some(reference) = entry.published_reference() {
+                            let (html, workflow) =
+                                grove_core::visuals::read_with_provenance(reference)
+                                    .map_err(|_| STALE)?;
+                            if workflow {
+                                plan = plan::metadata(
+                                    saved,
+                                    reference,
+                                    self.scope.as_ref().ok_or(STALE)?.access,
+                                );
+                            } else {
+                                plan = plan::annotation_metadata(
+                                    saved,
+                                    reference,
+                                    self.scope.as_ref().ok_or(STALE)?.access,
+                                );
                             }
-                            entry.read_linked_file(MAX_BYTES).map_err(|_| STALE)?
-                        }
-                        OpenDocument::Local(_) => return Err(STALE),
+                            OpenDocument::Html(html)
+                        } else {
+                            plan = None;
+                            entry.open_document().map_err(|_| STALE)?
+                        };
+                        let bytes = match document {
+                            OpenDocument::Html(html) => html.into_bytes(),
+                            OpenDocument::Local(path) if full => {
+                                if path.metadata().map_err(|_| STALE)?.len() > MAX_BYTES as u64 {
+                                    return Err(TOO_LARGE);
+                                }
+                                entry.read_linked_file(MAX_BYTES).map_err(|_| STALE)?
+                            }
+                            OpenDocument::Local(_) => return Err(STALE),
+                        };
+                        (plan, bytes)
                     };
                     if bytes.len() > MAX_BYTES {
                         return Err(TOO_LARGE);

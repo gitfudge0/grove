@@ -44,6 +44,28 @@ export async function testPane({send,evaluate,capture,until}){
     await publish({parity:true,draft_identity:identity,artifact_revision:'first-'+provider,artifact_support:true})
     assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#paneRail button:not([hidden])"),node=>node.dataset.page)'),
       ['session','changes','artifacts','files','chat'])
+    await click('#changesTab')
+    for(const [pr,rows,labels] of [
+      [false,[null,null],['Review changes','Describe changes']],
+      [true,[{session:42},{id:'saved',title:'Release'}],['Open review progress','Open description']],
+      [false,[{id:'report',title:'Review'},{session:43}],['Open review','Open description progress']]
+    ]){
+      await click(pr?'[aria-label="Pull request actions"]':'[aria-label="Local changes actions"]')
+      await frame()
+      assert.deepEqual(await evaluate('testLink.reply.Session'),{ChangeMenu:{pull_request:pr}})
+      await reply({Done:JSON.stringify(rows)})
+      await frame()
+      assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".changeMenu button"),b=>b.textContent)'),labels)
+      if(rows[0]?.id){
+        await click('.changeMenu button')
+        await frame()
+        assert.deepEqual(await evaluate('testLink.reply.Artifacts'),{Read:{id:'report',offset:0}})
+        await reply({Error:'Result replaced'})
+        await evaluate('document.getElementById("panel").close()')
+      }else await key('Escape')
+      await frame()
+    }
+    await click('#sessionTab')
     await evaluate('document.getElementById("sessionTitle").focus()')
     await key('Enter')
     await frame()

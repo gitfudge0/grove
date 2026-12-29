@@ -1,3 +1,4 @@
+import {themes} from './themes.js'
 import {sessionLocation,setupHeader} from './session-header.js'
 import {setupSessionPane} from './session-pane.js'
 import {sessionPlacement,sections,animateMoves} from './session-placement.js'
@@ -856,7 +857,13 @@ const {checkout,commits,pullRequest,worktrees}=setupGit({$,el,button,panelAction
   }
 })
 const changes=checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,diffView,current:v=>v===paneVersion,
-  checkout,worktrees,commits,pullRequest,launch,script:runScript,changeAction,target:()=>target})
+  checkout,worktrees,commits,pullRequest,launch,script:runScript,changeAction,
+  changeMenu:async scope=>{
+    const t={...target}
+    const result=await artifacts.transfer(()=>call({Session:{ChangeMenu:{pull_request:scope==='pr'}}},false,t))
+    if(!session||key(t)!==key()||!full())throw Error('Checkout changed')
+    return JSON.parse(result.Done)
+  },target:()=>target})
 views.set('changes',changes)
 const sessionPane=setupSessionPane({$,el,icon,agents,full,storage,key,target:()=>target,agentPanel,views})
 const workflow=setupWorkflow({$,el,button,panelAction,agents,full,key,mutate,returnToConversation:sessionPane.revealConversation})
@@ -1042,9 +1049,11 @@ function runScript(id,name){
   const t={...target}
   if(ready&&full()&&confirm('Run '+name+' in '+t.checkout+'?'))return mutate({Script:id},t)
 }
-function changeAction(command){
+function changeAction(command,existing){
   if(!ready||!full()||!state.conversation||!target.project)return
   const t={...target}
+  if(existing?.session)return select({...t,session:existing.session,turn:null})
+  if(existing?.id)return openArtifact(existing,t)
   if(confirm('Send the captured changes to the provider on '+state.computer+'?'))return mutate({Session:{Changes:command}},t)
 }
 function registerProject(){
@@ -1114,7 +1123,9 @@ function sessionActions(){
   if(state.history_support)$('pane').append(panelAction('history','Current transcript',loadHistory))
   if(full()&&target.project)for(const [title,command] of [['Review changes','/review'],['Describe changes','/describe-changes']]){
     for(const scope of ['local','pr'])$('pane').append(panelAction(command==='/review'?'eye':'edit',title+' · '+(scope==='pr'?'Pull request':'Local'),()=>{
-      if(confirm('Send the captured changes to the provider on '+state.computer+'?'))return run({Changes:command+' '+scope})
+      if(existing?.session)return select({...t,session:existing.session,turn:null})
+  if(existing?.id)return openArtifact(existing,t)
+  if(confirm('Send the captured changes to the provider on '+state.computer+'?'))return run({Changes:command+' '+scope})
     }))
   }
 }
@@ -1173,14 +1184,31 @@ const canvas=document.querySelector('canvas')
 const screen=el('div',null,'screen')
 canvas.replaceWith(screen)
 screen.append(canvas)
-// Default native terminal theme (Tokyo Night), independent of the chrome.
-const palette=['#1a1b26','#f7768e','#9ece6a','#e0af68','#7aa2f7','#bb9af7','#7dcfff','#c0caf5',
-  '#565f89','#f7768e','#9ece6a','#e0af68','#7aa2f7','#bb9af7','#7dcfff','#c0caf5']
+const appearance=$('theme')
+const systemLight=matchMedia('(prefers-color-scheme: light)')
+let theme
+for(const item of themes)appearance.add(new Option(item.label,item.id))
+function applyTheme(){
+  const preferred=localStorage.getItem('grove:theme')
+  theme=themes.find(t=>t.id===preferred)??themes.find(t=>t.id===(systemLight.matches?'grove-light':'grove-dark'))
+  appearance.value=theme.id
+  const style=document.documentElement.style
+  style.colorScheme=theme.scheme
+  for(const [name,value] of Object.entries(theme.colors))style.setProperty('--'+name,value)
+  if(currentFrame)paint(currentFrame)
+}
+appearance.onchange=()=>{
+  localStorage.setItem('grove:theme',appearance.value)
+  applyTheme()
+}
+systemLight.onchange=applyTheme
+window.addEventListener('storage',e=>{if(e.key==='grove:theme'||e.key===null)applyTheme()})
+applyTheme()
 function color(n,fallback){
   if(!n)return fallback
   const i=n&255
   if(n>>>24===2)return '#'+(n&0xffffff).toString(16).padStart(6,'0')
-  if(i<16)return palette[i]
+  if(i<16)return theme.ansi[i]
   const c=i<232?[Math.floor((i-16)/36),Math.floor((i-16)/6)%6,(i-16)%6].map(v=>v?55+40*v:0):Array(3).fill(8+(i-232)*10)
   return 'rgb('+c.join(',')+')'
 }
@@ -1191,7 +1219,7 @@ function paint(frame){
   let cell=0
   for(let i=0;i<data.length;i+=14){
     const count=view.getUint16(i,true), code=view.getUint32(i+2,true)
-    let fg=color(view.getUint32(i+6,true),'#c0caf5'),bg=color(view.getUint32(i+10,true),'#1a1b26')
+    let fg=color(view.getUint32(i+6,true),theme.fg),bg=color(view.getUint32(i+10,true),theme.colors.bg)
     if(code&0x40000000)[fg,bg]=[bg,fg]
     ctx.font=(code>>>31?'bold ':'')+'14px '+face
     for(let j=0;j<count;j++,cell++){
@@ -1200,7 +1228,7 @@ function paint(frame){
       ctx.fillStyle=fg;ctx.fillText(String.fromCodePoint(code&0x1fffff),x,y+14)
     }
   }
-  if(!frame.cursor[2]){ctx.strokeStyle='#c0caf5';ctx.strokeRect(frame.cursor[1]*9,frame.cursor[0]*18,8,17)}
+  if(!frame.cursor[2]){ctx.strokeStyle=theme.fg;ctx.strokeRect(frame.cursor[1]*9,frame.cursor[0]*18,8,17)}
 }
 function terminal(frame){
   if(!frame)return

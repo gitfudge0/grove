@@ -399,6 +399,16 @@ try{
     console.log('PASS tab image reload, local file notice, thumbnail cleanup and missing image recovery')
   }
   await capture('web-mobile-projectless')
+  assert.deepEqual(await evaluate(`(()=>{
+    const select=document.getElementById('theme'),before=select.value
+    const colors=['grove-light','grove-dark','nord',before].map(id=>{
+      select.value=id
+      select.dispatchEvent(new Event('change'))
+      return getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+    })
+    localStorage.removeItem("grove:theme")
+    return colors.slice(0,3)
+  })()`),['#ffffff','#111111','#2e3440'])
   if(!network)await testHomeModels({evaluate,capture})
   assert(await evaluate('!document.querySelector("#composer").hidden && document.querySelector("#checkoutPanel").hidden && document.getElementById("referenceFile").hidden && document.documentElement.scrollWidth<=320'))
   await send('Page.reload')
@@ -623,6 +633,17 @@ try{
   await send('Page.reload')
   await wait(async()=>await evaluate('document.querySelector("#termBar input")!=null && document.getElementById("network").textContent==="Connected"'))
   assert.deepEqual(JSON.parse(cli('list')).State.sessions,before.sessions)
+  assert.deepEqual(await evaluate(`(()=>{
+    const select=document.getElementById('theme')
+    const canvas=document.querySelector('#terminal canvas'),ctx=canvas.getContext('2d')
+    const colors=['grove-light','nord'].map(id=>{
+      select.value=id
+      select.dispatchEvent(new Event('change'))
+      return Array.from(ctx.getImageData(canvas.width-2,canvas.height-2,1,1).data)
+    })
+    localStorage.removeItem('grove:theme')
+    return colors
+  })()`),[[255,255,255,255],[46,52,64,255]])
   await capture('web-terminal')
   if(!provider&&!handoff&&!network)await checkMobile({send,evaluate,capture},'terminal')
   await evaluate('document.getElementById("home").click()')

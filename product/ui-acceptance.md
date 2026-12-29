@@ -5,6 +5,46 @@ completion. Select checks for the actual target established by the
 [UI skill](../.agents/skills/grove-ui/SKILL.md); a pass on a similarly named
 component is not evidence for the requested surface.
 
+## Native and web parity
+
+1. Before editing, trace the same user action from its entry point to its result
+   in the native view (`src/views/`) and served browser client (`web/index.html`,
+   its JS and CSS). Follow shared state and access filtering through `src/remote/`
+   where relevant. Record both owners and the expected result in task state.
+   A missing counterpart is a finding. Check the [design contract](design.md)
+   and [server access rules](server.md) before classifying it.
+2. Compare equivalent destinations, checkout, session, provider, access level,
+   data and connection state. Check labels, glyphs, order, visibility, enabled
+   actions, keyboard and pointer paths, focus return, draft retention and final
+   state. Include pending, failure, retry and reconnect when affected. Distinguish
+   existing gaps from regressions. Name the reason for each intentional difference,
+   such as a touch drawer or a host-only permission. Never widen access to match
+   a local control.
+3. Implement authorized shared changes in both clients together. If one already
+   conforms, demonstrate that with the same case. Add or update regression checks
+   on both sides for changed behavior, using identical inputs and expected outcomes.
+   Keep unrelated drift separate. Respect explicit single-client scope and identify
+   the remaining gap.
+4. Exercise the native app and actual browser client early and after the last
+   change. Use the relevant native checks below and the [server checks](server.md)
+   including `node scripts/test-grove-web.mjs` with a current unified binary.
+   For visual work compare paired captures at matching logical content widths,
+   zoom and theme, then test narrow and touch layouts separately. Measure spacing,
+   type, wrapping, contrast and interaction states against the same native owners.
+   Check both sides of changed breakpoints. Record unavailable theme combinations.
+5. Report each affected outcome with native evidence, web evidence and any
+   difference. For example, reopen a saved review from Checkout in both clients
+   and verify the menu label and destination without starting another generation.
+   For shared provider flows distinguish Codex and Claude and live versus fixture
+   evidence per client. A missing check leaves parity unverified. Resolve in-scope
+   regressions before declaring success and record outstanding checks in
+   [verification](verification.md).
+
+For palette changes, regenerate the headless browser asset with
+`GROVE_UPDATE_WEB_THEMES=1 cargo test -p grove --bin grove browser_catalog_matches_native_palettes`.
+Rerun without the variable to check it against the native resolver, then rebuild
+the host before testing the browser.
+
 ## Match evidence to the outcome
 
 For each affected acceptance outcome, identify an observation capable of detecting

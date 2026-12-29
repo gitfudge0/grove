@@ -9,7 +9,8 @@ verification records are evidence, not competing specifications.
 
 | Changing | Read |
 |---|---|
-| Native UI, navigation, controls, themes or interaction | [Design contract](design.md) and the [Grove UI skill](../.agents/skills/grove-ui/SKILL.md) |
+| Native and web parity, including changes to shared state and actions | [Paired acceptance checks](ui-acceptance.md#native-and-web-parity) and the [Grove UI skill](../.agents/skills/grove-ui/SKILL.md) |
+| Native or web UI, navigation, controls, themes or interaction | [Design contract](design.md) and the [Grove UI skill](../.agents/skills/grove-ui/SKILL.md) |
 | Native UI implementation details and motion | [Native implementation](ui-implementation.md) |
 | Exploratory UI mocks and selected references | [Mocks and references](ui-mocks.md) |
 | UI acceptance and completion evidence | [UI acceptance](ui-acceptance.md) |

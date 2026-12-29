@@ -1,6 +1,6 @@
 // The host supplies the category of each file using Grove's checkout classifier.
 export function checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,diffView,current,checkout,
-  worktrees,commits,pullRequest,launch,script,changeAction,target}){
+  worktrees,commits,pullRequest,launch,script,changeAction,changeMenu,target}){
   const panel=$('changesPage'),summary=button('',()=>changes('Local changes',files),'localSummary')
   const categories=el('div',null,'categories'),status=el('div',null,'changesStatus')
   const branch=button('',()=>commits(),'currentBranch')
@@ -106,16 +106,14 @@ export function checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,d
   }
   function overflow(scope){
     const title=scope==='local'?'Local changes':'Pull request'
-    const more=tool(title+' actions','more',()=>{
+    const more=tool(title+' actions','more',async()=>{
       if(menu?.matches(':popover-open'))menu.hidePopover()
       menu=el('div',null,'changeMenu')
       menu.popover='auto'
       menu.setAttribute('aria-label',title+' actions')
-      const close=()=>{menu.hidePopover();more.focus({preventScroll:true})}
-      for(const [label,glyph,command] of [['Review changes','eye','/review'],['Describe changes','edit','/describe-changes']]){
-        menu.append(tool(label,glyph,()=>{close();return changeAction(command+' '+scope)}))
-      }
       const popup=menu
+      const close=()=>{popup.hidePopover();more.focus({preventScroll:true})}
+      popup.append(el('span','Checking changes…'))
       popup.ontoggle=()=>{
         const open=popup.matches(':popover-open')
         more.setAttribute('aria-expanded',String(open))
@@ -131,9 +129,27 @@ export function checkoutChanges({$,el,button,tool,icon,browse,panelAction,show,d
       }
       more.after(popup)
       popup.showPopover()
-      const r=more.getBoundingClientRect()
-      popup.style.left=Math.max(8,r.right-popup.offsetWidth)+'px'
-      popup.style.top=(r.bottom+popup.offsetHeight+8>innerHeight?r.top-popup.offsetHeight-4:r.bottom+4)+'px'
+      function position(){
+        const r=more.getBoundingClientRect()
+        popup.style.left=Math.max(8,r.right-popup.offsetWidth)+'px'
+        popup.style.top=(r.bottom+popup.offsetHeight+8>innerHeight?r.top-popup.offsetHeight-4:r.bottom+4)+'px'
+      }
+      position()
+      let rows
+      try{rows=await changeMenu(scope)}
+      catch(error){
+        if(popup.matches(':popover-open')){close();throw error}
+        return
+      }
+      if(!popup.matches(':popover-open')||popup!==menu)return
+      popup.replaceChildren()
+      const actions=[['Review changes','eye','/review','review'],['Describe changes','edit','/describe-changes','description']]
+      actions.forEach(([create,glyph,command,name],index)=>{
+        const row=rows[index]
+        const label=row?'Open '+name+(row.session?' progress':''):create
+        popup.append(tool(label,glyph,()=>{close();return changeAction(command+' '+scope,row)}))
+      })
+      position()
       popup.firstChild.focus()
     })
     more.className='paneMore'

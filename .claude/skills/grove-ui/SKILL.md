@@ -1,6 +1,6 @@
 ---
 name: grove-ui
-description: Implement and review Grove native UI, including navigation, forms, menus, settings, transcript/composer, task docks, native plans, and HTML reports, against the shared design contract and affected interaction states.
+description: Implement and review Grove native and web UI for parity, including navigation, forms, menus, settings, transcript/composer, task docks, native plans, and HTML reports, against the shared design contract and affected interaction states.
 ---
 
 # Grove UI implementation
