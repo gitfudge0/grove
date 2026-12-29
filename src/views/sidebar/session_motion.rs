@@ -14,6 +14,7 @@ struct CardSnapshot {
     tasks: Option<task_glance::TaskGlance>,
     scope: Option<session_scope::SessionScope>,
     selected: bool,
+    compact_meter: bool,
     group: String,
     group_position: usize,
     group_occurrence: usize,
@@ -204,6 +205,8 @@ impl Sidebar {
                     self.session_motion.cards.insert(
                         *id,
                         CardSnapshot {
+                            compact_meter: self.context_width(window, cx)
+                                < task_glance::FULL_METER_RAIL_W,
                             status: self.status(&meta, cx).0,
                             tasks: self.task_glance(*id).cloned(),
                             scope: session_scope::session_scope(&meta, &self.snapshot),
@@ -349,7 +352,7 @@ impl Sidebar {
                             .text_size(rpx(TEXT_MICRO))
                             .line_height(rpx(SESSION_LIST_FOOTER_H))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(if card.selected { c::FG() } else { c::FG_DIM() })
+                            .text_color(c::FG_DIM())
                             .child(card.scope.as_ref().map_or_else(
                                 || meta.project.clone(),
                                 |scope| scope.projects.clone(),
@@ -381,7 +384,7 @@ impl Sidebar {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon(meta.agent.icon_name(), TEXT_MICRO, c::FG_DIM())),
+                            .child(icon(meta.agent.icon_name(), ICON_LG, c::FG_DIM())),
                     ),
             )
             .child(
@@ -390,7 +393,8 @@ impl Sidebar {
                     .w_full()
                     .truncate()
                     .mt(rpx(SPACE_SM))
-                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(c::FG())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_size(rpx(TEXT_TITLE))
                     .line_height(rpx(SESSION_LIST_TITLE_H))
                     .child(single_line_session_title(&card.title)),
@@ -401,7 +405,6 @@ impl Sidebar {
                     .items_center()
                     .w_full()
                     .min_w_0()
-                    .mt(rpx(SPACE_XS))
                     .h(rpx(CHROME_CONTROL_H))
                     .gap(rpx(SPACE_SM))
                     .child(
@@ -410,6 +413,7 @@ impl Sidebar {
                             .items_center()
                             .min_w_0()
                             .gap(rpx(SPACE_SM))
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_size(rpx(TEXT_MICRO))
                             .line_height(rpx(SESSION_LIST_FOOTER_H))
                             .text_color(super::super::status::session_kind(card.status).color())
@@ -422,7 +426,14 @@ impl Sidebar {
                             .child(div().min_w_0().truncate().child(card.status)),
                     )
                     .when_some(card.tasks.as_ref(), |line, tasks| {
-                        line.child(task_glance::row_progress(id, tasks))
+                        line.child(div().flex_1().min_w_0())
+                            .child(task_glance::count_progress(
+                                id.raw(),
+                                tasks.done,
+                                tasks.total,
+                                card.compact_meter,
+                            ))
+                            .child(div().flex_shrink_0().w(rpx(super::SESSION_DONE_W)))
                     }),
             )
             .children(card.scope.iter().flat_map(|scope| {
@@ -438,11 +449,11 @@ impl Sidebar {
             .items_start()
             .h_auto()
             .min_h(rpx(SESSION_LIST_CARD_H))
-            .px(rpx(SPACE_XL))
-            .py(rpx(SPACE_LG))
-            .rounded(rpx(RADIUS_GROUP))
+            .px(rpx(SPACE_LG))
+            .py(rpx(SPACE_MD))
+            .rounded(rpx(RADIUS_CHROME))
             .bg(if card.selected {
-                c::alpha(c::FG(), 0.14)
+                super::session_selection_fill()
             } else {
                 c::alpha(c::BG(), 0.0)
             })

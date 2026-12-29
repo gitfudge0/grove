@@ -1245,16 +1245,10 @@ build/install passed and the installed binary matched the build byte for byte.
 
 ## Sidebar activity group headings
 
-The first icon-removal attempt targeted selected-session headers rather than the
-sidebar activity group headings shown in the screenshot. That change was reverted;
-activity group headings now omit their status icon. Native visual inspection and
-live Codex/Claude provider checks remain untested (native computer-control APIs
-are unavailable). The earlier two Linux Codex/Claude shared-header fixtures used
-captured provider channels, not live providers.
-The correction passed formatting, repository artifact policy and all 33 UI
-conformance checks. Sidebar navigation fixtures passed 5 of 7 tests; two failed
-because the `global-nav-new-session` target was absent. Their cause has not been
-established, so the sidebar fixture suite is not fully verified.
+The expanded sidebar uses semantic marks beside activity group headings.
+macOS Metal and Chromium fixtures exercise Codex and Claude sessions in light
+and dark themes. Check live activity transitions with both providers and
+confirm native Windows and Linux rendering at normal and increased zoom.
 
 ## Home account contributions
 

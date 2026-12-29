@@ -268,9 +268,8 @@ impl Sidebar {
         let mut nav = div()
             .flex()
             .flex_col()
-            .gap(rpx(SPACE_XS))
             .px(rpx(SPACE_LG))
-            .pt(rpx(crate::views::session_pane::HEADER_H + SPACE_LG));
+            .pt(rpx(crate::views::session_pane::HEADER_H));
         let settings = self
             .settings_panel
             .as_ref()
@@ -301,9 +300,9 @@ impl Sidebar {
                     }
                 }))
                 .w_full()
-                .h(rpx(HEAD_H))
+                .h(rpx(ROW_H))
                 .justify_start()
-                .gap(rpx(SPACE_LG))
+                .gap(rpx(SPACE_2XL))
                 .px(rpx(SPACE_LG))
                 .text_size(rpx(TEXT_TITLE))
                 .text_color(c::FG_DIM())
@@ -342,7 +341,7 @@ impl Sidebar {
         let mut heading = div()
             .debug_selector(|| "sidebar-sessions-heading".into())
             .px(rpx(SIDEBAR_CONTENT_INSET))
-            .h(rpx(HEAD_H))
+            .h(rpx(ROW_H))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -352,6 +351,7 @@ impl Sidebar {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_size(rpx(if showing_history {
                         TEXT_SMALL
                     } else {
@@ -369,7 +369,7 @@ impl Sidebar {
                         "Sessions"
                     }),
             );
-            let mut group = div().flex().flex_shrink_0().gap(rpx(SPACE_XS));
+            let mut group = div().flex().flex_shrink_0().gap(rpx(SPACE_XL));
             for (choice, label, glyph, key) in [
                 (SessionGrouping::Activity, "Activity", "list", "false"),
                 (
@@ -390,12 +390,10 @@ impl Sidebar {
                     .size(rpx(STEPPER_BTN_W))
                     .justify_center()
                     .aria_selected(choice == grouping)
-                    .when(choice == grouping, |row| {
-                        row.bg(c::BG_HOVER()).text_color(c::FG())
-                    })
+                    .when(choice == grouping, |row| row.text_color(c::FG()))
                     .child(icon(
                         glyph,
-                        ICON_SM,
+                        ICON_LG,
                         if choice == grouping {
                             c::FG()
                         } else {
@@ -423,7 +421,7 @@ impl Sidebar {
                         .when(self.is_grid(), |row| row.text_color(c::FG()))
                         .child(icon(
                             "grid",
-                            ICON_SM,
+                            ICON_LG,
                             if self.is_grid() { c::FG() } else { c::FG_DIM() },
                         )),
                 );
@@ -485,15 +483,22 @@ impl Sidebar {
                 sessions = sessions.child(
                     div()
                         .px(rpx(SPACE_LG))
-                        .pt(rpx(SPACE_2XL))
-                        .pb(rpx(SPACE_SM))
-                        .text_size(rpx(TEXT_MICRO))
-                        .text_color(c::FG_DIM())
+                        .h(rpx(ROW_H))
+                        .text_size(rpx(TEXT_SMALL))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(c::alpha(c::FG(), 0.8))
                         .flex()
                         .items_center()
-                        .gap(rpx(SPACE_SM))
-                        .when(grouping == SessionGrouping::Worktrees, |heading| {
-                            heading.child(icon("git-branch", ICON_SM, c::FG_DIM()))
+                        .gap(rpx(SPACE_MD))
+                        .child(if grouping == SessionGrouping::Worktrees {
+                            icon("git-branch", ICON_MD, c::FG_DIM()).into_any_element()
+                        } else {
+                            status_icon_sized(
+                                format!("sidebar-group-{label}").into(),
+                                &label,
+                                ICON_MD,
+                                cx,
+                            )
                         })
                         .child(div().flex_1().min_w_0().truncate().child(label.clone())),
                 );
@@ -538,8 +543,7 @@ impl Sidebar {
         let terminal_section = div()
             .id("single-terminals-scroll")
             .debug_selector(|| "single-terminals-scroll".into())
-            .mt(rpx(SPACE_XS))
-            .mb(rpx(SPACE_20))
+            .mb(rpx(SPACE_LG + SPACE_MD))
             .flex_shrink_0()
             .max_h(gpui::relative(0.3))
             .overflow_y_scroll()
@@ -837,9 +841,9 @@ impl Sidebar {
         .h(rpx(SESSION_REFERENCE_ROW_H))
         .px(rpx(SPACE_LG))
         .gap(rpx(SPACE_MD))
-        .rounded(rpx(RADIUS_GROUP))
+        .rounded(rpx(RADIUS_CHROME))
         .bg(if selected {
-            c::alpha(c::FG(), 0.14)
+            session_selection_fill()
         } else {
             c::alpha(c::BG(), 0.0)
         })
@@ -1044,7 +1048,9 @@ mod tests {
                 .debug_bounds("close-session-remote-office-launch-1")
                 .unwrap();
             assert!(done.right() <= card.right());
-            assert!(done.left() >= status.right());
+            let progress = cx.debug_bounds("session-tasks-1").unwrap();
+            assert!(status.right() <= progress.left());
+            assert_eq!(progress.right() + gpui::px(SPACE_SM), done.left());
             assert!(computer.left() > title.left());
             assert!(computer.bottom() <= title.top() && title.bottom() <= status.top());
             for pair in [computer, project, worktree, provider].windows(2) {
@@ -1338,6 +1344,9 @@ mod tests {
                 assert!(control.left() >= heading.left() && control.right() <= heading.right());
                 assert!(control.top() >= heading.top() && control.bottom() <= heading.bottom());
             }
+            assert_eq!(home.size.height, gpui::px(ROW_H));
+            let worktrees = cx.debug_bounds("session-group-worktrees").unwrap();
+            assert_eq!(grid.left() - worktrees.right(), gpui::px(SPACE_XL));
             assert_eq!(grid.size.width, gpui::px(STEPPER_BTN_W));
         }
         let projects = cx.debug_bounds("global-nav-home").unwrap();

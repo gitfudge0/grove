@@ -188,10 +188,15 @@ impl Sidebar {
 
 /// The sidebar row's "3/7 ▬" cell: beside project identity in list cards, trailing in tree rows.
 pub(super) fn row_progress(id: SessionId, glance: &TaskGlance) -> AnyElement {
-    count_progress(id.raw(), glance.done, glance.total)
+    count_progress(id.raw(), glance.done, glance.total, true)
 }
 
-pub(super) fn count_progress(id: u64, done: usize, total: usize) -> AnyElement {
+// Reserve the full approval label and Done slot before widening the meter.
+pub(super) const FULL_METER_RAIL_W: f32 = 280.;
+const LIST_METER_W: f32 = 40.;
+const METER_SEGMENT_RADIUS: f32 = 1.;
+
+pub(super) fn count_progress(id: u64, done: usize, total: usize, compact: bool) -> AnyElement {
     div()
         .id(("session-tasks", id))
         .debug_selector(move || format!("session-tasks-{id}"))
@@ -205,7 +210,26 @@ pub(super) fn count_progress(id: u64, done: usize, total: usize) -> AnyElement {
         .text_color(c::FG_DIM())
         .whitespace_nowrap()
         .child(format!("{done}/{total}"))
-        .child(task_meter(done, total, ICON_LG))
+        .child(if compact || !(1..=8).contains(&total) {
+            task_meter(done, total, if compact { ICON_LG } else { LIST_METER_W }).into_any_element()
+        } else {
+            div()
+                .flex()
+                .w(rpx(LIST_METER_W))
+                .gap(rpx(SPACE_XS))
+                .children((0..total).map(|index| {
+                    div()
+                        .flex_1()
+                        .h(rpx(SPACE_SM))
+                        .rounded(rpx(METER_SEGMENT_RADIUS))
+                        .bg(if index < done {
+                            c::FG_DIM()
+                        } else {
+                            c::BORDER_STRONG()
+                        })
+                }))
+                .into_any_element()
+        })
         .into_any_element()
 }
 

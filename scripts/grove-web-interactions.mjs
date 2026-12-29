@@ -1407,7 +1407,18 @@ async function testSessionCards({send,evaluate,capture}){
   assert(await evaluate('(()=>{const button=document.querySelector('+JSON.stringify(done)+');button.focus();return document.activeElement===button})()'))
   await settle()
   assert(await evaluate('document.querySelector("#sessions .status-approval")!==null'))
-  assert.equal(await evaluate('document.querySelector("#sessions .sessionTasks span span").offsetWidth'),12)
+  assert(await evaluate('document.querySelector("#sessions small .status-attention")!==null'))
+  assert.deepEqual(await evaluate(`(()=>{
+    const rail=document.querySelector('#workspace'),original=rail.style.getPropertyValue('--sidebar')
+    const meter=document.querySelector('#sessions .sessionTasks span')
+    const label=document.querySelector('#sessions .status-approval+span')
+    try {
+      return [260,300].map(width=>{
+        rail.style.setProperty('--sidebar',width+'px')
+        return [meter.offsetWidth,meter.firstChild.offsetWidth,label.scrollWidth<=label.clientWidth]
+      })
+    } finally { rail.style.setProperty('--sidebar',original) }
+  })()`),[[16,12,true],[40,30,true]])
   assert.equal(await evaluate('getComputedStyle(document.activeElement).opacity'),'1')
   await capture('web-session-actions')
   await publish('Working')

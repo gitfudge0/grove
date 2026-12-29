@@ -571,7 +571,13 @@ fn restored_title_is_visible_before_terminal_attach(cx: &mut gpui::TestAppContex
         );
         assert!(sidebar.terminal_views.is_empty());
     });
-    assert!(cx.debug_bounds("session-list-title-1").is_some());
+    let rail = cx.debug_bounds("global-navigation").unwrap();
+    let title = cx.debug_bounds("session-list-title-1").unwrap();
+    assert_eq!(title.left() - rail.left(), gpui::px(SIDEBAR_CONTENT_INSET));
+    assert_eq!(
+        rail.right() - title.right(),
+        gpui::px(SIDEBAR_CONTENT_INSET)
+    );
     assert!(cx.debug_bounds("terminal-header-1").is_some());
 }
 

@@ -98,7 +98,7 @@ fn session_list_native_snapshots() {
     });
     for light in [false, true] {
         for rem in [16.0, 20.0] {
-            for width in [220.0, 260.0, 340.0] {
+            for width in [220.0, 260.0, 300.0, 340.0] {
                 cx.update(|cx| {
                     cx.set_global(SettingsState::new(grove_core::storage::Store {
                         sidebar_width: Some(width),
@@ -127,7 +127,10 @@ fn session_list_native_snapshots() {
                     gpui_component::Theme::global_mut(cx).font_size = gpui::px(rem);
                 });
                 let mut fixture_sidebar = None;
-                let window = cx.open_window(gpui::size(gpui::px(1000.0), gpui::px(620.0)), |window, cx| {
+                // Hold the logical viewport constant so zoom does not auto-collapse
+                // the rail or scroll the last card out of this expanded-list fixture.
+                let scale = rem / crate::zoom::REM_BASE;
+                let window = cx.open_window(gpui::size(gpui::px(1000.0 * scale), gpui::px(620.0 * scale)), |window, cx| {
                         let runtime = cx.new(Runtime::new);
                         let registry = runtime.read(cx).registry.clone();
                         runtime.read(cx).tree.clone().update(cx, |tree, _| {

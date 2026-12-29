@@ -86,9 +86,13 @@ function statusLine(card){
     const progress=el('small',done+'/'+total,'sessionTasks')
     progress.setAttribute('aria-label',done+' of '+total+' tasks completed')
     const meter=el('span')
+    if(total>=1&&total<=8){
+      meter.className='segmented'
+      meter.style.setProperty('--tasks',total)
+    }
     const fill=el('span')
     fill.style.width=(total?Math.min(1,done/total)*100:0)+'%'
-    if(total&&done>=total)fill.style.background='var(--success)'
+    if(total&&done>=total)fill.className='complete'
     meter.append(fill)
     progress.append(meter)
     line.append(progress)
@@ -229,7 +233,10 @@ function navigation(s){
       ordered.splice(0,ordered.length,...Array.from(projects).flatMap(project=>ordered.filter(group=>group.project===project)))
     }
     for(const {label,cards} of ordered){
-      if(cards.length)list.append(el('small',label),...cards)
+      if(!cards.length)continue
+      const heading=el('small')
+      heading.append(icon(grouped?'git-branch':'status-'+statusIcons.get(label)),el('span',label))
+      list.append(heading,...cards)
     }
     if(!s.sessions.length)list.append(el('p','No sessions yet'))
     restoreCardFocus(list,focused)

@@ -4,13 +4,13 @@ use super::{
     c, icon, managed_session_status, motion, multi_project, navigation_status, rpx,
     session_age_label, session_diff_status, session_display_title, session_root_inventory,
     session_scope, session_status_icon, single_line_session_title, task_glance, Action,
-    ActivityState, Duration, Instant, Selection, SessionId, SessionMeta, Sidebar, HEAD_H,
-    HIERARCHY_INSET, ROW_H, SESSION_LAUNCHER_SIZE, SESSION_LEADING_INSET, SESSION_LIST_CARD_H,
+    ActivityState, Duration, Instant, Selection, SessionId, SessionMeta, Sidebar, HIERARCHY_INSET,
+    ROW_H, SESSION_LAUNCHER_SIZE, SESSION_LEADING_INSET, SESSION_LIST_CARD_H,
     SESSION_LIST_FOOTER_H, SESSION_LIST_HEADER_H, SESSION_LIST_TITLE_H, SESSION_META_LINE_H,
     SESSION_TITLE_LINE_H, SESSION_TREE_ROW_H,
 };
 use crate::views::tokens::{
-    CHROME_CONTROL_H, CONTROL_H, ICON_LG, ICON_MD, ICON_SM, ICON_XS, MOTION_FAST_MS, RADIUS_GROUP,
+    CHROME_CONTROL_H, CONTROL_H, ICON_LG, ICON_MD, ICON_SM, ICON_XS, MOTION_FAST_MS, RADIUS_CHROME,
     SIDEBAR_CONTENT_INSET, SIDEBAR_ICON_SLOT, SPACE_3XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS,
     TEXT_MICRO, TEXT_SMALL, TEXT_TITLE,
 };
@@ -22,13 +22,6 @@ const SESSION_FULL_HEADER_W: f32 = 240.;
 const SESSION_LABEL_MIN_W: f32 = 32.;
 const SESSION_ROW_H: f32 = 43.0;
 const SESSION_ROW_RADIUS: f32 = 7.0;
-// Connected cards have the three single-line slots and no inline detail rows.
-const CONNECTED_CARD_H: f32 = SPACE_LG * 2.
-    + SESSION_LIST_HEADER_H
-    + SPACE_SM
-    + SESSION_LIST_TITLE_H
-    + SPACE_XS
-    + CHROME_CONTROL_H;
 
 /// Visual slots shared by local and connected sessions. The enclosing control
 /// owns navigation, so host ids can never be interpreted as registry keys.
@@ -50,8 +43,9 @@ struct ListCard {
 
 fn done_button(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
     button
-        .w_auto()
-        .px(rpx(SPACE_MD))
+        .w(rpx(super::SESSION_DONE_W))
+        .flex_shrink_0()
+        .px(rpx(SPACE_SM))
         .gap(rpx(SPACE_SM))
         .text_size(rpx(TEXT_MICRO))
         .opacity(0.0)
@@ -100,10 +94,20 @@ impl ListCard {
             .h_auto()
             .min_h(rpx(SESSION_LIST_CARD_H))
             .px(rpx(SPACE_LG))
-            .py(rpx(SPACE_LG))
-            .rounded(rpx(RADIUS_GROUP))
+            .py(rpx(SPACE_MD))
+            .rounded(rpx(RADIUS_CHROME))
+            .when(selected, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(rpx(RADIUS_CHROME))
+                        .border_1()
+                        .border_color(c::alpha(c::FG(), 0.07)),
+                )
+            })
             .bg(if selected {
-                c::alpha(c::FG(), 0.14)
+                super::session_selection_fill()
             } else {
                 c::alpha(c::BG(), 0.0)
             })
@@ -150,7 +154,7 @@ impl ListCard {
                                     .text_size(rpx(TEXT_MICRO))
                                     .line_height(rpx(SESSION_LIST_FOOTER_H))
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if selected { c::FG() } else { c::FG_DIM() })
+                                    .text_color(c::FG_DIM())
                                     .group_hover("session-row", |label| label.text_color(c::FG()))
                                     .id(("session-list-context", id))
                                     .debug_selector(selector("session-list-context"))
@@ -188,7 +192,7 @@ impl ListCard {
                                     .justify_center()
                                     .id(("session-list-agent", id))
                                     .debug_selector(selector("session-list-agent"))
-                                    .child(icon(provider, TEXT_MICRO, c::FG_DIM())),
+                                    .child(icon(provider, ICON_LG, c::FG_DIM())),
                             ),
                     )
                     .child(
@@ -197,7 +201,8 @@ impl ListCard {
                             .w_full()
                             .truncate()
                             .mt(rpx(SPACE_SM))
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(c::FG())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_size(rpx(TEXT_TITLE))
                             .line_height(rpx(SESSION_LIST_TITLE_H))
                             .id(("session-list-title", id))
@@ -210,7 +215,6 @@ impl ListCard {
                             .items_center()
                             .w_full()
                             .min_w_0()
-                            .mt(rpx(SPACE_XS))
                             .h(rpx(CHROME_CONTROL_H))
                             .gap(rpx(SPACE_SM))
                             .child(motion::fast(
@@ -219,6 +223,7 @@ impl ListCard {
                                     .items_center()
                                     .min_w_0()
                                     .gap(rpx(SPACE_SM))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_size(rpx(TEXT_MICRO))
                                     .line_height(rpx(SESSION_LIST_FOOTER_H))
                                     .id(("session-list-status", id))
@@ -234,9 +239,14 @@ impl ListCard {
                                 format!("session-status-list-{key}-{status}"),
                                 cx,
                             ))
-                            .children(tasks)
                             .child(div().flex_1().min_w_0())
-                            .children(close),
+                            .children(tasks)
+                            .child(
+                                div()
+                                    .w(rpx(super::SESSION_DONE_W))
+                                    .flex_shrink_0()
+                                    .children(close),
+                            ),
                     )
                     .children(details),
             )
@@ -255,7 +265,7 @@ fn list_card_fill(
     } else {
         c::alpha(c::BG(), 0.0)
     };
-    let selected_fill = c::alpha(c::FG(), 0.14);
+    let selected_fill = super::session_selection_fill();
     motion::background(
         row,
         format!("session-row-fill-{key}-{selected}"),
@@ -344,22 +354,23 @@ impl Sidebar {
                         .child(single_line_session_title(&card.title))
                         .into_any_element(),
                     status: card.status.clone(),
-                    tasks: card
-                        .tasks
-                        .map(|(done, total)| task_glance::count_progress(id, done, total)),
+                    tasks: card.tasks.map(|(done, total)| {
+                        task_glance::count_progress(
+                            id,
+                            done,
+                            total,
+                            rail_width < task_glance::FULL_METER_RAIL_W,
+                        )
+                    }),
                     close,
                 }
                 .render(row, [], cx)
             } else {
                 row.group("session-row")
-                    .h(rpx(CONNECTED_CARD_H))
+                    .h(rpx(SESSION_LIST_CARD_H))
                     .children(close)
             };
-            div()
-                .w_full()
-                .px(rpx(SPACE_LG))
-                .child(list_card_fill(body, &key, selected, &card.status, cx))
-                .into_any_element()
+            list_card_fill(body, &key, selected, &card.status, cx)
         };
         gpui::canvas(
             move |bounds, window, cx| {
@@ -374,7 +385,7 @@ impl Sidebar {
             |_, mut row, window, cx| row.paint(window, cx),
         )
         .w_full()
-        .h(rpx(CONNECTED_CARD_H))
+        .h(rpx(SESSION_LIST_CARD_H))
         .flex_shrink_0()
         .into_any_element()
     }
@@ -591,11 +602,12 @@ impl Sidebar {
                 },
             )
             .relative();
+            let rail_width = self.context_width(window, cx);
             ListCard {
                 id: id.raw(),
                 key: id.raw().to_string(),
                 selected,
-                compact: self.context_width(window, cx) < SESSION_FULL_HEADER_W,
+                compact: rail_width < SESSION_FULL_HEADER_W,
                 computer: computer.into(),
                 symbol: crate::views::components::project_symbol_for_path(
                     &meta.wt_path,
@@ -607,9 +619,14 @@ impl Sidebar {
                 provider: meta.agent.icon_name(),
                 title: self.session_title_label(id, &title, "session-list-title-shimmer", cx),
                 status: status.to_owned(),
-                tasks: tasks
-                    .as_ref()
-                    .map(|tasks| task_glance::row_progress(id, tasks)),
+                tasks: tasks.as_ref().map(|tasks| {
+                    task_glance::count_progress(
+                        id.raw(),
+                        tasks.done,
+                        tasks.total,
+                        rail_width < task_glance::FULL_METER_RAIL_W,
+                    )
+                }),
                 close: Some(close.into_any_element()),
             }
             .render(
@@ -800,7 +817,7 @@ impl Sidebar {
         } else {
             row.into_any_element()
         };
-        let mut result = div().when(list, |d| d.px(rpx(SPACE_LG))).child(row);
+        let mut result = div().child(row);
         if status == "Failed" {
             result = result.child(
                 self.control(
@@ -821,12 +838,11 @@ impl Sidebar {
     #[cfg(test)]
     pub(super) fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let groups = self.list_session_groups(cx);
-        let mut body = div().flex().flex_col().gap(rpx(SPACE_SM));
+        let mut body = div().flex().flex_col().gap(rpx(SPACE_SM)).px(rpx(SPACE_LG));
         let mut number = 0;
         for (group, items) in &groups {
             body = body.child(
                 div()
-                    .px(rpx(SPACE_LG))
                     .pt(rpx(SPACE_LG))
                     .text_size(rpx(TEXT_MICRO))
                     .font_weight(gpui::FontWeight::MEDIUM)
@@ -859,11 +875,11 @@ impl Sidebar {
     pub(super) fn terminals(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut panel = div().flex().flex_col().flex_shrink_0().child(
             div()
-                .h(rpx(HEAD_H))
+                .h(rpx(ROW_H))
                 .px(rpx(SIDEBAR_CONTENT_INSET))
                 .flex()
                 .items_center()
-                .gap(rpx(SPACE_LG))
+                .gap(rpx(super::SPACE_2XL))
                 .text_color(c::FG_DIM())
                 .child(crate::icons::action_icon("terminal", ICON_LG))
                 .child(
