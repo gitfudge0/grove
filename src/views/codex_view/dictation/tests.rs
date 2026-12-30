@@ -3,6 +3,42 @@ use super::*;
 use codex::Action;
 
 #[gpui::test]
+fn dictation_toolbar_keeps_both_pickers_beside_actions(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _updates) = fixture(cx);
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, _| {
+                    session.state.saved.provider = provider;
+                    session.state.saved.context = Some(codex::ContextUsage {
+                        used: 100,
+                        window: 100,
+                    });
+                });
+                view.begin_capture(window, cx);
+                view.on_speech(Event::Listening, window, cx);
+            });
+        });
+        for width in [320., 360., 420., 520., 640., 768.] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+            draw(cx);
+            draw(cx);
+            view.read_with(cx, |view, _| {
+                let [model, _, access, add] = view.option_bounds.each_ref().map(|b| b.get());
+                assert!(model.size.width > gpui::px(0.));
+                assert!(model.right() <= access.left() && access.right() <= add.left());
+                assert!(
+                    model.top() == access.top() && access.top() == add.top(),
+                    "{provider:?} width {width}: {model:?}, {access:?}, {add:?}"
+                );
+                assert!(add.right() + gpui::px(3. * CHROME_CONTROL_H) <= gpui::px(width));
+            });
+        }
+        cx.update(|window, cx| view.update(cx, |view, cx| view.cancel_dictation(window, cx)));
+    }
+}
+
+#[gpui::test]
 fn dictation_preview_accept_and_undo_for_both_providers(cx: &mut gpui::TestAppContext) {
     let (view, cx, actions, _updates) = fixture(cx);
     let source = "🦀 Fix this, thanks";

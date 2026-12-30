@@ -48,15 +48,20 @@
   #speedNotes {flex-shrink:0}
   #composer {gap:4px;padding:8px}
   #center #composer:not(.browsing) #draft {min-height:42px;max-height:calc(var(--available)*.2)}
-  #choices {gap:0 4px}
-  #choices>.picker {min-height:40px;flex-shrink:1;max-width:100%}
-  #choices>.picker span {min-width:0;line-height:16px;white-space:normal;overflow-wrap:anywhere}
-  #choices #currentModel span {white-space:normal;overflow-wrap:anywhere}
-  #choices #yoloAccess {flex:1 1 130px}
+  #choices>.picker {min-height:40px;max-width:100%}
   #composerActions {gap:4px}
   #dictationFeedback button {min-height:40px}
   #composerActions>button {width:40px;height:40px}
   #composerActions>button .icon {width:16px;height:16px}
+  /* Keep the 40px touch height and a circular fill on narrow recording controls. */
+  @container (max-width:370px){
+    #composer.dictating #composerActions>button {
+      width:32px;border-block:4px solid transparent;background-clip:padding-box
+    }
+  }
+  @container (max-width:300px){
+    #composer.dictating #composerActions>button {width:26px;border-block-width:7px}
+  }
   #targets {padding:2px 4px;gap:0}
   #targets .picker,#targets #host {padding-inline:6px}
   #targets .picker,.picker-popup button,#provider-picker {min-height:40px}
@@ -104,11 +109,6 @@
   #titleEditor button {min-height:36px;min-width:28px}
 }
 @media(max-width:520px){
-  #choices #currentModel {flex:1 0 100%;justify-content:flex-start}
-  #choices #access {flex:1 1 120px;justify-content:flex-start}
-  #composer.dictating #composerActions {flex-basis:100%;justify-content:flex-end}
-  #composer.dictating #context {margin-right:auto}
-  #composer.dictating #context:not([hidden])~#dictationMeter {padding-left:6px}
   #targets #host {flex-basis:100%;min-height:24px}
   #targets .picker {max-width:50%}
   #sessionCanvas:not(.home,.terminal) #center {padding-left:16px}
@@ -126,10 +126,7 @@
   #center footer {max-height:min(calc(var(--available)*.68),calc(100% - 48px))}
   #requests {max-height:calc(var(--available)*.23)}
   #center #composer:not(.browsing) #draft {min-height:32px;height:36px}
-  #choices #currentModel,#choices #access {flex:1 1 0;max-width:100%}
   #choices>.picker .chev-down {display:none}
-  #choices #currentModel span,#choices #access span {font-size:11px;line-height:14px}
-  #choices #yoloAccess {flex:1 1 110px;font-size:11px;line-height:14px}
   #targets #host {flex-basis:auto}
   #targets #host,#targets .picker {flex:1 1 0;min-width:0;padding-inline:2px}
   #sendHint button {min-height:28px}
@@ -141,9 +138,4 @@
   :root.keyboard #center:has(#intro:not([hidden])) {padding-bottom:0}
   :root.keyboard #center:has(#intro:not([hidden])) footer {max-height:100%}
   :root.keyboard #requests {max-height:calc(var(--available)*.24)}
-}
-
-@media(max-width:360px){
-  /* Keep the meter visible without squeezing recording controls. */
-  #composer.dictating #context {font-size:0;gap:0}
 }

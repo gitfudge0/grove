@@ -1331,7 +1331,7 @@ const worktreeScope=setupScope({$,el,icon,projectIcon,storage,select,target:()=>
 const archive=setupHistory({$,el,button,call,select,bytes,rail,narrow,ready:()=>ready})
 const showCampfire=setupCampfire($('sessionCanvas'),$('campfire'))
 const composer=setupComposer({icon,el,button,catalogs,call,key,full,notice,skills,interrupt:interruption.interrupt,hasProject:()=>!!target.project})
-const speechSettings=setupSpeechSettings({$,el,allowed:()=>ready&&agents(),reset:()=>dictation.reset()})
+const speechSettings=setupSpeechSettings({$,el,icon,allowed:()=>ready&&agents(),reset:()=>dictation.reset()})
 const dictation=setupDictation({$,icon,updateSend,speechSettings,owner:()=>{
   if(!ready||sending||!agents()||$('composer').hidden||queueTray.editing())return null
   return JSON.stringify([key(),target.session?state.conversation?.provider:$('provider').value,worktreeScope.roots()])

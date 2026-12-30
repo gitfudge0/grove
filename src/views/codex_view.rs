@@ -859,6 +859,7 @@ pub struct CodexView {
     timestamp_tick_pending: Rc<Cell<bool>>,
     stream_thread: Option<String>,
     follow_after_submit: bool,
+    composer_toolbar_width: f32,
     composer_collapsed: bool,
     pending_composer_scroll: Option<bool>,
     composer_pin_bottom: bool,

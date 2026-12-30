@@ -39,65 +39,139 @@ async function migrate(catalog){
   await caches.delete('grove-english-v1')
 }
 
-export function setupSpeechSettings({$,el,allowed,reset}){
+export function setupSpeechSettings({$,el,icon,allowed,reset}){
   const dialog=$('speechDialog'),language=$('speechLanguage'),entry=$('speechSettings')
-  let catalog=read().catalog,job,remove,notice,failed=false,loaded=false
+  let catalog=read().catalog,job,remove,notice,failedPack=null,loaded=false
   const current=()=>catalog?.languages.find(l=>l.code===selected())
   const supported=()=>isSecureContext&&window.caches&&window.WebAssembly&&window.DecompressionStream
   function configuration(){
     const item=current()
     return item&&{...item,files:packs()[item.pack]}
   }
+  const search=$('speechSearch'),picker=$('speechPicker')
+  function showPicker(open){
+    picker.hidden=!open
+    $('speechMain').hidden=open
+    if(open){
+      search.value=''
+      renderLanguages()
+      search.focus()
+    }else language.focus()
+  }
+  function renderLanguages(){
+    const local=packs(),query=search.value.trim().toLowerCase(),item=current()
+    const rank=l=>l===item?0:local[l.pack]?1:2
+    const languages=catalog.languages.filter(l=>(l.name+' '+l.code).toLowerCase().includes(query))
+      .sort((a,b)=>rank(a)-rank(b))
+    $('speechMatches').textContent=query?languages.length+' of '+catalog.languages.length:
+      'Installed first · '+languages.length
+    $('speechEmpty').hidden=!!languages.length
+    $('speechLanguages').replaceChildren(...languages.map(l=>{
+      const row=el('div',null,'speechRow'),info=el('div',l.name),detail=el('p')
+      if(local[l.pack]){
+        detail.append(el('span','Installed','installed'))
+        if(l!==item&&l.pack===item?.pack)detail.append(' · Included with '+item.name)
+      }else detail.textContent=size(pair(catalog,l))+' download'
+      const select=el('button',l===item?'Selected':'Select')
+      select.dataset.code=l.code
+      select.disabled=l===item
+      select.setAttribute('aria-label',select.textContent+' '+l.name)
+      if(l===item)select.prepend(icon('check'))
+      select.onclick=()=>{
+        save({language:l.code})
+        showPicker(false)
+        stop()
+      }
+      info.append(detail)
+      row.append(info,select)
+      return row
+    }))
+    $('speechLanguages').scrollTop=0
+  }
   function render(){
     if(!dialog.open)return
     const item=configuration(),files=item&&pair(catalog,item)
+    const failed=!!failedPack&&failedPack===item?.pack
     const installed=item?.files,available=files?.every(Boolean)
     const update=installed&&available&&files.some((file,i)=>file.blob!==installed[i].blob)
     const local=packs(),rows=Object.entries(local)
     const updates=new Set(rows.filter(([,assets])=>assets.some(file=>
       catalog?.files.some(next=>next.name===file.name&&next.blob!==file.blob)
     )).map(([pack])=>pack))
-    const options=(catalog?.languages||[]).map(l=>new Option(l.name+
-      (updates.has(l.pack)?' · Update available':local[l.pack]?' · Installed':''),l.code))
-    language.replaceChildren(...options)
+    if(!picker.hidden&&catalog)renderLanguages()
     language.value=selected()
-    language.disabled=!!job||!!remove||!options.length
+    language.disabled=!!job||!!remove||!catalog
     $('speechName').textContent=item?.name||'TinyASR'
-    $('speechSize').textContent=available?'TinyASR · '+size(files)+' · '+names(catalog,item.pack):''
+    const others=catalog?.languages.filter(l=>l.pack===item?.pack&&l.code!==item.code).map(l=>l.name)
+    $('speechSize').textContent=available?'TinyASR · '+size(files)+' · '+
+      (others.length?'Also supports '+others.join(', ')+'.':'For '+item.name+' only.'):''
     const state=$('speechState')
-    state.textContent=installed?update?'Update available':'Installed':item?'Not installed':''
-    state.className=update?'update':installed?'installed':''
+    state.textContent=installed?update?'Update available':failed?'Repair needed':'Ready':item?'Download required':''
+    state.className=update?'update':failed?'error':installed?'installed':''
     const result=updates.size?updates.size+' update'+(updates.size===1?'':'s')+' available':
       rows.length?'All models up to date':'No installed models'
     $('speechChecked').textContent=read().checked?result+' · Last checked '+new Date(read().checked).toLocaleString():'Not checked yet'
     $('speechOn').setAttribute('aria-pressed',String(!!read().daily))
     $('speechOff').setAttribute('aria-pressed',String(!read().daily))
     $('checkSpeech').disabled=!!job||!!remove||!supported()
-    $('speechCancel').hidden=!job&&!remove
-    $('speechConfirm').hidden=!remove
+    $('speechCancel').hidden=!job
     $('speechInstall').hidden=!!job||!!remove||!available||!supported()||!!installed&&!update&&!failed
-    $('speechInstall').textContent=failed&&installed&&!update?'Repair model':failed?'Try again':installed?'Update model':'Download'
-    $('speechReturn').hidden=!!job||!!remove||!installed
-    const message=$('speechMessage')
-    message.textContent=remove?'Remove '+names(catalog,remove)+'?':notice||
-      (update?'A newer model is available':installed?'Ready to dictate':'Download a model to dictate')
-    message.classList.toggle('error',failed)
-    $('speechDetail').textContent=remove?'All languages in this pack will be removed. Drafts stay intact.':
-      installed?'Use the microphone in the composer to start.':'Audio capture stays off during setup.'
+    $('speechInstall').querySelector('span').textContent=failed&&installed&&!update?'Repair model':
+      failed?'Try again':installed?'Update model':'Download model'
+    $('speechProgress').hidden=!notice
+    $('speechReturn').hidden=!!job||!!remove||!installed||failed
+    $('speechMessage').textContent=notice||''
+    $('speechMessage').classList.toggle('error',!!failedPack)
     $('speechRevision').textContent=(installed||[]).map(file=>file.name+' · '+file.blob.slice(0,10)).join(' / ')
-    $('speechStorage').hidden=!rows.length
+
+    // Count each cached revision once. Older installations can still share
+    // the same VAD or reference an uncompressed copy of it.
+    const unique=[...new Map(rows.flatMap(([,assets])=>assets.map(file=>
+      [file.blob+(file.raw?'.raw':''),file]))).values()]
+    $('speechTotal').textContent=rows.length?size(unique)+' in this browser':''
+    $('speechShared').textContent=rows.length?'Total includes '+
+      size(unique.filter(file=>file.name==='silero_vad.onnx.gz'))+' of shared speech detection data.':
+      'No models installed. Download a language model above to get started.'
     $('speechPacks').replaceChildren(...rows.map(([pack,assets])=>{
-      const row=el('div',null,'speechRow'),info=el('div',names(catalog,pack)||pack),button=el('button','Remove model…')
-      info.append(el('p',size(assets)+(updates.has(pack)?' · Update available':' · This browser')))
-      button.disabled=!!job||!!remove
-      if(pack===item?.pack)button.id='speechRemove'
-      button.onclick=()=>{remove=pack;render();$('speechCancel').focus()}
+      const title=names(catalog,pack)||pack
+      const row=el('div',null,'speechRow'),info=el('div',title)
+      const detail=el('p',size([assets[0]]))
+      info.append(detail)
       row.append(info)
+      if(remove===pack){
+        detail.textContent='Remove this model for all listed languages? You can download it again.'
+        detail.className='error'
+        const cancel=el('button','Cancel'),confirm=el('button','Remove')
+        confirm.id='speechConfirm'
+        cancel.onclick=()=>{stop();$('speechPacks').querySelectorAll('.speechRow')[rows.findIndex(([p])=>p===pack)].lastChild.focus()}
+        confirm.onclick=()=>{
+          const remaining=packs()
+          delete remaining[pack]
+          save({packs:remaining})
+          stop()
+          prune().catch(()=>{})
+          language.focus()
+        }
+        row.append(cancel,confirm)
+        return row
+      }
+      const button=el('button','Remove…','remove')
+      button.setAttribute('aria-label','Remove model for '+title)
+      button.prepend(icon('trash'))
+      button.disabled=!!job||!!remove
+      if(pack===item?.pack){
+        button.id='speechRemove'
+        detail.append(el('span',' · Selected','chosen'))
+      }
+      button.onclick=()=>{remove=pack;render();$('speechConfirm').previousElementSibling.focus()}
       if(updates.has(pack)){
-        const update=el('button','Update','primary')
-        update.disabled=button.disabled
-        update.onclick=()=>install(catalog.languages.find(l=>l.pack===pack))
-        row.append(update)
+        detail.append(el('span',' · Update available','update'))
+        if(pack!==item?.pack){
+          const update=el('button','Update','primary')
+          update.disabled=button.disabled
+          update.onclick=()=>install(catalog.languages.find(l=>l.pack===pack))
+          row.append(update)
+        }
       }
       row.append(button)
       return row
@@ -107,14 +181,14 @@ export function setupSpeechSettings({$,el,allowed,reset}){
     job?.abort()
     job=null
     remove=notice=null
-    failed=false
+    failedPack=null
     render()
   }
   async function check(live){
     if(!allowed()||job||remove)return
     const task=job=new AbortController()
     notice=live?'Checking TinyASR…':'Loading languages…'
-    failed=false
+    failedPack=null
     render()
     try{
       const path=live?'/speech/check':'/speech/catalog'
@@ -156,7 +230,7 @@ export function setupSpeechSettings({$,el,allowed,reset}){
     if(!allowed())return
     reset()
     if(repair){
-      failed=true
+      failedPack=current()?.pack
       notice='The installed model could not load. Download it again to repair it.'
     }
     if(!supported())notice='Local dictation requires a supported browser on HTTPS or localhost.'
@@ -174,13 +248,13 @@ export function setupSpeechSettings({$,el,allowed,reset}){
       if(job===task)job=null
     }
     task.signal.onabort=end
-    failed=false
+    failedPack=null
     notice='Downloading…'
     render()
     const fail=()=>{
       end()
-      notice='Installation failed. Check the connection and model compatibility.'
-      failed=true
+      notice=item.name+' installation failed. Check the connection and model compatibility.'
+      failedPack=item.pack
       render()
     }
     worker.onerror=fail
@@ -200,19 +274,30 @@ export function setupSpeechSettings({$,el,allowed,reset}){
   $('speechInstall').onclick=()=>install()
   $('checkSpeech').onclick=()=>check(true)
   $('speechCancel').onclick=stop
-  $('speechConfirm').onclick=()=>{
-    const remaining=packs()
-    delete remaining[remove]
-    save({packs:remaining})
-    stop()
-    prune().catch(()=>{})
+  language.onclick=()=>showPicker(true)
+  search.oninput=renderLanguages
+  $('speechBack').onclick=()=>showPicker(false)
+  $('speechClear').onclick=()=>showPicker(true)
+  dialog.oncancel=event=>{
+    if(!picker.hidden){
+      event.preventDefault()
+      showPicker(false)
+    }else if(remove){
+      event.preventDefault()
+      stop()
+      language.focus()
+    }
   }
   $('speechOff').onclick=()=>{save({daily:false});render()}
   $('speechOn').onclick=()=>{save({daily:true});render();autoCheck()}
-  language.onchange=()=>{save({language:language.value});stop()}
   entry.onclick=()=>open()
   $('closeSpeech').onclick=$('speechReturn').onclick=()=>dialog.close()
-  dialog.onclose=()=>{remove=null;if(!job)notice=null}
+  dialog.onclose=()=>{
+    remove=null
+    picker.hidden=true
+    $('speechMain').hidden=false
+    if(!job){notice=null;failedPack=null}
+  }
   window.addEventListener('storage',event=>{
     if(event.key===key){catalog=read().catalog;render()}
   })

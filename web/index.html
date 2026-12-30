@@ -153,7 +153,7 @@
           <div id="speed"></div>
           <small id="speedNotes"></small>
         </div>
-        <span id="yoloAccess" hidden data-icon="lock-open">Yolo mode · change in Settings</span>
+        <span id="yoloAccess" hidden data-icon="lock-open" aria-label="Yolo mode · change in Settings"><span>Yolo mode · change in Settings</span></span>
         <button type="button" class="picker" id="access" popovertarget="accessMenu"></button>
         <div id="accessMenu" class="picker-popup choiceMenu" popover aria-label="Access"></div>
         <div id="composerActions">
@@ -263,39 +263,53 @@
   <header>Settings <span>/</span> <span>This browser</span><button id="closeSpeech" data-icon="close" aria-label="Close dictation settings"></button></header>
   <div class="speechPage">
    <h2 id="speechTitle">Dictation</h2>
-   <p>Turn speech into editable text in this browser. Audio stays local.</p>
-   <div class="speechRow">
-    <label for="speechLanguage">Spoken language</label>
-    <select id="speechLanguage" disabled></select>
-   </div>
-   <section id="speechModel">
+   <p>Choose the language you speak. Audio stays on this device.</p>
+   <section id="speechPicker" hidden>
     <div class="speechRow">
-     <svg width="40" height="40" viewBox="0 0 32 32" aria-hidden="true" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"><path d="M4 14v4m4-9v14m4-18v22m4-16v10m4-14v18m4-14v10m4-7v4"/></svg>
-     <div><strong id="speechName">TinyASR</strong><p id="speechSize"></p></div>
-     <span id="speechState"></span>
+     <label data-icon="search"><input id="speechSearch" aria-label="Search languages" placeholder="Search languages" autocomplete="off" type="search"></label>
+     <button id="speechBack">Cancel</button>
     </div>
-    <div class="speechRow">
-     <div role="status"><span id="speechMessage"></span><p id="speechDetail"></p></div>
-     <button id="speechCancel" hidden>Cancel</button>
-     <button id="speechConfirm" hidden>Remove</button>
-     <button id="speechInstall" class="primary" hidden>Download</button>
-     <button id="speechReturn" hidden>Back to composer</button>
-    </div>
+    <p>Selecting a language won’t download a model.</p>
+    <h3>Languages <span id="speechMatches" role="status"></span></h3>
+    <div id="speechLanguages"></div>
+    <div id="speechEmpty" hidden>No matching languages<p>Try another name or a language code.</p><button id="speechClear">Clear search</button></div>
    </section>
-   <div class="speechRow">
-    <div>Model updates<p id="speechChecked"></p></div>
-    <button id="checkSpeech">Check for updates</button>
+   <div id="speechMain">
+    <section id="speechModel">
+     <div class="speechRow">
+      <span data-icon="mic"></span>
+      <div><p>Spoken language</p><strong id="speechName">TinyASR</strong></div>
+      <button id="speechLanguage" data-icon="chev-down" disabled>Change language</button>
+     </div>
+     <div class="speechRow">
+      <div><span id="speechState"></span><p id="speechSize"></p></div>
+      <button id="speechInstall" data-icon="download" class="primary" hidden><span>Download model</span></button>
+     </div>
+     <div id="speechProgress" class="speechRow" hidden>
+      <div role="status"><span id="speechMessage"></span></div>
+      <button id="speechCancel" hidden>Cancel</button>
+      <button id="speechReturn" hidden>Back to composer</button>
+     </div>
+    </section>
+    <h3>Updates</h3>
+    <div class="speechRow">
+     <div>Model updates<p id="speechChecked"></p></div>
+     <button id="checkSpeech" data-icon="refresh">Check for updates</button>
+    </div>
+    <div class="speechRow">
+     <div>Check automatically<p>Check daily. Downloads always need your approval.</p></div>
+     <div role="group" aria-label="Check automatically"><button id="speechOff">Off</button><button id="speechOn">On</button></div>
+    </div>
+    <section id="speechStorage">
+     <h3>Installed models <span id="speechTotal"></span></h3>
+     <div id="speechPacks"></div>
+     <p id="speechShared"></p>
+    </section>
+    <details><summary data-icon="lock">Grove verifies each model from dkaraush/tinyasr on GitHub before installing it.</summary>
+     <p>Grove loads the selected language before replacing a working model. Removing a model here leaves the paired host’s cache intact.</p>
+     <p id="speechRevision"></p>
+    </details>
    </div>
-   <div class="speechRow">
-    <div>Check automatically<p>Check once a day after installation. Downloads always need your approval.</p></div>
-    <div role="group" aria-label="Check automatically"><button id="speechOff">Off</button><button id="speechOn">On</button></div>
-   </div>
-   <section id="speechStorage"><strong>Local storage</strong><div id="speechPacks"></div><p>Removing a model here leaves the paired host’s cache intact.</p></section>
-   <details><summary>Model source and verification</summary>
-    <p>Official TinyASR repository · dkaraush/tinyasr/models</p>
-    <p>Grove checks the downloaded files and loads the selected language before replacing a working model.</p>
-    <p id="speechRevision"></p>
-   </details>
   </div>
  </dialog>
  <dialog id="panel" aria-labelledby="panelTitle">

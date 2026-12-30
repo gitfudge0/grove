@@ -10,6 +10,8 @@ use tinyasr::{Files, Models, Session};
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub languages: Vec<Language>,
+    pub storage_mib: usize,
+    pub detector_mib: usize,
     pub selected: String,
     pub auto: bool,
     pub checked: Option<u64>,
@@ -21,6 +23,7 @@ pub struct Language {
     pub name: String,
     pub pack: String,
     pub mib: u64,
+    pub installed_pack_mib: usize,
     pub installed: bool,
     pub update: bool,
 }
@@ -147,11 +150,27 @@ impl State {
                 name: lang.name.clone(),
                 pack: lang.pack.clone(),
                 mib: pack.size.saturating_add(vad.size).div_ceil(1024 * 1024) as u64,
+                installed_pack_mib: installed.map_or(0, |pair| pair.asr.size.div_ceil(1024 * 1024)),
                 installed: installed.is_some(),
                 update,
             });
         }
+        // Count the installed revisions, not the latest catalog. An update may
+        // leave two different speech detectors on disk until all packs move.
+        let mut detectors = std::collections::HashSet::new();
+        let mut detector_bytes = 0usize;
+        let mut pack_bytes = 0usize;
+        for pair in present {
+            if detectors.insert(&pair.vad.blob) {
+                detector_bytes = detector_bytes.saturating_add(pair.vad.size);
+            }
+            pack_bytes = pack_bytes.saturating_add(pair.asr.size);
+        }
         Ok(Snapshot {
+            storage_mib: pack_bytes
+                .saturating_add(detector_bytes)
+                .div_ceil(1024 * 1024),
+            detector_mib: detector_bytes.div_ceil(1024 * 1024),
             languages,
             selected: self.selected.clone(),
             auto: self.auto,
@@ -307,7 +326,18 @@ mod tests {
         let ready = state.snapshot_for(vad, &[&pair]).unwrap();
         assert!(language(&ready, "en").installed && !language(&ready, "en").update);
         assert!(!language(&ready, "hi").installed);
+        let hindi = state.available(state.pack("hi").unwrap()).unwrap();
+        let second = Pair {
+            asr: hindi.clone(),
+            vad: vad.clone(),
+        };
+        let both = state.snapshot_for(vad, &[&pair, &second]).unwrap();
+        let total = english.size + hindi.size + vad.size;
+        assert_eq!(both.storage_mib, total.div_ceil(1024 * 1024));
+        assert_eq!(both.detector_mib, vad.size.div_ceil(1024 * 1024));
         pair.vad.blob.clear();
+        let mixed = state.snapshot_for(vad, &[&pair, &second]).unwrap();
+        assert_eq!(mixed.storage_mib, (total + vad.size).div_ceil(1024 * 1024));
         let outdated = state.snapshot_for(vad, &[&pair]).unwrap();
         assert!(language(&outdated, "ru").update);
         assert!(!language(&outdated, "hi").update);

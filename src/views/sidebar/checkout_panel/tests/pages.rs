@@ -568,7 +568,7 @@ fn tight_header_keeps_tasks_clear_of_the_toolbar(cx: &mut gpui::TestAppContext) 
     let edit = bounds(cx, "edit-session-title-1");
     assert!(edit.right() <= tools.left(), "{edit:?} overlaps {tools:?}");
     let composer = bounds(cx, "codex-composer");
-    let summary = bounds(cx, "codex-model-effort-summary");
+    let summary = bounds(cx, "codex-model");
     assert!(composer.left() < summary.left() && summary.right() < composer.right());
     click(cx, "session-panel-toggle");
     assert!(cx.debug_bounds("session-page-session").is_some());

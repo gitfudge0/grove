@@ -536,6 +536,7 @@ impl CodexView {
             timestamp_tick_pending: Rc::new(Cell::new(false)),
             stream_thread,
             follow_after_submit: true,
+            composer_toolbar_width: 0.,
             composer_collapsed: false,
             pending_composer_scroll: None,
             composer_pin_bottom: false,

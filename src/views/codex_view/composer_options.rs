@@ -1226,6 +1226,7 @@ impl CodexView {
     pub(super) fn option_triggers(
         &self,
         state: &codex::Snapshot,
+        toolbar: super::composer_rail::Toolbar,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
@@ -1264,6 +1265,12 @@ impl CodexView {
         } else {
             access.to_owned()
         };
+        let width = toolbar.width;
+        let icons_only = toolbar.icons_only();
+        let show_access = width > if toolbar.listening { 578. } else { 430. };
+        let short_access = width <= if toolbar.listening { 630. } else { 522. };
+        let show_effort = width > if toolbar.listening { 725. } else { 578. };
+        let show_speed = width > if toolbar.listening { 780. } else { 630. };
         let mut controls = Vec::new();
         for (index, menu, id, name, icon, label) in [
             (
@@ -1307,7 +1314,15 @@ impl CodexView {
                         .text_color(c::FG_DIM())
                         .text_size(rpx(TEXT_SMALL))
                         .child(crate::icons::icon("lock-open", ICON_SM, c::FG_DIM()))
-                        .child("Yolo mode · change in Settings")
+                        .aria_label("Yolo mode · change in Settings")
+                        .whitespace_nowrap()
+                        .when(show_access, |control| {
+                            control.child(if short_access {
+                                "Yolo"
+                            } else {
+                                "Yolo mode · change in Settings"
+                            })
+                        })
                         .into_any_element(),
                 );
                 continue;
@@ -1318,17 +1333,47 @@ impl CodexView {
             } else {
                 "codex-access-summary"
             };
+            let description = label.clone();
+            let label = if menu == ComposerMenu::Settings {
+                if icons_only {
+                    None
+                } else if !show_effort {
+                    Some(model.clone())
+                } else if !show_speed {
+                    Some(format!("{model} · {effort}"))
+                } else {
+                    Some(label)
+                }
+            } else if !show_access {
+                None
+            } else if short_access {
+                Some("Access".to_string())
+            } else {
+                Some(label)
+            };
             // GPUI's intrinsic flex text measurement can undercount glyph advances,
             // causing an ellipsis even when the toolbar has space for this label.
-            let mut label_run = window.text_style().to_run(label.len());
-            label_run.font.family = crate::fonts::UI_FAMILY.into();
-            let label_width = truncation_safe_label_width(
-                &label,
-                rpx(TEXT_SMALL).to_pixels(window.rem_size()),
-                &label_run,
-                window.text_system(),
-            );
-            let control = super::super::components::inline_disclosure(id, name);
+            let summary = label.map(|label| {
+                let mut label_run = window.text_style().to_run(label.len());
+                label_run.font.family = crate::fonts::UI_FAMILY.into();
+                let label_width = truncation_safe_label_width(
+                    &label,
+                    rpx(TEXT_SMALL).to_pixels(window.rem_size()),
+                    &label_run,
+                    window.text_system(),
+                );
+                div()
+                    .id(summary_id)
+                    .debug_selector(move || summary_id.into())
+                    .w(label_width)
+                    .min_w_0()
+                    .flex_shrink_1()
+                    .truncate()
+                    .child(label)
+            });
+            let control = super::super::components::inline_disclosure(id, name)
+                .debug_selector(move || id.into())
+                .aria_description(description);
             controls.push(
                 control
                     .relative()
@@ -1340,13 +1385,23 @@ impl CodexView {
                     )
                     .w_auto()
                     .min_w_0()
-                    .px(rpx(SPACE_SM))
+                    .px(rpx(if width <= 430. { SPACE_XS } else { SPACE_SM }))
                     .gap(rpx(SPACE_SM))
+                    .when(icons_only, |chip| {
+                        chip.w(rpx(if width <= 310. {
+                            CHROME_CONTROL_H
+                        } else {
+                            CHROME_CONTROL_H + SPACE_LG
+                        }))
+                    })
+                    .when(!icons_only, |chip| chip.flex_shrink_1())
                     .tab_index(0)
                     .text_color(c::FG_DIM())
                     .text_size(rpx(TEXT_SMALL))
                     .when(
-                        self.dashboard_tray.is_some() && menu == ComposerMenu::Settings,
+                        !icons_only
+                            && self.dashboard_tray.is_some()
+                            && menu == ComposerMenu::Settings,
                         |chip| {
                             chip.bg(c::FG().opacity(0.04))
                                 .px(rpx(SPACE_LG))
@@ -1366,43 +1421,23 @@ impl CodexView {
                             .size(rpx(ICON_SM))
                             .child(crate::icons::icon(icon, ICON_SM, c::FG_DIM())),
                     )
-                    .when(menu == ComposerMenu::Settings, |button| {
-                        button.max_w_full().min_h(rpx(CHROME_CONTROL_H)).h_auto()
+                    .children(summary)
+                    .when(width > 310., |control| {
+                        control.child(
+                            div()
+                                .id(if menu == ComposerMenu::Access {
+                                    "codex-access-indicator"
+                                } else {
+                                    "codex-model-indicator"
+                                })
+                                .flex_shrink_0()
+                                .size(rpx(ICON_SM))
+                                .when(menu == ComposerMenu::Access, |indicator| {
+                                    indicator.debug_selector(|| "codex-access-indicator".into())
+                                })
+                                .child(crate::icons::icon("chev-down", ICON_SM, c::FG_DIM())),
+                        )
                     })
-                    .when(menu == ComposerMenu::Access, |button| {
-                        button.max_w_full().h_auto().min_h(rpx(CHROME_CONTROL_H))
-                    })
-                    .child(if menu == ComposerMenu::Settings {
-                        full_model_label(gpui::StyledText::new(label))
-                            .min_w_0()
-                            .flex_shrink_1()
-                            .whitespace_normal()
-                            .id(summary_id)
-                            .debug_selector(move || summary_id.into())
-                    } else {
-                        div()
-                            .id(summary_id)
-                            .debug_selector(move || summary_id.into())
-                            .w(label_width)
-                            .min_w_0()
-                            .flex_shrink_1()
-                            .whitespace_normal()
-                            .child(label)
-                    })
-                    .child(
-                        div()
-                            .id(if menu == ComposerMenu::Access {
-                                "codex-access-indicator"
-                            } else {
-                                "codex-model-indicator"
-                            })
-                            .flex_shrink_0()
-                            .size(rpx(ICON_SM))
-                            .when(menu == ComposerMenu::Access, |indicator| {
-                                indicator.debug_selector(|| "codex-access-indicator".into())
-                            })
-                            .child(crate::icons::icon("chev-down", ICON_SM, c::FG_DIM())),
-                    )
                     .on_key_down(cx.listener(
                         move |this, event: &gpui::KeyDownEvent, window, cx| {
                             if matches!(event.keystroke.key.as_str(), "enter" | "space" | "down")

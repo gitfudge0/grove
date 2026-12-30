@@ -655,8 +655,12 @@ async function testSessionStates({send,evaluate,capture}){
     })()`))
     await capture('fixed-access-'+provider)
     await evaluate("refreshSession('Idle',{yolo_access:false})")
-    assert.equal(await evaluate('document.querySelector("#access").innerText'),claude?'Bypass permissions':'Full access')
+    const accessLabel=claude?'Bypass permissions':'Full access'
+    assert.equal(await evaluate('document.querySelector("#access").getAttribute("aria-label")'),'Choose access level, '+accessLabel)
+    assert(await evaluate('document.querySelector("#access:not([disabled]) .icon").getBoundingClientRect().width>0'))
     await resize(1360,860)
+    await tick()
+    assert.equal(await evaluate('document.querySelector("#access").innerText'),accessLabel)
   }
   await evaluate('testLink.onmessage({data:JSON.stringify(window.sessionFixture)});delete window.refreshSession')
   console.log('PASS Codex and Claude empty sessions, inherited speed and locked access')

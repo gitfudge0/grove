@@ -307,7 +307,7 @@ export async function testSessionGeometry({send,evaluate,capture,until}){
       // The connected native light fixture uses a 1120 × 850 workspace at 20px per rem.
       await send('Emulation.setDeviceMetricsOverride',{width:1156,height:680,deviceScaleFactor:1.25,mobile:false})
       await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]})
-      assert.deepEqual(await measure(),[[0,0,560,56],[560,0,336,680],[42,88,500,94],[42,466,500,158]])
+      assert.deepEqual(await measure(),[[0,0,560,56],[560,0,336,680],[42,88,500,94],[42,498,500,126]])
       assert.deepEqual(await taskLayout(),resting)
       await capture('web-native-session-claude-125')
     }

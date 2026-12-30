@@ -570,8 +570,8 @@ fn composer_access_native_snapshots() {
                         "entire access button, including its reserved chevron, must fit composer content: {access:?}"
                     );
                     assert!(
-                        access.left() >= model.right() || access.top() >= model.bottom(),
-                        "wrapping controls must not overlap: {model:?}, {access:?}"
+                        access.left() >= model.right() && access.top() == model.top(),
+                        "model and access must share one row: {model:?}, {access:?}"
                     );
                 }
                 eprintln!(

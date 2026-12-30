@@ -893,6 +893,14 @@ impl SettingsPanel {
         detail: impl Into<gpui::SharedString>,
         control: impl IntoElement,
     ) -> gpui::Div {
+        Self::setting_row_content(label, detail.into(), control)
+    }
+
+    fn setting_row_content(
+        label: impl IntoElement,
+        detail: impl IntoElement,
+        control: impl IntoElement,
+    ) -> gpui::Div {
         div()
             .w_full()
             .min_w_0()
@@ -923,7 +931,7 @@ impl SettingsPanel {
                         div()
                             .text_size(rpx(TEXT_SMALL))
                             .text_color(c::FG_DIM())
-                            .child(detail.into()),
+                            .child(detail),
                     ),
             )
             .child(control)
@@ -1440,7 +1448,7 @@ impl SettingsPanel {
                     .child(Self::section("Dictation"))
                     .child(Self::setting_row(
                         "Speech to text",
-                        "Choose a language and manage local speech models.",
+                        self.dictation.summary(),
                         self.button("settings-dictation", "Manage dictation", false, true)
                             .child(crate::icons::icon("mic", ICON_SM, c::FG_DIM()))
                             .child("Manage dictation")
@@ -1782,9 +1790,7 @@ impl SettingsPanel {
         }
         let description = match self.page {
             Page::Settings => self.category.description(),
-            Page::Dictation => {
-                Some("Turn speech into editable text on this device. Audio stays local.")
-            }
+            Page::Dictation => Some("Choose the language you speak. Audio stays on this device."),
             Page::Themes => Some("Theme changes apply to the entire app."),
             Page::Shortcuts => Some("Commands for the current view"),
             Page::Providers

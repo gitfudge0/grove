@@ -127,7 +127,7 @@ pub(super) fn context_detail(usage: codex::ContextUsage) -> String {
 }
 
 /// Context-window occupancy: a vector progress ring and its percentage.
-pub(super) fn context_meter(usage: codex::ContextUsage) -> impl IntoElement {
+pub(super) fn context_meter(usage: codex::ContextUsage, show_percent: bool) -> impl IntoElement {
     let (percent, color) = context_tone(usage);
     let detail = context_detail(usage);
     div()
@@ -148,7 +148,7 @@ pub(super) fn context_meter(usage: codex::ContextUsage) -> impl IntoElement {
             CONTEXT_RING_STROKE,
             c::BORDER(),
         ))
-        .child(format!("{percent}%"))
+        .when(show_percent, |meter| meter.child(format!("{percent}%")))
 }
 
 impl CodexView {

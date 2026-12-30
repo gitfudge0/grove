@@ -79,22 +79,34 @@ export async function testDictation({evaluate,send,until,capture}){
     assert.equal(await evaluate('speechFixture.downloads'),0)
     await capture('speech-settings-first')
     await gesture('speechInstall.click()')
-    await until("speechState.textContent==='Installed'")
-    await gesture("speechLanguage.value='ru';speechLanguage.dispatchEvent(new Event('change'))")
+    await until("speechState.textContent==='Ready'")
+    await gesture('speechLanguage.click()')
+    assert.equal(await evaluate('speechLanguages.childElementCount'),94)
+    await gesture("speechSearch.value='Russian';speechSearch.dispatchEvent(new Event('input'))")
+    assert.deepEqual(await evaluate("Array.from(speechLanguages.querySelectorAll('button'),b=>b.dataset.code)"),['ru','uz-Latin-Russian'])
+    await gesture('speechLanguages.querySelector("button").click()')
+    assert.equal(await evaluate('speechLanguage.value'),'ru')
     assert.equal(await evaluate('speechInstall.hidden'),true)
-    await gesture("speechLanguage.value='hi';speechLanguage.dispatchEvent(new Event('change'));speechInstall.click()")
-    await until("speechState.textContent==='Installed'&&speechPacks.childElementCount===2")
+    await gesture("speechLanguage.click();speechLanguages.querySelector('[data-code=hi]').click();speechInstall.click()")
+    await until("speechState.textContent==='Ready'&&speechPacks.childElementCount===2")
     await capture('speech-settings-multiple')
+    await gesture('checkSpeech.click()')
+    await until("!!speechPacks.querySelector('.primary')")
+    await gesture("speechFixture.fail=true;speechPacks.querySelector('.primary').click()")
+    assert.match(await evaluate('speechMessage.textContent'),/English installation failed/)
+    assert.deepEqual(await evaluate('[speechState.textContent,speechInstall.hidden]'),['Ready',true])
     await gesture("speechRemove.click();speechConfirm.click()")
     assert.equal(await evaluate('speechPacks.childElementCount'),1)
-    await gesture("speechLanguage.value='en';speechLanguage.dispatchEvent(new Event('change'));checkSpeech.click()")
+    await gesture("speechLanguage.click();speechLanguages.querySelector('[data-code=en]').click()")
     await until("speechState.textContent==='Update available'")
+    assert.equal(await evaluate("speechPacks.querySelectorAll('.primary').length"),0)
+    assert.equal(await evaluate("speechTotal.textContent"),'34 MiB in this browser')
     await capture('speech-settings-update')
-    assert.deepEqual(await evaluate('[speechFixture.downloads,speechFixture.checks,!!speechFixture.track]'),[2,1,false])
+    assert.deepEqual(await evaluate('[speechFixture.downloads,speechFixture.checks,!!speechFixture.track]'),[3,1,false])
     await gesture("speechFixture.fail=true;speechInstall.click()")
     assert.equal(await evaluate('speechState.textContent'),'Update available')
     await gesture("speechFixture.fail=false;speechInstall.click();speechOn.click();speechOff.click()")
-    assert.equal(await evaluate('speechState.textContent'),'Installed')
+    assert.equal(await evaluate('speechState.textContent'),'Ready')
     await gesture('closeSpeech.click()')
     assert.deepEqual(await evaluate('[draft.value,!!speechFixture.track,speechFixture.checks]'),[original,false,1])
     await start()
@@ -105,16 +117,18 @@ export async function testDictation({evaluate,send,until,capture}){
       document.getElementById('dictate').getAttribute('aria-label'),
       Object.values(sessionStorage).some(s=>s.includes('how the draft survives'))
     ]`),[original,true,true,'Finish dictation',false])
-    for(const width of [1360,360,320]){
+    for(const width of [1360,768,640,520,420,360,320]){
       await send('Emulation.setDeviceMetricsOverride',{width,height:820,deviceScaleFactor:1,mobile:width<820})
       await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
       assert(await evaluate(`(()=>{
         const rect=id=>document.getElementById(id).getBoundingClientRect()
         const mic=rect('dictate'),cancel=rect('cancelDictation'),send=rect('send')
-        return !!mic.width&&mic.right<=send.left&&cancel.right<=mic.left&&
+        const round=id=>{const b=rect(id),style=getComputedStyle(document.getElementById(id))
+          return b.width===b.height-parseFloat(style.borderTopWidth)-parseFloat(style.borderBottomWidth)}
+        return round('dictate')&&round('send')&&!!mic.width&&mic.right<=send.left&&cancel.right<=mic.left&&
           rect('access').height<=40&&rect('dictationPreview').height>=40&&
-          (innerWidth>520||rect('access').bottom<=mic.top)&&
-          (innerWidth!==360||rect('dictationWave').width>0)&&
+          ['access','currentModel','addContext'].every(id=>Math.abs(rect(id).y+rect(id).height/2-mic.y-mic.height/2)<1)&&
+          rect('currentModel').width>0&&rect('access').right<=rect('addContext').left&&
           cancel.y===mic.y&&send.right<=rect('composer').right&&document.documentElement.scrollWidth<=innerWidth
       })()`),'Recording controls fit at '+width)
       await capture('dictation-live-'+width)

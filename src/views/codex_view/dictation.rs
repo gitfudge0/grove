@@ -10,7 +10,7 @@ use std::{
 
 const LEVEL_COUNT: usize = 15;
 const PREVIEW_ROWS: f32 = 10.;
-const SHOW_METER_AT: f32 = 320.;
+const SHOW_METER_AT: f32 = 345.;
 
 struct Draft {
     scope: String,
@@ -93,6 +93,12 @@ impl Dictation {
         {
             self.accepted = None;
         }
+    }
+
+    pub(super) fn listening(&self) -> bool {
+        self.capture
+            .as_ref()
+            .is_some_and(|run| matches!(run.phase, Phase::Listening(_)))
     }
 
     pub(super) fn active(&self) -> bool {
@@ -423,7 +429,7 @@ impl CodexView {
 
     pub(super) fn dictation_controls(
         &self,
-        width: f32,
+        toolbar: super::composer_rail::Toolbar,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let capture = self.dictation.capture.as_ref();
@@ -445,7 +451,7 @@ impl CodexView {
             .flex()
             .items_center()
             .flex_shrink_0()
-            .gap(rpx(SPACE_LG))
+            .gap(rpx(toolbar.gap()))
             .when_some(capture.filter(|_| !prompting), |row, run| {
                 let started = match run.phase {
                     Phase::Listening(started) => Some(started),
@@ -453,18 +459,32 @@ impl CodexView {
                 };
                 row.when_some(started, |row, started| {
                     let seconds = started.elapsed().as_secs();
-                    row.border_l_1()
-                        .border_color(c::BORDER())
-                        .pl(rpx(SPACE_XL))
-                        .child(div().size(rpx(DOT_SM)).rounded_full().bg(c::STATUS_ERROR()))
-                        .child(
-                            div()
-                                .text_size(rpx(TEXT_SMALL))
-                                .text_color(c::FG())
-                                .child(format!("{}:{:02}", seconds / 60, seconds % 60)),
-                        )
-                        .when(width >= SHOW_METER_AT && !cx.reduce_motion(), |row| {
-                            let count = if width < MODAL_W_SM { 9 } else { LEVEL_COUNT };
+                    row.when(toolbar.width > 260., |row| {
+                        row.border_l_1().border_color(c::BORDER()).pl(rpx(
+                            if toolbar.width <= 430. {
+                                toolbar.gap()
+                            } else {
+                                SPACE_XL
+                            },
+                        ))
+                    })
+                    .child(div().size(rpx(DOT_SM)).rounded_full().bg(c::STATUS_ERROR()))
+                    .child(
+                        div()
+                            .text_size(rpx(TEXT_SMALL))
+                            .text_color(c::FG())
+                            .child(format!("{}:{:02}", seconds / 60, seconds % 60)),
+                    )
+                    .when(
+                        toolbar.width > SHOW_METER_AT && !cx.reduce_motion(),
+                        |row| {
+                            let count = if toolbar.width <= 430. {
+                                7
+                            } else if toolbar.width <= 522. {
+                                9
+                            } else {
+                                LEVEL_COUNT
+                            };
                             row.child(div().flex().items_center().gap(rpx(SPACE_XS)).children(
                                 run.levels[LEVEL_COUNT - count..].iter().map(|&level| {
                                     div()
@@ -474,7 +494,8 @@ impl CodexView {
                                         .bg(c::STATUS_ERROR())
                                 }),
                             ))
-                        })
+                        },
+                    )
                 })
                 .child(
                     composer_icon(

@@ -32,11 +32,14 @@
   .attachment.image:not(:hover) button:not(:focus-visible) {opacity:0}
 }
 .draft-ink .image-token {background:var(--active);text-decoration:underline;text-decoration-color:var(--muted)}
-#choices {font-size:12px;flex-wrap:wrap;gap:8px}
+#choices {container-type:inline-size;font-size:12px;flex-wrap:nowrap;gap:8px}
 #yoloAccess {display:inline-flex;gap:4px;align-items:center;max-width:100%;min-height:24px;padding:0 4px;color:var(--muted);overflow-wrap:anywhere;line-height:16px}
 #yoloAccess .icon {width:12px;height:12px}
 #choices>.picker {flex:none;height:auto;text-align:left;padding:0 4px}
-#choices>.picker span,#model-picker span {white-space:normal;overflow-wrap:anywhere;overflow:visible}
+#choices #currentModel {flex:0 1 auto;min-width:24px}
+#choices #access,#choices #yoloAccess {max-width:30%}
+#choices>.picker>span,#choices #yoloAccess span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#model-picker span {white-space:normal;overflow-wrap:anywhere;overflow:visible}
 #composerActions {display:flex;align-items:center;gap:8px;margin-left:auto;flex:none}
 #composerActions>button {width:24px;height:24px;padding:0;border-radius:50%}
 #composerActions>button .icon,#choices>.picker .icon {width:12px;height:12px}
@@ -244,9 +247,42 @@ textarea:has(~.draft-ink:not([hidden])) {color:transparent;caret-color:transpare
 @media(max-width:819px),(pointer:coarse){
   #center #composer #dictationPreview {font-size:16px;min-height:42px;max-height:calc(var(--available)*.2)}
 }
-@media(max-width:420px){
-  #context:not([hidden])~#dictationMeter #dictationWave i:nth-child(-n+9) {display:none}
-}
 @media(prefers-reduced-motion:reduce),(max-width:359px){
   #dictationWave {display:none}
+}
+
+/* Size against the writing area, including when a sidebar or split narrows it.
+   Full descriptions remain on both triggers as their captions collapse. */
+@container (max-width:780px){
+  #composer.dictating #currentModel .speed {display:none}
+}
+@container (max-width:725px){
+  #composer.dictating #currentModel .effort {display:none}
+}
+@container (max-width:630px){
+  #currentModel .speed,#composer.dictating :is(#access,#yoloAccess)>span {display:none}
+}
+@container (max-width:578px){
+  #currentModel .effort {display:none}
+}
+@container (max-width:522px){
+  #composer.dictating #currentModel>span,#dictationWave i:nth-child(n+10) {display:none}
+}
+@container (max-width:430px){
+  #access>span,#yoloAccess>span,#dictationWave i:nth-child(n+8) {display:none}
+  #composerActions {gap:4px}
+  #dictationMeter {padding-left:6px;gap:5px}
+  #composer.dictating #context {font-size:0;gap:0}
+}
+@container (max-width:370px){
+  #currentModel>span,#choices>.picker .chev-down {display:none}
+  #choices>.picker,#choices #yoloAccess {width:28px;padding:0;justify-content:center}
+  #composer.dictating #composerActions {gap:2px}
+}
+@container (max-width:345px){
+  #dictationWave {display:none}
+}
+@container (max-width:300px){
+  #context {font-size:0;gap:0}
+  #composer.dictating #dictationMeter {border:0;padding:0}
 }

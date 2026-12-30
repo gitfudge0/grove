@@ -24,6 +24,34 @@ const HOME_DRAFT_TEXT: f32 = 17.;
 const HOME_TOOLBAR_GAP: f32 = 14.;
 const HOME_SEND_EDGE: f32 = 30.;
 
+/// Inner width in design pixels, measured after Home/session insets and zoom.
+/// Reserve the trailing actions first. Progressively collapse the picker
+/// summaries, keeping their complete values available to assistive technology.
+#[derive(Clone, Copy)]
+pub(super) struct Toolbar {
+    pub width: f32,
+    pub listening: bool,
+}
+
+impl Toolbar {
+    pub fn gap(self) -> f32 {
+        match self.width {
+            w if w <= 260. => 3.,
+            w if w <= 310. => SPACE_SM,
+            w if w <= 430. => SPACE_MD,
+            _ => SPACE_LG,
+        }
+    }
+
+    pub fn percent(self) -> bool {
+        self.width > if self.listening { 370. } else { 310. }
+    }
+
+    pub fn icons_only(self) -> bool {
+        self.width <= if self.listening { 522. } else { 370. }
+    }
+}
+
 pub(super) struct ComposerFrame {
     pub(super) placement: ComposerPlacement,
     pub(super) input_locked: bool,
@@ -896,7 +924,12 @@ impl CodexView {
             || rewind_drafts.is_some()
             || choices.is_some()
             || !self.queue_motion_rows.is_empty();
-        let mut options = self.option_triggers(state, window, cx).into_iter();
+        let toolbar = Toolbar {
+            width: self.composer_toolbar_width,
+            listening: self.dictation.listening(),
+        };
+        let toolbar_owner = cx.entity().downgrade();
+        let mut options = self.option_triggers(state, toolbar, window, cx).into_iter();
         let access_control = options.next();
         let model_control = options.next();
         let add_bounds = self.option_bounds[3].clone();
@@ -991,15 +1024,24 @@ impl CodexView {
                             .child(
                                 div()
                                     .flex()
-                                    .flex_wrap()
+                                    .w_full()
+                                    .relative()
                                     .items_center()
-                                    .gap(rpx(SPACE_LG))
+                                    .gap(rpx(toolbar.gap()))
+                                    .child(gpui::canvas(move |bounds, window, cx| {
+                                        let measured = f32::from(bounds.size.width) * crate::zoom::REM_BASE / f32::from(window.rem_size());
+                                        if measured != toolbar.width {
+                                            let _ = toolbar_owner.update(cx, |view, cx| {
+                                                view.composer_toolbar_width = measured;
+                                                cx.notify();
+                                            });
+                                        }
+                                    }, |_, (), _, _| {}).absolute().size_full())
                                     .when_some(model_control, gpui::ParentElement::child)
                                     .when_some(access_control, gpui::ParentElement::child)
-                                    .child(div().flex_1())
                                     .child(
-                                        div().flex().items_center().gap(rpx(SPACE_LG)).flex_shrink_0().ml_auto()
-                                    .when_some(state.saved.context.filter(|usage| usage.window > 0), |row, usage| row.child(context_meter(usage)))
+                                        div().flex().items_center().gap(rpx(toolbar.gap())).flex_shrink_0().ml_auto()
+                                    .when_some(state.saved.context.filter(|usage| usage.window > 0 && toolbar.width > 235.), |row, usage| row.child(context_meter(usage, toolbar.percent())))
                                     .child(
                                         composer_icon("codex-add", "Add context", "paperclip", add_disabled, false)
                                             .track_focus(&self.option_focus[3])
@@ -1014,7 +1056,7 @@ impl CodexView {
                                             }))
                                     )
 
-                                            .child(self.dictation_controls(width, cx))
+                                            .child(self.dictation_controls(toolbar, cx))
                                             .when(busy, |row| row.child(
                                                 composer_icon("codex-stop", if stopping { "Stopping the current turn" } else { "Stop · Interrupt the current turn" }, "stop", stopping || state.turn_id.is_none(), true)
                                                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {

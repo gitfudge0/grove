@@ -92,7 +92,7 @@ fn yolo_readonly_requires_launch_provenance_and_effective_bypass() {
 }
 
 #[gpui::test]
-fn access_control_wraps_with_its_chevron_inside_composer(cx: &mut gpui::TestAppContext) {
+fn access_control_stays_beside_model_inside_composer(cx: &mut gpui::TestAppContext) {
     let (view, cx, _, _) = fixture(cx);
     for (width, rem) in [(600.0, 16.0), (400.0, 16.0), (400.0, 20.0)] {
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
@@ -108,8 +108,8 @@ fn access_control_wraps_with_its_chevron_inside_composer(cx: &mut gpui::TestAppC
         });
         draw(cx);
         let composer = cx.debug_bounds("codex-composer").unwrap();
-        let label = cx.debug_bounds("codex-access-summary").unwrap();
-        let indicator = cx.debug_bounds("codex-access-indicator").unwrap();
+        let model = cx.debug_bounds("codex-model").unwrap();
+        let add = cx.debug_bounds("codex-add").unwrap();
         let control = view.read_with(cx, |view, _| view.option_bounds[2].get());
         let inset =
             cx.update(|window, _| rpx(SPACE_2XL).to_pixels(window.rem_size()) + gpui::px(1.));
@@ -117,9 +117,15 @@ fn access_control_wraps_with_its_chevron_inside_composer(cx: &mut gpui::TestAppC
             control.left() >= composer.left() + inset
                 && control.right() <= composer.right() - inset
         );
-        assert!(label.right() <= indicator.left());
-        assert!(indicator.right() <= control.right());
-        assert!(indicator.top() >= control.top() && indicator.bottom() <= control.bottom());
+        assert!(model.right() <= control.left() && control.right() <= add.left());
+        assert!(model.bottom() > control.top() && control.bottom() > add.top());
+        if let Some(indicator) = cx.debug_bounds("codex-access-indicator") {
+            assert!(indicator.right() <= control.right());
+            assert!(indicator.top() >= control.top() && indicator.bottom() <= control.bottom());
+            if let Some(label) = cx.debug_bounds("codex-access-summary") {
+                assert!(label.right() <= indicator.left());
+            }
+        }
     }
 }
 

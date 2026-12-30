@@ -138,8 +138,11 @@ export function setupComposer({icon,el,button,catalogs,call,key,full,notice,skil
     const selected=active?.displayName||name||'Configured model'
     const effort=settings.effort||(model?active?.defaultReasoningEffort:c.effort||c.resolved_effort)
     const speed=settings.speed||(inSession?c.speed:'standard')
-    const summary=[selected,effort?label(effort):'Default effort',speed?label(speed):'Inherited speed'].join(' · ')
-    $('currentModel').replaceChildren(icon(provider),el('span',summary),icon('chev-down'))
+    const caption=el('span',selected)
+    caption.append(el('span',' · '+(effort?label(effort):'Default effort'),'effort'),
+      el('span',' · '+(speed?label(speed):'Inherited speed'),'speed'))
+    const summary=caption.textContent
+    $('currentModel').replaceChildren(icon(provider),caption,icon('chev-down'))
     $('currentModel').setAttribute('aria-label','Choose model, reasoning effort and speed, '+summary)
     $('model-picker').replaceChildren(el('span',selected),icon('chev-down'))
     $('model-picker').setAttribute('aria-label','Model, '+selected)
