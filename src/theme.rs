@@ -9,6 +9,7 @@ use std::{cell::RefCell, sync::Arc};
 
 use gpui::{BorrowAppContext as _, Hsla, Rgba, WindowAppearance};
 use grove_core::theme;
+pub(crate) mod campfire;
 
 pub const DEFAULT_DARK_THEME: &str = "grove-dark";
 pub const DEFAULT_LIGHT_THEME: &str = "grove-light";

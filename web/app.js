@@ -1,3 +1,4 @@
+import {setupCampfire} from './campfire.js'
 import {themes} from './themes.js'
 import {sessionLocation,setupHeader} from './session-header.js'
 import {setupSessionPane} from './session-pane.js'
@@ -354,6 +355,7 @@ const showSwitcher=workspaceSwitcher({button,el,icon,statusLine,projectIcon,hand
   }})
 $('backWorkspace').onclick=()=>{pairing=false;connect()}
 function reset(switching=false) {
+  showCampfire(false)
   closingSessions.clear()
   placement.reset()
   worktreeScope.close()
@@ -539,6 +541,7 @@ async function mutate(op,t={...target},current) {
   return result
 }
 function select(next) {
+  if(next.session)showCampfire(false)
   sessionPane.reset()
   header.reset()
   worktreeScope.close()
@@ -787,6 +790,7 @@ function render(s,controls) {
     $('destination').textContent='No project is unavailable on this computer. Choose a destination.'
   }
   $('composer').hidden=missingHome||!agents()||s.terminal||!target.checkout
+  showCampfire(!target.session&&!$('composer').hidden)
   $('provider').hidden=!!target.session
   $('send').hidden=!!s.turn
   $('sendHint').hidden=!s.turn||$('composer').hidden
@@ -1315,5 +1319,6 @@ for(const child of footer.children)fitFooter.observe(child)
 setupPickers(icon)
 const worktreeScope=setupScope({$,el,icon,projectIcon,storage,select,target:()=>target,state:()=>state,available,ready:()=>ready&&!sending})
 const archive=setupHistory({$,el,button,call,select,bytes,rail,narrow,ready:()=>ready})
+const showCampfire=setupCampfire($('sessionCanvas'),$('campfire'))
 const composer=setupComposer({icon,el,button,catalogs,call,key,full,notice,skills,interrupt:interruption.interrupt,hasProject:()=>!!target.project})
 startBrowser()

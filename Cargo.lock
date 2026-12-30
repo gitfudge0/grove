@@ -3360,6 +3360,7 @@ dependencies = [
  "httparse",
  "if-addrs",
  "image",
+ "jiff",
  "libc",
  "markdown",
  "mdns-sd",

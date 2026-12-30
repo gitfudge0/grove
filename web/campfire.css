@@ -1,0 +1,66 @@
+/* The session layout stays unchanged. Home fills the sky above the
+   headline and carries the horizon down behind the real input controls. */
+#campfire {display:none}
+#sessionCanvas.home.campfire {
+  --sky-top:color-mix(in srgb,var(--sky-base),#65bdf2 var(--sky-light));
+  --sky-low:color-mix(in srgb,var(--sky-base),var(--sky-horizon) 62%);
+  --sky-bottom:color-mix(in srgb,var(--sky-low),#ffefcb var(--sky-light));
+}
+#sessionCanvas.home.campfire #center {
+  background:var(--sky-base);isolation:isolate;
+  padding:0;justify-content:start;
+}
+.campfire #center::before,.campfire #center::after {content:'';flex:1 0 36px}
+.campfire #center::before {background:var(--sky-top)}
+.campfire #conversationHeader :is(#menu,#tools button) {color:var(--sky-title)}
+.campfire #conversationHeader button:enabled:hover {background:color-mix(in srgb,var(--sky-title) 10%,transparent)}
+.campfire #content {
+  position:relative;overflow:visible;
+  background:linear-gradient(var(--sky-top),var(--sky-bottom));
+}
+.campfire #content::after {
+  content:'';position:absolute;inset:100% 0 auto;height:110px;pointer-events:none;z-index:-1;
+  background:linear-gradient(var(--sky-bottom),var(--sky-base));
+}
+.campfire #intro {padding:16px 0 0;color:var(--sky-title);margin:auto}
+.campfire #intro h1 {font-weight:500;line-height:1.15;letter-spacing:-.04em}
+.campfire #intro h1 span {color:var(--sky-second)}
+.campfire #destination {color:inherit}
+.campfire #campfire {display:block;pointer-events:none;user-select:none}
+.campfire #notice:not(:empty) {background:var(--bg);padding:8px;border-radius:8px}
+.campfire #composer {
+  --tint:light-dark(color-mix(in srgb,var(--rail),var(--sky-accent) 15%),var(--sky-panel));
+  border-color:color-mix(in srgb,var(--tint),var(--sky-rim));
+  background:linear-gradient(160deg,var(--tint),var(--rail) 70%);
+  box-shadow:0 8px 22px #0003;animation:none;
+}
+.campfire #composer:has(#draft:focus) {
+  border-color:light-dark(var(--accent),var(--sky-accent));animation:none;
+}
+.campfire #currentModel {background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:7px;color:var(--ink)}
+.campfire #send {background:light-dark(color-mix(in srgb,var(--ink),var(--sky-rim) 40%),var(--sky-accent))}
+.campfire #targets {
+  background:light-dark(color-mix(in srgb,var(--bg),var(--sky-accent) 8%),var(--sky-base));
+  border-color:var(--seam);
+}
+.campfire #draft:not(:has(~.draft-ink:not([hidden]))) {caret-color:light-dark(var(--ink),var(--sky-accent))}
+.campfire .draft-caret::before {background:light-dark(var(--ink),var(--sky-accent))}
+@media(min-width:820px) {
+  #sessionCanvas.home.campfire :is(#intro,footer) {width:min(100% - 40px,760px);margin-inline:auto}
+}
+@media(min-width:820px) and (pointer:fine) {
+  .campfire #composer {padding:16px;gap:14px}
+  .campfire #draft,.campfire .draft-ink {font-size:17px}
+  .campfire #send {width:30px;height:30px}
+  .campfire #currentModel {padding:0 8px;min-height:27px}
+  .campfire #targets {padding-block:7px}
+}
+@media(max-width:819px),(pointer:coarse) {
+  .campfire #intro {width:min(100% - 24px,760px)}
+  .campfire #center::before {flex-basis:48px}
+  .campfire #center::after {flex-basis:max(8px,var(--safe-bottom))}
+  :root.keyboard .campfire #content::after {display:none}
+}
+@media(max-height:480px) and (max-width:950px) {
+  .campfire #content::after {display:none}
+}

@@ -497,7 +497,7 @@ fn dashboard_position_uses_its_own_inset_viewport(cx: &mut gpui::TestAppContext)
     let page = cx.debug_bounds("dashboard-page").unwrap();
     assert_eq!(page.top(), gpui::px(100.));
     assert!(
-        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top())
+        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top() - gpui::px(SPACE_3XL))
             - (page.bottom() - cx.debug_bounds("dashboard-composer-unit").unwrap().bottom()))
         .abs()
             < gpui::px(2.),
@@ -582,7 +582,7 @@ fn dashboard_adoption_keeps_composer_anchored_on_first_frame(cx: &mut gpui::Test
     });
     let page = cx.debug_bounds("dashboard-page").unwrap();
     assert!(
-        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top())
+        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top() - gpui::px(SPACE_3XL))
             - (page.bottom() - cx.debug_bounds("dashboard-composer-unit").unwrap().bottom()))
         .abs()
             < gpui::px(2.)
@@ -1161,14 +1161,17 @@ fn dashboard_opens_at_startup_and_groups_content(cx: &mut gpui::TestAppContext) 
     let hints = cx.debug_bounds("codex-composer-hints").unwrap();
     let page = cx.debug_bounds("dashboard-page").unwrap();
     assert!(
-        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top())
+        ((cx.debug_bounds("dashboard-summary").unwrap().top() - page.top() - gpui::px(SPACE_3XL))
             - (page.bottom() - cx.debug_bounds("dashboard-composer-unit").unwrap().bottom()))
         .abs()
             < gpui::px(2.),
         "page: {page:?}"
     );
     assert!(composer.top() >= summary.bottom());
-    assert!(composer.top() - summary.bottom() < gpui::px(100.));
+    let landscape = cx.debug_bounds("campfire-landscape").unwrap();
+    assert!((landscape.top() - summary.bottom()).abs() < gpui::px(2.));
+    assert!((composer.top() - landscape.bottom()).abs() < gpui::px(2.));
+    assert!((landscape.size.width - composer.size.width).abs() < gpui::px(2.));
     assert_eq!(tray.top(), composer.bottom());
     assert!(hints.top() >= tray.bottom());
     assert!(cx.debug_bounds("dashboard-activity-heading").is_none());
@@ -1191,7 +1194,10 @@ fn dashboard_opens_at_startup_and_groups_content(cx: &mut gpui::TestAppContext) 
     let composer = cx.debug_bounds("codex-composer").unwrap();
     assert!(composer.top() >= summary.bottom());
     assert!(composer.size.width > gpui::px(100.));
-    assert!(composer.top() - summary.bottom() < gpui::px(100.));
+    let landscape = cx.debug_bounds("campfire-landscape").unwrap();
+    assert!((landscape.top() - summary.bottom()).abs() < gpui::px(2.));
+    assert!((composer.top() - landscape.bottom()).abs() < gpui::px(2.));
+    assert!((landscape.size.width - composer.size.width).abs() < gpui::px(2.));
     // The compact layout fits at 500px; use a short viewport to exercise scrolling.
     cx.simulate_resize(gpui::size(gpui::px(560.), gpui::px(200.)));
     cx.run_until_parked();

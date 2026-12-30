@@ -17,9 +17,12 @@ use gpui::prelude::{
     Styled,
 };
 use gpui::AnimationExt as _;
-use gpui::{div, Context, Window};
+use gpui::{div, Context, Focusable, Window};
 
 const SINGLE_COMMAND_APPROVAL_VIEWPORT_SHARE: f32 = 0.60;
+const HOME_DRAFT_TEXT: f32 = 17.;
+const HOME_TOOLBAR_GAP: f32 = 14.;
+const HOME_SEND_EDGE: f32 = 30.;
 
 pub(super) struct ComposerFrame {
     pub(super) placement: ComposerPlacement,
@@ -53,6 +56,17 @@ impl CodexView {
             focused_launch,
         } = frame.placement;
         let composer_disabled = frame.input_locked;
+        // A new session can also have an empty transcript. Only the Home
+        // draft owns the destination tray, which detaches at handoff.
+        let sky = self
+            .dashboard_tray
+            .as_ref()
+            .map(|_| crate::views::campfire::palette());
+        let content_inset = if sky.is_some() {
+            super::super::tokens::SPACE_20
+        } else {
+            content_inset
+        };
         let measured_glow_bounds = frame.glow_bounds.clone();
         let provider = state.saved.provider.label();
         let launching = self.remote_target.as_ref().is_some_and(|t| t.session == 0);
@@ -770,6 +784,9 @@ impl CodexView {
                                     .appearance(false)
                                     .bordered(false)
                                     .focus_bordered(false)
+                                    .when(sky.is_some(), |field| {
+                                        field.text_size(rpx(HOME_DRAFT_TEXT))
+                                    })
                                     .text_color(c::FG())
                                     .p_0(),
                             )
@@ -880,6 +897,30 @@ impl CodexView {
             || state.saved.pending_edit.is_some();
         let dashboard_status = self.render_dashboard_status(state, window, cx);
         let empty_session = focused_launch && self.dashboard_tray.is_none();
+        let surface =
+            super::super::components::composer_surface().when_some(sky, |surface, sky| {
+                let focused = !composer_disabled
+                    && !collapsed
+                    && self.input.focus_handle(cx).is_focused(window);
+                let (panel, focus) = if c::is_dark() {
+                    (sky.panel, sky.accent)
+                } else {
+                    (c::BG_RAIL().blend(sky.accent.opacity(0.15)), c::SEL_RING())
+                };
+                surface
+                    .p(rpx(SPACE_3XL))
+                    .gap(rpx(HOME_TOOLBAR_GAP))
+                    .bg(gpui::linear_gradient(
+                        160.,
+                        gpui::linear_color_stop(panel, 0.),
+                        gpui::linear_color_stop(c::BG_RAIL(), 0.7),
+                    ))
+                    .border_color(if focused {
+                        focus
+                    } else {
+                        panel.blend(sky.rim.opacity(0.5))
+                    })
+            });
         div()
                     .id("codex-composer-rail")
                     .debug_selector(|| "codex-composer-rail".into())
@@ -928,7 +969,7 @@ impl CodexView {
                             .children(self.render_reference_preview(composer_attached, window, cx))
                             .when_some(question_tray, |rail, tray| rail.child(tray.when(folded_questions,|tray|tray.mb(rpx(SPACE_LG)))))
                             .child(
-                        super::super::components::composer_surface()
+                        surface
                             .relative()
                             .child(gpui::canvas(move |bounds, _, _| measured_glow_bounds.set(bounds), |_, (), _, _| {}).absolute().size_full())
                             .id("codex-composer")
@@ -970,6 +1011,11 @@ impl CodexView {
                                             ))
                                             .when(!busy, |row| row.child(
                                                 composer_icon("codex-send", primary_label, "arrow-up", primary_disabled, true)
+                                                    .when_some(sky, |button, sky| {
+                                                        // The shared glyph is painted in the theme background.
+                                                        let fill = if c::is_dark() { sky.accent } else { c::FG().blend(sky.rim.opacity(0.4)) };
+                                                        button.bg(fill).size(rpx(HOME_SEND_EDGE))
+                                                    })
                                                     .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                                                         if action_key(event) {
                                                             if !primary_disabled { this.submit(window, cx); }

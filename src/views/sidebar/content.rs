@@ -635,6 +635,9 @@ impl Sidebar {
                 .child(dashboard)
                 .child(
                     pane::toggle_button(false, format!("Show right pane, {}", target.label()))
+                        // Keep the theme's glyph readable over every sky, including twilight.
+                        .bg(c::BG().opacity(0.92))
+                        .rounded(rpx(RADIUS_CONTROL))
                         .absolute()
                         .right(rpx(
                             SPACE_MD + crate::platform::window_chrome::trailing_inset(window)

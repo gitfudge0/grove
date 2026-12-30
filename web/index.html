@@ -13,6 +13,7 @@
 <script type="module" src="/app.js"></script>
 <link rel="stylesheet" href="/session-pane.css">
 <link rel="stylesheet" href="/replies.css">
+<link rel="stylesheet" href="/campfire.css">
 <link rel="stylesheet" href="/mobile.css">
 </head>
 <body>
@@ -93,7 +94,11 @@
     </header>
     <div id="center">
     <section id="content">
-      <div id="intro"><h1>Ship fast. Break faster.</h1><p id="destination"></p></div>
+      <div id="intro">
+        <h1>Ship fast. <span>Break faster.</span></h1>
+        <p id="destination"></p>
+        <div id="campfire" aria-hidden="true"></div>
+      </div>
       <div id="sessionIntro" hidden><h1>Ship fast. Break faster.</h1><span></span></div>
       <section id="feed" aria-label="Conversation"></section>
       <section id="terminal" hidden><div id="termBar"></div><canvas tabindex="0" aria-label="Terminal screen"></canvas></section>

@@ -640,6 +640,42 @@ fn long_checklist_folds_only_earlier_completed_rows(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn home_composer_styling_does_not_follow_the_draft_into_sessions(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _actions, _updates) = fixture(cx);
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        // Model the same composer before and after detaching its Home tray.
+        // An empty session is distinct from Home even before its first turn.
+        for (home, transcript) in [(true, false), (false, false), (false, true)] {
+            view.update(cx, |view, cx| {
+                view.session.update(cx, |session, cx| {
+                    session.state.saved.provider = provider;
+                    session.state.saved.items = if transcript {
+                        vec![json!({"id":"answer","type":"agentMessage","text":"Hello"})].into()
+                    } else {
+                        vec![].into()
+                    };
+                    cx.notify();
+                });
+                view.dashboard_tray = home.then(|| {
+                    cx.new(|_| {
+                        crate::views::sidebar::dashboard::DestinationTray::picker_test_tray(
+                            "/unused".into(),
+                        )
+                    })
+                });
+                cx.notify();
+            });
+            draw(cx);
+            let send = cx.debug_bounds("codex-send").unwrap();
+            let expected = if home { 30. } else { CHROME_CONTROL_H };
+            let size = cx.update(|window, _| rpx(expected).to_pixels(window.rem_size()));
+            assert!((send.size.width - size).abs() < gpui::px(1.));
+            assert_eq!(cx.debug_bounds("dashboard-destination").is_some(), home);
+        }
+    }
+}
+
+#[gpui::test]
 fn composer_destination_strip_is_centered_at_ninety_five_percent(cx: &mut gpui::TestAppContext) {
     let (view, cx, _, _) = fixture(cx);
     cx.update(|_, cx| {

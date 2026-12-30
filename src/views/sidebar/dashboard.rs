@@ -986,6 +986,11 @@ impl Sidebar {
                 .into_any_element();
         };
         let dashboard_composer = d.view.clone();
+        let sky = crate::views::campfire::palette();
+        let landscape = crate::views::campfire::landscape(window, cx);
+        // The reserved preparation slot overlays the forest. Its contents can
+        // change without displacing the editor or leaving an empty band.
+        let slot = crate::views::status::NOTICE_HEIGHT + SPACE_MD;
         let summary = div()
             .id("dashboard-summary")
             .debug_selector(|| "dashboard-summary".into())
@@ -994,10 +999,20 @@ impl Sidebar {
             .text_center()
             .text_size(rpx(TEXT_DISPLAY_LG))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .child("Ship fast. Break faster.");
+            .text_color(sky.title)
+            .child(
+                gpui::StyledText::new("Ship fast. Break faster.").with_highlights([(
+                    "Ship fast. ".len().."Ship fast. Break faster.".len(),
+                    gpui::HighlightStyle {
+                        color: Some(sky.emphasis),
+                        ..Default::default()
+                    },
+                )]),
+            );
         div()
             .id("dashboard-page")
             .debug_selector(|| "dashboard-page".into())
+            .bg(sky.base)
             .size_full()
             .child(
                 div()
@@ -1011,7 +1026,7 @@ impl Sidebar {
                             .flex()
                             .flex_col()
                             .items_center()
-                            .justify_center()
+                            .child(div().flex_1().w_full().bg(sky.top))
                             .children(self.content_error.as_ref().map(|error| {
                                 div()
                                     .text_size(rpx(TEXT_SMALL))
@@ -1023,18 +1038,35 @@ impl Sidebar {
                                 div()
                                     .w_full()
                                     .flex()
-                                    .justify_center()
+                                    .flex_col()
+                                    .items_center()
+                                    .bg(gpui::linear_gradient(
+                                        180.,
+                                        gpui::linear_color_stop(sky.top, 0.),
+                                        gpui::linear_color_stop(sky.bottom, 1.),
+                                    ))
+                                    .pt(rpx(SPACE_3XL))
                                     .px(rpx(SPACE_20))
-                                    .pb(rpx(SPACE_3XL))
-                                    .child(summary),
+                                    .child(summary)
+                                    .child(div().w_full().max_w(rpx(CHAT_MAX_W)).child(landscape)),
                             )
                             .child(
                                 div()
                                     .debug_selector(|| "dashboard-composer-unit".into())
                                     .w_full()
                                     .flex_shrink_0()
+                                    .relative()
+                                    .mt(rpx(-slot))
+                                    .child(div().absolute().top(rpx(slot)).bottom_0().w_full().bg(
+                                        gpui::linear_gradient(
+                                            180.,
+                                            gpui::linear_color_stop(sky.bottom, 0.),
+                                            gpui::linear_color_stop(sky.base, 0.65),
+                                        ),
+                                    ))
                                     .child(dashboard_composer),
-                            ),
+                            )
+                            .child(div().flex_1()),
                     ),
             )
             .into_any_element()

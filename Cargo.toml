@@ -212,6 +212,7 @@ dirs.workspace = true
 ureq.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+jiff = "0.2"
 rustc-hash = "=2.1.2"
 # Vendored, not a git dep: see vendor/gpui-component/README.md for the source,
 # rev, license and the full list of manifest edits.

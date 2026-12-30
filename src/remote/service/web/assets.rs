@@ -70,6 +70,18 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
         "/queue.js" => (JS, include_bytes!("../../../../web/queue.js")),
         "/draft-markdown.js" => (JS, include_bytes!("../../../../web/draft-markdown.js")),
         "/newline.js" => (JS, include_bytes!("../../../../web/newline.js")),
+        "/campfire.js" => (JS, include_bytes!("../../../../web/campfire.js")),
+        "/campfire.css" => (CSS, include_bytes!("../../../../web/campfire.css")),
+        "/sky.css" => (CSS, include_bytes!("../../../../web/sky.css")),
+        "/suncalc.js" => (JS, include_bytes!("../../../../assets/campfire/suncalc.js")),
+        "/campfire.svg" => (
+            "image/svg+xml",
+            include_bytes!("../../../../assets/campfire/scene.svg"),
+        ),
+        "/zones.json" => (
+            "application/json",
+            include_bytes!("../../../../assets/campfire/zones.json"),
+        ),
         "/composer.js" => (JS, include_bytes!("../../../../web/composer.js")),
         "/session-header.js" => (JS, include_bytes!("../../../../web/session-header.js")),
         "/session-pane.js" => (JS, include_bytes!("../../../../web/session-pane.js")),

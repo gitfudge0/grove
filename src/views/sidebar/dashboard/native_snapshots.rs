@@ -51,6 +51,12 @@ fn dashboard_native_snapshots() {
     });
     for (state, width) in [
         ("normal", 1100.),
+        ("afternoon", 1252.),
+        ("moonless", 1252.),
+        ("moonlit", 1252.),
+        ("moonlit-glow", 1252.),
+        ("afternoon-glow", 1252.),
+        ("sunset", 1252.),
         ("skills", 1100.),
         ("narrow", 560.),
         ("worktree-menu", 1100.),
@@ -63,6 +69,21 @@ fn dashboard_native_snapshots() {
         ("light-hover", 1100.),
     ] {
         cx.update(|cx| {
+            let instant = match state {
+                "moonlit" | "moonlit-glow" => "2026-12-30T02:00:00+05:30",
+                "moonless" => "2026-12-30T21:13:00+05:30",
+                "sunset" => "2026-12-30T16:40:00+05:30",
+                _ => "2026-12-30T14:12:00+05:30",
+            };
+            crate::views::campfire::fixture(
+                instant.parse::<jiff::Timestamp>().unwrap().as_second(),
+                "Asia/Kolkata",
+                match state {
+                    "moonlit-glow" => 8.,
+                    "afternoon-glow" => 4.,
+                    _ => 0.,
+                },
+            );
             let theme = if state.starts_with("light") {
                 "grove-light"
             } else {
@@ -99,6 +120,29 @@ fn dashboard_native_snapshots() {
             let _ = window.draw(cx);
         })
         .unwrap();
+        if matches!(
+            state,
+            "afternoon" | "moonless" | "moonlit" | "sunset" | "moonlit-glow" | "afternoon-glow"
+        ) {
+            cx.update_window(window.into(), |_, window, cx| {
+                let dashboard = sidebar
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .dashboard
+                    .as_ref()
+                    .unwrap();
+                dashboard.view.focus_handle(cx).focus(window, cx);
+                let _ = window.draw(cx);
+                for key in [
+                    "L", "e", "t", "'", "s", "space", "e", "x", "p", "l", "o", "r", "e",
+                ] {
+                    window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+                }
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
         if state == "skills" {
             cx.update_window(window.into(), |_, window, cx| {
                 let dashboard = sidebar
@@ -183,7 +227,8 @@ fn dashboard_native_snapshots() {
             })
             .unwrap();
         }
-        let output = format!("/tmp/grove-dashboard-{state}.png");
+        let directory = std::env::var("GROVE_SNAPSHOT_DIR").unwrap_or_else(|_| "/tmp".into());
+        let output = format!("{directory}/grove-dashboard-{state}.png");
         cx.capture_screenshot(window.into())
             .unwrap()
             .save(&output)

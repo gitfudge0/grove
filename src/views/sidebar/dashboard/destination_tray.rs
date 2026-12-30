@@ -16,6 +16,8 @@ use gpui::prelude::{
 use gpui::AppContext as _;
 use gpui::{div, Context, EventEmitter, Focusable, Window};
 
+const DESTINATION_PADDING_Y: f32 = 7.;
+
 impl EventEmitter<DestinationEvent> for DestinationTray {}
 impl DestinationTray {
     pub(crate) fn model_project_path(&self) -> Option<&str> {
@@ -318,6 +320,12 @@ impl Render for DestinationTray {
         } else {
             project
         };
+        let sky = crate::views::campfire::palette();
+        let fill = if c::is_dark() {
+            sky.base
+        } else {
+            c::BG().blend(sky.accent.opacity(0.08))
+        };
         let mut tray = div()
             .id("dashboard-destination")
             .debug_selector(|| "dashboard-destination".into())
@@ -326,14 +334,14 @@ impl Render for DestinationTray {
             .w(gpui::relative(COMPOSER_CONTEXT_WIDTH_FRACTION))
             .mx_auto()
             .mt_0()
-            .py(rpx(SPACE_SM))
+            .py(rpx(DESTINATION_PADDING_Y))
             .px(rpx(SPACE_2XL))
             .rounded_b(rpx(RADIUS_PANEL))
             .border_l_1()
             .border_r_1()
             .border_b_1()
             .border_color(c::BORDER_SOFT())
-            .bg(c::BG())
+            .bg(fill)
             .flex()
             .flex_wrap()
             .gap(rpx(SPACE_SM));

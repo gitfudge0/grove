@@ -50,14 +50,16 @@ impl CodexView {
             .font_family(crate::fonts::UI_FAMILY)
             .text_size(rpx(TEXT_BODY))
             .text_color(c::FG())
-            .child(super::super::components::composer_focus_glow(
-                composer.glow_bounds.clone(),
-                writing_focused,
-                !self.composer_collapsed && !composer.input_locked,
-                ("composer-focus-pulse", self.input.entity_id()),
-                window,
-                cx,
-            ))
+            .when(self.dashboard_tray.is_none(), |surface| {
+                surface.child(super::super::components::composer_focus_glow(
+                    composer.glow_bounds.clone(),
+                    writing_focused,
+                    !self.composer_collapsed && !composer.input_locked,
+                    ("composer-focus-pulse", self.input.entity_id()),
+                    window,
+                    cx,
+                ))
+            })
             .when(!focused_launch, |surface| {
                 surface
                     // Anchor navigation to the pane, independent of the transcript's

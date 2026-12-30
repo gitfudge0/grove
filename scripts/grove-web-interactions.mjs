@@ -63,6 +63,8 @@ export async function testInteractions({evaluate,click,capture}) {
       Object.assign(message.response.State,{terminal:false,parity:false,conversation:${JSON.stringify(c)}})
       link.onmessage({data:JSON.stringify(message)})
     })()`)
+    assert(await evaluate('!document.querySelector(".campfire")&&!document.getElementById("campfire").offsetWidth'),
+      provider+' session excludes Home scenery')
     assert(await evaluate('document.querySelector("#sessionTasks .tasks").open'),'new requests keep Session tasks open')
     assert.deepEqual(await evaluate('[...document.querySelectorAll("#feed article")].map(row=>row.lastChild.textContent)'),['Visible','Streaming'])
     assert.equal(await evaluate('document.querySelector("#interact").innerText.includes("Allow once")'),provider==='claude')
@@ -607,6 +609,8 @@ async function testSessionStates({send,evaluate,capture}){
       refreshSession('Idle')
     })()`)
     assert.equal(await evaluate('document.querySelector("#sessionIntro span").innerText'),'Grove · drafts')
+    assert(await evaluate('!document.querySelector(".campfire")&&!document.getElementById("campfire").offsetWidth'),
+      provider+' empty session excludes Home scenery')
     assert.match(await evaluate('document.querySelector("#currentModel").textContent'),/Inherited speed$/)
     assert.equal(await evaluate('document.querySelectorAll("#speed [aria-pressed=true]").length'),0)
     assert.equal(await evaluate('document.querySelector("#access").textContent'),claude?'Ask for permission':'Workspace access · ask for untrusted commands')

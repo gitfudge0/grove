@@ -136,6 +136,47 @@ async function checkAttachments(){
   await evaluate('draft.value="retained text";draft.dispatchEvent(new Event("input"))')
   console.log('PASS file picker append, image paste, drop, label ownership, keyboard removal and mobile previews')
 }
+// Exercise the same instants as the native Home tests. Only replace the
+// current date during the synchronous refresh; retain date arithmetic and
+// the browser's own time zone handling, including daylight saving time.
+async function checkHomeSky(){
+  await until('document.querySelector("#sessionCanvas.home.campfire #campfire")?.offsetWidth>0')
+  const motion='document.getElementById("campfire").shadowRoot.querySelector("svg").getAnimations({subtree:true})'
+  try{
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+    await until(motion+'.length>0&&'+motion+'.every(a=>a.playState==="paused")')
+    for(const [zone,seconds,sun,moon,label] of [
+      ['Asia/Kolkata',1798620120,true,false,'afternoon'],
+      ['Asia/Kolkata',1798645380,false,false,'before-moonrise'],
+      ['Asia/Kolkata',1798576200,false,true,'moonlight'],
+      ['America/New_York',1782815400,true,false,'summer-morning'],
+      ['Australia/Sydney',1782817200,false,true,'winter-night']
+    ]){
+      await send('Emulation.setTimezoneOverride',{timezoneId:zone})
+      const actual=await evaluate(`(()=>{
+        const Original=Date
+        try{
+          window.Date=class extends Original{
+            constructor(...args){super(...(args.length?args:[${seconds*1000}]))}
+          }
+          document.dispatchEvent(new Event("visibilitychange"))
+          const sky=document.getElementById('campfire')
+          const visible=id=>Number(sky.shadowRoot.getElementById(id).style.opacity)>0
+          return [visible('daylight'),visible('moon'),sky.offsetWidth===document.getElementById('composer').offsetWidth]
+        }finally{window.Date=Original}
+      })()`)
+      assert.deepEqual(actual,[sun,moon,true],label)
+      await capture('web-campfire-'+label)
+    }
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]})
+    await until(motion+'.some(a=>a.playState==="running")')
+  }finally{
+    await send('Emulation.setTimezoneOverride',{timezoneId:''})
+    await send('Emulation.setEmulatedMedia',{features:[]})
+    await evaluate('document.dispatchEvent(new Event("visibilitychange"))')
+  }
+  console.log('PASS local Home sky, moon visibility, reduced motion and time zones')
+}
 async function capture(name){
   if(!process.env.GROVE_CAPTURE_DIR)return
   const result=await send('Page.captureScreenshot')
@@ -179,6 +220,7 @@ try{
   const peer=cli('web-approve',pending,'full')
   await until('document.getElementById("network").textContent==="Connected"')
   if(!provider&&!handoff&&!network){
+    await checkHomeSky()
     // Pairing completes before the new Home pane's checkout and model requests.
     await until('document.querySelector("#changesPage .localSummary .fileCount")?.textContent==="1"&&!document.getElementById("access").disabled')
   }

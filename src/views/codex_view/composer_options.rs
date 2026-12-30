@@ -1346,6 +1346,15 @@ impl CodexView {
                     .text_color(c::FG_DIM())
                     .text_size(rpx(TEXT_SMALL))
                     .when(
+                        self.dashboard_tray.is_some() && menu == ComposerMenu::Settings,
+                        |chip| {
+                            chip.bg(c::FG().opacity(0.04))
+                                .px(rpx(SPACE_LG))
+                                .gap(rpx(SPACE_MD))
+                                .text_color(c::FG().opacity(0.94))
+                        },
+                    )
+                    .when(
                         self.menu == Some(menu)
                             || (menu == ComposerMenu::Settings && self.model_from_card),
                         |button| button.text_color(c::FG()),
