@@ -234,6 +234,7 @@ textarea:has(~.draft-ink:not([hidden])) {color:transparent;caret-color:transpare
 .campfire #dictationStatus:has(.status-failed) {color:light-dark(color-mix(in srgb,var(--danger),var(--sky-title) 45%),var(--danger))}
 .campfire #downloadDictation {color:light-dark(color-mix(in srgb,var(--accent),var(--sky-title) 45%),var(--accent))}
 #composerActions :is(#dictate,#cancelDictation) .icon {width:16px;height:16px}
+#composerActions :is(#addContext,#send) .icon,#composerActions #dictate .composer-mic {width:14px;height:14px}
 #dictate,#cancelDictation {background:transparent;color:var(--muted)}
 #dictate:enabled:hover,#cancelDictation:enabled:hover {color:var(--ink)}
 #composer.dictating #dictate:enabled {background-color:var(--accent);color:var(--bg)}

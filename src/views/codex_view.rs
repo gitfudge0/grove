@@ -220,7 +220,10 @@ pub(super) fn composer_icon(
         })
         .child(crate::icons::icon(
             icon,
-            ICON_SM,
+            match icon {
+                "composer-paperclip" | "composer-mic" | "composer-send" => ICON_MD,
+                _ => ICON_SM,
+            },
             if primary { c::BG() } else { c::FG_DIM() },
         ))
 }

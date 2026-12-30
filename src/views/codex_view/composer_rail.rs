@@ -1042,7 +1042,7 @@ impl CodexView {
                                         div().flex().items_center().gap(rpx(toolbar.gap())).flex_shrink_0().ml_auto()
                                     .when_some(state.saved.context.filter(|usage| usage.window > 0 && toolbar.width > 235.), |row, usage| row.child(context_meter(usage, toolbar.percent())))
                                     .child(
-                                        composer_icon("codex-add", "Add context", "paperclip", add_disabled, false)
+                                        composer_icon("codex-add", "Add context", "composer-paperclip", add_disabled, false)
                                             .track_focus(&self.option_focus[3])
                                             .relative()
                                             .child(gpui::canvas(move |rect, _, _| add_bounds.set(rect), |_, (), _, _| {}).absolute().size_full())
@@ -1064,7 +1064,7 @@ impl CodexView {
                                                     .on_click(cx.listener(|this, _, _, cx| this.interrupt(cx)))
                                             ))
                                             .when(!busy, |row| row.child(
-                                                composer_icon("codex-send", primary_label, "arrow-up", primary_disabled, true)
+                                                composer_icon("codex-send", primary_label, "composer-send", primary_disabled, true)
                                                     .when_some(sky, |button, sky| {
                                                         // The shared glyph is painted in the theme background.
                                                         let fill = if c::is_dark() { sky.accent } else { c::FG().blend(sky.rim.opacity(0.4)) };

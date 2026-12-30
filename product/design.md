@@ -652,7 +652,7 @@ The workspace selector yields space to the sidebar expand/collapse control at th
 
 The main composer uses compact top padding above its text. The queued-message count sits directly beside “Queued”, with queue actions retained at the trailing edge.
 
-Catalog outline icons use the shared thin stroke weight owned by `src/icons.rs`, consistently across navigation, controls, status marks and spinners. Grid, Settings, Play and initialize actions use outline silhouettes so their weight follows the shared stroke. Filled status indicators, Stop and brand artwork retain their semantic silhouettes. Icon sizes, semantic tints and hit targets remain unchanged.
+The main composer uses dedicated `composer-paperclip`, `composer-mic` and `composer-send` glyphs at `ICON_MD` with optical stroke weights of 1.25, 1.35 and 1.6 respectively in the 16-unit view box. Keep the existing control sizes, spacing, semantic tints and alternate state glyphs. Other catalog outline icons use the shared thin stroke weight owned by `src/icon_catalog.rs`, consistently across navigation, controls, status marks and spinners. Grid, Settings, Play and initialize actions use outline silhouettes so their weight follows the shared stroke. Filled status indicators, Stop and brand artwork retain their semantic silhouettes. Icon sizes, semantic tints and hit targets remain unchanged.
 
 The sidebar Sessions heading matches the New session navigation label size and uses the primary foreground color.
 

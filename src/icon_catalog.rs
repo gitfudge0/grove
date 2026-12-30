@@ -166,6 +166,16 @@ pub(crate) fn svg_for(name: &str) -> String {
         }
         "queue" => r#"<path d="M3 4h8M3 8h6M3 12h6M12 8v6M10 12l2 2 2-2"/>"#,
         "steer" => r#"<path d="M3 13V8a3 3 0 0 1 3-3h7M9 1l4 4-4 4"/>"#,
+        // Main composer controls have individually balanced strokes at ICON_MD.
+        "composer-paperclip" => {
+            r#"<g stroke-width="1.25"><path d="M13.8 7.4 8 13.2a3.7 3.7 0 0 1-5.23-5.23l5.7-5.7a2.46 2.46 0 0 1 3.48 3.48l-5.7 5.7a1.22 1.22 0 0 1-1.73-1.73l5-5"/></g>"#
+        }
+        "composer-mic" => {
+            r#"<g stroke-width="1.35"><rect x="5.6" y="1.6" width="4.8" height="8.1" rx="2.4"/><path d="M3.2 7.3a4.8 4.8 0 0 0 9.6 0M8 12.1v2.4"/></g>"#
+        }
+        "composer-send" => {
+            r#"<g stroke-width="1.6"><path d="M8 14V2.25M2.75 7.5 8 2.25l5.25 5.25"/></g>"#
+        }
         "arrow-up" => r#"<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>"#,
         "download" => {
             r#"<path d="M8 2.5v7m-3-3 3 3 3-3M2.5 10v2.5c0 .55.45 1 1 1h9c.55 0 1-.45 1-1V10"/>"#

@@ -27,7 +27,7 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
     const retry=mode==='error'||mode==='warning'
     const busy=mode==='preparing'||mode==='finishing'
     download.hidden=decline.hidden=!prompting
-    mic.replaceChildren(icon(recording?'check':busy?'status-working':retry?'mic-off':'mic'))
+    mic.replaceChildren(icon(recording?'check':busy?'status-working':retry?'mic-off':'composer-mic'))
     mic.setAttribute('aria-label',recording?'Finish dictation':mode==='preparing'?'Preparing dictation':
       mode==='finishing'?'Finishing dictation':retry?'Retry dictation':'Start dictation')
     mic.disabled=!!active&&!recording

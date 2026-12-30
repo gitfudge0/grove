@@ -409,7 +409,7 @@ impl CodexView {
         } else if self.dictation.notice.is_some() {
             ("Retry dictation", "mic-off")
         } else {
-            ("Start dictation", "mic")
+            ("Start dictation", "composer-mic")
         };
         div()
             .flex()

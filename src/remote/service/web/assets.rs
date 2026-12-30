@@ -7,7 +7,7 @@ const CSS: &str = "text/css; charset=utf-8";
 
 static ICONS: LazyLock<String> = LazyLock::new(|| {
     let names = "star star-filled plus minus close check chev-down chev-up chev-left chev-right send stop arrow-up arrow-left
-        arrow-right sidebar-collapse sidebar-expand panel-right monitor laptop mic mic-off paperclip terminal
+        arrow-right sidebar-collapse sidebar-expand panel-right monitor laptop composer-paperclip composer-mic composer-send mic mic-off paperclip terminal
         gallery chart-pie home brain tool cog message-warning message-error external-link status-limited across-worktrees workspaces status-dot folder folder-open file git git-branch git-push git-pull-request unified diff refresh history download trash
         play person restart restore archive contrast zen project-bolt rename collapse-all expand-all eye edit message-circle reply search more codex claude opencode
         task-pending status-success status-working status-idle status-attention status-failed status-approval
