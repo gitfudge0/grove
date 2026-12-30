@@ -54,6 +54,7 @@
   #choices #currentModel span {white-space:normal;overflow-wrap:anywhere}
   #choices #yoloAccess {flex:1 1 130px}
   #composerActions {gap:4px}
+  #dictationFeedback button {min-height:40px}
   #composerActions>button {width:40px;height:40px}
   #composerActions>button .icon {width:16px;height:16px}
   #targets {padding:2px 4px;gap:0}

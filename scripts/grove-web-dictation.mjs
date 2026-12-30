@@ -16,7 +16,7 @@ export async function testDictation({evaluate,send,until,capture}){
     const context=new AudioContext()
     const oscillator=context.createOscillator()
     oscillator.start()
-    const fixture=window.speechFixture={close:()=>{
+    const fixture=window.speechFixture={downloads:0,close:()=>{
       context.close()
       window.Worker=RealWorker
       delete media.getUserMedia
@@ -32,12 +32,16 @@ export async function testDictation({evaluate,send,until,capture}){
     }
     window.Worker=class {
       constructor(url){
-        if(url!=='/dictation-worker.js')return new RealWorker(url)
-        queueMicrotask(()=>this.onmessage({data:{ready:true}}))
+        if(url!=='/dictation-worker.js'||!fixture.simulate)return new RealWorker(url)
+        queueMicrotask(()=>this.onmessage({data:fixture.downloads?{ready:true}:{needsDownload:true}}))
       }
       terminate(){this.closed=true}
       postMessage(samples){
         if(this.closed)return
+        if(samples?.download){
+          fixture.downloads++
+          return this.onmessage({data:{ready:true}})
+        }
         if(samples&&!(samples instanceof Float32Array))throw Error('Invalid audio format')
         const text=fixture.silent?'':${JSON.stringify(words)}
         this.onmessage({data:samples?{partial:text}:{final:text}})
@@ -48,8 +52,18 @@ export async function testDictation({evaluate,send,until,capture}){
     draft.dispatchEvent(new Event('input'))
   })()`)
   try{
+    const prompt='!document.getElementById("downloadDictation").hidden'
     await start()
+    await until(prompt)
+    assert.deepEqual(await evaluate('[speechFixture.downloads,!!speechFixture.track,document.activeElement.id]'),[0,false,'declineDictation'])
+    await capture('dictation-download')
+    await gesture('document.getElementById("declineDictation").click();speechFixture.simulate=true')
+    assert.deepEqual(await evaluate('[draft.value,draft.readOnly,speechFixture.downloads,document.activeElement.id]'),[original,false,0,'draft'])
+    await start()
+    await until(prompt)
+    await gesture('document.getElementById("downloadDictation").click()')
     await until(live)
+    assert.equal(await evaluate('speechFixture.downloads'),1)
     assert.deepEqual(await evaluate(`[
       draft.value,draft.readOnly,document.getElementById('send').disabled,
       document.getElementById('dictate').getAttribute('aria-label'),

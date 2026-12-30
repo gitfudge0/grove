@@ -35,19 +35,26 @@ impl Asset {
         data.len() == size && format!("{:x}", Sha256::digest(data)) == hash
     }
 
-    pub fn compressed(self) -> Result<Vec<u8>> {
+    pub fn compressed(self, allow_download: impl FnOnce() -> bool) -> Result<Vec<u8>> {
         let (name, size, hash) = self.file();
         let dir = config_dir()?.join("speech");
         let path = dir.join(format!("{}-{name}", &hash[..12]));
+        let cached = || {
+            if fs_err::metadata(&path).is_ok_and(|m| m.len() == size as u64) {
+                return fs_err::read(&path).ok().filter(|bytes| self.valid(bytes));
+            }
+            None
+        };
+        if let Some(bytes) = cached() {
+            return Ok(bytes);
+        }
+        // Never hold the shared download lock while waiting for a UI decision.
+        ensure!(allow_download(), "Model download cancelled");
         let _guard = DOWNLOAD
             .lock()
             .map_err(|_| anyhow::anyhow!("Model download interrupted"))?;
-        if fs_err::metadata(&path).is_ok_and(|m| m.len() == size as u64) {
-            if let Ok(bytes) = fs_err::read(&path) {
-                if self.valid(&bytes) {
-                    return Ok(bytes);
-                }
-            }
+        if let Some(bytes) = cached() {
+            return Ok(bytes);
         }
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(120)))
@@ -67,8 +74,8 @@ impl Asset {
         Ok(bytes)
     }
 
-    pub fn load(self) -> Result<Vec<u8>> {
-        let data = self.compressed()?;
+    pub fn load(self, allow_download: impl FnOnce() -> bool) -> Result<Vec<u8>> {
+        let data = self.compressed(allow_download)?;
         let mut out = Vec::new();
         flate2::read::GzDecoder::new(&data[..]).read_to_end(&mut out)?;
         Ok(out)

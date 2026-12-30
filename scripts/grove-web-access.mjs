@@ -39,9 +39,10 @@ export async function testWebAccess({network, cli, evaluate, send, until, wait})
     assert(session.seconds_left > 0 && session.seconds_left <= 28800)
     assert.equal(await evaluate('document.getElementById("composer").hidden'), access === 'View')
     assert.equal(await evaluate('document.getElementById("dictate").disabled'), access === 'View')
-    if(access==='View'){
-      for(const path of ['/english.tzf.gz','/silero.onnx'])
-        assert.equal(await evaluate("fetch('"+path+"',{method:'POST'}).then(response=>response.status)"),403)
+    for(const path of ['/english.tzf.gz','/silero.onnx']){
+      assert.equal(await evaluate("fetch('"+path+"',{method:'POST'}).then(response=>response.status)"),403)
+      if(access==='View')
+        assert.equal(await evaluate("fetch('"+path+"',{method:'POST',headers:{'X-Grove-Download':'english'}}).then(response=>response.status)"),403)
     }
     assert.equal(await evaluate('!document.getElementById("launchTerminal").hidden'), access === 'Development')
     return session.id

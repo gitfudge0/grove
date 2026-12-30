@@ -219,8 +219,10 @@ textarea:has(~.draft-ink:not([hidden])) {color:transparent;caret-color:transpare
 #dictationFeedback {padding:6px 12px 0;display:flex;align-items:center;justify-content:space-between;gap:8px}
 #undoDictation {color:var(--accent);padding:0}
 #undoDictation:enabled:hover {color:var(--ink);background:transparent}
-#dictationStatus {color:var(--muted);font-size:13px;line-height:18px;overflow-wrap:anywhere}
+#dictationFeedback button {flex-shrink:0}
+#dictationStatus {flex:1;color:var(--muted);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 #dictationStatus.error {color:var(--danger)}
+.campfire #dictationFeedback {color:var(--sky-title);--ink:var(--sky-title);--bg:#0b0b0c;--hover:color-mix(in srgb,var(--sky-title) 10%,transparent)}
 .campfire #dictationStatus {color:var(--sky-title)}
 .campfire #dictationStatus.error {color:var(--sky-accent)}
 .campfire #undoDictation {color:var(--sky-accent)}

@@ -398,6 +398,7 @@ try{
   console.log('PASS Home file suggestions scoped to the selected checkout')
   if(!network){
     await testDictation({evaluate,send,until,capture})
+    assert(!existsSync(join(env.GROVE_CONFIG_DIR,'speech')),'Declining dictation must leave the host model cache empty')
     await checkAttachments()
     const initial=JSON.parse(readFileSync(join(env.GROVE_CONFIG_DIR,'projects.json'))).workspaces
     const other={...initial,rows:[...initial.rows,{id:2,name:'Research'}],active:2,mru:[2,1],next_id:3}

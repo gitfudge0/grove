@@ -45,6 +45,8 @@ impl Draft {
 #[derive(Clone, Copy)]
 enum Phase {
     Preparing,
+    NeedsDownload,
+    Downloading,
     Authorizing,
     Listening(Instant),
     Finishing,
@@ -268,6 +270,8 @@ impl CodexView {
             return;
         };
         match event {
+            Event::NeedsDownload => run.phase = Phase::NeedsDownload,
+            Event::Downloading => run.phase = Phase::Downloading,
             Event::Preparing => run.phase = Phase::Preparing,
             Event::Authorizing => run.phase = Phase::Authorizing,
             Event::Listening => run.phase = Phase::Listening(Instant::now()),
@@ -311,6 +315,23 @@ impl CodexView {
         cx.notify();
     }
 
+    fn download_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.draft_still_current(cx) {
+            self.cancel_dictation(window, cx);
+            return;
+        }
+        if let Some(run) = &mut self.dictation.capture {
+            if matches!(run.phase, Phase::NeedsDownload) {
+                if let Some((worker, _)) = &self.dictation.worker {
+                    run.phase = Phase::Downloading;
+                    worker.download();
+                    self.dictation.focus.focus(window, cx);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     pub(super) fn dictation_status(
         &self,
         window: &Window,
@@ -319,7 +340,9 @@ impl CodexView {
         let undo = self.dictation.accepted.is_some() && self.can_dictate(cx);
         let label = if let Some(run) = self.dictation.capture.as_ref() {
             match run.phase {
-                Phase::Preparing => "Preparing English dictation… First use downloads 34 MiB.",
+                Phase::Preparing => "Preparing English dictation…",
+                Phase::NeedsDownload => "Download the English dictation model (34 MiB)?",
+                Phase::Downloading => "Downloading English dictation model…",
                 Phase::Authorizing => "Opening microphone… Allow access if prompted.",
                 Phase::Listening(_) => "Listening · Press Esc to cancel",
                 Phase::Finishing => "Finishing…",
@@ -344,6 +367,40 @@ impl CodexView {
                     c::FG_DIM()
                 })
                 .child(div().min_w_0().flex_1().child(label.to_owned()))
+                .when(
+                    self.dictation
+                        .capture
+                        .as_ref()
+                        .is_some_and(|run| matches!(run.phase, Phase::NeedsDownload)),
+                    |row| {
+                        row.child(
+                            crate::views::components::notice_action(
+                                "dictation-decline",
+                                "Cancel",
+                                false,
+                                window,
+                                cx,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.cancel_dictation(window, cx)
+                                }),
+                            ),
+                        )
+                        .child(
+                            crate::views::components::notice_action(
+                                "dictation-download",
+                                "Download",
+                                true,
+                                window,
+                                cx,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.download_model(window, cx)),
+                            ),
+                        )
+                    },
+                )
                 .when(undo, |row| {
                     row.child(
                         crate::views::components::notice_action(
@@ -378,7 +435,10 @@ impl CodexView {
             || !self.can_dictate(cx),
             |run| !matches!(run.phase, Phase::Listening(_)),
         );
-        let (label, icon) = if capture.is_some() {
+        let prompting = capture.is_some_and(|run| matches!(run.phase, Phase::NeedsDownload));
+        let (label, icon) = if prompting {
+            ("Start dictation", "mic")
+        } else if capture.is_some() {
             ("Finish dictation", "check")
         } else if self.dictation.error.is_some() {
             ("Retry dictation", "mic-off")
@@ -390,7 +450,7 @@ impl CodexView {
             .items_center()
             .flex_shrink_0()
             .gap(rpx(SPACE_LG))
-            .when_some(capture, |row, run| {
+            .when_some(capture.filter(|_| !prompting), |row, run| {
                 let started = match run.phase {
                     Phase::Listening(started) => Some(started),
                     _ => None,
@@ -438,24 +498,32 @@ impl CodexView {
                 )
             })
             .child(
-                composer_icon("dictation-mic", label, icon, disabled, capture.is_some())
-                    .track_focus(&self.dictation.focus)
-                    .when(capture.is_some(), |button| button.bg(c::STATUS_INFO()))
-                    .on_key_down(cx.listener(
-                        move |this, event: &gpui::KeyDownEvent, window, cx| {
-                            if action_key(event) {
-                                if !disabled {
-                                    this.toggle_dictation(window, cx);
-                                }
-                                cx.stop_propagation();
+                composer_icon(
+                    "dictation-mic",
+                    label,
+                    icon,
+                    disabled,
+                    capture.is_some() && !prompting,
+                )
+                .track_focus(&self.dictation.focus)
+                .when(capture.is_some() && !prompting, |button| {
+                    button.bg(c::STATUS_INFO())
+                })
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if action_key(event) {
+                            if !disabled {
+                                this.toggle_dictation(window, cx);
                             }
-                        },
-                    ))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !disabled {
-                            this.toggle_dictation(window, cx);
+                            cx.stop_propagation();
                         }
-                    })),
+                    }),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if !disabled {
+                        this.toggle_dictation(window, cx);
+                    }
+                })),
             )
     }
 }

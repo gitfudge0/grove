@@ -112,6 +112,11 @@ fn dictation_cancel_error_and_stale_results_keep_draft(cx: &mut gpui::TestAppCon
             view.input
                 .update(cx, |input, cx| input.set_value("draft", window, cx));
             view.begin_capture(window, cx);
+            view.on_speech(Event::NeedsDownload, window, cx);
+            assert!(matches!(
+                view.dictation.capture.as_ref().unwrap().phase,
+                Phase::NeedsDownload
+            ));
         });
     });
     draw(cx);
@@ -168,7 +173,7 @@ fn native_dictation_snapshots() {
             assert!(grove_core::theme::set_by_name(theme));
             c::sync_component_theme(cx);
         });
-        for kind in ["idle", "recording", "error", "done"] {
+        for kind in ["idle", "download", "recording", "error", "done"] {
             let mut state = super::super::tests::snapshot();
             state.saved.items=vec![serde_json::json!({"id":"reply","type":"agentMessage","text":"I found where the composer saves drafts. Should I check what happens when the session reconnects?"})].into();
             state.saved.context = Some(codex::ContextUsage {
@@ -207,6 +212,7 @@ fn native_dictation_snapshots() {
                             let words =
                                 "how the draft survives a reconnect and add a regression test.";
                             match kind {
+                                "download" => view.on_speech(Event::NeedsDownload, window, cx),
                                 "recording" => {
                                     let run = view.dictation.capture.as_mut().unwrap();
                                     run.phase = Phase::Listening(
@@ -267,6 +273,7 @@ fn dictation_from_linux_audio_to_editable_draft(cx: &mut gpui::TestAppContext) {
     let (view, cx, actions, _updates) = fixture(cx);
     draw(cx);
     cx.update(|window, cx| view.update(cx, |view, cx| view.toggle_dictation(window, cx)));
+    let mut prompted = false;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         std::thread::sleep(Duration::from_millis(25));
@@ -280,7 +287,11 @@ fn dictation_from_linux_audio_to_editable_draft(cx: &mut gpui::TestAppContext) {
                     assert!(view.input.read(cx).value().to_lowercase().contains("front"));
                     return true;
                 };
-                if matches!(run.phase, Phase::Listening(t) if t.elapsed()>Duration::from_secs(3)) {
+                if matches!(run.phase, Phase::NeedsDownload) {
+                    assert!(!prompted, "Both model files must share one decision");
+                    prompted = true;
+                    view.download_model(window, cx);
+                } else if matches!(run.phase, Phase::Listening(t) if t.elapsed() > Duration::from_secs(3)) {
                     view.toggle_dictation(window, cx);
                 }
                 false
@@ -291,6 +302,7 @@ fn dictation_from_linux_audio_to_editable_draft(cx: &mut gpui::TestAppContext) {
         }
         assert!(Instant::now() < deadline, "Dictation did not finish");
     }
+    eprintln!("Model download prompted: {prompted}");
     assert!(actions.try_iter().any(
         |action| matches!(action, Action::Draft(text) if text.to_lowercase().contains("front"))
     ));

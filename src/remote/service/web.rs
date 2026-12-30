@@ -315,13 +315,16 @@ impl Gateway {
                         .is_some_and(|b| b.active() && b.grant.access >= Access::Agents)
                 })
             };
-            if !authorized || !matches!(field("content-length")?, "" | "0") {
+            if !authorized
+                || field("x-grove-download")? != "english"
+                || !matches!(field("content-length")?, "" | "0")
+            {
                 return reject(&mut stream);
             }
             let result = if path == "/english.tzf.gz" {
-                Asset::English.compressed()
+                Asset::English.compressed(|| true)
             } else {
-                Asset::Vad.load()
+                Asset::Vad.load(|| true)
             };
             return match result {
                 Ok(bytes) => respond_bytes(
