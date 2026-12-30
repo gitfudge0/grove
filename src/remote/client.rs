@@ -29,6 +29,7 @@ pub enum Job {
         Browse,
         futures::channel::oneshot::Sender<CheckoutPage>,
     ),
+    Preview(Target, String, PreviewSender),
     Files(
         Target,
         Browse,
@@ -51,6 +52,65 @@ pub enum Update {
         unsent: Vec<String>,
     },
 }
+type PreviewSender = futures::channel::oneshot::Sender<Result<Vec<u8>, String>>;
+
+/// None is an explicit grant denial. Transport errors break the connection.
+fn read_preview(
+    client: &mut Client,
+    target: Target,
+    id: String,
+    reply: &PreviewSender,
+) -> Result<Option<Result<Vec<u8>, String>>> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
+    use sha2::{Digest, Sha256};
+    let invalid = || Ok(Some(Err("Invalid remote image.".to_owned())));
+    let mut bytes = Vec::new();
+    loop {
+        if reply.is_canceled() {
+            return Ok(Some(Err("Cancelled".into())));
+        }
+        let request = Request {
+            target: target.clone(),
+            id: random(),
+            op: Op::Artifacts(artifacts::Request::Read {
+                id: id.clone(),
+                offset: bytes.len(),
+            }),
+        };
+        match client.call(&request)? {
+            Response::Denied => return Ok(None),
+            Response::Error(message) => return Ok(Some(Err(message))),
+            Response::Artifacts(artifacts::Reply::Chunk {
+                id: received,
+                offset,
+                total,
+                data,
+                sha256,
+                ..
+            }) => {
+                if received != id
+                    || offset != bytes.len()
+                    || total > artifacts::previews::LIMIT
+                    || data.is_empty()
+                    || B64.decode_vec(data, &mut bytes).is_err()
+                    || bytes.len() > total
+                {
+                    return invalid();
+                }
+                if bytes.len() == total {
+                    if <[u8; 32]>::from(Sha256::digest(&bytes)) != sha256
+                        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+                    {
+                        return invalid();
+                    }
+                    return Ok(Some(Ok(bytes)));
+                }
+            }
+            _ => return invalid(),
+        }
+    }
+}
+
 pub fn monitor(
     mut routes: Vec<String>,
     identity: Identity,
@@ -437,6 +497,26 @@ pub fn monitor(
                         } else if let Err(error) = read.run(&mut client, &socket) {
                             last = error.to_string();
                             break;
+                        }
+                    }
+                    Ok((generation, Job::Preview(source, id, reply))) => {
+                        if generation != connection || reply.is_canceled() {
+                            continue;
+                        }
+                        // Serialize a whole immutable image on this connection without
+                        // replacing the monitored target or the artifact panel's download.
+                        match read_preview(&mut client, source, id, &reply) {
+                            Ok(None) => {
+                                let _ = block_on(events.send(Update::Reply(Response::Denied)));
+                                return;
+                            }
+                            Ok(Some(result)) => {
+                                let _ = reply.send(result);
+                            }
+                            Err(error) => {
+                                last = error.to_string();
+                                break;
+                            }
                         }
                     }
                     Ok((generation, Job::Files(source, query, offset, reply))) => {

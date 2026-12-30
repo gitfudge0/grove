@@ -54,10 +54,11 @@ impl ConversationState {
         let control = access >= Access::Agents;
         let mut remaining = 384 * 1024usize;
         let mut items = Vec::new();
-        for item in s
+        for (index, item) in s
             .saved
             .items
             .iter()
+            .enumerate()
             .rev()
             .take(if include_recent { 160 } else { 0 })
         {
@@ -117,7 +118,9 @@ impl ConversationState {
                         }
                         row
                     } else {
-                        json!({"type":"agentMessage","id":item["id"],"text":text})
+                        let mut row = json!({"type":"agentMessage","id":item["id"],"text":text});
+                        super::artifacts::previews::project(&s.saved, index, access, &mut row);
+                        row
                     }
                 }
                 Some("reasoning") => super::activity::project(item, access),

@@ -1104,7 +1104,10 @@ fn cleanup_in(config: &Path, age: std::time::Duration) -> Result<(), String> {
                     && !sessions.contains(&scope_name)
                     && !references.contains(&(scope_name.clone(), id.into()))
             });
-            if temporary || unreferenced {
+            let obsolete_preview = name.strip_suffix(".preview.png").is_some_and(|id| {
+                valid_id(id) && valid_id(&scope_name) && !sessions.contains(&scope_name)
+            });
+            if temporary || unreferenced || obsolete_preview {
                 fs_err::remove_file(entry.path()).map_err(|e| e.to_string())?;
             }
         }

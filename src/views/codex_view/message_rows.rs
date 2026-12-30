@@ -598,6 +598,12 @@ impl CodexView {
             let html_extensions = self
                 .html
                 .update(cx, |html, cx| html.extensions(&html_message, cx));
+            let (text, html_extensions) = if kind == "agentMessage" && text.contains("![") {
+                self.agent_previews
+                    .markdown(index, state, text.clone(), html_extensions, cx)
+            } else {
+                (text.clone(), html_extensions)
+            };
             if let Some(review) = review {
                 row = row.child(self.render_plan_review(&review, index, &id, &text, cx));
             } else if let Some(feedback) = feedback {

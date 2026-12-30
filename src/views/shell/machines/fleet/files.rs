@@ -35,7 +35,7 @@ impl FilesSource {
             worker: panel.worker.clone().ok_or(panel.unavailable_label())?,
         })
     }
-    pub(crate) fn session(panel: &Machines, owner: gpui::EntityId) -> Option<Self> {
+    fn selected(panel: &Machines) -> Option<&Target> {
         let t = &panel.target;
         let state = &panel.state;
         if t.session == 0
@@ -48,7 +48,10 @@ impl FilesSource {
         {
             return None;
         }
-        Self::new(panel, owner, t.clone()).ok()
+        Some(t)
+    }
+    pub(crate) fn session(panel: &Machines, owner: gpui::EntityId) -> Option<Self> {
+        Self::new(panel, owner, Self::selected(panel)?.clone()).ok()
     }
     pub(crate) fn in_session(&self) -> bool {
         self.target.session != 0
@@ -57,6 +60,39 @@ impl FilesSource {
         let path = &self.target.checkout;
         path.starts_with(r"\\") || path.as_bytes().get(1) == Some(&b':')
     }
+    pub(crate) async fn preview(
+        &self,
+        id: String,
+        executor: &gpui::BackgroundExecutor,
+    ) -> Result<Vec<u8>, String> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let mut job = (
+            self.connection,
+            client::Job::Preview(self.target.clone(), id, tx),
+        );
+        // A gallery can be larger than the worker queue. Back off without
+        // blocking the foreground or switching to another connection.
+        for attempt in 0..=40 {
+            match self.worker.try_send(job) {
+                Ok(()) => {
+                    return rx
+                        .await
+                        .map_err(|_| "Image request interrupted. Try again.".to_owned())?
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => break,
+                Err(mpsc::TrySendError::Full(pending)) => {
+                    job = pending;
+                    executor
+                        .timer(std::time::Duration::from_millis(
+                            (20 + attempt * 10).min(200),
+                        ))
+                        .await;
+                }
+            }
+        }
+        Err("Image request unavailable. Try again.".into())
+    }
+
     pub(crate) async fn page(&self, query: Browse, offset: usize) -> Result<CheckoutPage, String> {
         let (tx, rx) = futures::channel::oneshot::channel();
         self.worker
@@ -67,6 +103,53 @@ impl FilesSource {
             .map_err(|_| "File request unavailable. Try again.".to_owned())?;
         rx.await
             .map_err(|_| "File request interrupted. Reopen Files.".to_owned())?
+    }
+}
+
+impl Machines {
+    /// Only same-installation IPC may resolve host paths on this computer.
+    pub(crate) fn preview_local_checkout(&self) -> Option<String> {
+        let target = FilesSource::selected(self)?;
+        (local::enabled()
+            && self.key == local::KEY
+            && self.online
+            && self.access == Access::Development
+            && self.state.parity
+            && !target.project.is_empty()
+            && std::path::Path::new(&target.checkout).is_absolute())
+        .then(|| target.checkout.clone())
+    }
+
+    pub(crate) fn open_preview_source(
+        &mut self,
+        relative: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = FilesSource::session(self, cx.entity_id()) else {
+            return;
+        };
+        if !self.files_open && self.action(Ui::Files, w, cx).is_err() {
+            return;
+        }
+        if let Some(files) = self
+            .remote_files
+            .as_ref()
+            .filter(|files| files.matches(&source))
+        {
+            files.browser.update(cx, |browser, cx| {
+                browser.open(
+                    crate::views::file_browser::FileTarget {
+                        path: relative.into(),
+                        line: None,
+                        transcript_link: false,
+                    },
+                    w,
+                    cx,
+                );
+            });
+            cx.notify();
+        }
     }
 }
 

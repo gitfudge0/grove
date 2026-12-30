@@ -282,9 +282,11 @@ fn tools() -> Value {
         "preview_region":{"type":"object","additionalProperties":false,"required":["x","y","width","height"],"properties":{"x":{"type":"integer","minimum":0,"maximum":1000000},"y":{"type":"integer","minimum":0,"maximum":1000000},"width":{"type":"integer","minimum":1,"maximum":100000},"height":{"type":"integer","minimum":1,"maximum":100000}}},
         "width":{"type":"integer","minimum":240,"maximum":1600},"height":{"type":"integer","minimum":80,"maximum":2000}
     },"required":["request_id","title"],"oneOf":[{"required":["html"],"not":{"required":["path"]}},{"required":["path"],"not":{"required":["html"]}}]});
+    let mut preview_schema = schema.clone();
+    preview_schema["properties"]["reply_image"] = json!({"type":"boolean","description":"Retain the screenshot privately for an inline reply. If reply_image is returned, use [![description](RETURNED_NAME)](original.html) on its own line with the actual local source."});
     json!({"tools":[
         {"name":"render_html","description":"Publish a durable offline HTML artifact beside this tool event. Preview is optional for every presentation. Pass exactly one of complete html or an authorized absolute local HTML path. Inline CSS/JS/fonts/SVG. Local PNG/JPEG/WebP assets require authorized host reads. Use a new request_id for each publication; visual_id explicitly creates a new revision. Omit presentation for the shared document UI. Set width/height for the layout viewport, independent of the single-line transcript artifact row. preview_region selects a document scroll target or a canvas world frame; canvas authors handle the grove:initial-view DOM event detail.frame to fit their camera. A saved reference does not claim successful native loading. Child-agent calls without root ownership are unsupported.","inputSchema":schema,"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
-        {"name":"preview_html","description":"Optionally check a complete offline HTML document with Grove's native webview. Returns PNG, dimensions, source digest and available bounded diagnostics; publishes nothing. Use width 360 for narrow and 728 for desktop. An unavailable capture backend does not prevent render_html publication.","inputSchema":schema,"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}
+        {"name":"preview_html","description":"Optionally check a complete offline HTML document with Grove's native webview. Returns PNG, dimensions, source digest and available bounded diagnostics; publishes nothing automatically. Use width 360 for narrow and 728 for desktop. An unavailable capture backend does not prevent render_html publication.","inputSchema":preview_schema,"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}
     ]})
 }
 fn call(
@@ -296,8 +298,19 @@ fn call(
     if !matches!(name, "render_html" | "preview_html") {
         return Err("Unknown visual tool".into());
     }
+    let mut fields = args.clone();
+    let retain = if name == "preview_html" {
+        fields
+            .as_object_mut()
+            .and_then(|o| o.remove("reply_image"))
+            .map(|v| v.as_bool().ok_or("reply_image must be boolean"))
+            .transpose()?
+            .unwrap_or(false)
+    } else {
+        false
+    };
     let mut input: Input =
-        serde_json::from_value(args.clone()).map_err(|e| format!("Invalid visual input: {e}"))?;
+        serde_json::from_value(fields).map_err(|e| format!("Invalid visual input: {e}"))?;
     if !input
         .request_id
         .as_ref()
@@ -379,7 +392,20 @@ fn call(
             _ if stop.load(Ordering::Relaxed) || turn_cancel.load(Ordering::Relaxed) => {
                 Err("Preview cancelled".into())
             }
-            Ok(value) => Ok(value),
+            Ok(mut value) => {
+                if retain {
+                    if let Some(data) = value["png"].as_str() {
+                        match crate::previews::html_capture(&session, data) {
+                            Ok(name) => value["reply_image"] = json!(name),
+                            Err(_) => {
+                                value["reply_image_error"] =
+                                    json!("Screenshot could not be retained.");
+                            }
+                        }
+                    }
+                }
+                Ok(value)
+            }
             Err(reason) => Ok(
                 json!({"status":"preview unavailable","reason":reason,"message":"No screenshot was captured. Continue with render_html and disclose the unchecked preview."}),
             ),

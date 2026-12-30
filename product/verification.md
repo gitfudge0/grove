@@ -1,3 +1,7 @@
+## Inline reply previews
+
+Repeat the live Codex image reply check with Claude after signing in. Verify that a linked HTML capture from each provider survives source edits and reopening in both clients. Saved sessions exercise rendering independently of provider authentication. Check native source opening on macOS and Windows.
+
 ## Native and browser parity checks still open
 
 Compare the following on one full-access checkout with both Codex and Claude.

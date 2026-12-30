@@ -1,6 +1,7 @@
 //! The controller chooses an opaque row, never a host path. Every request
 //! reaches this worker only after re-checking the grant and selected session.
 pub(crate) mod plan;
+pub(crate) mod previews;
 use super::{Access, Connection, Grant, Response};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
 use grove_core::{
@@ -107,13 +108,14 @@ struct Download {
     next: usize,
 }
 
-// Only one inventory and one immutable download can be outstanding on
-// this authenticated stream. Discard both when the grant or owner changes.
+// Keep image loads independent from explicit artifact opens. Each stream
+// has one immutable download. Both are discarded on grant or owner change.
 #[derive(Default)]
 pub(super) struct Transfer {
     scope: Option<Scope>,
     list: Option<(usize, std::vec::IntoIter<Row>)>,
     download: Option<Download>,
+    preview: Option<Download>,
     changes: Vec<(String, grove_core::change_artifacts::ResultDocument)>,
 }
 
@@ -241,7 +243,8 @@ impl Transfer {
         request: Request,
         snapshot: Option<&SavedSession>,
     ) -> Result<Reply, &'static str> {
-        let full = scope.access == Access::Development;
+        let access = scope.access;
+        let full = access == Access::Development;
         if self.scope.as_ref() != Some(&scope) {
             *self = Self {
                 scope: Some(scope),
@@ -276,10 +279,18 @@ impl Transfer {
                 id: selected,
                 offset,
             } => {
+                let image = selected.starts_with(previews::PREFIX);
+                let slot = if image {
+                    &mut self.preview
+                } else {
+                    &mut self.download
+                };
                 if offset == 0 {
-                    self.download = None;
+                    *slot = None;
                     let saved = snapshot.ok_or(STALE)?;
-                    let (plan, bytes) = if let Some((_, doc)) =
+                    let (plan, bytes) = if image {
+                        (None, previews::read(saved, access, &selected)?)
+                    } else if let Some((_, doc)) =
                         self.changes.iter().find(|(id, _)| full && *id == selected)
                     {
                         (None, doc.html().into_bytes())
@@ -326,7 +337,7 @@ impl Transfer {
                     if bytes.len() > MAX_BYTES {
                         return Err(TOO_LARGE);
                     }
-                    self.download = Some(Download {
+                    *slot = Some(Download {
                         plan,
                         id: selected.clone(),
                         sha256: Sha256::digest(&bytes).into(),
@@ -334,7 +345,7 @@ impl Transfer {
                         next: 0,
                     });
                 }
-                let download = self.download.as_mut().ok_or(STALE)?;
+                let download = slot.as_mut().ok_or(STALE)?;
                 if download.id != selected || download.next != offset {
                     return Err(STALE);
                 }
@@ -353,7 +364,7 @@ impl Transfer {
                     sha256: download.sha256,
                 };
                 if download.next == total {
-                    self.download = None;
+                    *slot = None;
                 }
                 Ok(reply)
             }

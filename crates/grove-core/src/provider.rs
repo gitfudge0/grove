@@ -657,6 +657,7 @@ impl Snapshot {
             return;
         }
         let work = &self.saved.work_periods[period];
+        crate::previews::capture_turn(&self.saved, work.start_item..end_item);
         for item in &self.saved.items[work.start_item..end_item] {
             if item["type"] == "agentMessage" && item["phase"] != "commentary" {
                 let text = item_text(item);

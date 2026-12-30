@@ -41,8 +41,11 @@ export function setupFiles({$,el,icon,button,tool,key,target,browse,filename,pan
     title.textContent=title.title=''
     source.replaceChildren()
     selection?.removeAttribute('aria-current')
+    if(restore){
+      if(selection?.isConnected&&selection.closest('#feed'))selection.focus({preventScroll:true})
+      else pane.returnFromTool()
+    }
     selection=null
-    if(restore)pane.returnFromTool()
   }
   document.addEventListener('keydown',event=>{
     if(viewer.hidden||event.key!=='Escape'||event.defaultPrevented||event.isComposing||
@@ -214,6 +217,7 @@ export function setupFiles({$,el,icon,button,tool,key,target,browse,filename,pan
     close()
   }
   return {
+    preview,
     sync(state){
       const t=target()
       toolbar.title=state.computer

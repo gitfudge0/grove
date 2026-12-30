@@ -357,6 +357,22 @@ The sent-message Edit action opens a pane-local confirmation attached to the act
 - Recovery controls reflect supported actions. Reconnect is available only for an actual disconnected session; sending is disabled while disconnected and drafts survive reconnection. Never replay uncertain tool side effects or infer a universal retry action. Usage reset information and provider usage destinations are optional and must be supported by provider data; occupancy percentages alone do not establish a blocking error.
 - Nonfatal provider warnings remain source-attached transcript events with Status semantics. Context compaction remains a transcript divider. A tool failure stays in its expandable tool row with a failed glyph and summary, without implying that the continuing session failed. Unfamiliar provider text remains complete without guessed actions or reset information.
 
+## Inline reply images
+
+In Codex and Claude responses, show an explicitly placed standalone Markdown
+image between the surrounding paragraphs. Fit the entire image within a
+bounded area. Group adjacent images, initially showing up to three, with a
+disclosure for the remainder. Keep the description and a separate filename
+action near the image. Plain links, code samples and ordinary text stay prose.
+
+Activating the image inspects its saved snapshot. Provide fit, zoom, pan,
+previous and next within a group, and close. Escape returns to the conversation
+without clearing the draft. The filename opens the current source through the
+appropriate local or host file action. A screenshot never executes the source.
+Keep loading, unavailable, restricted and retry states local to the affected
+image. Never fetch an external URL just because it occurs in an image tag.
+Remote preview bytes require Full access to the owning checkout.
+
 ## Reports and plan artifacts
 
 New conversations publish HTML as durable artifacts through explicit publication.

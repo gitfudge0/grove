@@ -261,6 +261,17 @@ impl CodexView {
                 optimistic_items.push(message.clone());
             }
         }
+        let restricted_host = (self.remote.is_some() || self.remote_target.is_some()).then(|| {
+            self.remote
+                .as_ref()
+                .and_then(gpui::WeakEntity::upgrade)
+                .zip(self.remote_target.as_ref())
+                .is_some_and(|(p, t)| {
+                    let panel = p.read(cx);
+                    panel.supports_development() && panel.matches_session(t)
+                })
+        });
+        self.agent_previews.authorization(restricted_host);
         let transcript = match &self.transcript_cache {
             Some(cache) if cache.matches(&state, &optimistic_items) => cache.clone(),
             _ => {
@@ -269,6 +280,7 @@ impl CodexView {
                     optimistic_items,
                     self.transcript_cache.as_deref(),
                 ));
+                self.agent_previews.retain(&cache.state, cx);
                 self.transcript_previews.retain(|(index, _), (source, _)| {
                     cache
                         .state

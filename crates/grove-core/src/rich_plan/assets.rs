@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-fn decode_plan_destination(source: &str) -> Result<String, String> {
+pub(crate) fn decode_plan_destination(source: &str) -> Result<String, String> {
     let mut bytes = Vec::with_capacity(source.len());
     let mut input = source.bytes();
     while let Some(byte) = input.next() {

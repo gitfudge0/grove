@@ -23,7 +23,7 @@ pub(super) fn format(path: &Path) -> Option<(&'static str, FileOpening)> {
     )
 }
 
-pub(super) fn validated_file(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
+pub(crate) fn validated_file(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let raw = path.to_str().ok_or("Invalid artifact path")?;
     if raw.starts_with("//") || raw.starts_with(r"\\") {
         return Err("Artifact requires a local file".into());

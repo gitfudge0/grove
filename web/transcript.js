@@ -32,7 +32,7 @@ export function readOnlyTranscript(feed){
   return (items,provider,working=false)=>paint({items,provider,status:working?'working':'idle'},{})
 }
 export function setupTranscript({
-  $,el,button,tool,icon,call,mutate,agents,notice,key,draftKey,storage,operationId,updateSend,bytes,artifacts,openArtifact,show,state,target,awaiting,agentPanel,attachmentTray,sessionPane,header
+  $,el,button,tool,icon,call,mutate,agents,notice,previews,key,draftKey,storage,operationId,updateSend,bytes,artifacts,openArtifact,show,state,target,awaiting,agentPanel,attachmentTray,sessionPane,header
 }){
   useIcons(icon)
   const disclosures=new Map()
@@ -97,6 +97,7 @@ export function setupTranscript({
   $('composer').addEventListener('submit',()=>browse(false))
   $('attachments').addEventListener('change',()=>browse(false))
   function resetTranscript(){
+    previews.reset()
     $('questionTray').replaceChildren()
     review()
     gesture=null
@@ -292,7 +293,7 @@ export function setupTranscript({
       alertTray.append(icon('status-warning'),el('span',warning?.[1]||c.error))
       if(agents()&&c.status?.toLowerCase()==='disconnected')alertTray.append(tool('Reconnect','refresh',()=>mutate({Session:'Reconnect'})))
     }
-    view.paint(data,{pending,artifacts:view.links,plan:artifacts.plan,browse,connections,questionAnchors,
+    view.paint(data,{pending,previews,artifacts:view.links,plan:artifacts.plan,browse,connections,questionAnchors,
       onNavigate:jump=>view.jumpTask=jump,edit:(bar,row)=>messageActions(view,bar,row)})
   }
   async function loadHistory(){

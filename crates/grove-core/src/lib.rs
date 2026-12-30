@@ -39,6 +39,7 @@ pub mod latest;
 mod model_catalog;
 pub mod multi_root;
 pub mod next_reply;
+pub mod previews;
 pub mod prompts;
 pub mod provider;
 mod provider_diagnostics;

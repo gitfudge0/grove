@@ -9,6 +9,7 @@ import {across,addProject,setupScope} from './scope.js'
 import {setupWorkflow} from './workflow.js'
 import {setupArtifacts} from './artifacts.js'
 import {setupSideChat} from './side-chat.js'
+import {setupPreviews} from './previews.js'
 import {setupFiles} from './files.js'
 import {setupGit} from './git.js'
 import {checkoutChanges} from './changes.js'
@@ -881,8 +882,11 @@ const artifacts=setupArtifacts({$,el,button,tool,icon,call,show,openArtifact,key
   ready:()=>ready,current:n=>n===paneVersion&&$('panel').open})
 views.set('artifacts',artifacts)
 views.set('files',setupFiles({$,el,icon,button,tool,key,target:()=>target,browse,filename,pane:sessionPane,ready:()=>ready}))
+const previews=setupPreviews({el,button,icon,full,key,filename,target:()=>target,
+  openFile:(source,row)=>views.get('files').preview(source,row),
+  read:(id,t,valid)=>artifacts.transfer(()=>readArtifact(id,t,valid,8*1024*1024))})
 const {syncCards,skills,conversation,loadHistory,queueReferences,currentReference,clearReference,showReference,withReference,resetTranscript}=setupTranscript({
-  $,el,button,tool,icon,call,mutate,agents,notice,key,draftKey,storage,operationId,updateSend,bytes,artifacts,openArtifact,show,
+  $,el,button,tool,icon,call,mutate,agents,notice,previews,key,draftKey,storage,operationId,updateSend,bytes,artifacts,openArtifact,show,
   state:()=>state,target:()=>target,awaiting:()=>awaiting,agentPanel,attachmentTray,sessionPane,header
 })
 const queueTray=setupQueue({$,el,icon,tool,mutate,splitReference,withReference,queueReferences,safely,
@@ -1139,6 +1143,25 @@ function sessionActions(){
     }))
   }
 }
+async function readArtifact(id,t,valid,limit=64*1024*1024){
+  const parts=[]
+  let offset=0,chunk
+  do{
+    if(!valid())return
+    const r=await call({Artifacts:{Read:{id,offset}}},false,t)
+    if(!valid())return
+    chunk=r.Artifacts.Chunk
+    if(chunk.id!==id||chunk.offset!==offset||!Number.isSafeInteger(chunk.total)||
+      chunk.total<0||chunk.total>limit)throw Error('Invalid artifact transfer')
+    const data=bytes(chunk.data.replaceAll('-','+').replaceAll('_','/'))
+    if(!data.length&&offset<chunk.total||data.length+offset>chunk.total)throw Error('Incomplete artifact')
+    parts.push(data);offset+=data.length
+  }while(offset<chunk.total)
+  const data=await new Blob(parts).arrayBuffer()
+  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',data))
+  if(!digest.every((b,i)=>b===chunk.sha256[i]))throw new Error('Artifact verification failed')
+  return {data,plan:chunk.plan}
+}
 async function openArtifact(row,destination={...target},back){
   const t={...destination}
   const n=show(row.title,back||(()=>$('panel').close()),'viewer','artifacts')
@@ -1147,25 +1170,7 @@ async function openArtifact(row,destination={...target},back){
   pane.append(el('p','Opening artifact…'))
   let received
   try{
-    received=await artifacts.transfer(async()=>{
-      const parts=[]
-      let offset=0,chunk
-      do{
-        if(!valid())return
-        const r=await call({Artifacts:{Read:{id:row.id,offset}}},false,t)
-        if(!valid())return
-        chunk=r.Artifacts.Chunk
-        if(chunk.id!==row.id||chunk.offset!==offset||!Number.isSafeInteger(chunk.total)||
-          chunk.total<0||chunk.total>64*1024*1024)throw Error('Invalid artifact transfer')
-        const data=bytes(chunk.data.replaceAll('-','+').replaceAll('_','/'))
-        if(!data.length&&offset<chunk.total||data.length+offset>chunk.total)throw Error('Incomplete artifact')
-        parts.push(data);offset+=data.length
-      }while(offset<chunk.total)
-      const data=await new Blob(parts).arrayBuffer()
-      const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',data))
-      if(!digest.every((b,i)=>b===chunk.sha256[i]))throw new Error('Artifact verification failed')
-      return {data,plan:chunk.plan}
-    })
+    received=await artifacts.transfer(()=>readArtifact(row.id,t,valid))
   }catch(error){
     if(valid())pane.replaceChildren(el('p',error.message),button('Retry',()=>openArtifact(row,t,back)))
     return

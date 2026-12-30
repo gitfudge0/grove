@@ -337,7 +337,8 @@ export function renderRow(row,provider,running=false,context,index){
   }else if(row.type==='agentMessage'){
     if(!row.text)return null
     article.setAttribute('aria-label',provider||'Assistant')
-    article.append(markdown(row.text,codeBlock))
+    const prose=text=>markdown(text,codeBlock)
+    article.append(row.grovePreviews?.length&&context?.previews?context.previews.render(row,prose):prose(row.text))
   }else if(row.type==='providerNotice'){
     article.setAttribute('role','status')
     article.append(node('div',row.title||'Notice','author'),node('div',row.text||row.message,'prompt'))
@@ -629,6 +630,7 @@ export function transcript(feed,scroll,rail,render,text){
     const previous=readOnly?new Map(Array.from(feed.querySelectorAll('article.message'),row=>[row.itemIndex,row])):null
     const replies=replyContext(items,text,feed)
     replies.plan=options.plan
+    replies.previews=options.previews
     function message(row,index,running=false){
       if(!readOnly)return render(row,provider,running,replies,index)
       const stamp=JSON.stringify([provider,row,running])

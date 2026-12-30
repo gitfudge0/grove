@@ -4,6 +4,7 @@ mod documents;
 pub use documents::current_change;
 mod downloaded;
 mod files;
+pub(crate) use files::validated_file;
 pub use files::DeliveryLinks;
 pub mod legacy;
 pub mod legacy_reports;

@@ -11,6 +11,7 @@ pub use review::ReviewReceipt;
 
 pub use import::{import_completed, plan_roots, retry_import};
 
+pub(crate) use assets::decode_plan_destination;
 pub use assets::{plan_link_path, safe_path};
 
 use serde::{Deserialize, Serialize};

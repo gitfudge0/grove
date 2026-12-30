@@ -125,6 +125,27 @@ uses WebView2 screenshot capture. Platform source coverage is not runtime parity
 see `verification.md` for observed and unavailable checks. A headless core actor has
 no native capture loop and returns an unavailable error rather than a fake image.
 
+## Images in agent replies
+
+Codex and Claude can place a local PNG, JPEG or WebP on its own Markdown line
+with `![Sunrise forecast](forecast.png)`. To link a capture to an original,
+use `[![Slide 4, weekly growth](growth.png)](launch.pptx)`. Save the screenshot
+in the checkout. Use adjacent lines for related captures. Choose a relevant
+page, chart or viewport for long documents. Grove does not run an office suite
+or open arbitrary files to make thumbnails.
+
+Where HTML capture is available, `preview_html` accepts `reply_image: true`
+and returns a session-specific image name on successful retention. Use that
+name in the linked image syntax with the original local HTML file. An ordinary
+HTML publication still has its own artifact row.
+
+Grove keeps the first successful snapshot per reply in private visual storage.
+The image opens that snapshot, while the filename targets the current file.
+Use distinct filenames for revisions. If capture failed or a historical reply
+has no snapshot, the first successful load uses the file available then.
+Image reads are limited to 16 MiB each and retained previews to 2048 pixels
+on the long edge and 8 MiB encoded. Up to 24 previews are recognized per reply.
+
 ## Report artifacts
 
 Authored HTML artifacts default to the shared document UI in both preview and publication. Codex and Claude use another presentation only when the user or an applicable skill specifies one. Grove supplies the offline document runtime for headings, the contents rail, reading progress and section feedback. An ordinary HTML body with a title and headings is sufficient. Dashboard and canvas artifacts retain their own layout. Both the preview and the saved artifact use the same prepared bytes.

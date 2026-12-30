@@ -231,12 +231,14 @@ impl Transfer {
                 .collect::<std::collections::HashSet<_>>();
             let rows = items[prefix..]
                 .iter()
-                .map(|i| {
+                .enumerate()
+                .map(|(offset, i)| {
                     let mut row = project(
                         i,
                         access,
                         i["id"].as_str().is_some_and(|id| anchors.contains(id)),
                     );
+                    artifacts::previews::project(&s.saved, prefix + offset, access, &mut row);
                     if row["type"] == "userMessage" {
                         project_reply_context(&mut row, s.saved.thread_id.as_deref());
                     }

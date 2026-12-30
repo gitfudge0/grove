@@ -510,6 +510,7 @@ impl CodexView {
             conversation_focus,
             images,
             previews,
+            agent_previews: super::previews::State::default(),
             transcript_previews: rustc_hash::FxHashMap::default(),
             pending_image_pastes: 0,
             pending_attachment_picker: false,

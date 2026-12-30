@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import {testPane,testSessionGeometry} from './grove-web-pane.mjs'
 import {testReplies,testWorkflowReceipts} from './grove-web-replies.mjs'
+import {testPreviews} from './grove-web-previews.mjs'
 import {testPinnedQuestions,testQuestionOrdering} from './grove-web-questions.mjs'
 
 export function instrumentSocket() {
@@ -281,6 +282,7 @@ export async function testLayout({send,evaluate,capture,until}) {
   await testNotices({send,evaluate,capture})
   await testPinnedQuestions({send,evaluate,capture})
   await testImageDelivery({send,evaluate,capture})
+  await testPreviews({send,evaluate,capture,until})
   await testComposerControls({send,evaluate,capture})
   await testSessionStates({send,evaluate,capture})
   await testQueue({send,evaluate,capture})

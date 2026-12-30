@@ -81,6 +81,7 @@ mod mount;
 mod native_commands;
 mod next_reply;
 mod optimistic_messages;
+mod previews;
 mod references;
 mod reply_attachments;
 mod responses;
@@ -831,6 +832,7 @@ pub struct CodexView {
     conversation_focus: FocusHandle,
     images: Vec<String>,
     previews: Vec<Option<Arc<gpui::Image>>>,
+    agent_previews: previews::State,
     transcript_previews:
         rustc_hash::FxHashMap<(usize, usize), (codex::TranscriptItem, Arc<gpui::Image>)>,
     pending_image_pastes: usize,
@@ -995,7 +997,9 @@ impl Render for CodexView {
                 .into_any_element();
         }
         let body = match self.render_transcript(&transcript, follow, window, cx) {
-            TranscriptSurface::ReadOnly(preview) => return preview,
+            TranscriptSurface::ReadOnly(preview) => {
+                return self.agent_previews.overlay(preview, window);
+            }
             TranscriptSurface::Interactive(body) => body,
         };
         let composer = ComposerFrame {
@@ -1117,7 +1121,8 @@ impl Render for CodexView {
                 .child(self.file_browser.clone())
                 .into_any_element();
         }
-        surface.into_any_element()
+        self.agent_previews
+            .overlay(surface.into_any_element(), window)
     }
 }
 fn active_turn_redirect_available(state: &codex::Snapshot) -> bool {
