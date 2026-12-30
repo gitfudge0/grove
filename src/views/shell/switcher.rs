@@ -12,7 +12,7 @@ pub(super) struct PreviousSearch {
     scope: Option<u64>,
     filter: Filter,
     menu: Option<Box<PreviousSearch>>,
-    selection: Option<(u64, SwitchTarget)>,
+    selection: Option<SwitchTarget>,
 }
 
 fn workspaces(cx: &App) -> &grove_core::storage::Workspaces {
@@ -41,7 +41,7 @@ impl Shell {
             .switcher_results(cx)
             .rows
             .first()
-            .map(SwitcherRow::identity);
+            .map(|row| row.target.clone());
         self.switcher_scroll.set_offset(gpui::Point::default());
         self.switcher_error = None;
         cx.notify();
@@ -208,15 +208,14 @@ impl Shell {
             (None, false) => count - 1,
         };
         self.switcher_error = None;
-        self.switcher_selection = Some(rows[i].identity());
+        self.switcher_selection = Some(rows[i].target.clone());
         self.switcher_scroll.scroll_to_item(i);
         cx.notify();
     }
 
     pub(super) fn selected_index(&self, rows: &[SwitcherRow]) -> Option<usize> {
-        let (workspace, target) = self.switcher_selection.as_ref()?;
-        rows.iter()
-            .position(|r| r.workspace == *workspace && r.target == *target)
+        let target = self.switcher_selection.as_ref()?;
+        rows.iter().position(|r| r.target == *target)
     }
 
     pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,35 +270,45 @@ impl Shell {
     fn open_switcher_target(
         &mut self,
         target: SwitchTarget,
-        workspace: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let active = cx
-            .global::<crate::settings::SettingsState>()
-            .store
-            .workspaces
-            .active;
+        let active = workspaces(cx).active;
         let mut destination = None;
-        let available = match &target {
-            SwitchTarget::Workspace(_) => true,
-            SwitchTarget::Session(id) => self
-                .sidebar
-                .read(cx)
-                .switcher_session_targets(Some(workspace), cx)
-                .iter()
-                .any(|(_, visible, _)| visible == id),
+        let (workspace, available) = match &target {
+            SwitchTarget::Remote(remote) => {
+                if remote.open(window, cx) {
+                    self.close_switcher(window, cx);
+                } else {
+                    self.switcher_error = Some(
+                        "Couldn’t open this remote session. Check the connection and try again."
+                            .into(),
+                    );
+                    cx.notify();
+                }
+                return;
+            }
+            SwitchTarget::Workspace(id) => (*id, true),
+            SwitchTarget::Session { workspace, id } => (
+                *workspace,
+                self.sidebar
+                    .read(cx)
+                    .switcher_session_targets(Some(*workspace), cx)
+                    .iter()
+                    .any(|(_, visible, _)| visible == id),
+            ),
             SwitchTarget::LocalServer {
+                workspace,
                 generation,
                 session,
             } => {
-                destination = fleet::local_sessions(Some(workspace), cx)
+                destination = fleet::local_sessions(Some(*workspace), cx)
                     .into_iter()
                     .find(|(row, _)| {
                         row.target.generation == *generation && row.target.session == *session
                     })
                     .map(|(row, _)| row);
-                destination.is_some()
+                (*workspace, destination.is_some())
             }
         };
         if !available {
@@ -312,7 +321,7 @@ impl Shell {
         }
         self.close_switcher(window, cx);
         self.sidebar.update(cx, |sidebar, cx| match target {
-            SwitchTarget::Session(id) => sidebar.select_session_id(id, window, cx),
+            SwitchTarget::Session { id, .. } => sidebar.select_session_id(id, window, cx),
             _ if workspace != active => sidebar.focus_grid_workspace_after_switch(window, cx),
             _ => {}
         });
@@ -323,22 +332,16 @@ impl Shell {
 
     fn new_session_from_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.preview_workspace(cx);
-        self.open_switcher_target(SwitchTarget::Workspace(workspace), workspace, window, cx);
+        self.open_switcher_target(SwitchTarget::Workspace(workspace), window, cx);
         if !self.switcher_open {
             self.open_new_session(window, cx);
         }
     }
 
-    fn choose(
-        &mut self,
-        target: SwitchTarget,
-        workspace: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn choose(&mut self, target: SwitchTarget, window: &mut Window, cx: &mut Context<Self>) {
         match target {
             SwitchTarget::Workspace(id) => self.preview(Some(id), window, cx),
-            _ => self.open_switcher_target(target, workspace, window, cx),
+            _ => self.open_switcher_target(target, window, cx),
         }
     }
 
@@ -399,7 +402,7 @@ impl Shell {
                     .update(cx, |input, cx| input.focus(window, cx));
             }
             "tab" => {
-                if let Some((id, SwitchTarget::Workspace(_))) = self.switcher_selection {
+                if let Some(SwitchTarget::Workspace(id)) = self.switcher_selection {
                     self.preview(Some(id), window, cx);
                 } else if self.switcher_menu.is_none() && !self.switcher_results(cx).empty_workspace
                 {
@@ -414,17 +417,17 @@ impl Shell {
                 if let Some(id) = self
                     .switcher_selection
                     .as_ref()
-                    .map(|(id, _)| *id)
+                    .and_then(SwitchTarget::workspace)
                     .or(self.switcher_preview_workspace)
                 {
-                    self.open_switcher_target(SwitchTarget::Workspace(id), id, window, cx);
+                    self.open_switcher_target(SwitchTarget::Workspace(id), window, cx);
                 }
             }
             "enter" => {
                 let results = self.switcher_results(cx);
                 if let Some(i) = self.selected_index(&results.rows) {
                     let row = &results.rows[i];
-                    self.choose(row.target.clone(), row.workspace, window, cx);
+                    self.choose(row.target.clone(), window, cx);
                 } else if results.empty_workspace && self.switcher_selection.is_none() {
                     self.new_session_from_switcher(window, cx);
                 } else if self.switcher_selection.is_some() {

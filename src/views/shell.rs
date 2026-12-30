@@ -36,11 +36,28 @@ const SWITCHER_MAX_H: f32 = 528.;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SwitchTarget {
     Workspace(u64),
-    Session(SessionId),
-    LocalServer { generation: String, session: u64 },
+    Session {
+        workspace: u64,
+        id: SessionId,
+    },
+    LocalServer {
+        workspace: u64,
+        generation: String,
+        session: u64,
+    },
+    Remote(std::rc::Rc<machines::fleet::RemoteTarget>),
 }
 
 impl SwitchTarget {
+    fn workspace(&self) -> Option<u64> {
+        match self {
+            Self::Workspace(workspace)
+            | Self::Session { workspace, .. }
+            | Self::LocalServer { workspace, .. } => Some(*workspace),
+            Self::Remote(_) => None,
+        }
+    }
+
     fn is_session(&self) -> bool {
         !matches!(self, Self::Workspace(_))
     }
@@ -108,7 +125,7 @@ pub struct Shell {
     _launcher_events: gpui::Subscription,
     _sidebar_events: gpui::Subscription,
     switcher_open: bool,
-    switcher_selection: Option<(u64, SwitchTarget)>,
+    switcher_selection: Option<SwitchTarget>,
     switcher_filter: switcher::Filter,
     switcher_menu: Option<switcher::PreviousSearch>,
     switcher_history: Vec<switcher::PreviousSearch>,

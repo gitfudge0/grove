@@ -329,7 +329,7 @@ impl Op {
         }
     }
 }
-#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     /// Only the authenticated desktop adapter may choose a local workspace.
     /// Absent for network clients and older desktops that follow the saved default.

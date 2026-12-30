@@ -145,7 +145,13 @@ fn switcher_opens_with_sessions_and_workspace_shortcuts(cx: &mut gpui::TestAppCo
         let shell = shell.read(cx);
         let rows = shell.switcher_rows(cx);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].target, SwitchTarget::Session(session));
+        assert_eq!(
+            rows[0].target,
+            SwitchTarget::Session {
+                workspace: 1,
+                id: session
+            }
+        );
     });
 }
 
@@ -188,7 +194,7 @@ fn switcher_search_matches_names_and_session_context_case_insensitively(
             shell.switcher_query = "navigation-test".into();
             let rows = shell.switcher_rows(cx);
             assert_eq!(rows.len(), 1);
-            assert!(matches!(rows[0].target, SwitchTarget::Session(_)));
+            assert!(matches!(rows[0].target, SwitchTarget::Session { .. }));
             shell.switcher_query = "unmatched".into();
             assert!(shell.switcher_rows(cx).is_empty());
         });
@@ -500,11 +506,16 @@ fn arrows_preview_foreign_sessions_and_escape_restores_source_draft(cx: &mut gpu
         let rows = picker.switcher_rows(cx);
         assert_eq!(
             rows[picker.selected_index(&rows).unwrap()].target,
-            SwitchTarget::Session(remote)
+            SwitchTarget::Session {
+                workspace: 2,
+                id: remote
+            }
         );
-        assert!(!rows
-            .iter()
-            .any(|row| row.target == SwitchTarget::Session(local)));
+        assert!(!rows.iter().any(|row| row.target
+            == SwitchTarget::Session {
+                workspace: 1,
+                id: local
+            }));
         assert_eq!(
             cx.global::<crate::settings::SettingsState>()
                 .store
@@ -547,8 +558,11 @@ fn arrows_preview_foreign_sessions_and_escape_restores_source_draft(cx: &mut gpu
     cx.update(|_, cx| {
         let picker = shell.read(cx);
         assert_eq!(
-            picker.switcher_selection.as_ref().unwrap().1,
-            SwitchTarget::Session(local)
+            *picker.switcher_selection.as_ref().unwrap(),
+            SwitchTarget::Session {
+                workspace: 1,
+                id: local
+            }
         );
     });
     cx.simulate_keystrokes("left enter");
@@ -585,8 +599,20 @@ fn global_search_disambiguates_duplicate_titles_and_opens_exact_session(
         let picker = shell.read(cx);
         let rows = picker.switcher_rows(cx);
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].target, SwitchTarget::Session(local));
-        assert_eq!(rows[1].target, SwitchTarget::Session(remote));
+        assert_eq!(
+            rows[0].target,
+            SwitchTarget::Session {
+                workspace: 1,
+                id: local
+            }
+        );
+        assert_eq!(
+            rows[1].target,
+            SwitchTarget::Session {
+                workspace: 2,
+                id: remote
+            }
+        );
         assert_eq!(rows[0].icon, "codex");
         assert_eq!(rows[1].icon, "claude");
         assert!(rows[1].context.starts_with("Platform / gateway / "));
@@ -924,15 +950,24 @@ fn switcher_workspace_search_previews_then_restores_highlight(cx: &mut gpui::Tes
     draw(cx);
     cx.update(|_, cx| {
         let s = shell.read(cx);
-        assert_eq!(s.switcher_selection, Some((2, SwitchTarget::Workspace(2))));
-        assert_eq!(s.switcher_rows(cx)[1].target, SwitchTarget::Session(remote));
+        assert_eq!(s.switcher_selection, Some(SwitchTarget::Workspace(2)));
+        assert_eq!(
+            s.switcher_rows(cx)[1].target,
+            SwitchTarget::Session {
+                workspace: 2,
+                id: remote
+            }
+        );
     });
     cx.simulate_keystrokes("down");
     draw(cx);
     cx.update(|_, cx| {
         assert_eq!(
             shell.read(cx).switcher_selection,
-            Some((2, SwitchTarget::Session(remote)))
+            Some(SwitchTarget::Session {
+                workspace: 2,
+                id: remote
+            })
         )
     });
     cx.simulate_keystrokes("up enter");
@@ -942,7 +977,10 @@ fn switcher_workspace_search_previews_then_restores_highlight(cx: &mut gpui::Tes
         assert_eq!(s.switcher_preview_workspace, Some(2));
         assert_eq!(
             s.switcher_selection,
-            Some((2, SwitchTarget::Session(remote)))
+            Some(SwitchTarget::Session {
+                workspace: 2,
+                id: remote
+            })
         );
         assert!(s.switcher_input.read(cx).focus_handle(cx).is_focused(w));
         assert_eq!(
@@ -958,7 +996,7 @@ fn switcher_workspace_search_previews_then_restores_highlight(cx: &mut gpui::Tes
     cx.update(|_, cx| {
         let s = shell.read(cx);
         assert_eq!(s.switcher_query, "Platform");
-        assert_eq!(s.switcher_selection, Some((2, SwitchTarget::Workspace(2))));
+        assert_eq!(s.switcher_selection, Some(SwitchTarget::Workspace(2)));
         assert!(s.switcher_preview_workspace.is_none());
     });
     cx.simulate_keystrokes("escape");
@@ -981,7 +1019,10 @@ fn switcher_workspace_search_previews_then_restores_highlight(cx: &mut gpui::Tes
         assert_eq!(s.switcher_preview_workspace, Some(2));
         assert_eq!(
             s.switcher_selection,
-            Some((2, SwitchTarget::Session(remote)))
+            Some(SwitchTarget::Session {
+                workspace: 2,
+                id: remote
+            })
         );
     });
     cx.simulate_keystrokes("escape");
@@ -989,7 +1030,7 @@ fn switcher_workspace_search_previews_then_restores_highlight(cx: &mut gpui::Tes
     cx.update(|_, cx| {
         let s = shell.read(cx);
         assert_eq!(s.switcher_query, "@");
-        assert_eq!(s.switcher_selection, Some((2, SwitchTarget::Workspace(2))));
+        assert_eq!(s.switcher_selection, Some(SwitchTarget::Workspace(2)));
     });
 }
 
@@ -1033,7 +1074,10 @@ fn switcher_shift_arrows_cycle_filters_and_keep_them_across_previews(
             if filter == Filter::Unread {
                 assert_eq!(
                     s.switcher_selection,
-                    (scope != Some(1)).then_some((2, SwitchTarget::Session(remote)))
+                    (scope != Some(1)).then_some(SwitchTarget::Session {
+                        workspace: 2,
+                        id: remote
+                    })
                 );
             }
             assert!(s.switcher_input.read(cx).focus_handle(cx).is_focused(w));
@@ -1084,7 +1128,10 @@ fn workspace_name_previews_and_arrow_opens_without_activating_a_session(
         assert_eq!(s.switcher_preview_workspace, Some(2));
         assert_eq!(
             s.switcher_selection,
-            Some((2, SwitchTarget::Session(other)))
+            Some(SwitchTarget::Session {
+                workspace: 2,
+                id: other
+            })
         );
         assert_eq!(
             cx.global::<crate::settings::SettingsState>()
@@ -1124,7 +1171,10 @@ fn incoming_activity_preserves_selection_and_filters_by_attention(cx: &mut gpui:
         let s = shell.read(cx);
         assert_eq!(
             s.switcher_selection,
-            Some((1, SwitchTarget::Session(first)))
+            Some(SwitchTarget::Session {
+                workspace: 1,
+                id: first
+            })
         );
         let activity = s.runtime.read(cx).activity.clone();
         activity.update(cx, |store, cx| {
@@ -1133,7 +1183,13 @@ fn incoming_activity_preserves_selection_and_filters_by_attention(cx: &mut gpui:
         });
         let s = shell.read(cx);
         let rows = s.switcher_rows(cx);
-        assert_eq!(rows[0].target, SwitchTarget::Session(other));
+        assert_eq!(
+            rows[0].target,
+            SwitchTarget::Session {
+                workspace: 2,
+                id: other
+            }
+        );
         assert_eq!(s.selected_index(&rows), Some(1));
     });
     draw(cx);
@@ -1145,7 +1201,10 @@ fn incoming_activity_preserves_selection_and_filters_by_attention(cx: &mut gpui:
         assert_eq!(s.switcher_rows(cx).len(), 1);
         assert_eq!(
             s.switcher_selection,
-            Some((2, SwitchTarget::Session(other)))
+            Some(SwitchTarget::Session {
+                workspace: 2,
+                id: other
+            })
         );
         let registry = s.runtime.read(cx).registry.clone();
         registry.update(cx, |r, cx| {

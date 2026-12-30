@@ -1,4 +1,4 @@
-//! Project the same local session inventory used for activation. Previewing a
+//! Project the session inventory used for activation. Previewing a
 //! workspace must never select it or acknowledge any of its activity.
 use super::*;
 use crate::views::status::{session_kind, StatusKind};
@@ -41,7 +41,7 @@ pub(super) enum Section {
 
 pub(in crate::views::shell) struct SwitcherRow {
     pub(super) section: Section,
-    pub(in crate::views::shell) workspace: u64,
+    pub(super) source: String,
     pub(in crate::views::shell) target: SwitchTarget,
     pub(in crate::views::shell) title: String,
     pub(in crate::views::shell) context: String,
@@ -50,15 +50,52 @@ pub(in crate::views::shell) struct SwitcherRow {
     pub(super) tasks: Option<(usize, usize)>,
     pub(super) detail: String,
     pub(super) project: String,
-    pub(super) project_path: String,
+    pub(super) project_identity: Option<grove_core::storage::identity::ProjectIdentity>,
     pub(super) worktree: String,
     pub(super) age: Option<Duration>,
     pub(super) unread: bool,
 }
 
 impl SwitcherRow {
-    pub(in crate::views::shell) fn identity(&self) -> (u64, SwitchTarget) {
-        (self.workspace, self.target.clone())
+    fn server_session(
+        destination: fleet::RemoteTarget,
+        card: crate::remote::SessionCard,
+        source: String,
+        activity: (bool, String, Option<u64>),
+    ) -> Self {
+        let (unread, detail, timestamp) = activity;
+        let target = &destination.target;
+        let checkout = if target.project.is_empty() {
+            ""
+        } else {
+            &target.checkout
+        };
+        let context = context(&source, &card.project, checkout, &card.branch);
+        let worktree = checkout_name(checkout, &card.branch).to_owned();
+        let target = match target.local_workspace {
+            Some(workspace) => SwitchTarget::LocalServer {
+                workspace,
+                generation: destination.target.generation,
+                session: destination.target.session,
+            },
+            None => SwitchTarget::Remote(std::rc::Rc::new(destination)),
+        };
+        Self {
+            section: Section::Sessions,
+            source,
+            target,
+            title: card.title,
+            context,
+            project: card.project,
+            project_identity: Some(card.identity),
+            worktree,
+            icon: session_icon(card.agent),
+            status: card.status,
+            tasks: card.tasks,
+            detail,
+            age: age(timestamp),
+            unread,
+        }
     }
 
     fn categorize(&mut self) {
@@ -120,7 +157,7 @@ fn context(workspace: &str, project: &str, path: &str, branch: &str) -> String {
 }
 
 impl Shell {
-    fn session_inventory(&self, scope: Option<u64>, cx: &App) -> Vec<SwitcherRow> {
+    fn local_session_inventory(&self, scope: Option<u64>, cx: &App) -> Vec<SwitcherRow> {
         let workspaces = workspaces(cx);
         let sidebar = self.sidebar.read(cx);
         let runtime = self.runtime.read(cx);
@@ -142,12 +179,17 @@ impl Shell {
             };
             rows.push(SwitcherRow {
                 section: Section::Sessions,
-                workspace,
-                target: SwitchTarget::Session(id),
+                source: workspaces.name(workspace).into(),
+                target: SwitchTarget::Session { workspace, id },
                 title,
                 context: context(workspaces.name(workspace), &meta.project, &meta.wt_path, ""),
                 project: meta.project.clone(),
-                project_path: meta.wt_path.clone(),
+                project_identity: Some(
+                    cx.global::<crate::settings::SettingsState>()
+                        .store
+                        .project_appearance(&meta.wt_path)
+                        .current(),
+                ),
                 worktree: checkout_name(&meta.wt_path, "").to_owned(),
                 icon: session_icon(meta.agent),
                 status: status.into(),
@@ -159,39 +201,21 @@ impl Shell {
         }
         let mut updates = fleet::switcher_activity(cx);
         for (destination, card) in fleet::local_sessions(scope, cx) {
-            let target = destination.target;
-            let Some(workspace) = target.local_workspace else {
+            let Some(workspace) = destination.target.local_workspace else {
                 continue;
             };
             let name = workspaces.name(workspace);
-            if name.is_empty() {
-                continue;
+            if !name.is_empty() {
+                let activity = updates
+                    .remove(&destination.target.session)
+                    .unwrap_or_default();
+                rows.push(SwitcherRow::server_session(
+                    destination,
+                    card,
+                    name.into(),
+                    activity,
+                ));
             }
-            let (unread, detail, timestamp) = updates.remove(&target.session).unwrap_or_default();
-            let checkout = if target.project.is_empty() {
-                ""
-            } else {
-                &target.checkout
-            };
-            rows.push(SwitcherRow {
-                section: Section::Sessions,
-                workspace,
-                target: SwitchTarget::LocalServer {
-                    generation: target.generation,
-                    session: target.session,
-                },
-                title: card.title,
-                context: context(name, &card.project, checkout, &card.branch),
-                project: card.project,
-                project_path: target.project,
-                worktree: checkout_name(checkout, &card.branch).to_owned(),
-                icon: session_icon(card.agent),
-                status: card.status,
-                tasks: card.tasks,
-                detail,
-                age: age(timestamp),
-                unread,
-            });
         }
         rows
     }
@@ -235,12 +259,12 @@ impl Shell {
                 }
                 folders.push(SwitcherRow {
                     section: Section::Workspaces,
-                    workspace: workspace.id,
+                    source: workspace.name.clone(),
                     target: SwitchTarget::Workspace(workspace.id),
                     title: workspace.name.clone(),
                     context: String::new(),
                     project: String::new(),
-                    project_path: String::new(),
+                    project_identity: None,
                     worktree: String::new(),
                     icon: "folder",
                     status: String::new(),
@@ -251,7 +275,7 @@ impl Shell {
                 });
             }
         }
-        let mut rows = self.session_inventory(
+        let mut rows = self.local_session_inventory(
             if menu.is_some() {
                 None
             } else {
@@ -259,13 +283,37 @@ impl Shell {
             },
             cx,
         );
+        // An exact name narrows local matches but still leaves global computer
+        // search available until the user actually previews a workspace.
+        if let Some(id) = exact {
+            rows.retain(|row| row.target.workspace() == Some(id));
+        }
+        // A network grant belongs to its computer, never a local workspace.
+        // Local activity IDs can collide with remote session IDs.
+        if menu.is_none() && self.switcher_preview_workspace.is_none() {
+            for row in fleet::remote_session_rows(cx) {
+                if row.destination.target.local_workspace.is_none() {
+                    rows.push(SwitcherRow::server_session(
+                        row.destination,
+                        row.card,
+                        row.computer,
+                        Default::default(),
+                    ));
+                }
+            }
+        }
         let mut by_workspace = std::collections::HashMap::<u64, Counts>::new();
         for row in &mut rows {
             row.categorize();
-            by_workspace.entry(row.workspace).or_default().add(row);
+            if let Some(id) = row.target.workspace() {
+                by_workspace.entry(id).or_default().add(row);
+            }
         }
         for folder in &mut folders {
-            let n = by_workspace.remove(&folder.workspace).unwrap_or_default();
+            let Some(id) = folder.target.workspace() else {
+                continue;
+            };
+            let n = by_workspace.remove(&id).unwrap_or_default();
             folder.context = format!("{} session{}", n.total, if n.total == 1 { "" } else { "s" });
             if n.needs > 0 {
                 let _ = write!(
@@ -285,9 +333,7 @@ impl Shell {
                 ..Default::default()
             };
         }
-        let scope = self.switcher_preview_workspace.or(exact);
         let session_terms = search;
-        rows.retain(|row| scope.is_none_or(|id| id == row.workspace));
         let empty_workspace =
             rows.is_empty() && session_terms.is_empty() && self.switcher_filter == Filter::All;
         let mut counts = Counts::default();

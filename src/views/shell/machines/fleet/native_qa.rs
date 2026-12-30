@@ -117,6 +117,17 @@ fn remote_composer_native_qa() {
         }).unwrap();
         let (panel,mut snap,hub,sidebar)=retained.unwrap();
         cx.spawn(async move|cx|{
+            if std::env::var_os("GROVE_SWITCHER_QA").is_some() {
+                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                cx.update_window(win.into(), |_, w, cx| {
+                    w.dispatch_action(Box::new(crate::keymap::SwitchSession), cx);
+                }).unwrap();
+                cx.background_executor().timer(std::time::Duration::from_millis(650)).await;
+                assert!(std::process::Command::new("import").arg("-window").arg(title)
+                    .arg(out.join("remote-switcher.png")).status().unwrap().success());
+                cx.update(|cx|cx.quit());
+                return;
+            }
             if std::env::var_os("GROVE_PICKER_QA").is_some() {
                 let (tx,rx)=mpsc::sync_channel(8);
                 cx.update_window(win.into(),|_,_,cx|{

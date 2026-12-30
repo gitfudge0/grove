@@ -93,7 +93,7 @@ impl Shell {
                 }))
         })
         .on_click(cx.listener(move |this, _, w, cx| {
-            this.open_switcher_target(SwitchTarget::Workspace(id), id, w, cx);
+            this.open_switcher_target(SwitchTarget::Workspace(id), w, cx);
         }))
     }
 
@@ -194,10 +194,12 @@ impl Shell {
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = row.workspace;
-        let name = workspaces(cx).name(id);
+        let name = &row.source;
         let target = row.target;
-        let folder = !target.is_session();
+        let folder = match target {
+            SwitchTarget::Workspace(id) => Some(id),
+            _ => None,
+        };
         let query = self
             .switcher_query
             .trim()
@@ -221,7 +223,7 @@ impl Shell {
             .line_height(rpx(SPACE_20))
             .font_weight(FontWeight::SEMIBOLD)
             .child(matched(&row.title));
-        if folder {
+        if let Some(id) = folder {
             body = body.child(title).child(
                 div()
                     .flex()
@@ -243,7 +245,12 @@ impl Shell {
                 .text_size(rpx(TEXT_MICRO))
                 .text_color(c::FG_DIM());
             if self.switcher_preview_workspace.is_none() {
-                meta = meta.child(icon("workspaces", ICON_SM, c::FG_DIM())).child(
+                let glyph = if matches!(target, SwitchTarget::Remote(_)) {
+                    "laptop"
+                } else {
+                    "workspaces"
+                };
+                meta = meta.child(icon(glyph, ICON_SM, c::FG_DIM())).child(
                     div()
                         .min_w_0()
                         .truncate()
@@ -251,13 +258,9 @@ impl Shell {
                         .mr(rpx(SPACE_SM)),
                 );
             }
-            if !row.project.is_empty() {
+            if let Some(identity) = row.project_identity.filter(|_| !row.project.is_empty()) {
                 meta = meta
-                    .child(components::project_symbol_for_path(
-                        &row.project_path,
-                        ICON_SM,
-                        cx,
-                    ))
+                    .child(components::project_symbol(identity, ICON_SM))
                     .child(
                         div()
                             .min_w_0()
@@ -293,12 +296,7 @@ impl Shell {
             let mark = if row.unread {
                 icon("status-dot", ICON_MD, kind.color()).into_any_element()
             } else {
-                status::mark(
-                    format!("switcher-status-{id}-{target:?}"),
-                    kind,
-                    ICON_MD,
-                    cx,
-                )
+                status::mark(format!("switcher-status-{target:?}"), kind, ICON_MD, cx)
             };
             let footer = div()
                 .flex()
@@ -356,7 +354,7 @@ impl Shell {
         }
         let item = div()
             .id(gpui::SharedString::from(format!(
-                "session-switcher-row-{id}-{target:?}"
+                "session-switcher-row-{target:?}"
             )))
             .debug_selector(move || format!("session-switcher-row-{index}"))
             .role(gpui::Role::Button)
@@ -378,20 +376,22 @@ impl Shell {
             })
             .when(selected, |el| el.bg(c::alpha(c::FG(), 0.09)))
             .when(!selected, |el| el.hover(|style| style.bg(c::BG_HOVER())))
-            .when(folder, |el| el.child(icon("folder", ICON_LG, c::FG_DIM())))
+            .when(folder.is_some(), |el| {
+                el.child(icon("folder", ICON_LG, c::FG_DIM()))
+            })
             .child(body)
-            .when(folder && !narrow, |el| {
+            .when(folder.is_some() && !narrow, |el| {
                 el.child(label("Preview").text_color(c::FG_DIM()))
             })
-            .on_click(cx.listener(move |this, _, w, cx| this.choose(target.clone(), id, w, cx)));
+            .on_click(cx.listener(move |this, _, w, cx| this.choose(target.clone(), w, cx)));
         div()
             .flex()
             .items_center()
-            .when(folder, |el| {
+            .when_some(folder, |el, id| {
                 el.debug_selector(move || format!("switcher-workspace-{id}"))
             })
             .child(item)
-            .when(folder, |line| {
+            .when_some(folder, |line, id| {
                 line.child(self.open_workspace_button(id, false, cx))
             })
             .into_any_element()
@@ -471,7 +471,7 @@ impl Shell {
         let selected = self.selected_index(&rows);
         let previewing = selected.is_some_and(|i| !rows[i].target.is_session());
         let direct = selected
-            .map(|i| rows[i].workspace)
+            .and_then(|i| rows[i].target.workspace())
             .or(self.switcher_preview_workspace);
         let scale = f32::from(window.rem_size()) / crate::zoom::REM_BASE;
         let width = MODAL_W_XL

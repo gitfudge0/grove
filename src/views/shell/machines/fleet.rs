@@ -1283,7 +1283,7 @@ fn open_target(
     target: &Target,
     w: &mut Window,
     cx: &mut App,
-) {
+) -> bool {
     let opened =
         panel.update(cx, |p, cx| {
             if !p.online
@@ -1308,11 +1308,12 @@ fn open_target(
     if opened {
         hub.update(cx, |_, cx| cx.emit(Navigate::Open(panel.clone())));
     }
+    opened
 }
 
 /// Only the pinned host and captured target can resolve a sidebar action.
 /// A remote id must never enter the local session registry.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RemoteTarget {
     pub key: String,
     pub target: Target,
@@ -1340,12 +1341,12 @@ impl RemoteTarget {
         }
     }
 
-    pub fn open(&self, window: &mut Window, cx: &mut App) {
-        let Some(hub) = fleet(cx) else { return };
+    pub fn open(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(hub) = fleet(cx) else { return false };
         let Some(panel) = hub.read(cx).clients.get(&self.key).cloned() else {
-            return;
+            return false;
         };
-        open_target(&panel, &hub, &self.target, window, cx);
+        open_target(&panel, &hub, &self.target, window, cx)
     }
 }
 
@@ -1417,12 +1418,28 @@ fn launch_title(text: &str) -> String {
 }
 
 pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec<RemoteRow> {
+    collect_session_rows(selected, |_| true, cx)
+}
+
+/// The switcher already reads all local workspaces through the desktop adapter.
+pub(in crate::views::shell) fn remote_session_rows(cx: &App) -> Vec<RemoteRow> {
+    collect_session_rows(None, |key| key != local::KEY, cx)
+}
+
+fn collect_session_rows(
+    selected: Option<&Entity<Machines>>,
+    include: impl Fn(&str) -> bool,
+    cx: &App,
+) -> Vec<RemoteRow> {
     let Some(hub) = fleet(cx) else {
         return Vec::new();
     };
     let f = hub.read(cx);
     let mut rows = Vec::new();
     for (key, panel) in &f.clients {
+        if !include(key) {
+            continue;
+        }
         let client = panel.read(cx);
         let s = &client.state;
         let computer = client.session_computer(cx);
@@ -1494,6 +1511,98 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn switcher_pins_remote_session_to_computer_and_generation(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::views::shell::tests::init);
+        let (shell, cx) = cx.add_window_view(Shell::new);
+        cx.run_until_parked();
+        let [(first, first_jobs), (second, second_jobs)] = cx.update(|w, cx| {
+            cx.global_mut::<crate::settings::SettingsState>()
+                .store
+                .workspaces
+                .rename(1, "Studio")
+                .unwrap();
+            let hub = fleet(cx).unwrap();
+            ["Office", "Studio"].map(|name| {
+                let service = hub.read(cx).service.clone();
+                let panel = cx.new(|cx| Machines::new(service, false, w, cx));
+                let (worker, jobs) = mpsc::sync_channel(2);
+                panel.update(cx, |p, _| {
+                    p.key = name.into();
+                    p.online = true;
+                    p.worker = Some(worker);
+                    p.state.computer = name.into();
+                    p.state.generation = "g".into();
+                    p.state.sessions.push((
+                        7,
+                        "Repo · Claude · Review".into(),
+                        "/repo/topic".into(),
+                        "/repo".into(),
+                    ));
+                });
+                hub.update(cx, |f, _| {
+                    f.clients.insert(name.into(), panel.clone());
+                });
+                (panel, jobs)
+            })
+        });
+        cx.update(|w, cx| {
+            shell.update(cx, |s, cx| {
+                s.open_switcher(w, cx);
+                assert_eq!(s.switcher_rows(cx).len(), 2);
+                s.switcher_preview_workspace = Some(1);
+                assert!(s.switcher_rows(cx).is_empty());
+                s.switcher_preview_workspace = None;
+                s.switcher_query = "Studio".into();
+                let matches = s.switcher_rows(cx);
+                assert_eq!(matches.len(), 2);
+                assert_eq!(matches[0].context, "0 sessions");
+                assert!(matches[1].context.contains("Studio"));
+                s.switcher_input
+                    .update(cx, |input, cx| input.replace_all("studio review", w, cx));
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let rows = shell.read(cx).switcher_rows(cx);
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].context.contains("Studio"));
+            assert_eq!(rows[0].icon, "claude");
+            second.update(cx, |p, _| p.state.generation = "restarted".into());
+        });
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, cx| {
+            let s = shell.read(cx);
+            assert!(s.switcher_open && s.switcher_error.is_some());
+            assert!(first_jobs.try_recv().is_err() && second_jobs.try_recv().is_err());
+            second.update(cx, |p, _| p.online = false);
+        });
+        cx.simulate_keystrokes("down enter");
+        cx.update(|_, cx| {
+            let s = shell.read(cx);
+            assert!(s.switcher_open && s.switcher_error.is_some());
+            assert!(second_jobs.try_recv().is_err());
+            second.update(cx, |p, _| p.online = true);
+        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let s = shell.read(cx);
+            assert!(!s.switcher_open);
+            assert_eq!(s.sidebar.read(cx).connected.as_ref(), Some(&second));
+            assert_eq!(first.read(cx).target.session, 0);
+            assert!(first_jobs.try_recv().is_err());
+            let (_, client::Job::Command(request)) = second_jobs.try_recv().unwrap() else {
+                panic!("expected inspect")
+            };
+            assert!(matches!(request.op, Op::Inspect));
+            assert_eq!(request.target.session, 7);
+            assert_eq!(request.target.generation, "restarted");
+            assert_eq!(request.target.checkout, "/repo/topic");
+            assert_eq!(request.target.local_workspace, None);
+        });
+    }
 
     #[test]
     fn session_computer_follows_saved_names_and_distinguishes_duplicates() {

@@ -392,7 +392,12 @@ fn local_workspace_sidebar() {
         assert!(rows[shell.selected_index(&rows).unwrap()]
             .target
             .is_session());
-        assert_eq!(rows[shell.selected_index(&rows).unwrap()].workspace, 1);
+        assert_eq!(
+            rows[shell.selected_index(&rows).unwrap()]
+                .target
+                .workspace(),
+            Some(1)
+        );
         assert!(rows
             .iter()
             .any(|row| row.title == "Review sidebar shortcuts"));
@@ -406,9 +411,11 @@ fn local_workspace_sidebar() {
             let rows = s.switcher_rows(cx);
             let chosen = rows
                 .iter()
-                .find(|row| row.title == "Review sidebar shortcuts" && row.workspace == 1)
+                .find(|row| {
+                    row.title == "Review sidebar shortcuts" && row.target.workspace() == Some(1)
+                })
                 .unwrap();
-            s.switcher_selection = Some(chosen.identity());
+            s.switcher_selection = Some(chosen.target.clone());
         });
     })
     .unwrap();
@@ -476,7 +483,7 @@ fn local_workspace_sidebar() {
             s.reset_switcher_selection(cx);
             let rows = s.switcher_rows(cx);
             assert!(rows[0].title.starts_with("Trace workspace"));
-            assert_eq!(rows[0].workspace, 2);
+            assert_eq!(rows[0].target.workspace(), Some(2));
         });
     })
     .unwrap();
@@ -492,7 +499,7 @@ fn local_workspace_sidebar() {
             s.open_switcher(w, cx);
             s.switcher_query = "Review sidebar shortcuts".into();
             s.reset_switcher_selection(cx);
-            assert_eq!(s.switcher_rows(cx)[0].workspace, 1);
+            assert_eq!(s.switcher_rows(cx)[0].target.workspace(), Some(1));
         });
     })
     .unwrap();

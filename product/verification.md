@@ -46,6 +46,8 @@ and on the first update. Neither measures display latency. The fixtures
 use no live provider account. Repeat the desktop interaction and managed
 crash recovery checks on Linux and Windows.
 
+For the desktop switcher, check paired computers with live Codex and Claude sessions. Search by computer, open each result and confirm the host and checkout. The Linux native fixture uses simulated computer state and a local request queue.
+
 For the workspace switcher, repeat the saved-session checks with live Codex
 and Claude requests and completions. Check that previewing leaves the result
 unread and opening the conversation clears only that update. The 600-pixel
