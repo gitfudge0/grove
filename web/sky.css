@@ -1,34 +1,28 @@
-/* This stylesheet is local to the decorative SVG's shadow root. */
-svg {display:block;width:100%;height:auto}
-#skyfall stop:nth-child(1) {stop-color:var(--sky-rim)}
-#skyfall stop:nth-child(2) {stop-color:var(--sky-far)}
-#skyfall stop:nth-child(3) {stop-color:var(--sky-horizon)}
+/* The 760-unit treeline tracks the composer. Only the atmosphere extends
+   into the 130-unit gutters on either side, clipped by the Home pane. */
+.art {position:absolute;top:0;left:calc(-100% * 130 / 760);width:calc(100% * 1020 / 760);height:auto}
+#worker {overflow:hidden;image-rendering:pixelated}
+#g0 stop {stop-color:var(--sky-g0)}
+#g1 stop {stop-color:var(--sky-g1)}
+#g2 stop {stop-color:var(--sky-g2)}
+#g3 stop {stop-color:var(--sky-g3)}
+#g4 stop {stop-color:var(--sky-g4)}
+#g5 stop {stop-color:var(--sky-g5)}
 #sun stop:first-child {stop-color:var(--sky-disk)}
 #sun stop:last-child {stop-color:var(--sky-sunlight)}
 [fill="#864739"] {fill:var(--sky-far)}
 [fill="#502e2b"] {fill:var(--sky-mid)}
 [fill="#2e2121"] {fill:var(--sky-near)}
-[fill="#ffbb94"] {fill:var(--sky-cloud)}
-#stars {opacity:var(--sky-stars)}
-#landGlow {opacity:calc(1 - var(--sky-day))}
-#cloudbank,#rays {opacity:var(--sky-day)}
-#fire {opacity:var(--sky-fire)}
+#stars {opacity:var(--sky-stars);animation:blink 8s ease-in-out infinite}
+#cloudbank {opacity:var(--sky-clouds);transform:translateY(14px)}
+#rays {opacity:calc(.65 * var(--sky-day))}
 #solarHalo {animation:sunlightGlow 8s ease-in-out infinite}
 #lunarHalo {animation:moonlightGlow 16s ease-in-out infinite}
-@keyframes dusk {0%,100%{opacity:.38}50%{opacity:.61}}
 @keyframes drift {0%,100%{transform:translateX(-5px)}50%{transform:translateX(5px)}}
 @keyframes haze {0%,100%{opacity:.11}50%{opacity:.19}}
-@keyframes spark {
-  0% {opacity:0;transform:translate(0,0)}
-  15% {opacity:.62}
-  45% {transform:translate(var(--dx),-19px)}
-  100% {opacity:0;transform:translate(var(--end),-49px)}
-}
-@keyframes glow {0%,100%{opacity:.53}42%{opacity:.69}70%{opacity:.59}}
-@keyframes blink {0%,100%{opacity:.32}42%{opacity:.67}}
+@keyframes blink {0%,100%{opacity:calc(.72 * var(--sky-stars))}50%{opacity:var(--sky-stars)}}
 @keyframes sunlightGlow {0%,100%{opacity:.42}50%{opacity:.77}}
 @keyframes moonlightGlow {0%,100%{opacity:.32}50%{opacity:.59}}
-@keyframes frame {0%{opacity:1}12.5%,100%{opacity:0}}
 @media(prefers-reduced-motion:reduce){
   * {animation-play-state:paused!important}
 }

@@ -1004,7 +1004,7 @@ impl Sidebar {
                 gpui::StyledText::new("Ship fast. Break faster.").with_highlights([(
                     "Ship fast. ".len().."Ship fast. Break faster.".len(),
                     gpui::HighlightStyle {
-                        color: Some(sky.emphasis),
+                        color: Some(sky.accent),
                         ..Default::default()
                     },
                 )]),
@@ -1026,7 +1026,7 @@ impl Sidebar {
                             .flex()
                             .flex_col()
                             .items_center()
-                            .child(div().flex_1().w_full().bg(sky.top))
+                            .child(div().flex_1())
                             .children(self.content_error.as_ref().map(|error| {
                                 div()
                                     .text_size(rpx(TEXT_SMALL))
@@ -1040,11 +1040,6 @@ impl Sidebar {
                                     .flex()
                                     .flex_col()
                                     .items_center()
-                                    .bg(gpui::linear_gradient(
-                                        180.,
-                                        gpui::linear_color_stop(sky.top, 0.),
-                                        gpui::linear_color_stop(sky.bottom, 1.),
-                                    ))
                                     .pt(rpx(SPACE_3XL))
                                     .px(rpx(SPACE_20))
                                     .child(summary)
@@ -1057,13 +1052,6 @@ impl Sidebar {
                                     .flex_shrink_0()
                                     .relative()
                                     .mt(rpx(-slot))
-                                    .child(div().absolute().top(rpx(slot)).bottom_0().w_full().bg(
-                                        gpui::linear_gradient(
-                                            180.,
-                                            gpui::linear_color_stop(sky.bottom, 0.),
-                                            gpui::linear_color_stop(sky.base, 0.65),
-                                        ),
-                                    ))
                                     .child(dashboard_composer),
                             )
                             .child(div().flex_1()),

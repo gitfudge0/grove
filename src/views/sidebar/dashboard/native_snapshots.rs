@@ -54,6 +54,8 @@ fn dashboard_native_snapshots() {
         ("afternoon", 1252.),
         ("moonless", 1252.),
         ("moonlit", 1252.),
+        ("visitor", 1252.),
+        ("bats", 1252.),
         ("moonlit-glow", 1252.),
         ("afternoon-glow", 1252.),
         ("sunset", 1252.),
@@ -70,7 +72,7 @@ fn dashboard_native_snapshots() {
     ] {
         cx.update(|cx| {
             let instant = match state {
-                "moonlit" | "moonlit-glow" => "2026-12-30T02:00:00+05:30",
+                "moonlit" | "moonlit-glow" | "visitor" | "bats" => "2026-12-30T02:00:00+05:30",
                 "moonless" => "2026-12-30T21:13:00+05:30",
                 "sunset" => "2026-12-30T16:40:00+05:30",
                 _ => "2026-12-30T14:12:00+05:30",
@@ -78,7 +80,10 @@ fn dashboard_native_snapshots() {
             crate::views::campfire::fixture(
                 instant.parse::<jiff::Timestamp>().unwrap().as_second(),
                 "Asia/Kolkata",
+                330,
                 match state {
+                    "visitor" => 2.4,
+                    "bats" => 12.4,
                     "moonlit-glow" => 8.,
                     "afternoon-glow" => 4.,
                     _ => 0.,

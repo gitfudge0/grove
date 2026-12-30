@@ -1,5 +1,6 @@
 //! Decorative Home leaf. No provider, session or editor state lives here.
 mod artwork;
+mod flight;
 mod sky;
 
 use super::components::isolated_animation;
@@ -47,8 +48,8 @@ pub(crate) fn palette() -> Palette {
 }
 
 #[cfg(test)]
-pub(crate) fn fixture(time: i64, zone: &str, phase: f32) {
-    let sky = sky::at(time, zone, 0);
+pub(crate) fn fixture(time: i64, zone: &str, offset: i32, phase: f32) {
+    let sky = sky::at(time, zone, offset);
     CAPTURE.set(Some((
         Moment {
             minute: time.div_euclid(60),
@@ -64,15 +65,24 @@ struct Scene {
     artwork: artwork::Artwork,
     start: Instant,
     pending: Cell<bool>,
+    flights: std::cell::RefCell<flight::Flights>,
 }
 
 impl Scene {
     fn new(moment: &Moment) -> Self {
+        let flights = flight::Flights::default();
+        #[cfg(test)]
+        let flights = if CAPTURE.get().is_some() {
+            flight::Flights::snapshot()
+        } else {
+            flights
+        };
         Self {
             moment: *moment,
             artwork: artwork::Artwork::new(moment),
             start: Instant::now(),
             pending: Cell::new(false),
+            flights: std::cell::RefCell::new(flights),
         }
     }
 }
@@ -98,27 +108,34 @@ pub(crate) fn landscape(window: &mut Window, cx: &mut App) -> AnyElement {
     });
     if state.read(cx).moment.minute != now.minute {
         state.update(cx, |scene, cx| {
-            scene.artwork.release(cx);
+            scene.artwork.refresh(&now, cx);
             scene.moment = now;
-            scene.artwork = artwork::Artwork::new(&now);
         });
     }
     isolated_animation("campfire-motion".into(), move |window, cx| {
         let scene = state.read(cx);
         let moving = !cx.reduce_motion() && window.is_window_active();
         let t = if moving {
-            scene.start.elapsed().as_secs_f32() % 16.
+            scene.start.elapsed().as_secs_f32()
         } else {
             0.
         };
         #[cfg(test)]
         let t = CAPTURE.get().map_or(t, |(_, phase)| phase);
-        let result = scene.artwork.draw(&scene.moment, t);
+        #[cfg(test)]
+        let fly = CAPTURE.get().map_or(moving, |(_, phase)| phase > 0.);
+        #[cfg(not(test))]
+        let fly = moving;
+        let result = scene.artwork.draw(
+            &scene.moment,
+            t,
+            fly.then_some(&mut *scene.flights.borrow_mut()),
+        );
         if moving && !scene.pending.replace(true) {
             let weak = state.downgrade();
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
-                    .timer(Duration::from_millis(100))
+                    .timer(Duration::from_millis(50))
                     .await;
                 let _ = this.update(cx, |_, cx| {
                     if let Some(scene) = weak.upgrade() {

@@ -74,6 +74,10 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
         "/campfire.css" => (CSS, include_bytes!("../../../../web/campfire.css")),
         "/sky.css" => (CSS, include_bytes!("../../../../web/sky.css")),
         "/suncalc.js" => (JS, include_bytes!("../../../../assets/campfire/suncalc.js")),
+        "/worker.png" => (
+            "image/png",
+            include_bytes!("../../../../assets/campfire/worker.png"),
+        ),
         "/campfire.svg" => (
             "image/svg+xml",
             include_bytes!("../../../../assets/campfire/scene.svg"),

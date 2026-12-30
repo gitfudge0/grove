@@ -1,44 +1,47 @@
-//! Home scenery is independent of provider/session chrome. Mix in sRGB like the web scene.
+//! Home scenery is independent of provider/session chrome. Match the browser's sRGB ramp.
 use super::mix;
-use gpui::{rgb, Hsla, Rgba};
+use gpui::{rgb, Hsla};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Palette {
     pub accent: Hsla,
     pub panel: Hsla,
     pub base: Hsla,
+    pub tray: Hsla,
     pub rim: Hsla,
-    pub far: Hsla,
-    pub mid: Hsla,
-    pub near: Hsla,
+    pub forest: [Hsla; 3],
+    pub glow: [Hsla; 6],
     pub disk: Hsla,
     pub sunlight: Hsla,
     pub title: Hsla,
-    pub emphasis: Hsla,
-    pub top: Hsla,
-    pub bottom: Hsla,
     pub stars: f32,
     pub daylight: f32,
 }
 
-// Accent, surroundings, horizon, editor, rim, forest (back to front), sun.
-const DAWN: [u32; 9] = [
-    0xffc3bd, 0x201b2c, 0x714359, 0x30232f, 0xc27879, 0x99596b, 0x63394f, 0x382737, 0xffe6bc,
+// Six overlapping pools of light, distant to near forest, accent, panel, rim, disk.
+const NIGHT: [u32; 13] = [
+    0x24234b, 0x283568, 0x253664, 0x253664, 0x5867a4, 0x7686cc, 0x323f65, 0x202a4d, 0x11162c,
+    0xbbc9ff, 0x1b2136, 0x485988, 0xfffeea,
 ];
-const MORNING: [u32; 9] = [
-    0xa1ebdb, 0x112526, 0x3d7676, 0x1b3433, 0x69b7ac, 0x447977, 0x295153, 0x1a3438, 0xfff3ad,
+const DAWN: [u32; 13] = [
+    0x684d98, 0x995e87, 0x565393, 0xf98572, 0xffd49e, 0xff9486, 0x865471, 0x533b5e, 0x2a223d,
+    0xffc8b3, 0x30232f, 0xc27879, 0xffe6bc,
 ];
-const DAY: [u32; 9] = [
-    0xa0dbff, 0x0e1c29, 0x306589, 0x1b2e3b, 0x5094bc, 0x386b86, 0x244559, 0x142e40, 0xfffde4,
+const MORNING: [u32; 13] = [
+    0x57a3bd, 0x8bd6cc, 0x7abaec, 0xffaa70, 0xffedb4, 0xffca72, 0x54878a, 0x31535d, 0x122934,
+    0xa7eadf, 0x1b3433, 0x69b7ac, 0xfff3ad,
 ];
-const SUNSET: [u32; 9] = [
-    0xffac74, 0x171313, 0x603026, 0x28201c, 0xd17a4a, 0x904a37, 0x552d28, 0x30201f, 0xffde87,
+const DAY: [u32; 13] = [
+    0x468de3, 0x80d5ef, 0x78c3f7, 0xffb071, 0xffedb3, 0xffc381, 0x437984, 0x1d4753, 0x0c242e,
+    0xa0dbff, 0x1b2e3b, 0x5094bc, 0xfffde4,
 ];
-const DUSK: [u32; 9] = [
-    0xcfb4ff, 0x161421, 0x4c3862, 0x292337, 0x8559a0, 0x664777, 0x412c55, 0x271e38, 0xffd6a4,
+const SUNSET: [u32; 13] = [
+    0x5b448e, 0x965477, 0x914e67, 0xff5728, 0xffc674, 0xff864a, 0x994f49, 0x612f41, 0x301929,
+    0xffb47f, 0x28201c, 0xd17a4a, 0xffde87,
 ];
-const NIGHT: [u32; 9] = [
-    0xaebdff, 0x0c1020, 0x242d57, 0x1b2136, 0x485988, 0x37446a, 0x232d50, 0x141c35, 0xfffeea,
+const DUSK: [u32; 13] = [
+    0x4e3381, 0x624491, 0x563884, 0x934869, 0xd97787, 0x8253bb, 0x604672, 0x382c55, 0x1b1734,
+    0xdcb7ff, 0x292337, 0x8559a0, 0xffd6a4,
 ];
 
 fn smooth(t: f32) -> f32 {
@@ -67,37 +70,18 @@ pub(crate) fn palette(alt: f32, rising: bool) -> Palette {
     let (hi, b, end) = ramp[idx];
     let f = smooth((alt - lo) / (hi - lo));
     let daylight = smooth((alt - 2.) / 13.);
-    let [accent, base, horizon, panel, rim, far, mid, near, disk] =
-        std::array::from_fn(|i| mix(rgb(a[i]), rgb(b[i]), f));
-    let light = |color: Rgba, target| Hsla::from(mix(color, rgb(target), daylight));
-    let title: Hsla = rgb(if daylight > 0.76 {
-        0x0c2c42
-    } else if daylight > 0.5 {
-        0x041726
-    } else {
-        0xffffff
-    })
-    .into();
+    let color = |i: usize| Hsla::from(mix(rgb(a[i]), rgb(b[i]), f));
     Palette {
-        accent: accent.into(),
-        panel: panel.into(),
-        base: base.into(),
-        rim: rim.into(),
-        far: light(far, 0x5a9f93),
-        mid: light(mid, 0x2d7668),
-        near: light(near, 0x154b49),
-        disk: light(disk, 0xffffd9),
-        sunlight: light(rgb(0xff9250), 0xffbd36),
-        top: light(base, 0x65bdf2),
-        bottom: light(mix(base, horizon, 0.62), 0xffefcb),
-        title,
-        emphasis: if (0.34..=0.76).contains(&daylight) {
-            title
-        } else if daylight > 0.5 {
-            rgb(0x16506b).into()
-        } else {
-            accent.into()
-        },
+        glow: std::array::from_fn(color),
+        forest: std::array::from_fn(|i| color(6 + i)),
+        accent: color(9),
+        panel: color(10),
+        rim: color(11),
+        base: rgb(0).into(),
+        tray: rgb(0x0b0b0c).into(),
+        title: rgb(0xf6f6f7).into(),
+        disk: mix(color(12).to_rgb(), rgb(0xffffd9), daylight).into(),
+        sunlight: mix(rgb(0xff9250), rgb(0xffbd36), daylight).into(),
         daylight,
         stars: stars + (end - stars) * f,
     }

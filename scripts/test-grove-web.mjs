@@ -141,10 +141,18 @@ async function checkAttachments(){
 // the browser's own time zone handling, including daylight saving time.
 async function checkHomeSky(){
   await until('document.querySelector("#sessionCanvas.home.campfire #campfire")?.offsetWidth>0')
+  await evaluate('document.getElementById("campfire").shadowRoot.querySelector("#worker image").decode().then(()=>true)')
   const motion='document.getElementById("campfire").shadowRoot.querySelector("svg").getAnimations({subtree:true})'
   try{
     await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
     await until(motion+'.length>0&&'+motion+'.every(a=>a.playState==="paused")')
+    await until(`(()=>{
+      const root=document.getElementById('campfire').shadowRoot
+      const frame=root.querySelector('#worker image')
+      return frame?.x.baseVal.value===0&&frame.y.baseVal.value===0&&
+        root.querySelectorAll('.pine').length===41&&!root.querySelector('#flight use')&&
+        getComputedStyle(root.getElementById('visitor')).display==='none'
+    })()`)
     for(const [zone,seconds,sun,moon,label] of [
       ['Asia/Kolkata',1798620120,true,false,'afternoon'],
       ['Asia/Kolkata',1798645380,false,false,'before-moonrise'],
@@ -170,12 +178,64 @@ async function checkHomeSky(){
     }
     await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]})
     await until(motion+'.some(a=>a.playState==="running")')
+    await checkRidgeMotion()
   }finally{
     await send('Emulation.setTimezoneOverride',{timezoneId:''})
     await send('Emulation.setEmulatedMedia',{features:[]})
     await evaluate('document.dispatchEvent(new Event("visibilitychange"))')
   }
   console.log('PASS local Home sky, moon visibility, reduced motion and time zones')
+}
+// Drive only the synchronous refresh; no mocked clock or randomness survives
+// the call. Suppress the next interval until each exact frame is captured.
+async function checkRidgeMotion(){
+  await send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Kolkata'})
+  // Advance beyond any cooldown that began while pairing on a slow host.
+  const base=await evaluate('Math.ceil(performance.now()/4000)*4000')
+  const sample=(hour,seconds)=>evaluate(`(()=>{
+    const Original=Date,random=Math.random,interval=window.setInterval
+    try{
+      window.Date=class extends Original{
+        constructor(...args){super(...(args.length?args:[2026,11,30,${hour},0,0]))}
+      }
+      performance.now=()=>${base+seconds*1000}
+      Math.random=()=>.02
+      window.setInterval=()=>0
+      document.dispatchEvent(new Event('visibilitychange'))
+      const scene=document.getElementById('campfire').shadowRoot
+      const flying=scene.querySelector('#flight use')
+      const pine=scene.querySelector('.pine')
+      const {a,c,e}=pine.transform.baseVal.getItem(0).matrix
+      const frame=scene.querySelector('#worker image')
+      return {
+        flying:flying?.getAttribute('href').slice(1,-1),
+        visible:flying?.getBBox().width>0&&+flying.getAttribute('opacity')>0,
+        visitor:getComputedStyle(scene.getElementById('visitor')).display!=='none',
+        scan:+scene.getElementById('beam').getAttribute('opacity'),
+        bend:c,anchor:(a-1)*pine.dataset.x+c*pine.dataset.base+e,
+        frame:[frame.x.baseVal.value,frame.y.baseVal.value]
+      }
+    }finally{
+      window.Date=Original;Math.random=random;window.setInterval=interval;delete performance.now
+    }
+  })()`)
+  await sample(14,59)
+  const day=await sample(14,60)
+  assert.equal(day.flying,'bird')
+  assert(day.visible&&!day.visitor)
+  await capture('web-campfire-birds')
+  assert.equal((await sample(2,61)).flying,'owl')
+  const night=await sample(2,63)
+  assert(night.visitor&&night.scan===1&&night.visible)
+  assert(Math.abs(night.anchor)<.001&&night.bend!==day.bend)
+  assert.notDeepEqual(day.frame,night.frame)
+  await capture('web-campfire-visitor')
+  assert(!(await sample(2,66)).visitor)
+  await sample(2,70)
+  const later=await sample(2,71.5)
+  assert(later.flying==='bat'&&later.visible&&!later.visitor)
+  await capture('web-campfire-bats')
+  assert(!(await sample(4,120)).visitor)
 }
 async function capture(name){
   if(!process.env.GROVE_CAPTURE_DIR)return

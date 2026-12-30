@@ -322,7 +322,7 @@ impl Render for DestinationTray {
         };
         let sky = crate::views::campfire::palette();
         let fill = if c::is_dark() {
-            sky.base
+            sky.tray
         } else {
             c::BG().blend(sky.accent.opacity(0.08))
         };

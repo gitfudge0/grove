@@ -1,12 +1,15 @@
 //! Rasterize the shared vector layers once per solar minute. Motion only
-//! changes sprite position, opacity and flame selection, never the atlas.
+//! changes sprite position, opacity and frame selection, never the atlas.
 use super::Moment;
 use gpui::{div, img, prelude::*, relative, AnyElement, App, Hsla, RenderImage};
 use resvg::{tiny_skia, usvg};
 use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
 
 const WIDTH: f32 = 760.;
-const HEIGHT: f32 = 82.;
+const HEIGHT: f32 = 172.;
+const CANVAS_HEIGHT: f32 = HEIGHT + 38.;
+const BLEED: f32 = 130.;
+const CANVAS: f32 = WIDTH + 2. * BLEED;
 const SCALE: f32 = 2.;
 const SVG: &str = include_str!("../../../assets/campfire/scene.svg");
 
@@ -45,8 +48,8 @@ impl Sprite {
         })
     }
 }
-pub(super) struct Artwork(HashMap<&'static str, Sprite>);
 const LAYERS: &[&str] = &[
+    "sky",
     "mist",
     "cloudbank",
     "stars",
@@ -56,26 +59,91 @@ const LAYERS: &[&str] = &[
     "bands",
     "lunarHalo",
     "lunarDisk",
-    "forest",
-    "firelight",
-    "logs",
-    "ember",
-    "flame0",
-    "flame1",
-    "flame2",
-    "flame3",
-    "flame4",
-    "flame5",
-    "flame6",
-    "flame7",
+    "bird0",
+    "bird1",
+    "bird2",
+    "owl0",
+    "owl1",
+    "owl2",
+    "bat0",
+    "bat1",
+    "bat2",
+    "beam",
+    "aura",
+    "saucer",
+    "portholes",
 ];
+pub(super) struct Artwork {
+    layers: HashMap<&'static str, Sprite>,
+    forest: Vec<Sprite>,
+    worker: Vec<Sprite>,
+}
 
 fn css(c: Hsla) -> String {
     format!("#{:06x}", u32::from(c.to_rgb()) >> 8)
 }
 
+/// The shared transparent sprite sheet has ten columns. Keep its frames across
+/// solar updates and crop at the input seam, seven pixels above the cell edge.
+fn worker_frames() -> Vec<Sprite> {
+    let Ok(atlas) = image::load_from_memory(include_bytes!("../../../assets/campfire/worker.png"))
+    else {
+        return Vec::new();
+    };
+    let mut pixels = atlas.into_rgba8();
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    (0..80)
+        .map(|i| {
+            let frame =
+                image::imageops::crop_imm(&pixels, i % 10 * 184, i / 10 * 86, 184, 77).to_image();
+            Sprite {
+                image: Arc::new(RenderImage::new(vec![image::Frame::new(frame)])),
+                x: 302.,
+                y: 5.,
+                w: 184.,
+                h: 77.,
+            }
+        })
+        .collect()
+}
+
+// Rotate each crown about its own base, then cache a short cycle. The original
+// SVG masks still apply to the whole forest, including the clearing at center.
+fn sway(source: &str, phase: f32) -> String {
+    let mut out = String::with_capacity(source.len());
+    for line in source.lines() {
+        if let Some(tree) = line.split_once("data-x=\"").map(|(_, s)| s) {
+            let number = |s: &str| s.split('"').next()?.parse::<f32>().ok();
+            if let (Some(x), Some(b)) = (
+                number(tree),
+                tree.split_once("data-base=\"").and_then(|(_, s)| number(s)),
+            ) {
+                let angle = 4. * (phase - x * 0.014).sin() + 1.5 * (2. * phase - x * 0.027).sin();
+                out.push_str(&line.replace(
+                    "<path class=\"pine\"",
+                    &format!("<path transform=\"rotate({angle} {x} {b})\""),
+                ));
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 impl Artwork {
     pub(super) fn new(moment: &Moment) -> Self {
+        let mut art = Self {
+            layers: HashMap::new(),
+            forest: Vec::new(),
+            worker: worker_frames(),
+        };
+        art.paint(moment);
+        art
+    }
+    fn paint(&mut self, moment: &Moment) {
         let s = moment.sky;
         let p = moment.colors;
         let curve = 1. - 2. * s.fraction;
@@ -89,126 +157,191 @@ impl Artwork {
             (18. * curve.abs()).max(0.001),
             u8::from(curve < 0.)
         );
-        // render_node applies the node's own transform, not its parent's.
-        // The native flame sprites are positioned explicitly in draw().
+        // usvg drops unused definitions and hidden groups. Extract these as
+        // individual sprites instead of painting the browser's live SVG tree.
+        // Native layers use the original coordinates. The browser's outer
+        // viewBox translation is already included in the native layout.
         let mut source = SVG
-            .replace(r#"transform="translate(560 73)""#, "")
-            .replace(r#"id="lit""#, &lit);
+            .replace("viewBox=\"-130 -90", "viewBox=\"0 0")
+            .replace(r#"id="lit""#, &lit)
+            .replace(r#" display="none""#, "")
+            .replace("<defs id=\"wildlife\">", "<g>")
+            .replace("</defs>\n<g id=\"flight\"", "</g>\n<g id=\"flight\"")
+            .replace(" opacity=\".54\"", "")
+            .replace(" opacity=\".42\"", "");
         for (key, color) in [
-            ("#864739", p.far),
-            ("#502e2b", p.mid),
-            ("#2e2121", p.near),
+            ("#864739", p.forest[0]),
+            ("#502e2b", p.forest[1]),
+            ("#2e2121", p.forest[2]),
             ("#ffdc96", p.disk),
             ("#ff704a", p.sunlight),
         ] {
             source = source.replace(key, &css(color));
         }
-        // Opacity for these two layers is animated by the native leaf.
-        source = source
-            .replace("opacity=\".54\"", "")
-            .replace("opacity=\".42\"", "");
-        let mut layers = HashMap::new();
-        if let Ok(tree) = usvg::Tree::from_str(&source, &usvg::Options::default()) {
-            for &id in LAYERS {
-                if let Some(sprite) = tree.node_by_id(id).and_then(Sprite::raster) {
-                    layers.insert(id, sprite);
+        for (i, color) in p.glow.iter().enumerate() {
+            source = source.replace(&format!("#00000{i}"), &css(*color));
+        }
+        let (x, y) = if s.sun_altitude >= 0. {
+            sun(s)
+        } else {
+            moon(s)
+        };
+        for (i, old) in [490, 484, 495].iter().enumerate() {
+            let id = i + 3;
+            source = source.replace(
+                &format!("id=\"light{id}\" cx=\"{old}\""),
+                &format!("id=\"light{id}\" cx=\"{x}\""),
+            );
+        }
+        source = source.replace("cy=\"17\" rx=\"105\"", &format!("cy=\"{y}\" rx=\"105\""));
+        let options = usvg::Options::default();
+        match usvg::Tree::from_str(&source, &options) {
+            Err(err) => tracing::error!("Invalid bundled Home scene: {err}"),
+            Ok(tree) => {
+                for &id in LAYERS {
+                    if let Some(sprite) = tree.node_by_id(id).and_then(Sprite::raster) {
+                        self.layers.insert(id, sprite);
+                    }
                 }
             }
         }
-        Self(layers)
-    }
-    pub(super) fn release(&mut self, cx: &mut App) {
-        for (_, sprite) in self.0.drain() {
-            cx.drop_image(sprite.image, None);
+        if let Some((head, forest)) = source.split_once("<g id=\"forest\"") {
+            let defs = head.split_once("</defs>").map_or("", |(defs, _)| defs);
+            for i in 0..12 {
+                let xml = format!(
+                    "{defs}</defs><g id=\"forest\"{}",
+                    sway(forest, TAU * i as f32 / 12.)
+                );
+                if let Ok(tree) = usvg::Tree::from_str(&xml, &options) {
+                    if let Some(sp) = tree.node_by_id("forest").and_then(Sprite::raster) {
+                        self.forest.push(sp);
+                    }
+                }
+            }
         }
     }
 
-    pub(super) fn draw(&self, moment: &Moment, t: f32) -> AnyElement {
+    pub(super) fn refresh(&mut self, moment: &Moment, cx: &mut App) {
+        self.release_sky(cx);
+        self.paint(moment);
+    }
+    fn release_sky(&mut self, cx: &mut App) {
+        for sp in self
+            .layers
+            .drain()
+            .map(|(_, sp)| sp)
+            .chain(self.forest.drain(..))
+        {
+            cx.drop_image(sp.image, None);
+        }
+    }
+    pub(super) fn release(&mut self, cx: &mut App) {
+        self.release_sky(cx);
+        for sp in self.worker.drain(..) {
+            cx.drop_image(sp.image, None);
+        }
+    }
+
+    pub(super) fn draw(
+        &self,
+        moment: &Moment,
+        t: f32,
+        flights: Option<&mut super::flight::Flights>,
+    ) -> AnyElement {
         let sky = moment.sky;
         let p = moment.colors;
         let alt = sky.sun_altitude as f32;
-        let extra = (55. * p.daylight).round();
-        let height = HEIGHT + extra;
-        let mut layers = Vec::with_capacity(24);
-        let mut add = |id: &str, x: f32, y: f32, scale: f32, alpha: f32| {
-            if alpha <= 0. {
-                return;
+        let mut layers = Vec::with_capacity(19);
+        let mut place = |sp: &Sprite, x: f32, y: f32, scale: f32, alpha: f32| {
+            if alpha > 0. {
+                layers.push(
+                    img(sp.image.clone())
+                        .absolute()
+                        .left(relative((BLEED + x + sp.x * scale) / CANVAS))
+                        .top(relative((90. + y + sp.y * scale) / CANVAS_HEIGHT))
+                        .w(relative(sp.w * scale / CANVAS))
+                        .h(relative(sp.h * scale / CANVAS_HEIGHT))
+                        .opacity(alpha.min(1.)),
+                );
             }
-            let Some(sp) = self.0.get(id) else { return };
-            layers.push(
-                img(sp.image.clone())
-                    .absolute()
-                    .left(relative((x + sp.x * scale) / WIDTH))
-                    .top(relative((y + extra + sp.y * scale) / height))
-                    .w(relative(sp.w * scale / WIDTH))
-                    .h(relative(sp.h * scale / height))
-                    .opacity(alpha.min(1.)),
-            );
+        };
+        let mut add = |id: &str, x: f32, y: f32, scale: f32, alpha: f32| {
+            if let Some(sp) = self.layers.get(id) {
+                place(sp, x, y, scale, alpha);
+            }
         };
         let wave = |period: f32| 0.5 - 0.5 * (TAU * t / period).cos();
         let drift = 10. * wave(16.) - 5.;
+        add("sky", 0., 0., 1., 1.);
         add("mist", drift, 0., 1., 1.);
-        add("cloudbank", -drift, 0., 1., p.daylight);
+        add("cloudbank", -drift, 14., 1., 0.02 + 0.10 * p.daylight);
         add("stars", 0., 0., 1., p.stars * (0.72 + 0.28 * wave(8.)));
         let unit = |n: f32| n.clamp(0., 1.);
-        let sun = unit((alt + 1.) / 1.5);
-        if sun > 0. {
-            let scale = 1. - 0.43 * unit(alt / 23.);
-            let x = 380. + (112. + 78. * p.daylight) * sky.progress as f32 - 380. * scale;
-            let y = 76. - 48. * unit(alt / 16.) - 38. * unit(alt / 35.) - 78. * scale;
-            add("solarHalo", x, y, scale, sun * (0.42 + 0.35 * wave(8.)));
-            add("rays", x, y, scale, sun * p.daylight);
-            add("disk", x, y, scale, sun);
-            add("bands", x, y, scale, sun * unit(1. - alt / 12.));
-        }
-        let moon = unit((sky.moon_altitude as f32 + 0.3) / 4.) * unit((7. - alt) / 10.);
-        let mx = 120. + 490. * sky.moon_azimuth as f32 / 360.;
-        let my = 69. - 40. * unit(sky.moon_altitude as f32 / 48.);
+        let (sx, sy) = sun(sky);
+        let scale = 0.46;
+        let (x, y) = (sx - 380. * scale, sy - 78. * scale);
+        let light = unit((alt + 1.) / 1.5);
+        add("solarHalo", x, y, scale, light * (0.42 + 0.35 * wave(8.)));
+        add("rays", x, y, scale, light * p.daylight * 0.65);
+        add("disk", x, y, scale, light);
+        add("bands", x, y, scale, light * unit(1. - alt / 12.));
+        let moonlight = unit((sky.moon_altitude as f32 + 0.3) / 4.) * unit((7. - alt) / 10.);
+        let (mx, my) = moon(sky);
         add(
             "lunarHalo",
             mx,
             my,
-            1.,
-            moon * sky.fraction.sqrt() as f32 * (0.32 + 0.27 * wave(16.)),
+            0.87,
+            moonlight * sky.fraction.sqrt() as f32 * (0.32 + 0.27 * wave(16.)),
         );
-        add("lunarDisk", mx, my, 1., moon);
-        add("forest", 0., 0., 1., 1.);
-        let fire = 1. - unit(alt / 9.);
-        if fire > 0. {
-            add("firelight", 560., 73., 1., fire * (0.53 + 0.16 * wave(1.6)));
-            add(
-                &format!("flame{}", (t * 10.) as usize % 8),
-                560.,
-                73.,
+        add("lunarDisk", mx, my, 0.87, moonlight);
+        if let Some(flights) = flights {
+            flights.draw(t, sky.local_minute, &mut add);
+        }
+        if !self.forest.is_empty() {
+            place(
+                &self.forest[(t * 3.) as usize % self.forest.len()],
+                0.,
+                0.,
                 1.,
-                fire,
+                1.,
             );
-            add("logs", 560., 73., 1., fire);
-            for i in 0..11 {
-                let phase = ((t + i as f32 * 0.37) / 4.).fract();
-                let x = 560. + (i * 7 % 20) as f32 + phase * (i * 9 % 25 + 1) as f32;
-                add(
-                    "ember",
-                    x,
-                    73. - 49. * phase,
-                    1.,
-                    fire * 0.62 * (phase * std::f32::consts::PI).sin(),
-                );
-            }
+        }
+        if let Some(sp) = self.worker.get((t * 20.) as usize % 80) {
+            place(sp, 0., 0., 1., 1.);
         }
         div()
             .id("campfire-landscape")
             .debug_selector(|| "campfire-landscape".into())
             .relative()
-            .overflow_hidden()
             .w_full()
-            .aspect_ratio(WIDTH / height)
+            .aspect_ratio(WIDTH / HEIGHT)
             .flex_shrink_0()
-            .children(layers)
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(-BLEED / WIDTH))
+                    .w(relative(CANVAS / WIDTH))
+                    .top_0()
+                    .h(relative(CANVAS_HEIGHT / HEIGHT))
+                    .overflow_hidden()
+                    .children(layers),
+            )
             .into_any_element()
     }
 }
-
+fn sun(s: super::sky::Sky) -> (f32, f32) {
+    (
+        380. + 231. * s.progress as f32,
+        60. - 84. * (s.sun_altitude as f32 / 35.).clamp(0., 1.),
+    )
+}
+fn moon(s: super::sky::Sky) -> (f32, f32) {
+    (
+        120. + 490. * s.moon_azimuth as f32 / 360.,
+        51. - 76. * (s.moon_altitude as f32 / 48.).clamp(0., 1.),
+    )
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,9 +354,19 @@ mod tests {
             sky,
             colors: crate::theme::campfire::palette(sky.sun_altitude as f32, sky.rising),
         });
+        assert_eq!(artwork.worker.len(), 80);
+        assert_eq!(artwork.forest.len(), 12);
+        assert_ne!(
+            artwork.forest[0].image.as_bytes(0),
+            artwork.forest[3].image.as_bytes(0)
+        );
+        assert_ne!(
+            artwork.worker[0].image.as_bytes(0),
+            artwork.worker[5].image.as_bytes(0)
+        );
         for id in LAYERS {
             let layer = artwork
-                .0
+                .layers
                 .get(id)
                 .unwrap_or_else(|| panic!("missing layer {id}"));
             let pixels = layer.image.as_bytes(0).unwrap();

@@ -9,6 +9,7 @@ use std::{collections::HashMap, f64::consts::PI, sync::LazyLock};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Sky {
+    pub(super) local_minute: u16,
     pub(super) sun_altitude: f64,
     pub(super) moon_altitude: f64,
     pub(super) moon_azimuth: f64,
@@ -77,6 +78,8 @@ pub(super) fn at(epoch_seconds: i64, zone: &str, offset_minutes: i32) -> Sky {
     };
 
     Sky {
+        local_minute: (epoch_seconds.div_euclid(60) + i64::from(offset_minutes)).rem_euclid(1440)
+            as u16,
         latitude,
         sun_altitude: apparent_degrees(sun.altitude),
         moon_altitude: apparent_degrees(moon.altitude - parallax),

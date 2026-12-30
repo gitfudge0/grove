@@ -1,32 +1,21 @@
-/* The session layout stays unchanged. Home fills the sky above the
-   headline and carries the horizon down behind the real input controls. */
 #campfire {display:none}
-#sessionCanvas.home.campfire {
-  --sky-top:color-mix(in srgb,var(--sky-base),#65bdf2 var(--sky-light));
-  --sky-low:color-mix(in srgb,var(--sky-base),var(--sky-horizon) 62%);
-  --sky-bottom:color-mix(in srgb,var(--sky-low),#ffefcb var(--sky-light));
-}
+#sessionCanvas.home.campfire {--sky-title:#f6f6f7}
 #sessionCanvas.home.campfire #center {
-  background:var(--sky-base);isolation:isolate;
+  background:#000;isolation:isolate;
   padding:0;justify-content:start;
 }
 .campfire #center::before,.campfire #center::after {content:'';flex:1 0 36px}
-.campfire #center::before {background:var(--sky-top)}
 .campfire #conversationHeader :is(#menu,#tools button) {color:var(--sky-title)}
 .campfire #conversationHeader button:enabled:hover {background:color-mix(in srgb,var(--sky-title) 10%,transparent)}
-.campfire #content {
-  position:relative;overflow:visible;
-  background:linear-gradient(var(--sky-top),var(--sky-bottom));
-}
-.campfire #content::after {
-  content:'';position:absolute;inset:100% 0 auto;height:110px;pointer-events:none;z-index:-1;
-  background:linear-gradient(var(--sky-bottom),var(--sky-base));
-}
-.campfire #intro {padding:16px 0 0;color:var(--sky-title);margin:auto}
+.campfire #content {overflow:visible;z-index:-1}
+.campfire #intro {padding:16px 0 0;color:var(--sky-title);overflow:clip visible}
+.campfire #intro>* {width:min(100% - 24px,760px);margin-inline:auto}
 .campfire #intro h1 {font-weight:500;line-height:1.15;letter-spacing:-.04em}
-.campfire #intro h1 span {color:var(--sky-second)}
+.campfire #intro h1 span {color:var(--sky-accent)}
 .campfire #destination {color:inherit}
-.campfire #campfire {display:block;pointer-events:none;user-select:none}
+/* Keep the treeline on the editor seam. The final 38 sky units fade
+   behind the controls without taking space in the writing area. */
+.campfire #campfire {display:block;position:relative;aspect-ratio:760/172;pointer-events:none;user-select:none}
 .campfire #notice:not(:empty) {background:var(--bg);padding:8px;border-radius:8px}
 .campfire #composer {
   --tint:light-dark(color-mix(in srgb,var(--rail),var(--sky-accent) 15%),var(--sky-panel));
@@ -40,13 +29,13 @@
 .campfire #currentModel {background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:7px;color:var(--ink)}
 .campfire #send {background:light-dark(color-mix(in srgb,var(--ink),var(--sky-rim) 40%),var(--sky-accent))}
 .campfire #targets {
-  background:light-dark(color-mix(in srgb,var(--bg),var(--sky-accent) 8%),var(--sky-base));
+  background:light-dark(color-mix(in srgb,var(--bg),var(--sky-accent) 8%),#0b0b0c);
   border-color:var(--seam);
 }
 .campfire #draft:not(:has(~.draft-ink:not([hidden]))) {caret-color:light-dark(var(--ink),var(--sky-accent))}
 .campfire .draft-caret::before {background:light-dark(var(--ink),var(--sky-accent))}
 @media(min-width:820px) {
-  #sessionCanvas.home.campfire :is(#intro,footer) {width:min(100% - 40px,760px);margin-inline:auto}
+  #sessionCanvas.home.campfire :is(#intro>*,footer) {width:min(100% - 40px,760px);margin-inline:auto}
 }
 @media(min-width:820px) and (pointer:fine) {
   .campfire #composer {padding:16px;gap:14px}
@@ -56,11 +45,6 @@
   .campfire #targets {padding-block:7px}
 }
 @media(max-width:819px),(pointer:coarse) {
-  .campfire #intro {width:min(100% - 24px,760px)}
   .campfire #center::before {flex-basis:48px}
   .campfire #center::after {flex-basis:max(8px,var(--safe-bottom))}
-  :root.keyboard .campfire #content::after {display:none}
-}
-@media(max-height:480px) and (max-width:950px) {
-  .campfire #content::after {display:none}
 }
