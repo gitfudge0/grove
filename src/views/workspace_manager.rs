@@ -621,9 +621,9 @@ impl WorkspaceManager {
                 );
             }
             for index in 0..=self.machines.len() {
-                let label = self.machines.get(index).map_or_else(
-                    || "Computers…".to_owned(),
-                    |(_, name)| format!("Remote · {name}"),
+                let (glyph, label) = self.machines.get(index).map_or_else(
+                    || ("monitor", "Computers…".to_owned()),
+                    |(_, name)| ("laptop", format!("Remote · {name}")),
                 );
                 let position = self.state.rows.len() + 2 + index;
                 actions = actions.child(
@@ -643,7 +643,7 @@ impl WorkspaceManager {
                                 cx.notify();
                             }
                         }))
-                        .child(icon("monitor", ICON_LG, c::FG_DIM()))
+                        .child(icon(glyph, ICON_LG, c::FG_DIM()))
                         .child(div().flex_1().min_w_0().truncate().child(label))
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.machine(index, window, cx)),

@@ -168,6 +168,7 @@
 .gitGroup strong {font-size:13px;font-weight:500}
 .gitGroup a {color:var(--accent)}
 .gitGroup .gitActions {gap:8px}
+.gitLocation {display:flex;align-items:baseline;gap:4px}
 .gitActions {margin-top:4px}
 .gitActions button:not(.file) {flex:none}
 #pane .gitActions button.file {width:auto;flex:1 1 100px}

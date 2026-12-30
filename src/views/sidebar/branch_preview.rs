@@ -326,10 +326,6 @@ impl Sidebar {
                 }
             },
         );
-        let heading = match &self.checkout_panel.remote_source {
-            Some(source) => format!("{heading} · {}", source.computer),
-            None => heading,
-        };
         let source = self.branch_entry_bounds.get();
         let owner = peek.selection.clone();
         let identity = peek.identity;
@@ -397,13 +393,7 @@ impl Sidebar {
                     cx.stop_propagation();
                 }
             }))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(c::FG_DIM())
-                    .truncate()
-                    .child(heading),
-            )
+            .child(self.history_location(heading).flex_shrink_0())
             .child(rows)
             .child(
                 self.history_action(

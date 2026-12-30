@@ -505,23 +505,7 @@ impl Fleet {
         if key == local::KEY {
             return "This computer".into();
         }
-        let book = &self.service.read(cx).host.book;
-        let label = book
-            .label(key)
-            .or_else(|| book.hosts.get(key).and_then(|v| v.first()))
-            .cloned()
-            .unwrap_or_else(|| "Removed computer".into());
-        if book
-            .hosts
-            .keys()
-            .filter(|k| book.label(k) == Some(&label))
-            .count()
-            > 1
-        {
-            format!("{} · {}", label, key.chars().take(6).collect::<String>())
-        } else {
-            label
-        }
+        remote_name(&self.service.read(cx).host.book, key, "Removed computer")
     }
     fn ready(&self, cx: &App) -> Result<(&Entity<Machines>, &Choice)> {
         let key = self.selected.as_ref().context("Choose a computer")?;
@@ -1060,6 +1044,39 @@ fn destinations(k: &str, panel: &Machines, choice: &Choice) -> Vec<Picker> {
     specs
 }
 
+impl Machines {
+    pub(super) fn session_computer(&self, cx: &App) -> String {
+        if self.key == local::KEY {
+            return crate::views::session_pane::header::LOCAL_COMPUTER.into();
+        }
+        let fallback = if self.state.computer.is_empty() {
+            "Remote computer"
+        } else {
+            &self.state.computer
+        };
+        remote_name(&self.service.read(cx).host.book, &self.key, fallback)
+    }
+}
+
+fn remote_name(book: &crate::remote::Book, key: &str, fallback: &str) -> String {
+    let label = book
+        .label(key)
+        .or_else(|| book.hosts.get(key).and_then(|v| v.first()))
+        .cloned()
+        .unwrap_or_else(|| fallback.to_owned());
+    if book
+        .hosts
+        .keys()
+        .filter(|k| book.label(k) == Some(&label))
+        .count()
+        > 1
+    {
+        format!("{} · {}", label, key.chars().take(6).collect::<String>())
+    } else {
+        label
+    }
+}
+
 fn computer_picker(f: &Fleet, cx: &App) -> Picker {
     let key = &f.selected;
     let mut pcs = if local::enabled() {
@@ -1408,11 +1425,7 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
     for (key, panel) in &f.clients {
         let client = panel.read(cx);
         let s = &client.state;
-        let computer = if key == local::KEY && cfg!(target_os = "macos") {
-            "This Mac".to_owned()
-        } else {
-            f.name(key, cx)
-        };
+        let computer = client.session_computer(cx);
         let launch = client.draft.as_ref().filter(|d| {
             d.launch.is_some()
                 && d.generation == s.generation
@@ -1481,6 +1494,20 @@ pub(crate) fn session_rows(selected: Option<&Entity<Machines>>, cx: &App) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_computer_follows_saved_names_and_distinguishes_duplicates() {
+        let mut book = crate::remote::Book::default();
+        let key = "abcdef123";
+        assert_eq!(remote_name(&book, key, "Studio Mac"), "Studio Mac");
+        for id in [key, "ghijkl456"] {
+            book.hosts.insert(id.into(), vec!["address".into()]);
+            book.names.insert(id.into(), "Studio Mac".into());
+        }
+        assert_eq!(remote_name(&book, key, "fallback"), "Studio Mac · abcdef");
+        book.rename(key, "Office").unwrap();
+        assert_eq!(remote_name(&book, key, "fallback"), "Office");
+    }
 
     #[gpui::test]
     fn home_offline_notice_tracks_the_selected_computer(cx: &mut gpui::TestAppContext) {

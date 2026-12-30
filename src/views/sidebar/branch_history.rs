@@ -861,6 +861,28 @@ impl Sidebar {
         row.into_any_element()
     }
 
+    pub(super) fn history_location(&self, label: String) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(rpx(SPACE_SM))
+            .min_w_0()
+            .text_size(rpx(TEXT_SMALL))
+            .text_color(c::FG_DIM())
+            .when_some(self.checkout_panel.remote_source.as_ref(), |row, source| {
+                row.child(icon("laptop", ICON_SM, c::FG_DIM()).flex_shrink_0())
+                    .child(
+                        div()
+                            .max_w(gpui::relative(0.4))
+                            .min_w_0()
+                            .truncate()
+                            .child(source.computer.clone()),
+                    )
+                    .child("·")
+            })
+            .child(div().min_w_0().truncate().child(label))
+    }
+
     pub(super) fn render_history(
         &self,
         window: &mut gpui::Window,
@@ -881,10 +903,6 @@ impl Sidebar {
                 HeadIdentity::Detached { oid } => format!("Detached HEAD · {}", &oid[..7]),
             },
         );
-        let label = match &self.checkout_panel.remote_source {
-            Some(source) => format!("{} · {label}", source.computer),
-            None => label,
-        };
         let mut list = div()
             .id("history-commits")
             .debug_selector(|| "history-commits".into())
@@ -1036,14 +1054,9 @@ impl Sidebar {
                                         .child("Commit history"),
                                 )
                                 .child(
-                                    div()
+                                    self.history_location(label)
                                         .debug_selector(|| "history-header-branch".into())
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(rpx(TEXT_SMALL))
-                                        .text_color(c::FG_DIM())
-                                        .child(label),
+                                        .flex_1(),
                                 ),
                         )
                         .child(self.history_action(

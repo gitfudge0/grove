@@ -2,10 +2,14 @@
 use super::*;
 use grove_core::storage::identity::ProjectIdentity;
 
-// Leave space for both glyphs, the divider and the slash in the narrowest
-// two-line header. A pair of long labels yields to keep activity visible.
+// Collapse long worktree pairs to a count. Cap the inline group so activity
+// and progress keep space even with a long computer name.
 const PAIR_TEXT_LIMIT: f32 = 184.;
-const LOCATION_SHARE: f32 = 0.52;
+const LOCATION_SHARE: f32 = 0.62;
+const COMPUTER_COMPACT_WIDTH: f32 = 366.;
+const COMPUTER_MAX: f32 = 150.;
+const COMPUTER_COMPACT_MAX: f32 = 90.;
+const LOCATION_DOT: f32 = 3.;
 
 #[derive(Debug, PartialEq)]
 enum Checkout {
@@ -79,6 +83,7 @@ impl Location {
 
     pub(crate) fn render(
         self,
+        computer: String,
         header: &Header,
         window: &mut Window,
         cx: &mut App,
@@ -86,10 +91,12 @@ impl Location {
         let width = header.width;
         let inline = width >= INLINE_MIN;
         let tiny = width < STATUS_MIN_WIDTH;
+        let compact = width < COMPUTER_COMPACT_WIDTH;
         let project = self.project_name(tiny);
         let measure = |label: &str, window: &Window| {
             let mut run = window.text_style().to_run(label.len());
             run.font.family = crate::fonts::UI_FAMILY.into();
+            run.font.weight = METADATA_WEIGHT;
             components::truncation_safe_label_width(
                 label,
                 rpx(TEXT_SMALL).to_pixels(window.rem_size()),
@@ -98,19 +105,32 @@ impl Location {
             )
         };
         let project_width = measure(&project, window);
+        let computer_width = measure(&computer, window).min(
+            rpx(if compact {
+                COMPUTER_COMPACT_MAX
+            } else {
+                COMPUTER_MAX
+            })
+            .to_pixels(window.rem_size()),
+        );
         let checkout = self.checkout(|pair| {
             !tiny
                 && (header.shown || !header.compact())
                 && project_width + measure(pair, window)
                     <= rpx(PAIR_TEXT_LIMIT).to_pixels(window.rem_size())
         });
-        let mut description = self.projects.join(" + ");
-        if !self.checkouts.is_empty() {
+        let has_project = !project.is_empty();
+        let mut description = computer.clone();
+        if has_project {
+            description.push_str(" · ");
+            description.push_str(&self.projects.join(" + "));
+        }
+        if has_project && !self.checkouts.is_empty() {
             description.push_str(" / ");
             description.push_str(&self.checkouts.join(", "));
         }
-        let gap = if tiny { SPACE_SM } else { SPACE_LG };
-        div()
+        let gap = if compact { SPACE_SM } else { SPACE_LG };
+        let row = div()
             .id("session-location")
             .debug_selector(|| "session-location".into())
             .role(gpui::Role::Group)
@@ -121,6 +141,7 @@ impl Location {
             .h(rpx(TASK_LINE_HEIGHT))
             .gap(rpx(gap))
             .text_size(rpx(TEXT_SMALL))
+            .font_weight(METADATA_WEIGHT)
             .text_color(c::FG_DIM())
             .overflow_hidden()
             .when(inline, |d| {
@@ -132,59 +153,80 @@ impl Location {
                             .w(gpui::px(1.))
                             .h(rpx(ICON_SM))
                             .bg(c::BORDER())
-                            .ml(rpx(SPACE_MD))
-                            .mr(rpx(SPACE_SM)),
+                            .mx(rpx(SPACE_SM)),
                     )
             })
             .child(
                 div()
-                    .debug_selector(|| "session-location-project".into())
+                    .debug_selector(|| "session-location-computer".into())
                     .flex()
                     .items_center()
                     .gap(rpx(SPACE_SM))
                     .min_w_0()
-                    .when(!tiny, |p| {
-                        p.child(components::project_symbol(self.identity, ICON_MD))
-                    })
-                    .child(div().min_w_0().w(project_width).truncate().child(project)),
-            )
-            .when_some(checkout, |row, checkout| {
-                let single = matches!(checkout, Checkout::Single(_));
-                let glyph = if single {
-                    "git-branch"
-                } else {
-                    "across-worktrees"
-                };
-                let text = match checkout {
-                    Checkout::Count(n) => count_label::render(
-                        &count_label::Bindings {
-                            count: format!("{n} worktrees").into(),
-                        },
-                        window,
-                        cx,
-                    ),
-                    Checkout::Single(name) | Checkout::Pair(name) => div()
-                        .w(measure(&name, window))
+                    .text_color(c::FG())
+                    .child(icon("laptop", ICON_SM, c::FG_DIM()).flex_shrink_0())
+                    .child(div().min_w_0().w(computer_width).truncate().child(computer)),
+            );
+        if !has_project {
+            return row;
+        }
+        row.child(
+            div()
+                .flex_shrink_0()
+                .size(rpx(LOCATION_DOT))
+                .rounded_full()
+                .mx(rpx(if compact { SPACE_XS / 2. } else { SPACE_XS }))
+                .bg(c::FG_MUTE()),
+        )
+        .child(
+            div()
+                .debug_selector(|| "session-location-project".into())
+                .flex()
+                .items_center()
+                .gap(rpx(SPACE_SM))
+                .min_w_0()
+                .when(!tiny, |p| {
+                    p.child(components::project_symbol(self.identity, ICON_MD))
+                })
+                .child(div().min_w_0().w(project_width).truncate().child(project)),
+        )
+        .when_some(checkout, |row, checkout| {
+            let single = matches!(checkout, Checkout::Single(_));
+            let glyph = if single {
+                "git-branch"
+            } else {
+                "across-worktrees"
+            };
+            let text = match checkout {
+                Checkout::Count(n) => count_label::render(
+                    &count_label::Bindings {
+                        count: format!("{n} worktrees").into(),
+                    },
+                    window,
+                    cx,
+                ),
+                Checkout::Single(name) | Checkout::Pair(name) => div()
+                    .w(measure(&name, window))
+                    .min_w_0()
+                    .truncate()
+                    .child(name)
+                    .into_any_element(),
+            };
+            row.child(div().flex_shrink_0().text_color(c::FG_MUTE()).child("/"))
+                .child(
+                    div()
+                        .debug_selector(|| "session-location-worktree".into())
+                        .flex()
+                        .items_center()
                         .min_w_0()
-                        .truncate()
-                        .child(name)
-                        .into_any_element(),
-                };
-                row.child(div().flex_shrink_0().text_color(c::FG_MUTE()).child("/"))
-                    .child(
-                        div()
-                            .debug_selector(|| "session-location-worktree".into())
-                            .flex()
-                            .items_center()
-                            .min_w_0()
-                            .gap(rpx(SPACE_SM))
-                            .when(!single, gpui::Styled::flex_shrink_0)
-                            .when(!tiny, |d| {
-                                d.child(icon(glyph, ICON_MD, c::FG_DIM()).flex_shrink_0())
-                            })
-                            .child(text),
-                    )
-            })
+                        .gap(rpx(SPACE_SM))
+                        .when(!single, gpui::Styled::flex_shrink_0)
+                        .when(!tiny, |d| {
+                            d.child(icon(glyph, ICON_MD, c::FG_DIM()).flex_shrink_0())
+                        })
+                        .child(text),
+                )
+        })
     }
 }
 

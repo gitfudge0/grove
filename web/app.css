@@ -74,7 +74,7 @@ nav>small:not(:first-child) {margin-top:16px}
 .session[aria-current=true],.session[aria-current=true]:enabled:hover {background:var(--active)}
 .session .title {display:block;font-size:14px;font-weight:500;line-height:20px}
 .session .meta,.status {font-size:11px;line-height:18px;color:var(--muted);gap:4px}
-.session .meta .icon,.status .icon,#host .icon {width:12px;height:12px}
+.session .meta .icon,.status .icon,#host .icon,#account .icon,.gitLocation .icon {width:12px;height:12px}
 .meta .icon:last-child {margin-left:auto}
 .meta span:nth-child(4) {color:var(--ink);flex:none;max-width:32%}
 .status:has(.status-success) {color:var(--success)}
@@ -89,12 +89,13 @@ nav>small:not(:first-child) {margin-top:16px}
 #appearance {display:flex;align-items:center;gap:8px;padding:4px 8px;font-size:12px;color:var(--muted)}
 #theme {flex:1;color:var(--ink);min-height:24px}
 #account,#rail #logout {font-size:12px;color:var(--muted);padding:0 8px}
+#account {gap:4px}
 main,#sessionCanvas,#center {min-width:0;display:flex;flex-direction:column;min-height:0}
 main {position:relative;background:var(--bg);border-top-left-radius:12px;overflow:hidden}
 #body {display:flex;flex:1;min-height:0;min-width:0}
 #sessionCanvas {position:relative;flex:1;container:canvas / inline-size}
 #center,#panelTitle {flex:1}
-#conversationHeader {border-bottom:1px solid var(--seam);flex-wrap:nowrap}
+#conversationHeader {flex-wrap:nowrap}
 #sessionCanvas.home #conversationHeader {
   position:absolute;inset:0 0 auto;border:0;pointer-events:none;z-index:1
 }
@@ -121,13 +122,16 @@ main {position:relative;background:var(--bg);border-top-left-radius:12px;overflo
 #titleEditor input {flex:1;min-width:0;padding:4px 8px;background:var(--rail);font-size:14px}
 #titleEditor button {width:24px;flex:none;padding:0;color:var(--muted)}
 #sessionLocation {
-  max-width:52%;flex:none;color:var(--muted);overflow:hidden;height:18px;font-size:12px;line-height:18px
+  max-width:62%;flex:none;color:var(--muted);overflow:hidden;height:18px;font-size:12px;line-height:18px
 }
-#sessionLocation::before {content:'';width:1px;height:12px;background:var(--line);margin-inline:6px 4px;flex:none}
+#sessionLocation::before {content:'';width:1px;height:12px;background:var(--line);margin-inline:4px;flex:none}
 #sessionLocation>span {gap:4px}
 #sessionLocation .icon {width:14px;height:14px}
+#sessionLocation .laptop {width:12px;height:12px}
+.locationComputer span {max-width:150px;color:var(--ink)}
+.locationDot {width:3px;height:3px;border-radius:50%;margin-inline:2px;flex:none;background:color-mix(in srgb,var(--muted) 50%,var(--line))}
 #sessionLocation>span>span,#currentStep {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#statusLine {margin-top:1px;font-size:12px;line-height:18px;height:18px;color:var(--muted)}
+#statusLine {margin-top:1px;font-size:12px;font-weight:500;line-height:18px;height:18px;color:var(--muted)}
 #sessionStatus,#sessionStatus .status {font-size:inherit;flex:none}
 #headerTasks {min-height:18px;height:18px;white-space:nowrap;font-size:inherit;padding:0;gap:4px;color:var(--muted);flex:none}
 #headerTasks:hover {color:var(--ink);background:transparent}
@@ -163,13 +167,20 @@ main {position:relative;background:var(--bg);border-top-left-radius:12px;overflo
 }
 @container canvas (width < 531px){#headerMeter {display:none}}
 @container canvas (width < 446px){
-  #conversationHeader {padding-inline:8px;gap:4px}
-  #place {gap:6px}
   #toggleCheckout .pageName,.sharedLabel {display:none}
 }
+@container canvas (width < 366px){
+  #conversationHeader {padding-inline:8px;gap:4px}
+  #place {gap:8px}
+  #sessionLocation .locationComputer {flex:none;max-width:58%}
+  #sessionLocation .locationProject {flex-shrink:0;max-width:22%}
+  .locationComputer span {max-width:90px}
+  .locationDot {margin-inline:1px}
+  #sessionLocation {column-gap:4px}
+}
 @container canvas (width < 331px){
-  #sessionStatus .status span,#sessionLocation .icon {display:none}
-  #sessionLocation,#statusLine {column-gap:4px}
+  #sessionStatus .status span,#sessionLocation .icon:not(.laptop) {display:none}
+  #statusLine {column-gap:4px}
 }
 #sessionIntro {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:100%;padding:16px 24px 0;text-align:center;overflow-wrap:anywhere}
 #sessionIntro h1 {font-size:20px;line-height:28px;font-weight:400}

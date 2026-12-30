@@ -547,6 +547,9 @@ impl Machines {
     fn header_location(&self, card: &SessionCard) -> crate::views::session_pane::header::Location {
         let target = &self.target;
         let state = &self.state;
+        if target.project.is_empty() {
+            return crate::views::session_pane::header::Location::new(card.identity, "", []);
+        }
         let (name, identity) = state.project_details.get(&target.project).map_or(
             (card.project.as_str(), card.identity),
             |(name, identity)| (name.as_str(), *identity),
@@ -699,8 +702,10 @@ impl Machines {
                 label.into_any_element()
             }
         };
-        let location = (editing.is_none() && !self.target.project.is_empty())
-            .then(|| self.header_location(card).render(&info, w, cx));
+        let location = editing.is_none().then(|| {
+            let computer = self.session_computer(cx);
+            self.header_location(card).render(computer, &info, w, cx)
+        });
         let identity = info.identity(
             card.agent,
             location,
@@ -715,7 +720,7 @@ impl Machines {
             .flex_shrink_0()
             .items_center()
             .min_w_0()
-            .h(rpx(header::height(width, !self.target.project.is_empty())))
+            .h(rpx(header::height(width, true)))
             .px(rpx(if width < header::STATUS_MIN_WIDTH {
                 SPACE_LG
             } else {
@@ -734,30 +739,6 @@ impl Machines {
                 Shell::window_drag_area("remote-session-drag")
                     .w(rpx(CHROME_CONTROL_H))
                     .h_full(),
-            )
-            .when(
-                editing.is_none()
-                    && (self.files_open || self.target.project.is_empty())
-                    && !info.compact(),
-                |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(rpx(SPACE_SM))
-                            .min_w_0()
-                            .max_w(gpui::relative(0.22))
-                            .child(icon("laptop", ICON_SM, c::FG_DIM()).flex_shrink_0())
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(rpx(TEXT_SMALL))
-                                    .text_color(c::FG_DIM())
-                                    .child(self.state.computer.clone()),
-                            ),
-                    )
-                },
             )
             .when_some(
                 active.filter(|_| {

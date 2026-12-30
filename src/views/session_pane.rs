@@ -575,7 +575,7 @@ pub(crate) struct Pane<'a> {
     pub(crate) tool: Option<Tool>,
     pub(crate) footer: Option<AnyElement>,
     pub(crate) frame: Frame,
-    pub(crate) has_project_header: bool,
+    pub(crate) has_location_header: bool,
 }
 
 impl Pane<'_> {
@@ -592,7 +592,7 @@ impl Pane<'_> {
             tool,
             footer,
             frame,
-            has_project_header,
+            has_location_header,
         } = self;
         let dispatch: Dispatch = Rc::new(dispatch);
         let close = dispatch.clone();
@@ -609,7 +609,7 @@ impl Pane<'_> {
             .flex_shrink_0()
             .h(rpx(header::height(
                 frame.conversation_width - frame.header_inset,
-                !frame.single && has_project_header,
+                !frame.single && has_location_header,
             )))
             .pl(rpx(if frame.single {
                 SPACE_MD + frame.header_inset

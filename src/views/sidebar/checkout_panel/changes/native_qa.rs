@@ -34,7 +34,7 @@ impl Render for Scene {
                 .render_changes_reader(window, cx)
                 .expect("selected file");
             let panel = pane::Pane {
-                has_project_header: false,
+                has_location_header: false,
                 state: Some(&side.checkout_panel.home_pane),
                 nav: pane::Navigation {
                     pages: pane::Pages::Home,

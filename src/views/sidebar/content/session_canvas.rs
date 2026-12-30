@@ -452,11 +452,12 @@ impl Sidebar {
                     .track_focus(state.toggle_focus(cx))
             });
             let title = self.session_header_title(id, &task, true, None, window, cx);
-            let location = (!editing && !meta.project.is_empty()).then(|| {
-                let store = &cx.global::<SettingsState>().store;
-                super::super::session_scope::header_location(&meta, &self.snapshot, store)
-                    .render(&info, window, cx)
-            });
+            let location =
+                (!editing).then(|| {
+                    let store = &cx.global::<SettingsState>().store;
+                    super::super::session_scope::header_location(&meta, &self.snapshot, store)
+                        .render(header::LOCAL_COMPUTER.into(), &info, window, cx)
+                });
             let identity = info.identity(
                 meta.agent,
                 location,
@@ -465,7 +466,7 @@ impl Sidebar {
                 cx.listener(|this, _, w, cx| this.select_session_page(pane::Page::Session, w, cx)),
             );
             header = header
-                .h(rpx(header::height(header_width, !meta.project.is_empty())))
+                .h(rpx(header::height(header_width, true)))
                 .gap(rpx(SPACE_LG))
                 .child(
                     identity.debug_selector(move || format!("terminal-header-left-{}", id.raw())),

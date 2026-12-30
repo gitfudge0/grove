@@ -312,7 +312,7 @@ pub(super) fn hub(this: &Machines, w: &Window, cx: &Context<Machines>) -> Div {
                 .items_center()
                 .gap(rpx(SPACE_XL))
                 .mb(rpx(SPACE_LG))
-                .child(icon("monitor", ICON_LG, c::MAGENTA()))
+                .child(icon("laptop", ICON_LG, c::MAGENTA()))
                 .child(
                     div()
                         .min_w_0()

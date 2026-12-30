@@ -672,7 +672,8 @@ fn title_first_header_fixture(
     draw(cx);
     for segment in [
         "session-project-menu",
-        "session-location",
+        "session-location-project",
+        "session-location-worktree",
         "session-header-project-1",
         "session-header-project-separator-1",
         "session-header-worktree-1",
@@ -683,6 +684,7 @@ fn title_first_header_fixture(
             "No project must omit the {segment} breadcrumb"
         );
     }
+    assert!(bounds(cx, "session-location-computer").size.width > gpui::px(12.));
     let header = bounds(cx, "terminal-header-1");
     let logo = bounds(cx, "session-header-provider-mark");
     cx.update(|window, _| {

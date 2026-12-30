@@ -4,6 +4,11 @@ export function setupGit({$,el,button,panelAction,icon,call,mutate,show,diffView
   state,target,current,selectCheckout,filename}){
   const pane=$('pane')
   const close=()=>$('panel').close()
+  function locationLabel(t){
+    const row=el('p',null,'gitLocation')
+    row.append(icon('laptop'),el('span',state().computer+' · '+t.checkout))
+    return row
+  }
   function actions(...items){
     const row=el('div',null,'actions gitActions')
     row.append(...items)
@@ -51,7 +56,7 @@ export function setupGit({$,el,button,panelAction,icon,call,mutate,show,diffView
         pane.append(panelAction('refresh','Refresh checkout',checkout))
       }
     },'primary')
-    pane.append(el('p',state().computer+' · '+t.checkout),scope,error,actions(button('Cancel',back),apply))
+    pane.append(locationLabel(t),scope,error,actions(button('Cancel',back),apply))
   }
   function editor(t,label,field,op,initial='',back=checkout){
     show(label,back,'session')
@@ -167,11 +172,10 @@ export function setupGit({$,el,button,panelAction,icon,call,mutate,show,diffView
   }
   function checkout(){
     return read('Git actions',{Browse:['Changes',0]},(page,t)=>{
-      const path=el('p',state().computer+' · '+t.checkout)
       const actionsFor=(op,glyph,label)=>panelAction(glyph,label,()=>review(t,label,op,
         ['Stage','Unstage'].includes(op)?page.rows.map(([path])=>path).join('\n')+(page.next?'\n… and all remaining files':''):
           label+' on '+t.checkout))
-      pane.append(path,actions(panelAction('refresh','Refresh',checkout),
+      pane.append(locationLabel(t),actions(panelAction('refresh','Refresh',checkout),
         panelAction('list','Status',()=>read('Checkout status','Status',text=>pane.append(el('pre',text)),checkout)),
         panelAction('diff','Diff',()=>read('Working changes','Diff',text=>pane.append(diffView(text||'No changes')),checkout)),
         panelAction('history','History',()=>commits()),panelAction('list','Branches',()=>documentPage('Branches','Branches',checkout,t))))

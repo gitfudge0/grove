@@ -188,6 +188,15 @@ fn route_name(route: &str) -> &'static str {
 fn row() -> Div {
     form_actions()
 }
+fn computer_label(label: Div) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(rpx(SPACE_SM))
+        .child(icon("laptop", ICON_SM, c::FG_DIM()).flex_shrink_0())
+        .child(label.min_w_0())
+}
 pub(super) fn note(text: impl Into<String>) -> Div {
     div()
         .text_size(rpx(TEXT_BODY))
@@ -1316,11 +1325,11 @@ impl Render for Machines {
                         .child(note(branch))
                 })
                 .child(div().flex_1())
-                .child(note(if self.online {
+                .child(computer_label(note(if self.online {
                     self.state.computer.clone()
                 } else {
                     format!("{} · {}", self.state.computer, self.connection_label())
-                }));
+                })));
             if !self.target.project.is_empty()
                 && self.access == Access::Development
                 && self.online
@@ -1341,7 +1350,7 @@ impl Render for Machines {
                 } else {
                     b!("arrow-left", "Disconnect", Ui::Disconnect)
                 })
-                .child(heading(format!(
+                .child(computer_label(heading(format!(
                     "{} · {}",
                     if !self.state.computer.is_empty() {
                         &self.state.computer
@@ -1353,7 +1362,7 @@ impl Render for Machines {
                     } else {
                         self.connection_label().into()
                     }
-                )));
+                ))));
         }
         let inline_status =
             local && self.page == Page::Connect && self.alternatives && self.number.is_none();
@@ -1391,7 +1400,7 @@ impl Render for Machines {
             None
         };
         let pane = |tool| pane::Pane {
-            has_project_header: native && !self.target.project.is_empty(),
+            has_location_header: native,
             state: pane_state.as_ref(),
             nav: self.pane_navigation(),
             tool,

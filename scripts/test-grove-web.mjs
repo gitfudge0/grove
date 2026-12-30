@@ -573,10 +573,12 @@ try{
   assert(await evaluate('document.getElementById("fileViewer").hidden&&!document.querySelector("#changesPage").hidden'))
   await click('Git actions')
   await until('document.querySelector("#pane")?.innerText.includes("sample.txt")')
+  assert(await evaluate('document.querySelector("#pane .gitLocation .laptop").getBoundingClientRect().width===12'))
   if(!network){
     const staged=()=>execFileSync('git',['-C',project,'diff','--cached','--name-only'],{encoding:'utf8'}).trim()
     await click('Stage')
     await until('document.querySelector("#pane .reviewScope")?.textContent==="sample.txt"')
+    assert(await evaluate('document.querySelector("#pane .gitLocation").textContent.startsWith(document.querySelector("#host span").textContent+" · ")'))
     await capture('web-git-review')
     assert.equal(staged(),'')
     writeFileSync(join(project,'additional.txt'),'This file came later')

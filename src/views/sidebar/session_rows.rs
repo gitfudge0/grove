@@ -549,11 +549,7 @@ impl Sidebar {
                 || (meta.project.clone(), name.clone()),
                 |scope| (scope.projects.clone(), scope.shared.clone()),
             );
-            let computer = if cfg!(target_os = "macos") {
-                "This Mac"
-            } else {
-                "This computer"
-            };
+            let computer = crate::views::session_pane::header::LOCAL_COMPUTER;
             let row = self.row(
                 format!("session-{}", id.raw()),
                 format!(

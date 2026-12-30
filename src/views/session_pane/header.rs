@@ -8,16 +8,23 @@ mod location;
 pub(crate) use location::Location;
 const _: &str = count_label::LAYOUT_HASH;
 
+pub(crate) const LOCAL_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "This Mac"
+} else {
+    "This computer"
+};
+
 pub(crate) const COMPACT_WIDTH: f32 = 446.;
 pub(crate) const METER_MIN_WIDTH: f32 = 531.;
 pub(crate) const STATUS_MIN_WIDTH: f32 = 331.;
+const METADATA_WEIGHT: gpui::FontWeight = gpui::FontWeight::MEDIUM;
 const TITLE_HEIGHT: f32 = 22.;
 const TASK_LINE_HEIGHT: f32 = 18.;
 const LINE_GAP: f32 = 1.;
 pub(crate) const INLINE_MIN: f32 = 555.;
 
-pub(crate) fn height(width: f32, has_project: bool) -> f32 {
-    if has_project && width < INLINE_MIN {
+pub(crate) fn height(width: f32, has_location: bool) -> f32 {
+    if has_location && width < INLINE_MIN {
         super::HEADER_H + LINE_GAP + TASK_LINE_HEIGHT
     } else {
         super::HEADER_H
@@ -81,6 +88,7 @@ impl Header {
                         .h(rpx(TASK_LINE_HEIGHT))
                         .gap(rpx(SPACE_LG))
                         .text_size(rpx(TEXT_SMALL))
+                        .font_weight(METADATA_WEIGHT)
                         .text_color(c::FG_DIM())
                         .child(status)
                         .when_some(self.progress.as_ref(), |line, task| {

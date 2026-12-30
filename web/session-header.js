@@ -120,7 +120,7 @@ export function setupHeader({$,el,icon,projectIcon,statusLine,agents,ready,call,
     const label=(card?.title||row[1]).trim().replace(/\s+/g,' ')
     const agent=card?.agent?.toLowerCase()||'terminal'
     const status=card?.status||s.conversation?.status
-    const next=JSON.stringify([owner,info,agent,label,status,editable])
+    const next=JSON.stringify([owner,s.computer,info||row[2],agent,label,status,editable])
     if(stamp===next)return
     stamp=next
     $('providerMark').replaceChildren(icon(agent))
@@ -136,9 +136,15 @@ export function setupHeader({$,el,icon,projectIcon,statusLine,agents,ready,call,
     $('sessionIntro').lastElementChild.textContent=[info?.name,info?.cardTree].filter(Boolean).join(' · ')
     locationInfo=info
     location.replaceChildren()
-    location.hidden=!info
+    location.hidden=!s.computer&&!info
+    location.setAttribute('aria-label',[s.computer,info?.description||row[2]].filter(Boolean).join(' · '))
+    if(s.computer){
+      const computer=el('span',null,'locationComputer')
+      computer.append(icon('laptop'),el('span',s.computer))
+      location.append(computer)
+      if(info)location.append(el('span',null,'locationDot'))
+    }
     if(info){
-      location.setAttribute('aria-label',info.description)
       const project=el('span',null,'locationProject')
       project.append(projectIcon(info.identity),el('span',info.name))
       location.append(project)

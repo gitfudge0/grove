@@ -1490,24 +1490,31 @@ async function testHeaderTasks({send,evaluate,capture}){
   const tick=()=>evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
   const press=(key,code)=>send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,text:key==='Enter'?'\r':'',windowsVirtualKeyCode:code})
   let revision=80
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]})
   for(const provider of ['codex','claude']){
-    const publish=async(status,count=3)=>{
+    const publish=async(status,count=5,computer='Studio Mac',project=true)=>{
       await evaluate(`(()=>{
         const m=structuredClone(sessionFixture)
         const s=m.response.State,c=s.conversation
+        s.computer=${JSON.stringify(computer)}
+        const row=s.sessions.find(([id])=>id===s.selected)
+        row[2]='/grove'
+        row[3]=${project}?row[2]:''
         c.status='${status}'
         c.revision=${revision++}
         c.provider='${provider}'
         const card=s.session_cards[s.selected]
-        card.agent=c.provider
-        card.status=c.status
+        Object.assign(card,{agent:c.provider,status:c.status,title:'Restart Grove and restore service',
+          project:'grove',identity:{color:4,symbol:0}})
         const plan=Array.from({length:${count}},(_,i)=>({
-          step:['Save outgoing draft','Restore attachments and cursor','Run regression tests'][i]||'Verify '+('x'.repeat(160)),
-          status:c.status==='Done'||i===0?'completed':i===1?'in_progress':'pending',
-          activeForm:i===1?'Restoring attachments and cursor':''
+          step:['Review logs','Restart Grove','Checking service health','Verify connections','Check logs'][i]||'Verify '+('x'.repeat(160)),
+          status:c.status==='Done'||i<2?'completed':i===2?'in_progress':'pending',
+          activeForm:i===2?'Checking the service':''
         }))
-        c.items.push({type:'plan',plan,explanation:'Keep each conversation draft separate.'})
-        card.tasks=plan.length?[c.status==='Done'?plan.length:1,plan.length]:null
+        c.items=[{type:'userMessage',text:'Restart Grove and verify that the service is healthy.'},
+          {type:'plan',plan,explanation:'Check service health and connections after restarting Grove.'}]
+        c.periods=[[0,c.status==='Working'?null:c.items.length]]
+        card.tasks=plan.length?[c.status==='Done'?plan.length:2,plan.length]:null
         testLink.onmessage({data:JSON.stringify(m)})
       })()`)
       await tick()
@@ -1518,10 +1525,33 @@ async function testHeaderTasks({send,evaluate,capture}){
       return [q('#paneHeading').textContent,q('#headerTasks').hidden,q('#headerMeter').childElementCount,
         q('#currentStep').textContent,q('#sessionTasks .task-phase').textContent,
         q('#sessionLocation').parentElement.id,q('#sessionTasks .tasks').open]
-    })()`),['Session',true,3,'Restore attachments and cursor','Restoring attachments and cursor','statusLine',true])
+    })()`),['Session',true,5,'Checking service health','Checking the service','statusLine',true])
+    assert.deepEqual(await evaluate(`(()=>{
+      const q=s=>document.querySelector(s),location=q('#sessionLocation')
+      return [location.ariaLabel,location.firstElementChild.textContent,
+        location.querySelector('.locationDot').offsetWidth,location.querySelector('button,[tabindex]')===null,
+        ...['#sessionLocation','#host','#account','#sessions .session'].map(s=>getComputedStyle(q(s+' .laptop')).width)]
+    })()`),['Studio Mac · grove / Main checkout','Studio Mac',3,true,'12px','12px','12px','12px'])
+    await capture('web-machine-meter-'+provider)
     await evaluate('document.querySelector("#sessionTab").focus()')
     await press('ArrowDown',40)
     assert(await evaluate('document.activeElement.id==="changesTab"&&!document.querySelector("#headerTasks").hidden'))
+    await publish('Working',5,'This computer')
+    assert(await evaluate('document.querySelector(".locationComputer").textContent==="This computer"&&document.querySelector("#headerTasks").textContent==="2/5"'))
+    await capture('web-machine-count-'+provider)
+    await publish('Working')
+    // 260px sidebar, 400px conversation and 336px right pane.
+    await resize(996,768)
+    await tick()
+    assert(await evaluate(`(()=>{
+      const q=s=>document.querySelector(s)
+      return q('#conversationHeader').offsetHeight===75&&q('#headerTasks').offsetWidth>0&&
+        q('#sessionLocation').getBoundingClientRect().bottom<=q('#headerTasks').getBoundingClientRect().top&&
+        [...document.querySelectorAll('#sessionLocation>span>span,#currentStep')].every(n=>n.scrollWidth<=n.clientWidth+1)
+    })()`))
+    await capture('web-machine-narrow-'+provider)
+    await resize(1360,860)
+    await tick()
     await evaluate(`(()=>{
       if(testLink.reply.Repository)testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response:{Repository:[JSON.stringify({rows:[],text:'[]'}),'',[]]}})})
       document.querySelector('#headerTasks').focus()
@@ -1533,10 +1563,18 @@ async function testHeaderTasks({send,evaluate,capture}){
     await publish('Waiting')
     assert(await evaluate('document.querySelector("#sessionTasks .status-attention")&&document.querySelector("#sessionTasks .task-phase").textContent==="Waiting for you"'))
     await evaluate('document.querySelector("#paneHide").click()')
-    assert(await evaluate('document.activeElement.id==="toggleCheckout"&&document.querySelector("#toggleCheckout").textContent==="1/3"'))
+    assert(await evaluate('document.activeElement.id==="toggleCheckout"&&document.querySelector("#toggleCheckout").textContent==="2/5"'))
     await evaluate('document.querySelector("#toggleCheckout").click()')
     await resize(320,568)
     await tick()
+    assert(await evaluate(`(()=>{
+      const q=s=>document.querySelector(s)
+      const host=q('.locationComputer span')
+      return host.scrollWidth<=host.clientWidth&&q('#sessionLocation .laptop').getBoundingClientRect().width===12&&
+        q('#sessionLocation').getBoundingClientRect().bottom<=q('#sessionStatus').getBoundingClientRect().top&&
+        q('#toggleCheckout').textContent==='2/5'
+    })()`))
+    await capture('mobile-machine-count-'+provider)
     await send('Emulation.setTouchEmulationEnabled',{enabled:true})
     const point=await evaluate('(()=>{const r=document.getElementById("toggleCheckout").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
@@ -1571,9 +1609,15 @@ async function testHeaderTasks({send,evaluate,capture}){
     await tick()
     await publish('Idle',0)
     assert(await evaluate('document.getElementById("headerTasks").hidden&&document.getElementById("headerMeter").hidden&&!document.querySelector("#sessionTasks .tasks")'))
+    await publish('Idle',0,'Studio Mac',false)
+    assert(await evaluate(`(()=>{
+      const location=document.getElementById('sessionLocation')
+      return !location.hidden&&location.childElementCount===1&&location.textContent==='Studio Mac'&&location.ariaLabel==='Studio Mac · /grove'
+    })()`))
     await evaluate('testLink.onmessage({data:JSON.stringify(sessionFixture)})')
-    console.log('PASS '+provider+' task rail, progress, focus, touch, streaming and disclosure bounds')
+    console.log('PASS '+provider+' machine labels, task rail, progress, focus, touch, streaming and disclosure bounds')
   }
+  await send('Emulation.setEmulatedMedia',{features:[]})
 }
 
 async function testReviewTray({send,evaluate,capture}){
