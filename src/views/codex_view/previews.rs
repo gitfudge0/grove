@@ -43,13 +43,41 @@ impl State {
         }
     }
 
-    pub(super) fn retain(&mut self, state: &codex::Snapshot, cx: &App) {
+    pub(super) fn retain(
+        &mut self,
+        previous: Option<&codex::Snapshot>,
+        state: &codex::Snapshot,
+        cx: &App,
+    ) {
+        let same_session = previous.is_some_and(|old| {
+            old.saved.key == state.saved.key
+                && old.saved.cwd == state.saved.cwd
+                && old.saved.thread_id == state.saved.thread_id
+                && old.saved.provider == state.saved.provider
+        });
         self.messages.retain(|i, m| {
-            state
-                .saved
-                .items
-                .get(*i)
-                .is_some_and(|item| std::ptr::eq(item.as_ref(), m.item.as_ref()))
+            let Some(item) = state.saved.items.get(*i).filter(|_| same_session) else {
+                return false;
+            };
+            if std::ptr::eq(item.as_ref(), m.item.as_ref()) {
+                return true;
+            }
+            // Local captures belong to the reply even as prose and hidden review
+            // metadata stream in. Remote tokens are scoped to the entire row.
+            if self.remote.is_some()
+                || item["type"] != "agentMessage"
+                || !item["id"].is_string()
+                || item["id"] != m.item["id"]
+                || item["groveTurnId"] != m.item["groveTurnId"]
+                || item["grovePreviews"] != m.item["grovePreviews"]
+                || !item["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with(m.input.as_ref()))
+            {
+                return false;
+            }
+            m.item = item.clone();
+            true
         });
         if self.viewer.as_ref().is_some_and(|viewer| {
             let group = &viewer.read(cx).gallery;
@@ -124,6 +152,23 @@ impl State {
             }
             text.push_str("\n\n");
             pos = end;
+            // Rebuild Markdown offsets for new prose without restarting image loads.
+            if let Some(group) = self
+                .messages
+                .get(&index)
+                .and_then(|m| m.groups.get(groups.len()))
+                .filter(|group| {
+                    group
+                        .read(cx)
+                        .slots
+                        .iter()
+                        .map(|s| (s.ordinal, &s.spec))
+                        .eq(range.clone().map(|i| (i, &all[i])))
+                })
+            {
+                groups.push(group.clone());
+                continue;
+            }
             let gallery = cx.new(|cx| Gallery {
                 owner: owner.clone(),
                 index,
@@ -629,19 +674,30 @@ mod tests {
     fn codex_and_claude_inline_previews_keep_draft_and_position(cx: &mut gpui::TestAppContext) {
         for provider in [codex::Provider::Codex, codex::Provider::Claude] {
             let (view, cx, _, _) = fixture(cx);
-            cx.update(|w,cx|{
-                cx.set_reduce_motion(true);
-                view.update(cx,|view,cx|{
-                    view.session.update(cx,|session,cx|{
-                        let mut state=snapshot();
-                        state.saved.provider=provider;
-                        state.saved.items.push(serde_json::json!({"id":"answer","type":"agentMessage","text":"Two designs\n![Before](missing-1.png)\n\n[![After](missing-2.png)](trails.html)\nKeep reading."}));
-                        session.state=state.into();
-                        cx.notify();
+            let set_reply = |cx: &mut gpui::VisualTestContext, id: &str, suffix: &str| {
+                cx.update(|_, cx| {
+                    view.update(cx, |view, cx| {
+                        view.session.update(cx, |session, cx| {
+                            let mut state = snapshot();
+                            state.saved.provider = provider;
+                            state.saved.items.push(serde_json::json!({
+                                "id":id,"type":"agentMessage",
+                                "text":format!("Two designs\n![Before](missing-1.png)\n\n[![After](missing-2.png)](trails.html)\n{suffix}")
+                            }));
+                            session.state = state.into();
+                            cx.notify();
+                        });
                     });
-                    view.input.update(cx,|input,cx|input.set_value("Keep this draft",w,cx));
+                });
+            };
+            cx.update(|w, cx| {
+                cx.set_reduce_motion(true);
+                view.update(cx, |view, cx| {
+                    view.input
+                        .update(cx, |input, cx| input.set_value("Keep this draft", w, cx));
                 });
             });
+            set_reply(cx, "answer", "Keep reading.");
             for _ in 0..6 {
                 draw(cx)
             }
@@ -675,6 +731,24 @@ mod tests {
                 .debug_bounds("agent-preview-image-1")
                 .expect("Second image");
             assert!(first.size.height > gpui::px(10.) && second.left() >= first.right());
+            // Streaming replaces the transcript item, including when only hidden
+            // metadata changes. A loaded preview must never shrink back to a label.
+            for suffix in [
+                "Keep reading.",
+                "Keep reading. More text.",
+                "Keep reading. More text.\n\n<grove-review-summary>Done</grove-review-summary>",
+            ] {
+                set_reply(cx, "answer", suffix);
+                for _ in 0..3 {
+                    draw(cx);
+                    assert_eq!(
+                        cx.debug_bounds("agent-preview-image-0")
+                            .map(|b| b.size.height),
+                        Some(first.size.height),
+                        "preview collapsed for {provider:?} after {suffix}"
+                    );
+                }
+            }
             let before = view.read_with(cx, |v, _| v.scroll.offset());
             cx.simulate_click(first.center(), gpui::Modifiers::default());
             draw(cx);
@@ -688,6 +762,12 @@ mod tests {
                 assert_eq!(v.scroll.offset(), before);
                 assert_eq!(v.input.read(cx).value().as_ref(), "Keep this draft");
             });
+            // Reusing the row index and image paths in another reply is not a cache hit.
+            set_reply(cx, "replacement", "Keep reading. More text.");
+            for _ in 0..3 {
+                draw(cx);
+            }
+            assert!(cx.debug_bounds("agent-preview-image-0").is_none());
         }
     }
 }

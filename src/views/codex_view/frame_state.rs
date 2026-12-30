@@ -280,7 +280,11 @@ impl CodexView {
                     optimistic_items,
                     self.transcript_cache.as_deref(),
                 ));
-                self.agent_previews.retain(&cache.state, cx);
+                self.agent_previews.retain(
+                    self.transcript_cache.as_ref().map(|old| old.state.as_ref()),
+                    &cache.state,
+                    cx,
+                );
                 self.transcript_previews.retain(|(index, _), (source, _)| {
                     cache
                         .state
