@@ -160,11 +160,23 @@ function motion(svg){
   image.setAttribute('height',688)
   worker.append(image)
   svg.append(worker)
+  const trees=Array.from(svg.querySelectorAll('.pine'),el=>({el,x:+el.dataset.x,base:+el.dataset.base}))
+  let lastPose
   const fly=flights(svg.querySelector('#flight')),visit=encounters(svg.querySelector('#visitor'))
   return (t,minute,moving)=>{
     const n=moving?Math.floor(t*20)%80:0
     image.setAttribute('x',-184*(n%10))
     image.setAttribute('y',-86*Math.floor(n/10))
+    // Match the native four-second cycle. Only x changes, by zero at the root.
+    const pose=moving?Math.floor(t*4)%16:0
+    if(pose!==lastPose){
+      const phase=pose*Math.PI/8
+      for(const {el,x,base} of trees){
+        const shear=.07*Math.sin(phase-x*.014)+.025*Math.sin(2*phase-x*.027)
+        el.setAttribute('transform',`matrix(1 0 ${shear} 1 ${-shear*base} 0)`)
+      }
+      lastPose=pose
+    }
     fly(t,minute,moving)
     visit(t,minute,moving)
   }

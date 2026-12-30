@@ -213,7 +213,8 @@ async function checkRidgeMotion(){
         scan:+scene.getElementById('beam').getAttribute('opacity'),
         trees:Array.from(scene.querySelectorAll('.pine'),pine=>{
           const {a,b,c,d,e,f}=pine.getCTM()
-          return [a,b,c,d,e,f]
+          const x=+pine.dataset.x,base=+pine.dataset.base,top=pine.getBBox().y
+          return {rootX:a*x+c*base+e,rootY:b*x+d*base+f,tipX:a*x+c*top+e,tipY:b*x+d*top+f,width:a}
         }),
         frame:[frame.x.baseVal.value,frame.y.baseVal.value]
       }
@@ -230,7 +231,6 @@ async function checkRidgeMotion(){
   const night=await sample(2,63)
   assert(night.visitor&&night.scan===1&&night.visible)
   assert.equal(day.trees.length,41)
-  assert.deepEqual(night.trees,day.trees)
   assert.notDeepEqual(day.frame,night.frame)
   await capture('web-campfire-visitor')
   assert(!(await sample(2,66)).visitor)
@@ -239,6 +239,20 @@ async function checkRidgeMotion(){
   assert(later.flying==='bat'&&later.visible&&!later.visitor)
   await capture('web-campfire-bats')
   assert(!(await sample(4,120)).visitor)
+  const moving=new Set()
+  for(let i=0;i<16;i++){
+    const {trees}=await sample(14,124+i/4)
+    assert.equal(trees.length,41)
+    trees.forEach((tree,j)=>{
+      const start=day.trees[j]
+      for(const key of ['rootX','rootY','tipY','width']){
+        assert(Math.abs(tree[key]-start[key])<.001, 'Pine '+j+' changed '+key+' at pose '+i)
+      }
+      if(Math.abs(tree.tipX-start.tipX)>.1)moving.add(j)
+    })
+  }
+  assert.equal(moving.size,41)
+  console.log('PASS all 41 crowns sway with fixed roots and heights throughout 16 poses')
 }
 async function capture(name){
   if(!process.env.GROVE_CAPTURE_DIR)return

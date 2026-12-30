@@ -11,6 +11,7 @@ const CANVAS_HEIGHT: f32 = HEIGHT + 38.;
 const BLEED: f32 = 130.;
 const CANVAS: f32 = WIDTH + 2. * BLEED;
 const SCALE: f32 = 2.;
+const WIND_FRAMES: usize = 16;
 const SVG: &str = include_str!("../../../assets/campfire/scene.svg");
 
 struct Sprite {
@@ -22,7 +23,13 @@ struct Sprite {
 }
 impl Sprite {
     fn raster(node: &usvg::Node) -> Option<Self> {
-        let b = node.abs_layer_bounding_box()?;
+        Self::raster_in(node, node.abs_layer_bounding_box()?)
+    }
+
+    fn raster_in(node: &usvg::Node, b: tiny_skia::NonZeroRect) -> Option<Self> {
+        // render_node subtracts the current content bounds. Offset that translation
+        // so every pose uses the same scene origin, even as the outer tips move.
+        let content = node.abs_layer_bounding_box()?;
         let (w, h) = (
             (b.width() * SCALE).ceil() as u32,
             (b.height() * SCALE).ceil() as u32,
@@ -30,7 +37,8 @@ impl Sprite {
         let mut bitmap = tiny_skia::Pixmap::new(w, h)?;
         resvg::render_node(
             node,
-            tiny_skia::Transform::from_scale(SCALE, SCALE),
+            tiny_skia::Transform::from_scale(SCALE, SCALE)
+                .pre_translate(content.x() - b.x(), content.y() - b.y()),
             &mut bitmap.as_mut(),
         )?;
         let mut pixels = image::RgbaImage::new(w, h);
@@ -72,10 +80,10 @@ const LAYERS: &[&str] = &[
     "aura",
     "saucer",
     "portholes",
-    "forest",
 ];
 pub(super) struct Artwork {
     layers: HashMap<&'static str, Sprite>,
+    forest: Vec<Sprite>,
     worker: Vec<Sprite>,
 }
 
@@ -109,10 +117,42 @@ fn worker_frames() -> Vec<Sprite> {
         .collect()
 }
 
+// A horizontal shear displaces each row in proportion to its distance from
+// the root. Keep the same traveling wind and four-second cycle in campfire.js.
+fn wind(x: f32, phase: f32) -> f32 {
+    0.07 * (phase - x * 0.014).sin() + 0.025 * (2. * phase - x * 0.027).sin()
+}
+
+fn sway(source: &str, phase: f32) -> String {
+    let mut out = String::with_capacity(source.len());
+    for line in source.lines() {
+        if let Some(tree) = line.split_once("data-x=\"").map(|(_, s)| s) {
+            let number = |s: &str| s.split('"').next()?.parse::<f32>().ok();
+            if let (Some(x), Some(b)) = (
+                number(tree),
+                tree.split_once("data-base=\"").and_then(|(_, s)| number(s)),
+            ) {
+                let shear = wind(x, phase);
+                out.push_str(&line.replace(
+                    "<path class=\"pine\"",
+                    &format!(
+                        r#"<path transform="matrix(1 0 {shear} 1 {} 0)""#,
+                        -shear * b
+                    ),
+                ));
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 impl Artwork {
     pub(super) fn new(moment: &Moment) -> Self {
         let mut art = Self {
             layers: HashMap::new(),
+            forest: Vec::new(),
             worker: worker_frames(),
         };
         art.paint(moment);
@@ -180,6 +220,27 @@ impl Artwork {
                 }
             }
         }
+        if let Some((head, forest)) = source.split_once("<g id=\"forest\"") {
+            let defs = head.split_once("</defs>").map_or("", |(defs, _)| defs);
+            // Match the fixed groveDepth mask in scene.svg.
+            let Some(bounds) = tiny_skia::NonZeroRect::from_xywh(0., -60., WIDTH, 145.) else {
+                return;
+            };
+            for i in 0..WIND_FRAMES {
+                let xml = format!(
+                    "{defs}</defs><g id=\"forest\"{}",
+                    sway(forest, TAU * i as f32 / WIND_FRAMES as f32)
+                );
+                if let Ok(tree) = usvg::Tree::from_str(&xml, &options) {
+                    if let Some(sp) = tree
+                        .node_by_id("forest")
+                        .and_then(|node| Sprite::raster_in(node, bounds))
+                    {
+                        self.forest.push(sp);
+                    }
+                }
+            }
+        }
     }
 
     pub(super) fn refresh(&mut self, moment: &Moment, cx: &mut App) {
@@ -187,7 +248,12 @@ impl Artwork {
         self.paint(moment);
     }
     fn release_sky(&mut self, cx: &mut App) {
-        for (_, sp) in self.layers.drain() {
+        for sp in self
+            .layers
+            .drain()
+            .map(|(_, sp)| sp)
+            .chain(self.forest.drain(..))
+        {
             cx.drop_image(sp.image, None);
         }
     }
@@ -254,7 +320,15 @@ impl Artwork {
         if let Some(flights) = flights {
             flights.draw(t, sky.local_minute, &mut add);
         }
-        add("forest", 0., 0., 1., 1.);
+        if !self.forest.is_empty() {
+            place(
+                &self.forest[(t * WIND_FRAMES as f32 / 4.) as usize % self.forest.len()],
+                0.,
+                0.,
+                1.,
+                1.,
+            );
+        }
         if let Some(sp) = self.worker.get((t * 20.) as usize % 80) {
             place(sp, 0., 0., 1., 1.);
         }
@@ -303,6 +377,24 @@ mod tests {
             colors: crate::theme::campfire::palette(sky.sun_altitude as f32, sky.rising),
         });
         assert_eq!(artwork.worker.len(), 80);
+        assert_eq!(artwork.forest.len(), WIND_FRAMES);
+        let vertical_extent = |pose: &Sprite| {
+            let pixels = pose.image.as_bytes(0).unwrap();
+            let row_bytes = (pose.w * SCALE) as usize * 4;
+            let visible = |row: &[u8]| row.chunks_exact(4).any(|p| p[3] > 0);
+            let rows = pixels.chunks_exact(row_bytes);
+            (rows.clone().position(visible), rows.rev().position(visible))
+        };
+        let extent = vertical_extent(&artwork.forest[0]);
+        assert!(extent.0.is_some());
+        for pose in &artwork.forest {
+            assert_eq!(vertical_extent(pose), extent);
+            assert_eq!((pose.x, pose.y, pose.w, pose.h), (0., -60., WIDTH, 145.));
+        }
+        assert_ne!(
+            artwork.forest[0].image.as_bytes(0),
+            artwork.forest[WIND_FRAMES / 4].image.as_bytes(0)
+        );
         assert_ne!(
             artwork.worker[0].image.as_bytes(0),
             artwork.worker[5].image.as_bytes(0)
