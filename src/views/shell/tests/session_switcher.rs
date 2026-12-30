@@ -609,6 +609,103 @@ fn global_search_disambiguates_duplicate_titles_and_opens_exact_session(
     });
 }
 
+fn add_progress_sessions(shell: &gpui::Entity<Shell>, cx: &mut App) {
+    use grove_core::provider::{Provider, SavedSession, Snapshot};
+    use serde_json::json;
+    let registry = shell.read(cx).runtime.read(cx).registry.clone();
+    let examples = [
+        (Provider::Claude, "Describe changes", 2, 5, ""),
+        (
+            Provider::Claude,
+            "Project messaging redesign",
+            5,
+            5,
+            "I updated the messaging walkthrough to explain how to move a conversation to another project. The new lookup passed all ten tests with sample data.",
+        ),
+        (
+            Provider::Codex,
+            "Archived conversation display changes",
+            3,
+            3,
+            "Planned a follow-up so the conversation list shows the project and checkout where each archived session started.",
+        ),
+    ];
+    for (provider, title, done, total, summary) in examples {
+        let project = "navigation";
+        let path = "/grove-shell-navigation-test";
+        let mut saved = SavedSession::empty(title.into(), provider, project.into(), path.into());
+        saved.thread_id = Some(title.into());
+        let mut state = Snapshot::new(saved);
+        state.apply(
+            &json!({"method":"turn/started","params":{"threadId":title,"turn":{"id":"first"}}}),
+        );
+        let plan: Vec<_> = (0..total)
+            .map(|i| {
+                let status = if i < done { "completed" } else { "pending" };
+                json!({"step":format!("Step {i}"),"status":status})
+            })
+            .collect();
+        state.saved.items.push(json!({"type":"plan","plan":plan}));
+        if !summary.is_empty() {
+            let text = format!("<grove-review-summary>{summary}</grove-review-summary>");
+            let item = json!({"id":"reply","type":"agentMessage","text":text});
+            state
+                .apply(&json!({"method":"item/completed","params":{"threadId":title,"item":item}}));
+            state.apply(&json!({
+                "method":"turn/completed",
+                "params":{"threadId":title,"turn":{"id":"first","status":"completed"}}
+            }));
+        }
+        let (handle, _actions) = grove_core::codex::Handle::channel();
+        let (_updates, receive) = std::sync::mpsc::channel();
+        let session = cx.new(|cx| {
+            crate::entities::codex_session::CodexSession::from_connection(
+                state,
+                grove_core::codex::Connection {
+                    handle: handle.clone(),
+                    updates: receive.into(),
+                },
+                cx,
+            )
+        });
+        registry.update(cx, |registry, cx| {
+            let id = registry.insert_meta(project.into(), path.into(), provider.agent());
+            registry.attach_codex(id, session, handle);
+            registry.set_restored_title(id, Some(title.into()));
+            cx.notify();
+        });
+    }
+}
+
+#[gpui::test]
+fn switcher_selection_keeps_long_updates_and_task_counts_on_one_line(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.update(|_, cx| add_progress_sessions(&shell, cx));
+    draw(cx);
+    cx.update(|w, cx| w.dispatch_action(Box::new(k::SwitchSession), cx));
+    draw(cx);
+    let heights = |cx: &mut gpui::VisualTestContext| {
+        [
+            "session-switcher-row-0",
+            "session-switcher-row-1",
+            "session-switcher-row-2",
+        ]
+        .map(|row| cx.debug_bounds(row).unwrap().size.height)
+    };
+    for meter in ["session-tasks-0", "session-tasks-1", "session-tasks-2"] {
+        assert!(cx.debug_bounds(meter).is_some(), "missing {meter}");
+    }
+    let before = heights(cx);
+    for _ in 0..2 {
+        cx.simulate_keystrokes("down");
+        draw(cx);
+        assert_eq!(heights(cx), before);
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires macOS Metal renderer; captures the switcher and owning shell"]
@@ -629,19 +726,21 @@ fn capture_workspace_switcher_states() {
         .join(".grove-artifacts/switcher-native/activity");
     fs_err::create_dir_all(&output).unwrap();
     let initial_store = cx.update(|cx| cx.global::<crate::settings::SettingsState>().store.clone());
-    for (width, height) in [(1040., 740.), (400., 520.), (640., 540.)] {
+    for (width, height, zoom, progress) in [
+        (1080., 760., 1.1, true),
+        (390., 620., 1., true),
+        (1040., 740., 1., false),
+        (400., 520., 1., false),
+        (640., 540., 1.25, false),
+    ] {
         cx.update(|cx| {
-            assert!(grove_core::theme::set_by_name(if width == 400. {
+            assert!(grove_core::theme::set_by_name(if width <= 400. {
                 "grove-light"
             } else {
                 "grove-dark"
             }));
             c::sync_component_theme(cx);
-            cx.set_global(crate::zoom::ZoomState::new(if width == 640. {
-                1.25
-            } else {
-                1.0
-            }));
+            cx.set_global(crate::zoom::ZoomState::new(zoom));
         });
         cx.update(|cx| {
             cx.global_mut::<crate::settings::SettingsState>().store = initial_store.clone();
@@ -652,19 +751,23 @@ fn capture_workspace_switcher_states() {
                 gpui::size(gpui::px(width), gpui::px(height)),
                 |window, cx| {
                     let view = cx.new(|cx| Shell::new(window, cx));
-                    let [local, remote] = add_duplicate_sessions(&view, cx);
-                    let runtime = view.read(cx).runtime.clone();
-                    runtime.read(cx).activity.clone().update(cx, |store, _| {
-                        store.set_state_for_test(local, ActivityState::WaitingForInput);
-                        store.set_state_for_test(remote, ActivityState::Done);
-                    });
-                    let workspaces = &mut cx
-                        .global_mut::<crate::settings::SettingsState>()
-                        .store
-                        .workspaces;
-                    workspaces.create("Mobile").unwrap();
-                    workspaces.create("Infrastructure previews").unwrap();
-                    workspaces.select(1);
+                    if progress {
+                        add_progress_sessions(&view, cx);
+                    } else {
+                        let [local, remote] = add_duplicate_sessions(&view, cx);
+                        let runtime = view.read(cx).runtime.clone();
+                        runtime.read(cx).activity.clone().update(cx, |store, _| {
+                            store.set_state_for_test(local, ActivityState::WaitingForInput);
+                            store.set_state_for_test(remote, ActivityState::Done);
+                        });
+                        let workspaces = &mut cx
+                            .global_mut::<crate::settings::SettingsState>()
+                            .store
+                            .workspaces;
+                        workspaces.create("Mobile").unwrap();
+                        workspaces.create("Infrastructure previews").unwrap();
+                        workspaces.select(1);
+                    }
                     shell = Some(view.clone());
                     cx.new(|cx| {
                         gpui_component::Root::new(view, window, cx)
@@ -675,7 +778,28 @@ fn capture_workspace_switcher_states() {
             )
             .unwrap();
         let shell = shell.unwrap();
-        for state in ["open", "preview", "search", "workspace", "session"] {
+        let states: &[_] = if progress {
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let runtime = shell.read(cx).runtime.read(cx);
+                let ids: Vec<_> = runtime
+                    .registry
+                    .read(cx)
+                    .all()
+                    .iter()
+                    .map(|m| m.id)
+                    .collect();
+                runtime.activity.clone().update(cx, |activity, cx| {
+                    for id in ids {
+                        activity.acknowledge(id, cx);
+                    }
+                });
+            });
+            &["open", "session"]
+        } else {
+            &["open", "preview", "search", "workspace", "session"]
+        };
+        for &state in states {
             cx.update_window(window.into(), |_, window, cx| {
                 shell.update(cx, |shell, cx| match state {
                     "open" => shell.open_switcher(window, cx),

@@ -44,6 +44,7 @@ mod session_scope;
 mod side_chat;
 mod state_sync;
 mod task_glance;
+pub(in crate::views) use task_glance::switcher_progress;
 mod title_edit;
 mod usage;
 mod workspace_artifacts;

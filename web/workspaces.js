@@ -16,7 +16,10 @@ function unread({peer,state},id){
   return completion?seen.get(sessionKey(peer,state,id))!==JSON.stringify(completion):
     state.session_cards[id]?.status==='Review · unread'
 }
-const groupNames=['Needs you','Unread updates','Working','For review','Ready']
+const groups=[
+  ['Needs you','switchNeeds'],['Unread updates','switchUnread'],['Working','switchWorking'],
+  ['For review','switchReview'],['Ready','switchReady']
+]
 const group=({card:{status},fresh})=>needs(status)?0:fresh?1:sections[1][1].includes(status)?3:
   sections[2][1].includes(status)||status==='Running'?2:4
 
@@ -140,14 +143,9 @@ export function workspaceSwitcher({button,el,icon,statusLine,projectIcon,handle,
     meta.append(icon(card.agent?.toLowerCase()||'terminal'))
     row.className='switchSession'
     if(card.status==='Needs you')row.classList.add('attention')
-    row.setAttribute('aria-label',[title,card.agent,nameOf(grant),info?.description,card.status,fresh&&'Unread',detail].filter(Boolean).join(' · '))
-    const status=statusLine({status:card.status})
-    if(fresh){
-      const text=card.status==='Plan ready'?'Unread · Plan ready':'Unread'
-      status.replaceChildren(icon('status-dot'),el('span',text))
-    }
+    row.setAttribute('aria-label',[title,card.agent,nameOf(grant),info?.description,card.status,fresh&&'Unread',card.tasks&&card.tasks.join(' of ')+' tasks complete',detail].filter(Boolean).join(' · '))
     const footer=el('span',null,'switchState')
-    footer.append(status)
+    footer.append(statusLine(card,fresh))
     if(detail)footer.append(field(detail,'switchMessage'))
     row.append(meta,field(title,'switchTitle'),footer)
     return row
@@ -192,14 +190,14 @@ export function workspaceSwitcher({button,el,icon,statusLine,projectIcon,handle,
     })
     const restoreNew=list.querySelector('.newSession:focus')
     list.replaceChildren()
-    function section(label,rows){
+    function section(label,rows,tone){
       if(!rows.length)return
-      if(label)list.append(el('small',label))
+      if(label)list.append(el('small',label,tone))
       list.append(...rows)
     }
     section('Workspaces',workspaceRows)
     if(term||filter)section(filter?'':'Sessions',sets[filter].map(s=>sessionRow(s,term)))
-    else groupNames.forEach((label,i)=>section(label,sessions.filter(s=>group(s)===i).map(s=>sessionRow(s,term))))
+    else groups.forEach(([label,tone],i)=>section(label,sessions.filter(s=>group(s)===i).map(s=>sessionRow(s,term)),tone))
     const pending=grants.filter(g=>!g.state&&!g.failed&&(!preview||g.peer===preview))
     if(!browse&&pending.length)list.append(el('small','Loading sessions…'))
     if(!browse&&grants.some(g=>g.failed&&(!preview||g.peer===preview)))

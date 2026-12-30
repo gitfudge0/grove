@@ -194,12 +194,12 @@ export async function testLayout({send,evaluate,capture,until}) {
     const state=message.response.State
     const id=state.selected
     const card=state.session_cards[id]
-    Object.assign(card,{project:'Grove',branch:'drafts',title:'Restore unsent messages',agent:'Codex',status:'Done'})
+    Object.assign(card,{project:'Grove',branch:'drafts',title:'Restore unsent messages',agent:'Codex',status:'Done',tasks:[5,5]})
     state.sessions.push([id+1,'Filter archived sessions','/Grove/search','/Grove'])
-    state.session_cards[id+1]={...card,title:'Filter archived sessions',branch:'search',agent:'Claude'}
+    state.session_cards[id+1]={...card,title:'Filter archived sessions',branch:'search',agent:'Claude',tasks:[2,5]}
     state.switcher_updates={
       [id]:{completion:[0,1],preview:'Saved the draft'},
-      [id+1]:{completion:[0,2],preview:'Review the archive filters'}
+      [id+1]:{completion:[0,2],preview:'Review the archive filters. '.repeat(8)}
     }
     state.workspace_identity='layout-fixture'
     state.computer='Office Mac'
@@ -228,12 +228,25 @@ export async function testLayout({send,evaluate,capture,until}) {
   assert.equal(await evaluate('document.querySelector(".prose strong").textContent'),'All 12 tests passed.')
   // The selected Codex session is seen. Previewing Claude must leave it unread.
   await evaluate('document.getElementById("workspaceButton").click()')
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#switchResults .sessionTasks"),el=>el.textContent)'),['2/5','5/5'])
+  assert(await evaluate('document.querySelector("#closeSwitcher .icon").getBoundingClientRect().width===20'))
+  await capture('switcher-progress')
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+  assert(await evaluate(`Array.from(document.querySelectorAll('#switchResults .switchState')).every(line=>
+    line.scrollWidth<=line.clientWidth&&line.querySelector('.switchMessage').clientHeight===16)`))
+  await capture('switcher-progress-phone')
+  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
   await evaluate('document.querySelector("#switchFilters button:last-of-type").click()')
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#switchResults .switchTitle"),el=>el.textContent)'),['Filter archived sessions'])
   await evaluate('document.getElementById("switchScope").click()')
   await evaluate('document.querySelector("#switchResults [data-peer]").click()')
-  assert.equal(await evaluate('document.querySelector("#switchResults .switchMessage").textContent'),'Review the archive filters')
-  assert.equal(await evaluate('document.querySelector("#switchResults .status").textContent'),'Unread')
+  assert(await evaluate(`(()=>{
+    const row=document.querySelector('#switchResults [aria-selected=true]')
+    const message=row.querySelector('.switchMessage')
+    return message.textContent.startsWith('Review the archive filters')&&message.scrollWidth>message.clientWidth&&
+      message.clientHeight===parseFloat(getComputedStyle(message).lineHeight)&&row.querySelector('.sessionTasks').textContent==='2/5'
+  })()`))
+  assert.equal(await evaluate('document.querySelector("#switchResults .status>span").textContent'),'Unread')
   await capture('switcher-unread')
   await evaluate('document.getElementById("switcher").close()')
   await until('document.activeElement.id==="workspaceButton"')

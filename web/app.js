@@ -77,11 +77,12 @@ const statusIcons=new Map([
   ['disconnected',['Disconnected']],['failed',['Failed']],['idle',['Idle','Ready']],
   ['pending',['Pending','Waiting']]
 ].flatMap(([glyph,labels])=>labels.map(label=>[label,glyph])))
-function statusLine(card){
+function statusLine(card,unread=false){
   const status=card.status||'Idle'
   const glyph=statusIcons.get(status)||'unknown'
   const line=el('span',null,'status')
-  line.append(icon(glyph==='pending'?'task-pending':'status-'+glyph),el('span',status))
+  if(unread)line.append(icon('status-dot'),el('span',status==='Plan ready'?'Unread · Plan ready':'Unread'))
+  else line.append(icon(glyph==='pending'?'task-pending':'status-'+glyph),el('span',status))
   if(card.tasks){
     const [done,total]=card.tasks
     const progress=el('small',done+'/'+total,'sessionTasks')

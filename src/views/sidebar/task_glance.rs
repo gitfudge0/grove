@@ -181,6 +181,10 @@ impl Sidebar {
         }
     }
 
+    pub(in crate::views) fn switcher_task_counts(&self, id: SessionId) -> Option<(usize, usize)> {
+        self.task_glance(id).map(|tasks| (tasks.done, tasks.total))
+    }
+
     pub(super) fn task_glance(&self, id: SessionId) -> Option<&TaskGlance> {
         self.task_glances.get(&id).and_then(TaskGlanceCache::glance)
     }
@@ -198,6 +202,10 @@ const METER_SEGMENT_RADIUS: f32 = 1.;
 
 pub(super) fn count_progress(id: u64, done: usize, total: usize, compact: bool) -> AnyElement {
     progress_cell(id, done, total, compact, true)
+}
+
+pub(in crate::views) fn switcher_progress(index: usize, done: usize, total: usize) -> AnyElement {
+    progress_cell(index as u64, done, total, false, false)
 }
 
 fn progress_cell(id: u64, done: usize, total: usize, compact: bool, inline: bool) -> AnyElement {

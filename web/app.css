@@ -347,13 +347,13 @@ footer {padding-bottom:16px}
 #sessions .meta .icon:last-child {width:16px;height:16px}
 #sessions .status {margin-top:0;font-weight:500;gap:4px}
 #sessions .sessionTasks {margin-left:4px;padding-left:8px;border-left:1px solid color-mix(in srgb,var(--ink) 24%,transparent);line-height:12px;font-weight:400}
-#sessions .sessionTasks>span {width:40px}
-#sessions .sessionTasks>span.segmented {
+:is(#sessions,#switchResults) .sessionTasks>span {width:40px}
+:is(#sessions,#switchResults) .sessionTasks>span.segmented {
   border-radius:0;
   --step:calc(42px / var(--tasks));
   mask:repeating-linear-gradient(90deg,black 0 calc(var(--step) - 2px),transparent 0 var(--step));
 }
-#sessions .sessionTasks>span.segmented>span {border-radius:0;background:var(--muted)}
+:is(#sessions,#switchResults) .sessionTasks>span.segmented>span {border-radius:0;background:var(--muted)}
 @media(min-width:820px) and (pointer:fine){
   #sessions .status {padding-right:56px}
   #sessions .sessionDone {bottom:8px;width:52px;font-size:11px;gap:4px}

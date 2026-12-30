@@ -315,6 +315,14 @@ impl Shell {
                         .text_color(kind.color())
                         .child(state.to_owned()),
                 )
+                .when_some(row.tasks, |el, (done, total)| {
+                    el.child(
+                        div()
+                            .ml(rpx(SPACE_SM))
+                            .flex_shrink_0()
+                            .child(crate::views::sidebar::switcher_progress(index, done, total)),
+                    )
+                })
                 .when(!detail.is_empty(), |el| {
                     el.child(
                         div()
@@ -325,7 +333,7 @@ impl Shell {
                             .border_color(c::BORDER())
                             .pl(rpx(SPACE_LG))
                             .line_height(rpx(CARD_LINE_SM_H))
-                            .line_clamp(if selected { 3 } else { 1 })
+                            .truncate()
                             .child(matched(detail)),
                     )
                 });
@@ -334,7 +342,7 @@ impl Shell {
                 .child(title.mt(rpx(SPACE_SM)))
                 .child(footer);
         }
-        let aria = format!(
+        let mut aria = format!(
             "{} · {} · {} · {} · {}{}",
             row.title,
             row.context,
@@ -343,6 +351,9 @@ impl Shell {
             row.detail,
             if row.unread { " · Unread" } else { "" }
         );
+        if let Some((done, total)) = row.tasks {
+            aria.push_str(&format!(" · {done} of {total} tasks complete"));
+        }
         let item = div()
             .id(gpui::SharedString::from(format!(
                 "session-switcher-row-{id}-{target:?}"
@@ -558,7 +569,13 @@ impl Shell {
                         .px(rpx(ROW_PX))
                         .py(rpx(SPACE_LG))
                         .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FG_DIM())
+                        .text_color(match section {
+                            Section::Needs => c::STATUS_WARNING(),
+                            Section::Unread | Section::Working => c::STATUS_INFO(),
+                            Section::Review => c::STATUS_SUCCESS(),
+                            Section::Ready => c::STATUS_NEUTRAL(),
+                            _ => c::FG_DIM(),
+                        })
                         .child(title),
                 );
             }
@@ -627,7 +644,8 @@ impl Shell {
                     .when(self.switcher_query.is_empty(), |el| {
                         el.child(
                             components::header_control("switcher-close", "Close switcher")
-                                .child(icon("close", ICON_SM, c::FG_DIM()))
+                                .size(rpx(ICON_BTN_W))
+                                .child(icon("close", ICON_20, c::FG_DIM()))
                                 .on_click(cx.listener(|this, _, w, cx| this.close_switcher(w, cx))),
                         )
                     }),
