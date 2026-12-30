@@ -1,6 +1,6 @@
 //! HTTP terminates here. Only authenticated, scoped calls enter the runtime.
 use super::*;
-use crate::speech_assets::Asset;
+use crate::speech_assets;
 pub(super) use auth::Browser;
 use base64::Engine;
 use serde_json::json;
@@ -304,7 +304,7 @@ impl Gateway {
                 .take(16)
         };
         // Model distribution is opt-in. No audio travels through the gateway.
-        if request.method == Some("POST") && matches!(path, "/english.tzf.gz" | "/silero.onnx") {
+        if request.method == Some("POST") && path.starts_with("/speech/") {
             let authorized = {
                 let mut auth = self
                     .auth
@@ -315,25 +315,32 @@ impl Gateway {
                         .is_some_and(|b| b.active() && b.grant.access >= Access::Agents)
                 })
             };
-            if !authorized
-                || field("x-grove-download")? != "english"
-                || !matches!(field("content-length")?, "" | "0")
-            {
+            if !authorized || !matches!(field("content-length")?, "" | "0") {
                 return reject(&mut stream);
             }
-            let result = if path == "/english.tzf.gz" {
-                Asset::English.compressed(|| true)
-            } else {
-                Asset::Vad.load(|| true)
+            let kind = "application/json";
+            let (result, kind) = match path {
+                "/speech/catalog" => (Ok(serde_json::to_vec(&speech_assets::pinned())?), kind),
+                "/speech/check" => (
+                    speech_assets::check().and_then(|c| Ok(serde_json::to_vec(&c)?)),
+                    kind,
+                ),
+                _ => {
+                    let Some(file) = path.strip_prefix("/speech/file/") else {
+                        return reject(&mut stream);
+                    };
+                    let blob = field("x-grove-download")?;
+                    if blob.len() != 40 || !blob.bytes().all(|c| c.is_ascii_hexdigit()) {
+                        return reject(&mut stream);
+                    }
+                    (
+                        speech_assets::serve_file(file, blob),
+                        "application/octet-stream",
+                    )
+                }
             };
             return match result {
-                Ok(bytes) => respond_bytes(
-                    &mut stream,
-                    "200 OK",
-                    "application/octet-stream",
-                    &bytes,
-                    "",
-                ),
+                Ok(bytes) => respond_bytes(&mut stream, "200 OK", kind, &bytes, ""),
                 Err(_) => respond(
                     &mut stream,
                     "503 Service Unavailable",

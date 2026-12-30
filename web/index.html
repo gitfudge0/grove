@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/panels.css">
 <link rel="stylesheet" href="/pickers.css">
 <link rel="stylesheet" href="/composer.css">
+<link rel="stylesheet" href="/speech-settings.css">
 <script type="module" src="/app.js"></script>
 <link rel="stylesheet" href="/session-pane.css">
 <link rel="stylesheet" href="/replies.css">
@@ -48,6 +49,7 @@
     <button id="grid" data-icon="grid" aria-label="Grid view" aria-haspopup="dialog"></button>
   </div>
   <nav id="sessions" aria-label="Sessions"></nav>
+  <button id="speechSettings" data-icon="mic" aria-haspopup="dialog" hidden>Dictation settings</button>
   <label id="appearance"><span data-icon="contrast"></span>Theme<select id="theme"></select></label>
   <div id="account"></div>
   <button id="logout" data-icon="link">Disconnect browser</button>
@@ -190,7 +192,7 @@
       <div id="dictationFeedback">
        <span id="dictationStatus" role="status"></span>
        <button type="button" id="declineDictation" hidden>Cancel</button>
-       <button type="button" id="downloadDictation" class="primary" hidden>Download</button>
+       <button type="button" id="downloadDictation" class="primary" hidden>Open Settings</button>
        <button type="button" id="undoDictation" hidden>Undo</button>
       </div>
     </footer>
@@ -256,6 +258,45 @@
      <button id="switchDirect" hidden></button>
      <button id="addWorkspace" data-icon="plus">Connect workspace</button>
    </div>
+ </dialog>
+ <dialog id="speechDialog" aria-labelledby="speechTitle">
+  <header>Settings <span>/</span> <span>This browser</span><button id="closeSpeech" data-icon="close" aria-label="Close dictation settings"></button></header>
+  <div class="speechPage">
+   <h2 id="speechTitle">Dictation</h2>
+   <p>Turn speech into editable text in this browser. Audio stays local.</p>
+   <div class="speechRow">
+    <label for="speechLanguage">Spoken language</label>
+    <select id="speechLanguage" disabled></select>
+   </div>
+   <section id="speechModel">
+    <div class="speechRow">
+     <svg width="40" height="40" viewBox="0 0 32 32" aria-hidden="true" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"><path d="M4 14v4m4-9v14m4-18v22m4-16v10m4-14v18m4-14v10m4-7v4"/></svg>
+     <div><strong id="speechName">TinyASR</strong><p id="speechSize"></p></div>
+     <span id="speechState"></span>
+    </div>
+    <div class="speechRow">
+     <div role="status"><span id="speechMessage"></span><p id="speechDetail"></p></div>
+     <button id="speechCancel" hidden>Cancel</button>
+     <button id="speechConfirm" hidden>Remove</button>
+     <button id="speechInstall" class="primary" hidden>Download</button>
+     <button id="speechReturn" hidden>Back to composer</button>
+    </div>
+   </section>
+   <div class="speechRow">
+    <div>Model updates<p id="speechChecked"></p></div>
+    <button id="checkSpeech">Check for updates</button>
+   </div>
+   <div class="speechRow">
+    <div>Check automatically<p>Check once a day after installation. Downloads always need your approval.</p></div>
+    <div role="group" aria-label="Check automatically"><button id="speechOff">Off</button><button id="speechOn">On</button></div>
+   </div>
+   <section id="speechStorage"><strong>Local storage</strong><div id="speechPacks"></div><p>Removing a model here leaves the paired host’s cache intact.</p></section>
+   <details><summary>Model source and verification</summary>
+    <p>Official TinyASR repository · dkaraush/tinyasr/models</p>
+    <p>Grove checks the downloaded files and loads the selected language before replacing a working model.</p>
+    <p id="speechRevision"></p>
+   </details>
+  </div>
  </dialog>
  <dialog id="panel" aria-labelledby="panelTitle">
     <header><button id="back" data-icon="arrow-left">Back</button><strong id="panelTitle"></strong><button id="close" data-icon="close" aria-label="Close"></button></header>

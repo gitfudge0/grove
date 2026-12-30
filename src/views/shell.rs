@@ -52,6 +52,7 @@ actions!(
         Quit,
         CloseWindow,
         PreviewReleaseHighlights,
+        OpenDictationSettings,
         ToggleFullscreen
     ]
 );
@@ -1653,6 +1654,14 @@ impl Render for Shell {
                         .update(cx, super::sidebar::Sidebar::dismiss_project_context);
                     this.settings
                         .update(cx, |settings, cx| settings.open(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenDictationSettings, window, cx| {
+                if !this.shortcut_blocked_in(window, cx) {
+                    this.sidebar
+                        .update(cx, super::sidebar::Sidebar::dismiss_project_context);
+                    this.settings
+                        .update(cx, |settings, cx| settings.open_dictation(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &k::ShortcutOverlay, window, cx| {

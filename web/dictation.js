@@ -15,7 +15,7 @@ function microphoneError(error){
   }
 }
 
-export function setupDictation({$,icon,owner,updateSend}){
+export function setupDictation({$,icon,owner,updateSend,speechSettings}){
   const draft=$('draft'),mic=$('dictate'),form=$('composer')
   const preview=$('dictationPreview'),status=$('dictationStatus'),cancel=$('cancelDictation')
   const levels=Array.from({length:15},()=>document.createElement('i'))
@@ -177,15 +177,7 @@ export function setupDictation({$,icon,owner,updateSend}){
     run.timeout=setTimeout(()=>end(run,{message:'Model loading timed out. Try dictation again.'}),160000)
   }
   decline.onclick=()=>end(active)
-  download.onclick=()=>{
-    const run=active
-    if(!run||download.hidden)return
-    if(run.owner!==owner()||draft.value!==run.text)return reset()
-    setMode('downloading','Downloading English dictation model…')
-    cancel.focus({preventScroll:true})
-    loadingTimeout(run)
-    run.worker.postMessage({download:true})
-  }
+  download.onclick=()=>speechSettings.open(!!active?.repair)
   async function start(){
     const id=owner()
     if(!id||document.hidden)return
@@ -196,7 +188,14 @@ export function setupDictation({$,icon,owner,updateSend}){
     }
     const run=active={owner:id,text:draft.value,start:draft.selectionStart,end:draft.selectionEnd,
       direction:draft.selectionDirection,pending:0}
-    setMode('preparing','Preparing English dictation…')
+    const model=speechSettings.configuration()
+    if(!model?.files){
+      setMode('consent','Download '+(model?model.name+' dictation':'a language model')+' in Settings to dictate.')
+      decline.focus({preventScroll:true})
+      updateSend()
+      return
+    }
+    setMode('preparing','Preparing '+model.name+' dictation…')
     loadingTimeout(run)
     cancel.focus({preventScroll:true})
     updateSend()
@@ -209,10 +208,12 @@ export function setupDictation({$,icon,owner,updateSend}){
       worker.onerror=()=>end(run,{message:'Speech recognition failed. Retry dictation.'})
       worker.onmessage=({data})=>{
         if(active!==run)return
-        if(data.error)end(run,{message:data.error})
-        else if(data.needsDownload){
+        if(data.error){
+          releaseAudio(run)
           clearTimeout(run.timeout)
-          setMode('consent','Download the English dictation model (34 MiB)?')
+          worker.terminate()
+          run.repair=true
+          setMode('consent',data.error)
           decline.focus({preventScroll:true})
         }
         else if(data.ready){clearTimeout(run.timeout);listen(run)}
@@ -224,6 +225,7 @@ export function setupDictation({$,icon,owner,updateSend}){
           paint(run,data.partial)
         }
       }
+      worker.postMessage({code:model.code,files:model.files})
     }catch{end(run,{message:'Could not prepare audio. Check your browser settings and retry.'})}
   }
   mic.onclick=()=>{

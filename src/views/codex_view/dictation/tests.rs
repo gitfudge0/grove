@@ -269,11 +269,13 @@ fn native_dictation_snapshots() {
 fn dictation_from_linux_audio_to_editable_draft(cx: &mut gpui::TestAppContext) {
     assert!(std::env::var_os("ALSA_CONFIG_PATH").is_some());
     assert!(std::env::var_os("GROVE_CONFIG_DIR").is_some());
+    use crate::speech_assets::desktop;
+    desktop::apply(desktop::Action::Select("en".into())).unwrap();
+    desktop::apply(desktop::Action::Install("en".into())).unwrap();
     cx.executor().allow_parking();
     let (view, cx, actions, _updates) = fixture(cx);
     draw(cx);
     cx.update(|window, cx| view.update(cx, |view, cx| view.toggle_dictation(window, cx)));
-    let mut prompted = false;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         std::thread::sleep(Duration::from_millis(25));
@@ -287,11 +289,9 @@ fn dictation_from_linux_audio_to_editable_draft(cx: &mut gpui::TestAppContext) {
                     assert!(view.input.read(cx).value().to_lowercase().contains("front"));
                     return true;
                 };
-                if matches!(run.phase, Phase::NeedsDownload) {
-                    assert!(!prompted, "Both model files must share one decision");
-                    prompted = true;
-                    view.download_model(window, cx);
-                } else if matches!(run.phase, Phase::Listening(t) if t.elapsed() > Duration::from_secs(3)) {
+                assert!(!matches!(run.phase, Phase::NeedsDownload));
+                if matches!(run.phase, Phase::Listening(t) if t.elapsed() > Duration::from_secs(3))
+                {
                     view.toggle_dictation(window, cx);
                 }
                 false
@@ -302,8 +302,39 @@ fn dictation_from_linux_audio_to_editable_draft(cx: &mut gpui::TestAppContext) {
         }
         assert!(Instant::now() < deadline, "Dictation did not finish");
     }
-    eprintln!("Model download prompted: {prompted}");
     assert!(actions.try_iter().any(
         |action| matches!(action, Action::Draft(text) if text.to_lowercase().contains("front"))
     ));
+}
+
+#[gpui::test]
+fn dictation_settings_handoff_preserves_unsent_draft(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _actions, _updates) = fixture(cx);
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let flag = opened.clone();
+    cx.update(|_, cx| {
+        cx.on_action(move |_: &crate::views::shell::OpenDictationSettings, _| flag.set(true));
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.input.update(cx, |input, cx| {
+                input.set_value("Keep this draft", window, cx)
+            });
+        });
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.begin_capture(window, cx);
+            view.on_speech(Event::NeedsDownload, window, cx);
+        });
+    });
+    draw(cx);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.open_dictation_settings(window, cx)));
+    draw(cx);
+    assert!(opened.get());
+    view.read_with(cx, |view, cx| {
+        assert!(!view.dictation.active());
+        assert_eq!(view.input.read(cx).value().as_ref(), "Keep this draft");
+    });
 }

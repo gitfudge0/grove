@@ -160,7 +160,7 @@ fn projects_settings_filters_workspace_and_returns_from_editor(cx: &mut gpui::Te
     cx.update(|_, cx| assert!(!panel.read(cx).is_open()));
 }
 
-fn setup(cx: &mut App) {
+pub(super) fn setup(cx: &mut App) {
     gpui_component::init(cx);
     cx.set_global(SettingsState::new(Store::default()));
     cx.set_global(ZoomState::new(1.0));
@@ -173,7 +173,7 @@ fn setup(cx: &mut App) {
     c::sync_component_theme(cx);
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
+pub(super) fn draw(cx: &mut gpui::VisualTestContext) {
     // Settle the second pass if the actual Settings canvas changes breakpoint.
     for _ in 0..2 {
         cx.run_until_parked();

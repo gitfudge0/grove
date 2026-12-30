@@ -39,10 +39,12 @@ export async function testWebAccess({network, cli, evaluate, send, until, wait})
     assert(session.seconds_left > 0 && session.seconds_left <= 28800)
     assert.equal(await evaluate('document.getElementById("composer").hidden'), access === 'View')
     assert.equal(await evaluate('document.getElementById("dictate").disabled'), access === 'View')
-    for(const path of ['/english.tzf.gz','/silero.onnx']){
-      assert.equal(await evaluate("fetch('"+path+"',{method:'POST'}).then(response=>response.status)"),403)
-      if(access==='View')
-        assert.equal(await evaluate("fetch('"+path+"',{method:'POST',headers:{'X-Grove-Download':'english'}}).then(response=>response.status)"),403)
+    assert.equal(await evaluate('document.getElementById("speechSettings").hidden'),access==='View')
+    assert.equal(await evaluate("fetch('/speech/catalog',{method:'POST'}).then(r=>r.status)"),access==='View'?403:200)
+    assert.equal(await evaluate("fetch('/speech/file/en-ru-uk.tzf.gz',{method:'POST'}).then(r=>r.status)"),403)
+    if(access==='View'){
+      assert.equal(await evaluate("fetch('/speech/check',{method:'POST'}).then(r=>r.status)"),403)
+      assert.equal(await evaluate("fetch('/speech/file/en-ru-uk.tzf.gz',{method:'POST',headers:{'X-Grove-Download':'0'.repeat(40)}}).then(r=>r.status)"),403)
     }
     assert.equal(await evaluate('!document.getElementById("launchTerminal").hidden'), access === 'Development')
     return session.id

@@ -12,16 +12,25 @@ export async function testDictation({evaluate,send,until,capture}){
   const original='Yes, please check '
   const words='how the draft survives a reconnect and add a regression test.'
   await gesture(`(()=>{
-    const media=navigator.mediaDevices,RealWorker=window.Worker
+    const media=navigator.mediaDevices,RealWorker=window.Worker,realFetch=window.fetch
     const context=new AudioContext()
     const oscillator=context.createOscillator()
     oscillator.start()
-    const fixture=window.speechFixture={downloads:0,close:()=>{
+    const fixture=window.speechFixture={downloads:0,checks:0,close:()=>{
       context.close()
       window.Worker=RealWorker
+      window.fetch=realFetch
+      localStorage.removeItem("grove:speech")
       delete media.getUserMedia
       delete window.speechFixture
     }}
+    window.fetch=async (...args)=>{
+      if(args[0]!=='/speech/check')return realFetch(...args)
+      fixture.checks++
+      const data=await (await realFetch('/speech/catalog',{method:'POST'})).json()
+      data.files.find(f=>f.name==='en-ru-uk.tzf.gz').blob='f'.repeat(40)
+      return Response.json(data)
+    }
     media.getUserMedia=async()=>{
       if(fixture.error)throw new DOMException('',fixture.error)
       const destination=context.createMediaStreamDestination()
@@ -33,13 +42,17 @@ export async function testDictation({evaluate,send,until,capture}){
     window.Worker=class {
       constructor(url){
         if(url!=='/dictation-worker.js'||!fixture.simulate)return new RealWorker(url)
-        queueMicrotask(()=>this.onmessage({data:fixture.downloads?{ready:true}:{needsDownload:true}}))
+
       }
       terminate(){this.closed=true}
       postMessage(samples){
         if(this.closed)return
-        if(samples?.download){
+        if(samples?.install){
           fixture.downloads++
+          return this.onmessage({data:fixture.fail?{error:'invalid'}:{installed:true}})
+        }
+        if(samples?.code){
+          fixture.code=samples.code
           return this.onmessage({data:{ready:true}})
         }
         if(samples&&!(samples instanceof Float32Array))throw Error('Invalid audio format')
@@ -62,8 +75,31 @@ export async function testDictation({evaluate,send,until,capture}){
     await start()
     await until(prompt)
     await gesture('document.getElementById("downloadDictation").click()')
+    await until("speechDialog.open&&speechLanguage.value==='en'&&!speechInstall.hidden")
+    assert.equal(await evaluate('speechFixture.downloads'),0)
+    await capture('speech-settings-first')
+    await gesture('speechInstall.click()')
+    await until("speechState.textContent==='Installed'")
+    await gesture("speechLanguage.value='ru';speechLanguage.dispatchEvent(new Event('change'))")
+    assert.equal(await evaluate('speechInstall.hidden'),true)
+    await gesture("speechLanguage.value='hi';speechLanguage.dispatchEvent(new Event('change'));speechInstall.click()")
+    await until("speechState.textContent==='Installed'&&speechPacks.childElementCount===2")
+    await capture('speech-settings-multiple')
+    await gesture("speechRemove.click();speechConfirm.click()")
+    assert.equal(await evaluate('speechPacks.childElementCount'),1)
+    await gesture("speechLanguage.value='en';speechLanguage.dispatchEvent(new Event('change'));checkSpeech.click()")
+    await until("speechState.textContent==='Update available'")
+    await capture('speech-settings-update')
+    assert.deepEqual(await evaluate('[speechFixture.downloads,speechFixture.checks,!!speechFixture.track]'),[2,1,false])
+    await gesture("speechFixture.fail=true;speechInstall.click()")
+    assert.equal(await evaluate('speechState.textContent'),'Update available')
+    await gesture("speechFixture.fail=false;speechInstall.click();speechOn.click();speechOff.click()")
+    assert.equal(await evaluate('speechState.textContent'),'Installed')
+    await gesture('closeSpeech.click()')
+    assert.deepEqual(await evaluate('[draft.value,!!speechFixture.track,speechFixture.checks]'),[original,false,1])
+    await start()
     await until(live)
-    assert.equal(await evaluate('speechFixture.downloads'),1)
+    assert.equal(await evaluate('speechFixture.code'),'en')
     assert.deepEqual(await evaluate(`[
       draft.value,draft.readOnly,document.getElementById('send').disabled,
       document.getElementById('dictate').getAttribute('aria-label'),

@@ -4,6 +4,7 @@ import {sessionLocation,setupHeader} from './session-header.js'
 import {setupSessionPane} from './session-pane.js'
 import {sessionPlacement,sections,animateMoves} from './session-placement.js'
 import {setupAttachments} from './attachments.js'
+import {setupSpeechSettings} from './speech-settings.js'
 import {setupDictation} from './dictation.js'
 import {formatDraft} from './draft-markdown.js'
 import {continueMarkdown} from './newline.js'
@@ -376,6 +377,7 @@ function reset(switching=false) {
   clearTimeout(timer)
   authorized = false
   ready = false
+  speechSettings.sync()
   ws?.close()
   ws = null
   $('panel').close()
@@ -426,6 +428,7 @@ $('logout').onclick = safely(async () => {
 })
 function offline(message) {
   ready = false
+  speechSettings.sync()
   dictation.reset()
   header.offline()
   capture = false
@@ -786,6 +789,7 @@ function render(s,controls) {
   $('network').textContent='Connected'
   $('network').removeAttribute('data-offline')
   if(target.session&&!document.hidden&&!$('switcher').open)markSessionSeen(session.peer,s)
+  speechSettings.sync()
   navigation(s)
   $('intro').hidden=!!target.session
   $('targets').hidden=!!target.session
@@ -1327,7 +1331,8 @@ const worktreeScope=setupScope({$,el,icon,projectIcon,storage,select,target:()=>
 const archive=setupHistory({$,el,button,call,select,bytes,rail,narrow,ready:()=>ready})
 const showCampfire=setupCampfire($('sessionCanvas'),$('campfire'))
 const composer=setupComposer({icon,el,button,catalogs,call,key,full,notice,skills,interrupt:interruption.interrupt,hasProject:()=>!!target.project})
-const dictation=setupDictation({$,icon,updateSend,owner:()=>{
+const speechSettings=setupSpeechSettings({$,el,allowed:()=>ready&&agents(),reset:()=>dictation.reset()})
+const dictation=setupDictation({$,icon,updateSend,speechSettings,owner:()=>{
   if(!ready||sending||!agents()||$('composer').hidden||queueTray.editing())return null
   return JSON.stringify([key(),target.session?state.conversation?.provider:$('provider').value,worktreeScope.roots()])
 }})

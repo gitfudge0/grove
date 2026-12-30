@@ -23,14 +23,25 @@ pub extern "C" fn alloc(bytes: usize) -> *mut f32 {
 /// # Safety
 /// Pointers refer to distinct buffers returned by alloc with their original lengths.
 #[no_mangle]
-pub unsafe extern "C" fn init(asr: *const u8, n: usize, vad: *const u8, m: usize) -> u32 {
+pub unsafe extern "C" fn init(
+    asr: *const u8,
+    n: usize,
+    vad: *const u8,
+    m: usize,
+    language: *const u8,
+    length: usize,
+) -> u32 {
+    let Ok(language) = std::str::from_utf8(std::slice::from_raw_parts(language, length)) else {
+        return 0;
+    };
     let Ok(models) = Models::load(Files {
         asr: std::slice::from_raw_parts(asr, n),
         vad: std::slice::from_raw_parts(vad, m),
     }) else {
         return 0;
     };
-    let Ok(session) = Session::new(Box::leak(Box::new(models)), "en", Default::default()) else {
+    let Ok(session) = Session::new(Box::leak(Box::new(models)), language, Default::default())
+    else {
         return 0;
     };
     STATE.with(|state| {

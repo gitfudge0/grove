@@ -39,6 +39,8 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
             "text/html; charset=utf-8",
             include_bytes!("../../../../web/index.html"),
         ),
+        "/speech-settings.js" => (JS, include_bytes!("../../../../web/speech-settings.js")),
+        "/speech-settings.css" => (CSS, include_bytes!("../../../../web/speech-settings.css")),
         "/dictation.js" => (JS, include_bytes!("../../../../web/dictation.js")),
         "/dictation-audio.js" => (JS, include_bytes!("../../../../web/dictation-audio.js")),
         "/dictation-worker.js" => (JS, include_bytes!("../../../../web/dictation-worker.js")),

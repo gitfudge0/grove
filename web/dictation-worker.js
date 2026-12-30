@@ -1,48 +1,59 @@
-// Only public, pinned model bytes are cached. Neither audio nor recognized
-// words leave this worker except for the text sent to its owning composer.
+// One worker per installation or recording. Only an explicit installation
+// may fetch model bytes. Recording uses the installed snapshot exclusively.
 const decoder=new TextDecoder()
-// Both asset checks share one decision, scoped to this worker and draft.
-let consent
-function approveDownload(){
-  if(!consent)consent=new Promise(resolve=>{
-    self.onmessage=({data})=>{if(data?.download===true)resolve()}
-    postMessage({needsDownload:true})
+const digest=async (algorithm,bytes)=>{
+  const hash=await crypto.subtle.digest(algorithm,bytes)
+  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+}
+async function valid(file,bytes){
+  if(!bytes||bytes.byteLength!==file.size)return false
+  if(file.sha256)return await digest('SHA-256',bytes)===file.sha256
+  const object=await new Blob(['blob '+file.size+'\0',bytes]).arrayBuffer()
+  return await digest('SHA-1',object)===file.blob
+}
+async function asset(cache,file,install){
+  const path='/speech/cache/'+file.blob+(file.raw?'.raw':'')
+  const cached=await cache.match(path)
+  const bytes=await cached?.arrayBuffer()
+  if(await valid(file,bytes))return {bytes}
+  if(!install)throw Error()
+  const response=await fetch('/speech/file/'+encodeURIComponent(file.name),{
+    method:'POST',headers:{'X-Grove-Download':file.blob},redirect:'error',signal:AbortSignal.timeout(150000)
   })
-  return consent
-}
-async function asset(path,sha256){
-  const cache=await self.caches?.open('grove-english-v1').catch(()=>null)
-  const valid=async bytes=>{
-    const hash=await crypto.subtle.digest('SHA-256',bytes)
-    return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')===sha256
-  }
-  const cached=await cache?.match(path).catch(()=>null)
-  if(cached){
-    const bytes=await cached.arrayBuffer().catch(()=>null)
-    if(bytes&&await valid(bytes))return bytes
-  }
-  await approveDownload()
-  const response=await fetch(path,{method:'POST',headers:{'X-Grove-Download':'english'},redirect:'error',signal:AbortSignal.timeout(150000)})
   if(!response.ok)throw Error()
-  const bytes=await response.arrayBuffer()
-  if(!await valid(bytes))throw Error()
-  await cache?.put(path,new Response(bytes)).catch(()=>{})
-  return bytes
+  const downloaded=await response.arrayBuffer()
+  if(!await valid(file,downloaded))throw Error()
+  return {bytes:downloaded,path}
 }
-async function load(){
-  const [compressed,vad]=await Promise.all([
-    asset('/english.tzf.gz','5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53'),
-    asset('/silero.onnx','f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31')
-  ])
+async function load({code,files,install}){
+  const cache=await caches.open('grove-speech-v2')
+  const entries=[]
+  for(const file of files){
+    if(install)postMessage({progress:file.name})
+    entries.push(await asset(cache,file,install))
+  }
+  if(install)postMessage({verifying:true})
   const {instance}=await WebAssembly.instantiateStreaming(fetch('/speech.wasm'))
-  const model=await new Response(new Response(compressed).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
   const api=instance.exports
   function copy(bytes){
     const ptr=api.alloc(bytes.byteLength)
     new Uint8Array(api.memory.buffer,ptr,bytes.byteLength).set(new Uint8Array(bytes))
-    return ptr
+    return [ptr,bytes.byteLength]
   }
-  if(!api.init(copy(model),model.byteLength,copy(vad),vad.byteLength))throw Error()
+  async function unpack({bytes},file){
+    if(file.raw)return copy(bytes)
+    const stream=new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'))
+    return copy(await new Response(stream).arrayBuffer())
+  }
+  if(!api.init(...await unpack(entries[0],files[0]),...await unpack(entries[1],files[1]),
+    ...copy(new TextEncoder().encode(code))))throw Error()
+  if(install){
+    // Content-addressed writes cannot overwrite a working revision. The
+    // settings owner switches its pointer only after both writes succeed.
+    for(const {path,bytes} of entries)if(path)await cache.put(path,new Response(bytes))
+    postMessage({installed:true})
+    return
+  }
   const input=api.alloc(1600*4)
   const text=ptr=>decoder.decode(new Uint8Array(api.memory.buffer,ptr,api.text_len()))
   self.onmessage=({data})=>{
@@ -55,4 +66,7 @@ async function load(){
   }
   postMessage({ready:true})
 }
-load().catch(()=>postMessage({error:'Could not load the English speech model. Check the host connection and try again.'}))
+self.onmessage=({data})=>{
+  self.onmessage=null
+  load(data).catch(()=>postMessage({error:'Could not load the speech model. Download it again in dictation settings.'}))
+}

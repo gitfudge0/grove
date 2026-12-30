@@ -5,6 +5,7 @@ mod projects;
 mod shortcuts;
 
 mod appearance;
+mod dictation;
 
 mod providers;
 mod web_access;
@@ -112,7 +113,7 @@ impl Category {
     }
     fn description(self) -> Option<&'static str> {
         match self {
-            Self::General => Some("Appearance and keyboard shortcuts"),
+            Self::General => Some("Appearance, dictation and keyboard shortcuts"),
             Self::Agents => Some("Provider accounts, new sessions, and access"),
             Self::Projects => None,
             Self::Terminal => Some("Terminal backend and shell environment"),
@@ -153,6 +154,7 @@ enum Page {
     Shortcuts,
     Changelog,
     Themes,
+    Dictation,
     Archived,
     Project,
     ProjectCreation,
@@ -193,6 +195,7 @@ pub struct SettingsPanel {
     page: Page,
     category: Category,
     web: web_access::State,
+    dictation: dictation::State,
     canvas_width: Rc<Cell<Option<Pixels>>>,
     category_rail_focus: [FocusHandle; Category::ALL.len()],
     category_rail_scroll: ScrollHandle,
@@ -289,6 +292,8 @@ impl SettingsPanel {
                 )
             })
             .collect();
+        #[cfg(not(test))]
+        Self::schedule_dictation_checks(cx);
         Self {
             runtime: runtime.clone(),
             provider_accounts,
@@ -313,6 +318,7 @@ impl SettingsPanel {
             page: Page::Settings,
             category: Category::General,
             web: web_access::State::default(),
+            dictation: dictation::State::default(),
             canvas_width: Rc::new(Cell::new(None)),
             category_rail_focus: Category::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             category_rail_scroll: ScrollHandle::new(),
@@ -638,6 +644,9 @@ impl SettingsPanel {
             self.archived_observer = Some(cx.observe(&panel, |_, _, cx| cx.notify()));
             self.archived_panel = Some(panel);
         }
+        if page == Page::Dictation {
+            self.load_dictation(cx);
+        }
         if page == Page::Providers {
             for account in self.provider_accounts.clone() {
                 account.update(cx, |panel, cx| panel.refresh(false, cx));
@@ -754,6 +763,8 @@ impl SettingsPanel {
             return;
         }
         match event.keystroke.key.as_str() {
+            "escape"
+                if self.page == Page::Dictation && self.dismiss_dictation_choice(window, cx) => {}
             "escape" if self.page == Page::ProjectCreation => self.cancel_creation(window, cx),
             "escape" if self.page == Page::Shortcuts && self.standalone_shortcuts => {
                 self.close(window, cx);
@@ -1426,6 +1437,17 @@ impl SettingsPanel {
                 div()
                     .flex()
                     .flex_col()
+                    .child(Self::section("Dictation"))
+                    .child(Self::setting_row(
+                        "Speech to text",
+                        "Choose a language and manage local speech models.",
+                        self.button("settings-dictation", "Manage dictation", false, true)
+                            .child(crate::icons::icon("mic", ICON_SM, c::FG_DIM()))
+                            .child("Manage dictation")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_nested(Page::Dictation, window, cx);
+                            })),
+                    ))
                     .child(Self::section("Keyboard"))
                     .child(Self::setting_row(
                         "Shortcuts",
@@ -1760,6 +1782,9 @@ impl SettingsPanel {
         }
         let description = match self.page {
             Page::Settings => self.category.description(),
+            Page::Dictation => {
+                Some("Turn speech into editable text on this device. Audio stays local.")
+            }
             Page::Themes => Some("Theme changes apply to the entire app."),
             Page::Shortcuts => Some("Commands for the current view"),
             Page::Providers
@@ -1938,6 +1963,7 @@ impl Render for SettingsPanel {
                 Page::Shortcuts => ("Shortcuts", self.shortcuts_body(cx)),
                 Page::Changelog => ("Changelog", self.changelog_body(window, cx)),
                 Page::Themes => ("Themes", self.themes_body(cx)),
+                Page::Dictation => ("Dictation", self.dictation_body(window, cx)),
                 Page::Providers => ("Providers", self.providers_body(window, cx)),
                 Page::Connections => ("Connections", div().child(self.connections.clone())),
                 Page::Archived | Page::Project | Page::ProjectCreation => unreachable!(),

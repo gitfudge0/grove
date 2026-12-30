@@ -1,4 +1,6 @@
-## English composer dictation
+## Composer dictation
+
+Compare transcription quality with native-speaker recordings across language families and script variants. Check a future publish that changes the shared detector, including a failed install while another pack is active.
 
 Exercise a physical microphone on Linux, Windows and macOS, including unplug during recording, Bluetooth route changes, permission revocation and reactivation. Check the signed macOS bundle's first-use prompt. Repeat on Firefox, Safari and mobile browsers with a trusted HTTPS origin. Confirm the browser stops recording on backgrounding and never reopens the device automatically.
 

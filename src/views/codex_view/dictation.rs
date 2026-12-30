@@ -46,7 +46,6 @@ impl Draft {
 enum Phase {
     Preparing,
     NeedsDownload,
-    Downloading,
     Authorizing,
     Listening(Instant),
     Finishing,
@@ -230,7 +229,13 @@ impl CodexView {
                             Event::Error("Dictation stopped unexpectedly. Try again.".into())
                         }
                     };
+                    // Model discovery is terminal. Keep the prompt until dismissed,
+                    // even though the worker closes its event channel.
+                    let prompt = matches!(event, Event::NeedsDownload);
                     this.on_speech(event, window, cx);
+                    if prompt {
+                        return false;
+                    }
                     if !this.dictation.active() {
                         return false;
                     }
@@ -271,7 +276,6 @@ impl CodexView {
         };
         match event {
             Event::NeedsDownload => run.phase = Phase::NeedsDownload,
-            Event::Downloading => run.phase = Phase::Downloading,
             Event::Preparing => run.phase = Phase::Preparing,
             Event::Authorizing => run.phase = Phase::Authorizing,
             Event::Listening => run.phase = Phase::Listening(Instant::now()),
@@ -315,21 +319,14 @@ impl CodexView {
         cx.notify();
     }
 
-    fn download_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.draft_still_current(cx) {
-            self.cancel_dictation(window, cx);
-            return;
+    fn open_dictation_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft_still_current(cx) {
+            // Dispatch captures the focused node in the current frame. The
+            // input is mounted again only after the prompt is dismissed.
+            self.dictation.focus.focus(window, cx);
+            window.dispatch_action(Box::new(crate::views::shell::OpenDictationSettings), cx);
         }
-        if let Some(run) = &mut self.dictation.capture {
-            if matches!(run.phase, Phase::NeedsDownload) {
-                if let Some((worker, _)) = &self.dictation.worker {
-                    run.phase = Phase::Downloading;
-                    worker.download();
-                    self.dictation.focus.focus(window, cx);
-                    cx.notify();
-                }
-            }
-        }
+        self.cancel_dictation(window, cx);
     }
 
     pub(super) fn dictation_status(
@@ -340,9 +337,8 @@ impl CodexView {
         let undo = self.dictation.accepted.is_some() && self.can_dictate(cx);
         let label = if let Some(run) = self.dictation.capture.as_ref() {
             match run.phase {
-                Phase::Preparing => "Preparing English dictation…",
-                Phase::NeedsDownload => "Download the English dictation model (34 MiB)?",
-                Phase::Downloading => "Downloading English dictation model…",
+                Phase::Preparing => "Preparing dictation…",
+                Phase::NeedsDownload => "Choose a language and download its model to dictate.",
                 Phase::Authorizing => "Opening microphone… Allow access if prompted.",
                 Phase::Listening(_) => "Listening · Press Esc to cancel",
                 Phase::Finishing => "Finishing…",
@@ -389,15 +385,15 @@ impl CodexView {
                         )
                         .child(
                             crate::views::components::notice_action(
-                                "dictation-download",
-                                "Download",
+                                "dictation-settings",
+                                "Open Settings",
                                 true,
                                 window,
                                 cx,
                             )
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.download_model(window, cx)),
-                            ),
+                            .on_click(cx.listener(
+                                |this, _, window, cx| this.open_dictation_settings(window, cx),
+                            )),
                         )
                     },
                 )
