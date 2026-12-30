@@ -479,8 +479,8 @@ fn model_label_native_layout_preserves_full_text_at_every_zoom() {
     for zoom in [0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0] {
         for label in [
             "GPT-6.1 Terra",
-            "GPT-6.1-Sol · Medium · Fast",
-            "Claude Opus · High · Standard",
+            "GPT-6.1-Sol · Medium",
+            "Claude Opus · High",
         ] {
             probe.update(&mut cx, |probe, cx| {
                 probe.label = label;
@@ -1280,4 +1280,43 @@ fn option_popup_is_anchored_without_resizing_composer_and_handles_keyboard_and_o
     );
     draw(cx);
     assert!(view.read_with(cx, |view, _| view.popup.is_none()));
+}
+
+#[gpui::test]
+fn speed_bolt_is_only_for_selected_fast_at_full_and_compact_widths(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, _) = fixture(cx);
+    for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+        for width in [320., 900.] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+            for speed in [
+                None,
+                Some(codex::Speed::Fast),
+                Some(codex::Speed::Standard),
+                Some(codex::Speed::Ultrafast),
+            ] {
+                cx.update(|_, cx| {
+                    view.update(cx, |view, cx| {
+                        view.session.update(cx, |session, cx| {
+                            session.state.saved.provider = provider;
+                            session.state.saved.composer.speed = speed;
+                            cx.notify();
+                        });
+                        cx.notify();
+                    })
+                });
+                draw(cx);
+                draw(cx);
+                let bolt = cx.debug_bounds("codex-fast-speed");
+                assert_eq!(
+                    bolt.is_some(),
+                    speed == Some(codex::Speed::Fast),
+                    "{provider:?} {speed:?} {width}"
+                );
+                if let Some(bolt) = bolt {
+                    let model = cx.debug_bounds("codex-model").unwrap();
+                    assert!(bolt.left() >= model.left() && bolt.right() <= model.right());
+                }
+            }
+        }
+    }
 }

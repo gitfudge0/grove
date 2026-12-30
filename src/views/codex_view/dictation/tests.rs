@@ -53,7 +53,11 @@ fn dictation_preview_accept_and_undo_for_both_providers(cx: &mut gpui::TestAppCo
                     input.set_selected_range(start..start + 4, cx);
                 });
                 view.begin_capture(window, cx);
+                assert!(view.dictation_status(window, cx).is_none());
+                view.on_speech(Event::Authorizing, window, cx);
+                assert!(view.dictation_status(window, cx).is_none());
                 view.on_speech(Event::Listening, window, cx);
+                assert!(view.dictation_status(window, cx).is_none());
                 view.on_speech(Event::Partial("the draft".into()), window, cx);
                 view.submit(window, cx);
                 assert_eq!(view.input.read(cx).value().as_ref(), source);
@@ -75,7 +79,9 @@ fn dictation_preview_accept_and_undo_for_both_providers(cx: &mut gpui::TestAppCo
                     view.dictation.capture.as_ref().unwrap().phase,
                     Phase::Finishing
                 ));
+                assert!(view.dictation_status(window, cx).is_none());
                 view.on_speech(Event::Final("the draft".into()), window, cx);
+                assert!(view.dictation_status(window, cx).is_none());
                 let input = view.input.read(cx);
                 assert_eq!(input.value().as_ref(), "🦀 Fix the draft, thanks");
                 assert_eq!(input.cursor(), "🦀 Fix the draft".len());
@@ -149,6 +155,7 @@ fn dictation_cancel_error_and_stale_results_keep_draft(cx: &mut gpui::TestAppCon
                 .update(cx, |input, cx| input.set_value("draft", window, cx));
             view.begin_capture(window, cx);
             view.on_speech(Event::NeedsDownload, window, cx);
+            assert!(view.dictation_status(window, cx).is_some());
             assert!(matches!(
                 view.dictation.capture.as_ref().unwrap().phase,
                 Phase::NeedsDownload
@@ -163,7 +170,10 @@ fn dictation_cancel_error_and_stale_results_keep_draft(cx: &mut gpui::TestAppCon
             view.on_speech(Event::Final("late".into()), window, cx);
             view.begin_capture(window, cx);
             view.on_speech(Event::Error("Disconnected".into()), window, cx);
-            assert_eq!(view.dictation.error.as_deref(), Some("Disconnected"));
+            assert_eq!(
+                view.dictation.notice,
+                Some((StatusKind::Failed, "Disconnected".into()))
+            );
             view.begin_capture(window, cx);
             view.session.update(cx, |session, _| {
                 session.state.saved.cwd = "/elsewhere".into();
@@ -173,6 +183,11 @@ fn dictation_cancel_error_and_stale_results_keep_draft(cx: &mut gpui::TestAppCon
             assert_eq!(view.input.read(cx).value().as_ref(), "draft");
             view.begin_capture(window, cx);
             view.on_speech(Event::Final(" ".into()), window, cx);
+            assert!(matches!(
+                view.dictation.notice,
+                Some((StatusKind::Warning, _))
+            ));
+            assert!(view.dictation_status(window, cx).is_some());
             assert_eq!(view.input.read(cx).value().as_ref(), "draft");
         });
     });
@@ -204,19 +219,40 @@ fn native_dictation_snapshots() {
             grove_core::storage::Store::default(),
         ));
     });
-    for (theme, width) in [("grove-dark", 728.), ("grove-light", 360.)] {
+    for (theme, width) in [
+        ("grove-dark", 694.),
+        ("grove-dark", 360.),
+        ("grove-light", 360.),
+    ] {
         cx.update(|cx| {
             assert!(grove_core::theme::set_by_name(theme));
             c::sync_component_theme(cx);
         });
-        for kind in ["idle", "download", "recording", "error", "done"] {
+        for kind in [
+            "idle",
+            "download",
+            "recording",
+            "recording-fast",
+            "error",
+            "done",
+            "preparing",
+            "authorizing",
+            "finishing",
+            "silent",
+            "canceled",
+            "permission",
+            "recognition",
+        ] {
             let mut state = super::super::tests::snapshot();
             state.saved.items=vec![serde_json::json!({"id":"reply","type":"agentMessage","text":"I found where the composer saves drafts. Should I check what happens when the session reconnects?"})].into();
             state.saved.context = Some(codex::ContextUsage {
                 used: 50_000,
                 window: 200_000,
             });
-            state.saved.draft = "Yes, please check ".into();
+            if kind == "recording-fast" {
+                state.saved.composer.speed = Some(codex::Speed::Fast);
+            }
+            state.saved.draft = "Review the changes".into();
             let end = state.saved.draft.len();
             let (handle, _actions) = codex::Handle::channel();
             let (_updates, receive) = mpsc::channel();
@@ -246,13 +282,24 @@ fn native_dictation_snapshots() {
                             }
                             view.begin_capture(window, cx);
                             let words =
-                                "how the draft survives a reconnect and add a regression test.";
+                                "and flag any missing tests.";
                             match kind {
                                 "download" => view.on_speech(Event::NeedsDownload, window, cx),
-                                "recording" => {
+                                "preparing" => (),
+                                "authorizing" => view.on_speech(Event::Authorizing,window,cx),
+                                "finishing" => {
+                                    view.on_speech(Event::Listening,window,cx);
+                                    view.on_speech(Event::Partial(words.into()),window,cx);
+                                    view.toggle_dictation(window,cx);
+                                }
+                                "silent" => view.on_speech(Event::Final(String::new()),window,cx),
+                                "canceled" => view.cancel_dictation(window,cx),
+                                "permission" => view.on_speech(Event::Error("Microphone access blocked. Allow access in settings, then try again.".into()),window,cx),
+                                "recognition" => view.on_speech(Event::Error("Couldn’t transcribe the recording. Try dictating again.".into()),window,cx),
+                                "recording" | "recording-fast" => {
                                     let run = view.dictation.capture.as_mut().unwrap();
                                     run.phase = Phase::Listening(
-                                        Instant::now().checked_sub(Duration::from_secs(4)).unwrap(),
+                                        Instant::now().checked_sub(Duration::from_secs(8)).unwrap(),
                                     );
                                     run.levels =
                                         std::array::from_fn(|i| ((i * 7) % 14) as f32 / 14.);
@@ -260,7 +307,7 @@ fn native_dictation_snapshots() {
                                 }
                                 "error" => view.on_speech(
                                     Event::Error(
-                                        "No microphone found. Connect one to dictate.".into(),
+                                        "No microphone found. Connect a microphone and try again.".into(),
                                     ),
                                     window,
                                     cx,
@@ -318,9 +365,10 @@ fn dictation_from_linux_audio_to_editable_draft(cx: &mut gpui::TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(50));
         cx.update(gpui::Window::simulate_next_frame);
         draw(cx);
-        let finished = cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                assert!(view.dictation.error.is_none(), "{:?}", view.dictation.error);
+        let finished =
+            cx.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                assert!(view.dictation.notice.is_none(), "{:?}", view.dictation.notice);
                 let Some(run) = view.dictation.capture.as_ref() else {
                     assert!(view.input.read(cx).value().to_lowercase().contains("front"));
                     return true;
@@ -332,7 +380,7 @@ fn dictation_from_linux_audio_to_editable_draft(cx: &mut gpui::TestAppContext) {
                 }
                 false
             })
-        });
+            });
         if finished {
             break;
         }

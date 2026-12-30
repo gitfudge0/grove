@@ -522,7 +522,7 @@ async function testComposerControls({send,evaluate,capture}){
   const action=selector=>evaluate('document.querySelector('+JSON.stringify(selector)+').click()')
   const settings=()=>evaluate('testLink.reply.Configure.settings')
   assert.equal(await evaluate('document.querySelector("#context").ariaValueNow'),'32')
-  assert.equal(await evaluate('document.querySelector("#currentModel").textContent'),'GPT-5.4 · High · Standard')
+  assert.equal(await evaluate('document.querySelector("#currentModel").textContent'),'GPT-5.4 · High')
   await action('#currentModel')
   assert(await evaluate('document.querySelector("#modelCard").matches(":popover-open")'))
   assert(await evaluate('document.querySelector("#speed button:last-child").disabled'))
@@ -611,7 +611,26 @@ async function testSessionStates({send,evaluate,capture}){
     assert.equal(await evaluate('document.querySelector("#sessionIntro span").innerText'),'Grove · drafts')
     assert(await evaluate('!document.querySelector(".campfire")&&!document.getElementById("campfire").offsetWidth'),
       provider+' empty session excludes Home scenery')
-    assert.match(await evaluate('document.querySelector("#currentModel").textContent'),/Inherited speed$/)
+    for(const speed of [null,'standard','fast',...(claude?[]:['ultrafast']),null]){
+      await evaluate("refreshSession('Idle',{speed:"+JSON.stringify(speed)+"})")
+      assert.deepEqual(await evaluate(`[
+        document.querySelector('#currentModel').textContent,
+        !!document.querySelector('#currentModel .lightning'),
+        !!document.querySelector('#fastIndicator .lightning')
+      ]`),['Example · High',speed==='fast',speed==='fast'],provider+' '+speed)
+      if(speed==='fast'){
+        for(const width of [320,1440]){
+          await resize(width,738)
+          await tick()
+          assert(await evaluate(`(()=>{
+            const bolt=document.querySelector('#currentModel .lightning').getBoundingClientRect()
+            const chip=document.querySelector('#currentModel').getBoundingClientRect()
+            return bolt.width>0&&bolt.left>=chip.left&&bolt.right<=chip.right
+          })()`))
+          await capture('fast-'+provider+'-'+width)
+        }
+      }
+    }
     assert.equal(await evaluate('document.querySelectorAll("#speed [aria-pressed=true]").length'),0)
     assert.equal(await evaluate('document.querySelector("#access").textContent'),claude?'Ask for permission':'Workspace access · ask for untrusted commands')
     for(const [width,height] of [[320,568],[667,320],[390,340],[820,600],[1440,738]]){

@@ -7,7 +7,7 @@ use std::sync::{
     Arc,
 };
 
-const NO_DEVICE: &str = "No microphone found. Connect one or select a default input and try again.";
+const NO_DEVICE: &str = "No microphone found. Connect a microphone and try again.";
 #[cfg(target_os = "windows")]
 const UNAVAILABLE: &str =
     "Check the default input and allow desktop apps to use your microphone in Windows Settings.";

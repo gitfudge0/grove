@@ -1,7 +1,12 @@
 //! Dictation belongs to the initiating composer. Provisional text is display-only.
 use super::{action_key, c, codex, composer_icon, composer_scope, rpx, CodexView};
 use crate::speech::{Event, Recording};
-use crate::views::{shell::machines::fleet, tokens::*};
+use crate::views::{
+    components,
+    shell::machines::fleet,
+    status::{self, StatusKind},
+    tokens::*,
+};
 use gpui::{div, prelude::*, App, Context, FocusHandle, Focusable, Window};
 use std::{
     ops::Range,
@@ -64,8 +69,7 @@ pub(super) struct Dictation {
     capture: Option<Capture>,
     // Dropping the handle cancels the audio worker and its UI event pump.
     worker: Option<(Recording, gpui::Task<()>)>,
-    error: Option<String>,
-    accepted: Option<String>,
+    notice: Option<(StatusKind, String)>,
 }
 
 impl Dictation {
@@ -74,24 +78,7 @@ impl Dictation {
             focus: cx.focus_handle(),
             capture: None,
             worker: None,
-            error: None,
-            accepted: None,
-        }
-    }
-
-    pub(super) fn input_changed(&mut self, draft: &str) {
-        if self.active() || self.accepted.as_deref() != Some(draft) {
-            self.reset();
-        }
-    }
-
-    pub(super) fn validate_undo(&mut self, draft: &str) {
-        if self
-            .accepted
-            .as_deref()
-            .is_some_and(|original| original != draft)
-        {
-            self.accepted = None;
+            notice: None,
         }
     }
 
@@ -108,8 +95,7 @@ impl Dictation {
     pub(super) fn reset(&mut self) {
         self.worker = None;
         self.capture = None;
-        self.error = None;
-        self.accepted = None;
+        self.notice = None;
     }
 
     pub(super) fn preview(&self, size: Option<f32>) -> Option<impl IntoElement + use<>> {
@@ -124,7 +110,6 @@ impl Dictation {
         let size = size.unwrap_or(TEXT_TITLE);
         let highlight = gpui::HighlightStyle {
             color: Some(c::STATUS_INFO()),
-            background_color: Some(c::STATUS_INFO().opacity(0.1)),
             ..Default::default()
         };
         Some(
@@ -132,6 +117,8 @@ impl Dictation {
                 .id("dictation-preview")
                 .debug_selector(|| "dictation-preview".into())
                 .w_full()
+                // Align the first line with the editable multiline input.
+                .pt(rpx(SPACE_SM))
                 .max_h(rpx(PREVIEW_ROWS * size * 1.5))
                 .overflow_y_scroll()
                 .track_scroll(&capture.scroll)
@@ -297,14 +284,17 @@ impl CodexView {
             }
             Event::Error(error) => {
                 self.cancel_dictation(window, cx);
-                self.dictation.error = Some(error);
+                self.dictation.notice = Some((StatusKind::Failed, error));
             }
             Event::Final(text) => {
                 if !self.draft_still_current(cx) {
                     self.dictation.reset();
                 } else if text.trim().is_empty() {
                     self.cancel_dictation(window, cx);
-                    self.dictation.error = Some("No speech detected. Draft unchanged.".into());
+                    self.dictation.notice = Some((
+                        StatusKind::Warning,
+                        "No speech detected. Try speaking closer to the microphone.".into(),
+                    ));
                 } else {
                     let Some(capture) = self.dictation.capture.take() else {
                         return;
@@ -312,13 +302,10 @@ impl CodexView {
                     let insertion = capture.draft.insertion(&text);
                     self.cancel_dictation(window, cx);
                     // A targeted edit preserves decorations on unrelated picked references.
-                    let draft = self.input.update(cx, |input, cx| {
+                    self.input.update(cx, |input, cx| {
                         input.set_selected_range(capture.draft.selection, cx);
                         input.replace_as_edit(insertion, window, cx);
-                        input.value().to_string()
                     });
-                    // InputEvent::Change persists the accepted text like a typed edit.
-                    self.dictation.accepted = Some(draft);
                 }
             }
         }
@@ -340,88 +327,60 @@ impl CodexView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let undo = self.dictation.accepted.is_some() && self.can_dictate(cx);
-        let label = if let Some(run) = self.dictation.capture.as_ref() {
-            match run.phase {
-                Phase::Preparing => "Preparing dictation…",
-                Phase::NeedsDownload => "Choose a language and download its model to dictate.",
-                Phase::Authorizing => "Opening microphone… Allow access if prompted.",
-                Phase::Listening(_) => "Listening · Press Esc to cancel",
-                Phase::Finishing => "Finishing…",
-            }
-        } else if undo {
-            "Added to draft"
+        let setup = self
+            .dictation
+            .capture
+            .as_ref()
+            .is_some_and(|run| matches!(run.phase, Phase::NeedsDownload));
+        let (kind, label) = if setup {
+            (StatusKind::Warning, "Download a language model to dictate.")
         } else {
-            self.dictation.error.as_deref()?
+            let (kind, message) = self.dictation.notice.as_ref()?;
+            (*kind, message.as_str())
         };
+        let stacked = setup && self.composer_toolbar_width <= 520.;
         Some(
             div()
                 .id("dictation-status")
                 .debug_selector(|| "dictation-status".into())
-                .px(rpx(SPACE_2XL))
+                .px(rpx(SPACE_XL))
                 .flex()
                 .items_center()
-                .gap(rpx(SPACE_LG))
-                .text_size(rpx(TEXT_SMALL))
-                .text_color(if self.dictation.error.is_some() {
-                    c::STATUS_ERROR()
-                } else {
-                    c::FG_DIM()
-                })
-                .child(div().min_w_0().flex_1().child(label.to_owned()))
-                .when(
-                    self.dictation
-                        .capture
-                        .as_ref()
-                        .is_some_and(|run| matches!(run.phase, Phase::NeedsDownload)),
-                    |row| {
-                        row.child(
-                            crate::views::components::notice_action(
-                                "dictation-decline",
-                                "Cancel",
-                                false,
-                                window,
-                                cx,
-                            )
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.cancel_dictation(window, cx)
-                                }),
-                            ),
-                        )
-                        .child(
-                            crate::views::components::notice_action(
-                                "dictation-settings",
-                                "Open Settings",
-                                true,
-                                window,
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                |this, _, window, cx| this.open_dictation_settings(window, cx),
-                            )),
-                        )
-                    },
+                .when(stacked, |row| row.flex_col().items_start())
+                .gap(rpx(SPACE_MD))
+                .text_size(rpx(TEXT_BODY))
+                .child(
+                    status::label("dictation-notice", kind, label.to_owned(), ICON_LG, cx)
+                        .when(!stacked, |label| label.flex_1()),
                 )
-                .when(undo, |row| {
-                    row.child(
-                        crate::views::components::notice_action(
-                            "dictation-undo",
-                            "Undo",
-                            false,
+                .when(setup, |row| {
+                    let action = |id: &'static str, label: &'static str, color| {
+                        components::dense_action_with_colors(
+                            id,
+                            label,
+                            c::BG().opacity(0.),
+                            color,
+                            c::BG_HOVER(),
                             window,
                             cx,
                         )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if this.dictation.accepted.take().as_deref()
-                                == Some(this.input.read(cx).value().as_ref())
-                            {
-                                let input = this.input.focus_handle(cx);
-                                input.focus(window, cx);
-                                input.dispatch_action(&gpui_component::input::Undo, window, cx);
-                            }
-                            cx.notify();
-                        })),
+                        .px(rpx(SPACE_MD))
+                    };
+                    row.child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .child(action("dictation-decline", "Cancel", c::FG_DIM()).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.cancel_dictation(window, cx)
+                                }),
+                            ))
+                            .child(
+                                action("dictation-settings", "Open Settings", c::STATUS_INFO())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_dictation_settings(window, cx)
+                                    })),
+                            ),
                     )
                 }),
         )
@@ -438,11 +397,16 @@ impl CodexView {
             |run| !matches!(run.phase, Phase::Listening(_)),
         );
         let prompting = capture.is_some_and(|run| matches!(run.phase, Phase::NeedsDownload));
-        let (label, icon) = if prompting {
-            ("Start dictation", "mic")
-        } else if capture.is_some() {
+        let busy = match capture.map(|run| run.phase) {
+            Some(Phase::Preparing) => Some("Preparing dictation"),
+            Some(Phase::Authorizing) => Some("Opening microphone"),
+            Some(Phase::Finishing) => Some("Finishing dictation"),
+            _ => None,
+        };
+        let listening = self.dictation.listening();
+        let (label, icon) = if listening {
             ("Finish dictation", "check")
-        } else if self.dictation.error.is_some() {
+        } else if self.dictation.notice.is_some() {
             ("Retry dictation", "mic-off")
         } else {
             ("Start dictation", "mic")
@@ -514,34 +478,41 @@ impl CodexView {
                     .on_click(cx.listener(|this, _, window, cx| this.cancel_dictation(window, cx))),
                 )
             })
-            .child(
-                composer_icon(
-                    "dictation-mic",
-                    label,
-                    icon,
-                    disabled,
-                    capture.is_some() && !prompting,
-                )
-                .track_focus(&self.dictation.focus)
-                .when(capture.is_some() && !prompting, |button| {
-                    button.bg(c::STATUS_INFO())
-                })
-                .on_key_down(
-                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                        if action_key(event) {
-                            if !disabled {
-                                this.toggle_dictation(window, cx);
+            .child(if let Some(label) = busy {
+                div()
+                    .id("dictation-busy")
+                    .aria_label(label)
+                    .track_focus(&self.dictation.focus)
+                    .size(rpx(CHROME_CONTROL_H))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(status::mark(
+                        "dictation-progress",
+                        StatusKind::Working,
+                        ICON_LG,
+                        cx,
+                    ))
+            } else {
+                composer_icon("dictation-mic", label, icon, disabled, listening)
+                    .track_focus(&self.dictation.focus)
+                    .when(listening, |button| button.bg(c::STATUS_INFO()))
+                    .on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, window, cx| {
+                            if action_key(event) {
+                                if !disabled {
+                                    this.toggle_dictation(window, cx);
+                                }
+                                cx.stop_propagation();
                             }
-                            cx.stop_propagation();
+                        },
+                    ))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if !disabled {
+                            this.toggle_dictation(window, cx);
                         }
-                    }),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if !disabled {
-                        this.toggle_dictation(window, cx);
-                    }
-                })),
-            )
+                    }))
+            })
     }
 }
 

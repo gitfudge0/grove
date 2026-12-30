@@ -1016,7 +1016,6 @@ impl CodexView {
                         surface
                             .relative()
                             .child(gpui::canvas(move |bounds, _, _| measured_glow_bounds.set(bounds), |_, (), _, _| {}).absolute().size_full())
-                            .when(self.dictation.active(), |panel| panel.border_color(c::STATUS_INFO()))
                             .id("codex-composer")
                             .debug_selector(|| "codex-composer".into())
                             .max_w(rpx(CHAT_MAX_W))

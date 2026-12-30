@@ -130,7 +130,7 @@
         <div id="modelCard" class="picker-popup" popover aria-label="Model, effort and speed">
           <select id="provider" aria-label="Agent"></select>
           <div class="modelRow">
-            <span data-icon="lightning"></span>
+            <span id="fastIndicator" aria-hidden="true"></span>
             <div id="modelChoice">
               <span id="effortLabel"></span>
               <button type="button" id="model-picker" class="picker" aria-haspopup="dialog" aria-expanded="false" popovertarget="modelBrowser">Configured model</button>
@@ -191,9 +191,10 @@
       </div>
       <div id="dictationFeedback">
        <span id="dictationStatus" role="status"></span>
-       <button type="button" id="declineDictation" hidden>Cancel</button>
-       <button type="button" id="downloadDictation" class="primary" hidden>Open Settings</button>
-       <button type="button" id="undoDictation" hidden>Undo</button>
+       <div id="dictationSetup">
+        <button type="button" id="declineDictation" hidden>Cancel</button>
+        <button type="button" id="downloadDictation" hidden>Open Settings</button>
+       </div>
       </div>
     </footer>
     </div>

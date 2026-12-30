@@ -8,8 +8,8 @@ function insertion({text,start,end},words){
 function microphoneError(error){
   switch(error.name){
     case 'NotAllowedError':
-    case 'SecurityError':return 'Microphone access blocked. Allow access in browser and system settings, then retry.'
-    case 'NotFoundError':return 'No microphone found. Connect a microphone and retry.'
+    case 'SecurityError':return 'Microphone access blocked. Allow access in settings, then try again.'
+    case 'NotFoundError':return 'No microphone found. Connect a microphone and try again.'
     case 'NotReadableError':return 'Microphone unavailable. Check the input or close other audio apps and retry.'
     default:return 'Could not open the microphone. Check your audio settings and retry.'
   }
@@ -20,23 +20,22 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
   const preview=$('dictationPreview'),status=$('dictationStatus'),cancel=$('cancelDictation')
   const levels=Array.from({length:15},()=>document.createElement('i'))
   $('dictationWave').replaceChildren(...levels)
-  const undo=$('undoDictation'),download=$('downloadDictation'),decline=$('declineDictation')
-  let active,accepted
+  const download=$('downloadDictation'),decline=$('declineDictation')
+  let active
   function setMode(mode,message=''){
-    const recording=mode==='listening',error=mode==='error'
-    const prompting=mode==='consent'
+    const recording=mode==='listening',prompting=mode==='consent'
+    const retry=mode==='error'||mode==='warning'
+    const busy=mode==='preparing'||mode==='finishing'
     download.hidden=decline.hidden=!prompting
-    const glyph=active&&!prompting?'check':error?'mic-off':'mic'
-    mic.replaceChildren(icon(glyph))
-    mic.setAttribute('aria-label',active&&!prompting?'Finish dictation':error?'Retry dictation':'Start dictation')
+    mic.replaceChildren(icon(recording?'check':busy?'status-working':retry?'mic-off':'mic'))
+    mic.setAttribute('aria-label',recording?'Finish dictation':mode==='preparing'?'Preparing dictation':
+      mode==='finishing'?'Finishing dictation':retry?'Retry dictation':'Start dictation')
     mic.disabled=!!active&&!recording
     cancel.hidden=!active||prompting
     $('dictationMeter').hidden=!recording
     form.classList.toggle('dictating',!!active)
-    status.classList.toggle('error',error)
-    status.textContent=message
-    if(mode!=='accepted')accepted=null
-    undo.hidden=!accepted
+    status.replaceChildren()
+    if(message)status.append(icon(mode==='error'?'status-failed':'status-warning'),message)
     draft.readOnly=!!active
     $('addContext').disabled=!!active
     if(!active){
@@ -53,14 +52,15 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
     run.context=null
     clearInterval(run.timer)
   }
-  function end(run,{message='',words='',focus=true}={}){
+  function end(run,{message='',warning='',words='',focus=true}={}){
     if(!run||active!==run)return
     active=null
     clearTimeout(run.timeout)
     releaseAudio(run)
     run.worker?.terminate()
     const valid=owner()===run.owner&&draft.value===run.text
-    setMode(valid&&message?'error':'idle',valid?message:'')
+    if(valid&&(message||warning))setMode(warning?'warning':'error',warning||message)
+    else setMode('idle')
     if(valid&&focus){
       draft.focus({preventScroll:true})
       draft.setSelectionRange(run.start,run.end,run.direction)
@@ -71,23 +71,9 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
           draft.setRangeText(value,run.start,run.end,'end')
           draft.dispatchEvent(new Event('input',{bubbles:true}))
         }
-        const {owner:id,start,end,text,direction}=run
-        accepted={id,start,end,text,direction,value:draft.value}
-        setMode('accepted','Added to draft')
       }
     }
     updateSend()
-  }
-  undo.onclick=()=>{
-    const edit=accepted
-    if(!edit||edit.id!==owner()||edit.value!==draft.value)return reset()
-    draft.focus({preventScroll:true})
-    if(!document.execCommand?.('undo')||draft.value!==edit.text){
-      draft.value=edit.text
-      draft.dispatchEvent(new Event('input',{bubbles:true}))
-    }
-    draft.setSelectionRange(edit.start,edit.end,edit.direction)
-    reset()
   }
   function reset(){
     if(active)end(active,{focus:false})
@@ -128,7 +114,7 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
     try{
       // Enumeration can be empty before permission is granted. The actual
       // capture request distinguishes an absent input from denied permission.
-      status.textContent='Opening microphone… Allow access if prompted.'
+      mic.setAttribute('aria-label','Opening microphone')
       const stream=await navigator.mediaDevices.getUserMedia({audio:true})
       if(active!==run){
         stream.getTracks().forEach(track=>track.stop())
@@ -169,7 +155,7 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
       clock()
       run.timer=setInterval(clock,500)
       for(const bar of levels)bar.style.height='2px'
-      setMode('listening','Listening · Press Esc to cancel')
+      setMode('listening')
       mic.focus({preventScroll:true})
     }catch(error){end(run,{message:microphoneError(error)})}
   }
@@ -190,12 +176,12 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
       direction:draft.selectionDirection,pending:0}
     const model=speechSettings.configuration()
     if(!model?.files){
-      setMode('consent','Download '+(model?model.name+' dictation':'a language model')+' in Settings to dictate.')
+      setMode('consent','Download a language model to dictate.')
       decline.focus({preventScroll:true})
       updateSend()
       return
     }
-    setMode('preparing','Preparing '+model.name+' dictation…')
+    setMode('preparing')
     loadingTimeout(run)
     cancel.focus({preventScroll:true})
     updateSend()
@@ -205,7 +191,7 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
       await Promise.all([context.resume(),context.audioWorklet.addModule('/dictation-audio.js')])
       if(active!==run)return
       const worker=run.worker=new Worker('/dictation-worker.js')
-      worker.onerror=()=>end(run,{message:'Speech recognition failed. Retry dictation.'})
+      worker.onerror=()=>end(run,{message:'Couldn’t transcribe the recording. Try dictating again.'})
       worker.onmessage=({data})=>{
         if(active!==run)return
         if(data.error){
@@ -218,7 +204,7 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
         }
         else if(data.ready){clearTimeout(run.timeout);listen(run)}
         else if(data.final!==undefined){
-          if(!data.final.trim())end(run,{message:'No speech detected. Draft unchanged.'})
+          if(!data.final.trim())end(run,{warning:'No speech detected. Try speaking closer to the microphone.'})
           else end(run,{words:data.final})
         }else{
           run.pending--
@@ -232,7 +218,7 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
     if(!active)return start()
     const run=active
     run.finishing=true
-    setMode('finishing','Finishing…')
+    setMode('finishing')
     cancel.focus({preventScroll:true})
     // Flush the last partial audio quantum before asking TinyASR to finish.
     run.stream.getTracks().forEach(track=>track.stop())
@@ -256,7 +242,6 @@ export function setupDictation({$,icon,owner,updateSend,speechSettings}){
     busy:()=>!!active,
     sync(){
       if(active&&(owner()!==active.owner||draft.value!==active.text))reset()
-      if(accepted&&(accepted.id!==owner()||accepted.value!==draft.value))reset()
       if(!active)mic.disabled=!owner()
     }
   }

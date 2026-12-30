@@ -86,7 +86,6 @@
 #speed {display:flex;gap:2px;background:var(--bg);padding:2px;border-radius:6px}
 #speed button {flex:1;font-size:12px;gap:4px;padding-inline:2px}
 #speed button[aria-pressed=true] {background:var(--hover)}
-#speed .icon {width:12px;height:12px}
 #speedNotes {line-height:16px;overflow-wrap:anywhere}
 #writing {position:relative;min-width:0}
 #draftPreview {display:none}
@@ -200,7 +199,6 @@ textarea:has(~.draft-ink:not([hidden])) {color:transparent;caret-color:transpare
 
 /* The live preview is presentation-only. Preserve the real textarea and
    selection until the recognizer finishes or the user cancels. */
-#center #composer.dictating {border-color:var(--accent)}
 #composer.editing-queue #dictate,#composer:is(.editing-queue,[hidden])~#dictationFeedback,
 #composer.dictating+#sendHint,
 #writing:has(#dictationPreview:not([hidden])) :is(.draft-ink,#draftPreview),
@@ -211,29 +209,38 @@ textarea:has(~.draft-ink:not([hidden])) {color:transparent;caret-color:transpare
   overflow-wrap:anywhere;font:14px/20px Grove,sans-serif;color:var(--ink);
 }
 #center:has(#intro[hidden]) #dictationPreview {min-height:72px}
-#dictationPreview span {
-  color:var(--accent);border-radius:3px;
-  background:color-mix(in srgb,var(--accent) 10%,transparent)
-}
+#dictationPreview span {color:var(--accent)}
 #dictationPreview span::after {
   content:'';display:inline-block;width:2px;height:15px;margin-left:1px;
   background:currentColor;vertical-align:-3px;
 }
-#dictationFeedback {padding:6px 12px 0;display:flex;align-items:center;justify-content:space-between;gap:8px}
-#undoDictation {color:var(--accent);padding:0}
-#undoDictation:enabled:hover {color:var(--ink);background:transparent}
-#dictationFeedback button {flex-shrink:0}
-#dictationStatus {flex:1;color:var(--muted);font-size:13px;line-height:18px;overflow-wrap:anywhere}
-#dictationStatus.error {color:var(--danger)}
-.campfire #dictationFeedback {color:var(--sky-title);--ink:var(--sky-title);--bg:#0b0b0c;--hover:color-mix(in srgb,var(--sky-title) 10%,transparent)}
-.campfire #dictationStatus {color:var(--sky-title)}
-.campfire #dictationStatus.error {color:var(--sky-accent)}
-.campfire #undoDictation {color:var(--sky-accent)}
-.campfire #undoDictation:enabled:hover {color:var(--sky-title)}
+#dictationFeedback {padding:6px 10px 0;display:flex;align-items:center;flex-wrap:wrap;gap:0 12px;color:var(--muted)}
+#dictationSetup {display:flex;gap:12px}
+#dictationSetup:has([hidden]) {display:none}
+#dictationFeedback button {padding-inline:0}
+#downloadDictation {color:var(--accent)}
+#dictationFeedback button:enabled:hover {color:var(--ink);background:transparent}
+#dictationStatus {
+  display:flex;align-items:start;gap:6px;flex:1 1 260px;min-width:0;
+  color:var(--warning);font-size:13px;line-height:18px;overflow-wrap:anywhere;
+}
+#dictationStatus .icon {margin-top:1px}
+#dictationStatus:has(.status-failed) {color:var(--danger)}
+/* The Campfire backdrop stays dark even with a light composer theme. */
+.campfire #dictationFeedback {
+  --ink:var(--sky-title);color:light-dark(var(--sky-title),var(--muted));
+}
+.campfire #dictationStatus {color:light-dark(color-mix(in srgb,var(--warning),var(--sky-title) 45%),var(--warning))}
+.campfire #dictationStatus:has(.status-failed) {color:light-dark(color-mix(in srgb,var(--danger),var(--sky-title) 45%),var(--danger))}
+.campfire #downloadDictation {color:light-dark(color-mix(in srgb,var(--accent),var(--sky-title) 45%),var(--accent))}
 #composerActions :is(#dictate,#cancelDictation) .icon {width:16px;height:16px}
 #dictate,#cancelDictation {background:transparent;color:var(--muted)}
 #dictate:enabled:hover,#cancelDictation:enabled:hover {color:var(--ink)}
-#composer.dictating #dictate {background:var(--accent);color:var(--bg)}
+#composer.dictating #dictate:enabled {background-color:var(--accent);color:var(--bg)}
+#dictate:has(.status-working) {opacity:1;color:var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+  #dictate .status-working {animation:task-spin 1s linear infinite}
+}
 #composer.dictating #dictate:enabled:hover {opacity:.85}
 #dictationMeter,#dictationTime,#dictationWave {display:flex;align-items:center;gap:8px}
 #dictationMeter {border-left:1px solid var(--line);padding-left:10px}
@@ -253,19 +260,17 @@ textarea:has(~.draft-ink:not([hidden])) {color:transparent;caret-color:transpare
 
 /* Size against the writing area, including when a sidebar or split narrows it.
    Full descriptions remain on both triggers as their captions collapse. */
-@container (max-width:780px){
-  #composer.dictating #currentModel .speed {display:none}
-}
 @container (max-width:725px){
   #composer.dictating #currentModel .effort {display:none}
 }
 @container (max-width:630px){
-  #currentModel .speed,#composer.dictating :is(#access,#yoloAccess)>span {display:none}
+  #composer.dictating :is(#access,#yoloAccess)>span {display:none}
 }
 @container (max-width:578px){
   #currentModel .effort {display:none}
 }
 @container (max-width:522px){
+  #composer.dictating #currentModel:has(.lightning) .chev-down {display:none}
   #composer.dictating #currentModel>span,#dictationWave i:nth-child(n+10) {display:none}
 }
 @container (max-width:430px){
@@ -275,6 +280,7 @@ textarea:has(~.draft-ink:not([hidden])) {color:transparent;caret-color:transpare
   #composer.dictating #context {font-size:0;gap:0}
 }
 @container (max-width:370px){
+  #choices #currentModel:has(.lightning) {gap:2px;padding:0;min-width:28px}
   #currentModel>span,#choices>.picker .chev-down {display:none}
   #choices>.picker,#choices #yoloAccess {width:28px;padding:0;justify-content:center}
   #composer.dictating #composerActions {gap:2px}

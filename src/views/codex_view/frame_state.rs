@@ -29,7 +29,6 @@ impl CodexView {
         self.validate_stop_confirmation(cx);
         self.flush_dashboard_submission(window, cx);
         let source = self.input.read(cx).value().to_string();
-        self.dictation.validate_undo(&source);
         let generation = grove_core::theme::generation();
         if self
             .markdown_source

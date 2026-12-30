@@ -139,10 +139,11 @@ export function setupComposer({icon,el,button,catalogs,call,key,full,notice,skil
     const effort=settings.effort||(model?active?.defaultReasoningEffort:c.effort||c.resolved_effort)
     const speed=settings.speed||(inSession?c.speed:'standard')
     const caption=el('span',selected)
-    caption.append(el('span',' · '+(effort?label(effort):'Default effort'),'effort'),
-      el('span',' · '+(speed?label(speed):'Inherited speed'),'speed'))
-    const summary=caption.textContent
-    $('currentModel').replaceChildren(icon(provider),caption,icon('chev-down'))
+    caption.append(el('span',' · '+(effort?label(effort):'Default effort'),'effort'))
+    const summary=caption.textContent+' · '+(speed?label(speed):'Inherited speed')
+    const fast=speed==='fast'
+    $('currentModel').replaceChildren(icon(provider),caption,...(fast?[icon('lightning')]:[]),icon('chev-down'))
+    $('fastIndicator').replaceChildren(...(fast?[icon('lightning')]:[]))
     $('currentModel').setAttribute('aria-label','Choose model, reasoning effort and speed, '+summary)
     $('model-picker').replaceChildren(el('span',selected),icon('chev-down'))
     $('model-picker').setAttribute('aria-label','Model, '+selected)
@@ -161,7 +162,6 @@ export function setupComposer({icon,el,button,catalogs,call,key,full,notice,skil
     launchSpeed=available(speed)?speed:'standard'
     $('speed').replaceChildren(...speeds.map(s=>{
       const control=button(label(s),()=>update({speed:s}))
-      control.prepend(icon('lightning'))
       control.setAttribute('aria-pressed',s===speed)
       control.disabled=!available(s)
       control.setAttribute('aria-describedby','speedNotes')

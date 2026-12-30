@@ -809,7 +809,6 @@ impl CodexView {
                     } else {
                         c::BG()
                     })
-                    .child(crate::icons::icon("lightning", ICON_SM, c::FG_DIM()))
                     .child(speed.label())
                     .when(unavailable.is_none(), |control| {
                         control
@@ -1133,8 +1132,13 @@ impl CodexView {
                     .flex()
                     .items_center()
                     .gap(rpx(SPACE_SM))
-                    .child(crate::views::components::description_icon(
-                        crate::icons::icon("lightning", ICON_MD, c::FG_MUTE()),
+                    .child(div().size(rpx(CONTROL_H)).flex_shrink_0().when(
+                        state.saved.composer.speed == Some(codex::Speed::Fast),
+                        |slot| {
+                            slot.child(crate::views::components::description_icon(
+                                crate::icons::icon("lightning", ICON_MD, c::FG_MUTE()),
+                            ))
+                        },
                     ))
                     .child(
                         header_control_frame(
@@ -1270,7 +1274,7 @@ impl CodexView {
         let show_access = width > if toolbar.listening { 578. } else { 430. };
         let short_access = width <= if toolbar.listening { 630. } else { 522. };
         let show_effort = width > if toolbar.listening { 725. } else { 578. };
-        let show_speed = width > if toolbar.listening { 780. } else { 630. };
+        let fast = state.saved.composer.speed == Some(codex::Speed::Fast);
         let mut controls = Vec::new();
         for (index, menu, id, name, icon, label) in [
             (
@@ -1333,16 +1337,15 @@ impl CodexView {
             } else {
                 "codex-access-summary"
             };
+            let show_fast = fast && menu == ComposerMenu::Settings;
             let description = label.clone();
             let label = if menu == ComposerMenu::Settings {
                 if icons_only {
                     None
                 } else if !show_effort {
                     Some(model.clone())
-                } else if !show_speed {
-                    Some(format!("{model} · {effort}"))
                 } else {
-                    Some(label)
+                    Some(format!("{model} · {effort}"))
                 }
             } else if !show_access {
                 None
@@ -1422,7 +1425,17 @@ impl CodexView {
                             .child(crate::icons::icon(icon, ICON_SM, c::FG_DIM())),
                     )
                     .children(summary)
-                    .when(width > 310., |control| {
+                    .when(show_fast, |chip| {
+                        chip.when(icons_only, |chip| chip.px_0().gap_0()).child(
+                            div()
+                                .id("codex-fast-speed")
+                                .debug_selector(|| "codex-fast-speed".into())
+                                .flex_shrink_0()
+                                .size(rpx(ICON_SM))
+                                .child(crate::icons::icon("lightning", ICON_SM, c::FG_DIM())),
+                        )
+                    })
+                    .when(width > 310. && !(icons_only && show_fast), |control| {
                         control.child(
                             div()
                                 .id(if menu == ComposerMenu::Access {
