@@ -62,10 +62,9 @@ impl State {
             if std::ptr::eq(item.as_ref(), m.item.as_ref()) {
                 return true;
             }
-            // Local captures belong to the reply even as prose and hidden review
-            // metadata stream in. Remote tokens are scoped to the entire row.
-            if self.remote.is_some()
-                || item["type"] != "agentMessage"
+            // A history refresh can replace the row without replacing its
+            // captures. Remote descriptors include the host's scoped tokens.
+            if item["type"] != "agentMessage"
                 || !item["id"].is_string()
                 || item["id"] != m.item["id"]
                 || item["groveTurnId"] != m.item["groveTurnId"]
@@ -669,6 +668,57 @@ impl Render for Gallery {
 mod tests {
     use super::super::tests::{draw, fixture, snapshot};
     use super::*;
+
+    #[gpui::test]
+    fn remote_previews_survive_row_refresh_until_token_or_access_changes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+            let (view, cx, _, _) = fixture(cx);
+            cx.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    let mut first = snapshot();
+                    first.saved.provider = provider;
+                    let input = "![Header](header.png)";
+                    first.saved.items.push(serde_json::json!({
+                        "id":"reply","type":"agentMessage","text":input,
+                        "grovePreviews":[{"id":"preview:original","source":"header.png"}]
+                    }));
+                    let previews = &mut view.agent_previews;
+                    previews.authorization(Some(true));
+                    previews.markdown(0, &first, input.into(), MarkdownExtensions::default(), cx);
+                    let group = previews.messages[&0].groups[0].clone();
+                    let mut refreshed = first.clone();
+                    refreshed.saved.items[0]["text"] = serde_json::json!(format!(
+                        "{input}\n\n<grove-review-summary>Done</grove-review-summary>"
+                    ));
+                    previews.retain(Some(&first), &refreshed, cx);
+                    previews.markdown(
+                        0,
+                        &refreshed,
+                        input.into(),
+                        MarkdownExtensions::default(),
+                        cx,
+                    );
+                    assert_eq!(previews.messages[&0].groups[0], group);
+
+                    let mut replaced = refreshed.clone();
+                    replaced.saved.items[0]["grovePreviews"][0]["id"] = "preview:new".into();
+                    previews.retain(Some(&refreshed), &replaced, cx);
+                    assert!(previews.messages.is_empty());
+                    previews.markdown(
+                        0,
+                        &replaced,
+                        input.into(),
+                        MarkdownExtensions::default(),
+                        cx,
+                    );
+                    previews.authorization(Some(false));
+                    assert!(previews.messages.is_empty());
+                });
+            });
+        }
+    }
 
     #[gpui::test]
     fn codex_and_claude_inline_previews_keep_draft_and_position(cx: &mut gpui::TestAppContext) {

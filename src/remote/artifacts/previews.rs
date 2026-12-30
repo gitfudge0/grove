@@ -1,5 +1,6 @@
 //! Reply snapshots use the authenticated artifact stream. The client supplies
-//! only a row token, never a path. A token becomes stale if the row is edited.
+//! only a token, never a path. Bind it to the saved capture, so streaming prose
+//! and hidden review metadata cannot interrupt a transfer.
 use super::{Access, SavedSession, Sha256, B64, STALE};
 use base64::Engine as _;
 use grove_core::previews::{parse, Preview};
@@ -28,13 +29,16 @@ fn relative<'a>(saved: &SavedSession, name: &'a str) -> Option<&'a str> {
     .flatten()
 }
 
-fn token(saved: &SavedSession, index: usize, ordinal: usize) -> String {
+fn token(saved: &SavedSession, index: usize, ordinal: usize, image: &Preview) -> String {
     let row = &saved.items[index];
     let mut digest = Sha256::new();
     for field in [
         saved.key.as_str(),
+        saved.cwd.as_str(),
         row["id"].as_str().unwrap_or_default(),
-        row["text"].as_str().unwrap_or_default(),
+        row["groveTurnId"].as_str().unwrap_or_default(),
+        &image.path,
+        &image.source,
     ] {
         digest.update((field.len() as u64).to_be_bytes());
         digest.update(field);
@@ -75,7 +79,7 @@ pub(in crate::remote) fn project(
         let mut span = json!({"start":start,"end":units,"alt":image.alt});
         if full {
             if relative(saved, &image.path).is_some() {
-                span["id"] = json!(token(saved, index, n));
+                span["id"] = json!(token(saved, index, n, &image));
             }
             span["source"] = json!(relative(saved, &image.source));
         } else {
@@ -93,11 +97,14 @@ fn resolve(saved: &SavedSession, id: &str) -> Option<(usize, Preview)> {
     let index = fields.next()?.parse::<usize>().ok()?;
     let n = fields.next()?.parse::<usize>().ok()?;
     let row = saved.items.get(index)?;
-    if row["type"] != "agentMessage" || token(saved, index, n) != id {
+    if row["type"] != "agentMessage" {
         return None;
     }
     let text = grove_core::review_brief::display_text(row["text"].as_str()?);
     let preview = parse(&text).into_iter().nth(n)?;
+    if token(saved, index, n, &preview) != id {
+        return None;
+    }
     relative(saved, &preview.path)?;
     Some((index, preview))
 }
@@ -136,6 +143,23 @@ mod tests {
             assert_eq!(preview["source"], "trail.html");
             let id = preview["id"].as_str().unwrap();
             assert_eq!(resolve(&saved, id).unwrap().1.path, "trail.png");
+            let original = saved.items[0]["text"].as_str().unwrap().to_owned();
+            for suffix in [
+                "\n\nMore details",
+                "\n\nMore details\n\n<grove-review-summary>Done</grove-review-summary>",
+            ] {
+                saved.items[0]["text"] = json!(format!("{original}{suffix}"));
+                let mut updated = saved.items[0].as_ref().clone();
+                project(&saved, 0, Access::Development, &mut updated);
+                assert_eq!(updated["grovePreviews"][0], *preview);
+                assert!(resolve(&saved, id).is_some());
+            }
+            saved.items[0]["text"] = json!("[![Trail](trail.png)](different.html)");
+            assert!(resolve(&saved, id).is_none());
+            saved.items[0]["text"] = json!(original);
+            saved.items[0]["groveTurnId"] = json!("replacement");
+            assert!(resolve(&saved, id).is_none());
+            saved.items[0]["groveTurnId"] = Value::Null;
             for limited in [Access::View, Access::Agents] {
                 let mut restricted = row.clone();
                 project(&saved, 0, limited, &mut restricted);

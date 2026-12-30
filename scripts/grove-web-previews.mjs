@@ -15,11 +15,13 @@ async function fixture(){
   const data=canvas.toDataURL().split(',')[1]
   const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0))
   const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))]
+  window.previewReads=0
   const original=testLink.send,oldDraft=draft.value
   testLink.send=function(message){
     const {sequence,request}=JSON.parse(message),id=request.op.Artifacts?.Read?.id
     const respond=response=>queueMicrotask(()=>this.onmessage({data:JSON.stringify({version:1,sequence,response})}))
     if(id?.startsWith('preview:')){
+      window.previewReads++
       if(id.endsWith('retry')&&!window.readyPreview)return respond({Error:'Image missing'})
       return respond({Artifacts:{Chunk:{id,offset:0,total:bytes.length,sha256,data}}})
     }
@@ -47,8 +49,13 @@ async function fixture(){
         reply.grovePreviews.push(span);reply.text+='\n'
       }
     }
-    Object.assign(c,{provider,epoch:77,revision:gallery?979:978,periods:[],items:[
+    Object.assign(c,{provider,epoch:77,revision:gallery?980:978,periods:[],items:[
       {type:'userMessage',id:'ask',text:'How did signups change?'},reply]})
+    window.refreshPreviewReply=()=>{
+      reply.text+=' More details.'
+      c.revision++
+      testLink.onmessage({data:JSON.stringify(m)})
+    }
     testLink.onmessage({data:JSON.stringify(m)})
   }
 }
@@ -65,6 +72,10 @@ export async function testPreviews({send,evaluate,capture,until}){
       await until('!!document.querySelector("#feed .previewOpen img")')
       assert(await act("return $('#feed .prose strong').textContent==='Signups rose 50%'&&!$('#feed .prose').textContent.includes('![')&&$('#feed .previewOpen').getBoundingClientRect().right<=innerWidth"))
       await capture('web-agent-preview-'+provider)
+      const reads=await evaluate('previewReads')
+      await evaluate('refreshPreviewReply()')
+      await until('document.querySelector("#feed .prose")?.textContent.includes("More details.")&&document.querySelector("#feed .previewOpen img")?.naturalWidth===980')
+      assert.equal(await evaluate('previewReads'),reads,'streaming prose must reuse the preview')
       await act("$('#feed .previewOpen').click()")
       await until('document.querySelector(".previewStage img")?.naturalWidth===980')
       await act("$('.previewControls button:last-child').click()")
