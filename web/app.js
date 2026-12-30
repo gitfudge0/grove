@@ -4,6 +4,7 @@ import {sessionLocation,setupHeader} from './session-header.js'
 import {setupSessionPane} from './session-pane.js'
 import {sessionPlacement,sections,animateMoves} from './session-placement.js'
 import {setupAttachments} from './attachments.js'
+import {setupDictation} from './dictation.js'
 import {formatDraft} from './draft-markdown.js'
 import {continueMarkdown} from './newline.js'
 import {across,addProject,setupScope} from './scope.js'
@@ -355,6 +356,7 @@ const showSwitcher=workspaceSwitcher({button,el,icon,statusLine,projectIcon,hand
   }})
 $('backWorkspace').onclick=()=>{pairing=false;connect()}
 function reset(switching=false) {
+  dictation.reset()
   showCampfire(false)
   closingSessions.clear()
   placement.reset()
@@ -424,6 +426,7 @@ $('logout').onclick = safely(async () => {
 })
 function offline(message) {
   ready = false
+  dictation.reset()
   header.offline()
   capture = false
   $('workspaceButton').disabled=true
@@ -541,6 +544,7 @@ async function mutate(op,t={...target},current) {
   return result
 }
 function select(next) {
+  dictation.reset()
   if(next.session)showCampfire(false)
   sessionPane.reset()
   header.reset()
@@ -709,6 +713,7 @@ async function catalog(){
   if(session&&stamp===catalogStamp&&catalogs.entry(agent)===item)composer.setCatalog(item.data||{})
 }
 $('provider').onchange=()=>{
+  dictation.reset()
   composer.render(null,0)
   catalog()
 }
@@ -895,7 +900,7 @@ const {syncCards,skills,conversation,loadHistory,queueReferences,currentReferenc
   state:()=>state,target:()=>target,awaiting:()=>awaiting,agentPanel,attachmentTray,sessionPane,header
 })
 const queueTray=setupQueue({$,el,icon,tool,mutate,splitReference,withReference,queueReferences,safely,
-  available:()=>ready&&agents()&&!sending,target:()=>({...target}),closeMenus:()=>composer.close()})
+  available:()=>ready&&agents()&&!sending,target:()=>({...target}),closeMenus:()=>{dictation.reset();composer.close()}})
 const requests=setupRequests({box:$('interact'),el,button,icon,agents,full,key,mutate,preserveInteger,
   host:()=>state.computer,ready:()=>ready&&agents()})
 const interruption=setupInterrupt({
@@ -903,8 +908,9 @@ const interruption=setupInterrupt({
   send:()=>mutate('Stop'),safely
 })
 function updateSend(){
+  dictation.sync()
   paintDraft()
-  const disabled=!ready||sending||(!target.session&&worktreeScope.invalid())||(!target.session&&!$('provider').value)||
+  const disabled=!ready||sending||dictation.busy()||(!target.session&&worktreeScope.invalid())||(!target.session&&!$('provider').value)||
     (!$('draft').value.trim()&&!attachmentTray.current().length&&!currentReference())
   $('send').disabled=$('queuePrompt').disabled=$('steerPrompt').disabled=disabled
 }
@@ -930,7 +936,7 @@ $('draft').onkeydown=e=>{
 }
 $('composer').onsubmit=safely(async e=>{
   e.preventDefault()
-  if(queueTray.editing())return
+  if(queueTray.editing()||dictation.busy())return
   if(!ready||sending||!agents()||$('composer').hidden||(!target.session&&worktreeScope.invalid()))return
   const text=$('draft').value, fileList=attachmentTray.current()
   const reference=currentReference(),files=fileList.map(entry=>entry.file)
@@ -939,7 +945,7 @@ $('composer').onsubmit=safely(async e=>{
   if(files.length>256||files.reduce((n,f)=>n+f.size,0)>20*1024*1024)throw new Error('Attach at most 256 files and 20 MiB.')
   const t={...target}, id=operationId()
   if(!reference&&!files.length&&/^[/$]/.test(text.trim())&&await composer.command(text,t,state.conversation))return
-  if(key(t)!==key())return
+  if(key(t)!==key()||dictation.busy())return
   const mode=!t.turn?'send':e.submitter===$('steerPrompt')?'steer':'queue'
   const op=t.session?(mode==='send'?{Prompt:promptText}:{Continue:[promptText,mode==='steer']}):
     {Start:{agent:$('provider').value,...composer.start(),prompt:text,roots:worktreeScope.roots()}}
@@ -1321,4 +1327,8 @@ const worktreeScope=setupScope({$,el,icon,projectIcon,storage,select,target:()=>
 const archive=setupHistory({$,el,button,call,select,bytes,rail,narrow,ready:()=>ready})
 const showCampfire=setupCampfire($('sessionCanvas'),$('campfire'))
 const composer=setupComposer({icon,el,button,catalogs,call,key,full,notice,skills,interrupt:interruption.interrupt,hasProject:()=>!!target.project})
+const dictation=setupDictation({$,icon,updateSend,owner:()=>{
+  if(!ready||sending||!agents()||$('composer').hidden||queueTray.editing())return null
+  return JSON.stringify([key(),target.session?state.conversation?.provider:$('provider').value,worktreeScope.roots()])
+}})
 startBrowser()

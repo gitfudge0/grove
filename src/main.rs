@@ -40,6 +40,8 @@ mod remote;
 // Settings persist the app-wide appearance and other preferences.
 #[allow(dead_code)]
 mod settings;
+mod speech;
+mod speech_assets;
 mod telemetry;
 // Keep terminal input/rendering primitives; the empty shell mounts no PTYs.
 #[allow(dead_code)]

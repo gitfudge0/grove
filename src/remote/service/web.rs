@@ -1,5 +1,6 @@
 //! HTTP terminates here. Only authenticated, scoped calls enter the runtime.
 use super::*;
+use crate::speech_assets::Asset;
 pub(super) use auth::Browser;
 use base64::Engine;
 use serde_json::json;
@@ -302,6 +303,43 @@ impl Gateway {
                 })
                 .take(16)
         };
+        // Model distribution is opt-in. No audio travels through the gateway.
+        if request.method == Some("POST") && matches!(path, "/english.tzf.gz" | "/silero.onnx") {
+            let authorized = {
+                let mut auth = self
+                    .auth
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Authorization unavailable"))?;
+                tokens().any(|token| {
+                    auth.get(token)
+                        .is_some_and(|b| b.active() && b.grant.access >= Access::Agents)
+                })
+            };
+            if !authorized || !matches!(field("content-length")?, "" | "0") {
+                return reject(&mut stream);
+            }
+            let result = if path == "/english.tzf.gz" {
+                Asset::English.compressed()
+            } else {
+                Asset::Vad.load()
+            };
+            return match result {
+                Ok(bytes) => respond_bytes(
+                    &mut stream,
+                    "200 OK",
+                    "application/octet-stream",
+                    &bytes,
+                    "",
+                ),
+                Err(_) => respond(
+                    &mut stream,
+                    "503 Service Unavailable",
+                    "text/plain",
+                    "Speech model unavailable",
+                    "",
+                ),
+            };
+        }
         let cookie = |value: &str, age: u32| {
             format!("Set-Cookie: {name}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}{}\r\n",if secure{"; Secure"}else{""})
         };
@@ -450,7 +488,23 @@ fn respond_bytes(
     body: &[u8],
     extra: &str,
 ) -> Result<()> {
-    write!(s,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'\r\n{extra}\r\n",body.len())?;
+    respond_with_policy(s, status, kind, body, extra, false)
+}
+
+fn respond_with_policy(
+    s: &mut dyn Write,
+    status: &str,
+    kind: &str,
+    body: &[u8],
+    extra: &str,
+    speech_worker: bool,
+) -> Result<()> {
+    let wasm = if speech_worker {
+        " 'wasm-unsafe-eval'"
+    } else {
+        ""
+    };
+    write!(s,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'; script-src 'self'{wasm}; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'\r\n{extra}\r\n",body.len())?;
     s.write_all(body)?;
     s.flush()?;
     Ok(())

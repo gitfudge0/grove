@@ -177,6 +177,7 @@ impl CodexView {
                         this.clear_stop_confirmation(cx);
                         this.set_composer_collapsed(false, cx);
                         let text = this.input.read(cx).value().to_string();
+                        this.dictation.input_changed(&text);
                         if !this.transcript_only()
                             && this.queue_editor.is_none()
                             && !this.edit_request_pending
@@ -413,6 +414,7 @@ impl CodexView {
             file_browser,
             description_scope: None,
             review_scope: None,
+            dictation: super::dictation::Dictation::new(cx),
             markdown_decorations,
             markdown_source: None,
             next_reply_seen,

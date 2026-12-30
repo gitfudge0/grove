@@ -194,3 +194,57 @@ textarea:has(~.draft-ink:not([hidden])) {color:transparent;caret-color:transpare
   #model-picker-options [role=option] {padding-block:4px}
   #modelSearch {height:40px}
 }
+
+/* The live preview is presentation-only. Preserve the real textarea and
+   selection until the recognizer finishes or the user cancels. */
+#center #composer.dictating {border-color:var(--accent)}
+#composer.editing-queue #dictate,#composer:is(.editing-queue,[hidden])~#dictationFeedback,
+#composer.dictating+#sendHint,
+#writing:has(#dictationPreview:not([hidden])) :is(.draft-ink,#draftPreview),
+#dictationFeedback:has(#dictationStatus:empty) {display:none}
+#writing:has(#dictationPreview:not([hidden])) #draft {display:none}
+#dictationPreview {
+  min-height:48px;max-height:25dvh;overflow:auto;white-space:pre-wrap;
+  overflow-wrap:anywhere;font:14px/20px Grove,sans-serif;color:var(--ink);
+}
+#center:has(#intro[hidden]) #dictationPreview {min-height:72px}
+#dictationPreview span {
+  color:var(--accent);border-radius:3px;
+  background:color-mix(in srgb,var(--accent) 10%,transparent)
+}
+#dictationPreview span::after {
+  content:'';display:inline-block;width:2px;height:15px;margin-left:1px;
+  background:currentColor;vertical-align:-3px;
+}
+#dictationFeedback {padding:6px 12px 0;display:flex;align-items:center;justify-content:space-between;gap:8px}
+#undoDictation {color:var(--accent);padding:0}
+#undoDictation:enabled:hover {color:var(--ink);background:transparent}
+#dictationStatus {color:var(--muted);font-size:13px;line-height:18px;overflow-wrap:anywhere}
+#dictationStatus.error {color:var(--danger)}
+.campfire #dictationStatus {color:var(--sky-title)}
+.campfire #dictationStatus.error {color:var(--sky-accent)}
+.campfire #undoDictation {color:var(--sky-accent)}
+.campfire #undoDictation:enabled:hover {color:var(--sky-title)}
+#composerActions :is(#dictate,#cancelDictation) .icon {width:16px;height:16px}
+#dictate,#cancelDictation {background:transparent;color:var(--muted)}
+#dictate:enabled:hover,#cancelDictation:enabled:hover {color:var(--ink)}
+#composer.dictating #dictate {background:var(--accent);color:var(--bg)}
+#composer.dictating #dictate:enabled:hover {opacity:.85}
+#dictationMeter,#dictationTime,#dictationWave {display:flex;align-items:center;gap:8px}
+#dictationMeter {border-left:1px solid var(--line);padding-left:10px}
+#dictationTime {font-variant-numeric:tabular-nums;color:var(--ink);gap:6px}
+#dictationTime::before {content:'';width:6px;height:6px;border-radius:50%;background:var(--danger)}
+#dictationWave {gap:2px;height:18px}
+#dictationWave i {width:2px;border-radius:2px;background:var(--danger)}
+@media(min-width:820px) and (pointer:fine){
+  .campfire #dictationPreview {font-size:17px}
+}
+@media(max-width:819px),(pointer:coarse){
+  #center #composer #dictationPreview {font-size:16px;min-height:42px;max-height:calc(var(--available)*.2)}
+}
+@media(max-width:420px){
+  #context:not([hidden])~#dictationMeter #dictationWave i:nth-child(-n+9) {display:none}
+}
+@media(prefers-reduced-motion:reduce),(max-width:359px){
+  #dictationWave {display:none}
+}

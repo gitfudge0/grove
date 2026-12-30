@@ -186,6 +186,11 @@ impl CodexView {
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && this.dictation.active() {
+                    this.cancel_dictation(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key != "escape"
                     || event.keystroke.modifiers.modified()
                     || this.menu.is_some()

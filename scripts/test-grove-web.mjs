@@ -1,3 +1,4 @@
+import {testDictation} from './grove-web-dictation.mjs'
 import {checkMobile} from './grove-web-mobile.mjs'
 // Run with Node 22+, Chromium, Git and the unified executable. No shared user data.
 import {spawn,execFileSync} from 'node:child_process'
@@ -396,6 +397,7 @@ try{
   await evaluate('draft.value="retained text";draft.dispatchEvent(new Event("input"))')
   console.log('PASS Home file suggestions scoped to the selected checkout')
   if(!network){
+    await testDictation({evaluate,send,until,capture})
     await checkAttachments()
     const initial=JSON.parse(readFileSync(join(env.GROVE_CONFIG_DIR,'projects.json'))).workspaces
     const other={...initial,rows:[...initial.rows,{id:2,name:'Research'}],active:2,mru:[2,1],next_id:3}

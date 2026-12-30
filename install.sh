@@ -105,22 +105,28 @@ if [ "$PREBUILT" = 0 ]; then
     echo "Error: pkg-config is required to check Linux build dependencies." >&2
     exit 1
   fi
-  if [ "$OS" = Linux ] && ! pkg-config --exists webkit2gtk-4.1; then
-    echo "WebKitGTK 4.1 development files are required to build Grove."
+  ensure_linux_library() {
+    local module="$1" arch_package="$2" deb_package="$3"
+    if pkg-config --exists "$module"; then return; fi
+    echo "$module development files are required to build Grove."
     if command -v pacman >/dev/null 2>&1; then
-      echo "Installing webkit2gtk-4.1 with pacman (sudo)..."
-      sudo pacman -S --needed webkit2gtk-4.1
+      echo "Installing $arch_package with pacman (sudo)..."
+      sudo pacman -S --needed "$arch_package"
     elif command -v apt-get >/dev/null 2>&1; then
-      echo "Installing libwebkit2gtk-4.1-dev with apt (sudo)..."
-      sudo apt-get install -y libwebkit2gtk-4.1-dev
+      echo "Installing $deb_package with apt (sudo)..."
+      sudo apt-get install -y "$deb_package"
     else
-      echo "Error: install WebKitGTK 4.1 development files using your package manager, then rerun install.sh." >&2
+      echo "Error: install $module development files using your package manager, then rerun install.sh." >&2
       exit 1
     fi
-    if ! pkg-config --exists webkit2gtk-4.1; then
-      echo "Error: pkg-config still cannot find webkit2gtk-4.1; check your PKG_CONFIG_PATH." >&2
+    if ! pkg-config --exists "$module"; then
+      echo "Error: pkg-config still cannot find $module; check your PKG_CONFIG_PATH." >&2
       exit 1
     fi
+  }
+  if [ "$OS" = Linux ]; then
+    ensure_linux_library webkit2gtk-4.1 webkit2gtk-4.1 libwebkit2gtk-4.1-dev
+    ensure_linux_library alsa alsa-lib libasound2-dev
   fi
 
   BUNDLE_VERSION="0.12.0"

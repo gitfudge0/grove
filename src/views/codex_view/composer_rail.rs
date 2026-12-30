@@ -513,19 +513,20 @@ impl CodexView {
             .queue_editor
             .as_ref()
             .is_some_and(|editor| editor.loaded);
-        let primary_disabled = if editing {
-            self.queue_editor
-                .as_ref()
-                .is_some_and(|editor| editor.saving)
-                || (self.input.read(cx).value().trim().is_empty()
-                    && self.images.is_empty()
-                    && self
-                        .queue_editor
-                        .as_ref()
-                        .is_none_or(|editor| editor.reference.is_none()))
-        } else {
-            draft_disabled
-        };
+        let primary_disabled = self.dictation.active()
+            || if editing {
+                self.queue_editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.saving)
+                    || (self.input.read(cx).value().trim().is_empty()
+                        && self.images.is_empty()
+                        && self
+                            .queue_editor
+                            .as_ref()
+                            .is_none_or(|editor| editor.reference.is_none()))
+            } else {
+                draft_disabled
+            };
         let primary_label = if editing {
             "Save queued message · Enter · Shift+Enter for a new line"
         } else if busy {
@@ -766,32 +767,41 @@ impl CodexView {
                                     this.set_composer_collapsed(false, cx);
                                 },
                             ))
-                            .child(
-                                Input::new(&self.input)
-                                    .min_h(rpx(if self.composer_collapsed {
-                                        CHROME_CONTROL_H
-                                    } else {
-                                        composer_min_h
-                                    }))
-                                    .when(!self.pending_attachment_picker, |input| {
-                                        input.file_drop_overlay(
-                                            crate::views::components::file_drop_overlay(),
-                                        )
-                                    })
-                                    .disabled(composer_disabled || previewing_draft)
-                                    .when(previewing_draft, |input| input.opacity(0.))
-                                    .aria_label(format!("Message {provider}"))
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .focus_bordered(false)
-                                    .when(sky.is_some(), |field| {
-                                        field.text_size(rpx(HOME_DRAFT_TEXT))
-                                    })
-                                    .text_color(c::FG())
-                                    .p_0(),
+                            .when_some(
+                                self.dictation
+                                    .preview(sky.is_some().then_some(HOME_DRAFT_TEXT)),
+                                gpui::ParentElement::child,
                             )
+                            .when(!self.dictation.active(), |field| {
+                                field.child(
+                                    Input::new(&self.input)
+                                        .min_h(rpx(if self.composer_collapsed {
+                                            CHROME_CONTROL_H
+                                        } else {
+                                            composer_min_h
+                                        }))
+                                        .when(!self.pending_attachment_picker, |input| {
+                                            input.file_drop_overlay(
+                                                crate::views::components::file_drop_overlay(),
+                                            )
+                                        })
+                                        .disabled(composer_disabled || previewing_draft)
+                                        .when(previewing_draft, |input| input.opacity(0.))
+                                        .aria_label(format!("Message {provider}"))
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .focus_bordered(false)
+                                        .when(sky.is_some(), |field| {
+                                            field.text_size(rpx(HOME_DRAFT_TEXT))
+                                        })
+                                        .text_color(c::FG())
+                                        .p_0(),
+                                )
+                            })
                             .when(
-                                !previewing_draft && self.next_reply_text(window, cx).is_some(),
+                                !self.dictation.active()
+                                    && !previewing_draft
+                                    && self.next_reply_text(window, cx).is_some(),
                                 |field| {
                                     let (position, count) =
                                         self.next_reply.position().unwrap_or((0, 0));
@@ -890,7 +900,8 @@ impl CodexView {
         let access_control = options.next();
         let model_control = options.next();
         let add_bounds = self.option_bounds[3].clone();
-        let add_disabled = self.dashboard_pending
+        let add_disabled = self.dictation.active()
+            || self.dashboard_pending
             || self.submitted.is_some()
             || self.pending_attachment_picker
             || self.edit_request_pending
@@ -972,6 +983,7 @@ impl CodexView {
                         surface
                             .relative()
                             .child(gpui::canvas(move |bounds, _, _| measured_glow_bounds.set(bounds), |_, (), _, _| {}).absolute().size_full())
+                            .when(self.dictation.active(), |panel| panel.border_color(c::STATUS_INFO()))
                             .id("codex-composer")
                             .debug_selector(|| "codex-composer".into())
                             .max_w(rpx(CHAT_MAX_W))
@@ -1002,6 +1014,7 @@ impl CodexView {
                                             }))
                                     )
 
+                                            .child(self.dictation_controls(width, cx))
                                             .when(busy, |row| row.child(
                                                 composer_icon("codex-stop", if stopping { "Stopping the current turn" } else { "Stop · Interrupt the current turn" }, "stop", stopping || state.turn_id.is_none(), true)
                                                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -1030,6 +1043,7 @@ impl CodexView {
                             )
                             )
                             .children(self.dashboard_tray.clone()))
+                            .children(self.dictation_status(window, cx))
                             .child(
                                 div()
                                     .id("codex-composer-hints")
@@ -1046,7 +1060,7 @@ impl CodexView {
                                     .text_size(rpx(TEXT_MICRO))
                                     .line_height(gpui::phi())
                                     .text_color(c::FG_DIM())
-                                    .when(!launching && !stopping && self.dashboard_tray.is_none() && (self.submitted.is_some() || editing || busy), |hints| hints.child(super::super::components::shortcut_hint(if self.submitted.is_some() {
+                                    .when(!self.dictation.active() && !launching && !stopping && self.dashboard_tray.is_none() && (self.submitted.is_some() || editing || busy), |hints| hints.child(super::super::components::shortcut_hint(if self.submitted.is_some() {
                                         "Sending…"
                                     } else if editing {
                                         "Enter to save"

@@ -304,3 +304,8 @@ Applied to `ui/src` (source, not manifests):
     Re-export SelectLeft and SelectRight alongside MoveLeft and MoveRight so the
     switcher can intercept Shift+Arrow only while its search field is empty.
     The input's bindings and default text selection behavior are unchanged.
+
+29. **Isolate a selection replacement in Undo.**
+    `InputState::replace_as_edit` breaks history grouping before and after
+    replacing the selected range. Accepting dictation preserves decorations on
+    unrelated file references and remains independently undoable.

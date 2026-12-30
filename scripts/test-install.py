@@ -13,7 +13,7 @@ class InstallerTests(unittest.TestCase):
     def run_installer(self, *, local=True, host='aarch64-apple-darwin',
                       system='Darwin', arch='arm64', args=(), download_fails=False, build_target='',
                       build_succeeds=False, install_fails=False, fallback=False,
-                      clean_fails=False, missing_webkit=False, dependency_install_fails=False):
+                      clean_fails=False, missing_library="", dependency_install_fails=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             commands = root / 'bin'
@@ -42,9 +42,9 @@ class InstallerTests(unittest.TestCase):
                          'case "$*" in *url_effective*) echo https://github.com/gitfudge0/grove/releases/tag/v1.2.3;; esac\n'),
                 'dpkg': 'exit 0\n',
                 'sudo': ('case "$1" in pacman) ' +
-                         ('exit 75' if dependency_install_fails else 'touch "$TEST_WEBKIT"; exit 0') +
+                         ('exit 75' if dependency_install_fails else 'touch "$TEST_DEPENDENCY"; exit 0') +
                          ';; esac\nexit ' + ('76' if install_fails else '0') + '\n'),
-                'pkg-config': ('[ -e "$TEST_WEBKIT" ]\n' if missing_webkit else 'exit 0\n'),
+                'pkg-config': f'[ "$2" != "{missing_library}" ] || [ -e "$TEST_DEPENDENCY" ]\n',
                 'pacman': 'exit 0\n',
                 'git': 'exit 78\n',
                 'cp': ('exit 76\n' if install_fails else 'case "$3" in */osx/) mkdir -p "$3/Grove.app";; esac\n'),
@@ -64,7 +64,7 @@ class InstallerTests(unittest.TestCase):
                                 '" >> "$TEST_LOG"\nprintf " <%s>" "$@" >> "$TEST_LOG"\nprintf "\\n" >> "$TEST_LOG"\n' + body)
                 path.chmod(0o755)
             env = dict(os.environ, PATH=f'{commands}:/usr/bin:/bin',
-                       TEST_LOG=str(log), TEST_WEBKIT=str(root / 'webkit'), HOME=str(root), CARGO_TARGET_DIR='artifacts',
+                       TEST_LOG=str(log), TEST_DEPENDENCY=str(root / 'dependency'), HOME=str(root), CARGO_TARGET_DIR='artifacts',
                        CARGO_BUILD_TARGET=build_target)
             result = subprocess.run(['/bin/bash', str(script), *args], env=env,
                                     text=True, capture_output=True)
@@ -144,13 +144,20 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn('<--target>', log)
 
     def test_linux_installs_missing_webkit_before_build(self):
-        result, log = self.run_installer(system='Linux', arch='x86_64', missing_webkit=True)
+        result, log = self.run_installer(system='Linux', arch='x86_64', missing_library='webkit2gtk-4.1')
         self.assertEqual(result.returncode, 77, result.stderr)
         self.assertLess(log.index('sudo <pacman> <-S> <--needed> <webkit2gtk-4.1>'),
                         log.index('cargo <bundle>'))
 
+    def test_linux_installs_missing_alsa_before_build(self):
+        result, log = self.run_installer(system='Linux', arch='x86_64', missing_library='alsa')
+        self.assertEqual(result.returncode, 77, result.stderr)
+        self.assertLess(log.index('sudo <pacman> <-S> <--needed> <alsa-lib>'),
+                        log.index('cargo <bundle>'))
+        self.assertNotIn('sudo <pacman> <-S> <--needed> <webkit2gtk-4.1>', log)
+
     def test_dependency_install_failure_stops_build(self):
-        result, log = self.run_installer(system='Linux', arch='x86_64', missing_webkit=True,
+        result, log = self.run_installer(system='Linux', arch='x86_64', missing_library='webkit2gtk-4.1',
                                          dependency_install_fails=True)
         self.assertEqual(result.returncode, 75)
         self.assertNotIn('cargo <bundle>', log)

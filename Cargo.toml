@@ -170,9 +170,14 @@ category = "Developer Tool"
 short_description = "A worktree launchpad for AI coding agents"
 copyright = "Copyright (c) 2026 Grove"
 
-deb_depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libx11-6", "libxext6", "xwayland"]
+deb_depends = ["libasound2t64 | libasound2", "libwebkit2gtk-4.1-0", "libgtk-3-0", "libx11-6", "libxext6", "xwayland"]
+osx.info_plist_exts = ["assets/macos/microphone.plist"]
 
 [dependencies]
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+cpal = "0.16"
+async-channel = "2"
+flate2 = "1"
 grove-runtime = { path = "crates/grove-runtime" }
 tungstenite = "0.24"
 httparse = "1"
@@ -238,6 +243,7 @@ workspace = true
 # macOS dock badge / attention bounce (`src/platform/dock.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
+block = "0.1"
 raw-window-handle = "0.6"
 
 # Windows uses the OS-provided WebView2 runtime; no browser engine is bundled.

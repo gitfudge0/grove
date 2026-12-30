@@ -1,3 +1,9 @@
+## English composer dictation
+
+Exercise a physical microphone on Linux, Windows and macOS, including unplug during recording, Bluetooth route changes, permission revocation and reactivation. Check the signed macOS bundle's first-use prompt. Repeat on Firefox, Safari and mobile browsers with a trusted HTTPS origin. Confirm the browser stops recording on backgrounding and never reopens the device automatically.
+
+Retest live Claude after signing in. Check both Codex and Claude with a physical microphone on native Home and session composers. Verify edits and Undo before explicit submission, then queue and interrupt during an active turn. Check accuracy and latency for real developer vocabulary and longer prompts on representative hardware.
+
 ## Inline reply previews
 
 Repeat the live Codex image reply check with Claude after signing in. Verify that a linked HTML capture from each provider survives source edits and reopening in both clients. Saved sessions exercise rendering independently of provider authentication. Check native source opening on macOS and Windows.

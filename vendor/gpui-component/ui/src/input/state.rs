@@ -828,6 +828,18 @@ impl InputState {
         self.disabled = was_disabled;
     }
 
+    /// Keep an explicit selection replacement separate from adjacent typing in Undo.
+    pub fn replace_as_edit(
+        &mut self,
+        text: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.history.break_group();
+        self.replace(text, window, cx);
+        self.history.break_group();
+    }
+
     fn replace_text(
         &mut self,
         text: impl Into<SharedString>,

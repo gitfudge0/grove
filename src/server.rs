@@ -4,6 +4,7 @@ mod icon_catalog;
 mod launcher;
 #[allow(dead_code)]
 mod remote;
+mod speech_assets;
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)

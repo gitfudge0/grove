@@ -1,5 +1,5 @@
 //! Only bundled, public assets are reachable before pairing.
-use super::{respond_bytes, Result, Write};
+use super::{respond_with_policy, Result, Write};
 use std::sync::LazyLock;
 
 const JS: &str = "text/javascript; charset=utf-8";
@@ -7,7 +7,7 @@ const CSS: &str = "text/css; charset=utf-8";
 
 static ICONS: LazyLock<String> = LazyLock::new(|| {
     let names = "star star-filled plus minus close check chev-down chev-up chev-left chev-right send stop arrow-up arrow-left
-        arrow-right sidebar-collapse sidebar-expand panel-right monitor laptop paperclip terminal
+        arrow-right sidebar-collapse sidebar-expand panel-right monitor laptop mic mic-off paperclip terminal
         gallery chart-pie home brain tool cog message-warning message-error external-link status-limited across-worktrees workspaces status-dot folder folder-open file git git-branch git-push git-pull-request unified diff refresh history download trash
         play person restart restore archive contrast zen project-bolt rename collapse-all expand-all eye edit message-circle reply search more codex claude opencode
         task-pending status-success status-working status-idle status-attention status-failed status-approval
@@ -38,6 +38,13 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
         "/" => (
             "text/html; charset=utf-8",
             include_bytes!("../../../../web/index.html"),
+        ),
+        "/dictation.js" => (JS, include_bytes!("../../../../web/dictation.js")),
+        "/dictation-audio.js" => (JS, include_bytes!("../../../../web/dictation-audio.js")),
+        "/dictation-worker.js" => (JS, include_bytes!("../../../../web/dictation-worker.js")),
+        "/speech.wasm" => (
+            "application/wasm",
+            include_bytes!("../../../../web/speech.wasm"),
         ),
         "/attachments.js" => (JS, include_bytes!("../../../../web/attachments.js")),
         "/agents.js" => (JS, include_bytes!("../../../../web/agents.js")),
@@ -126,6 +133,13 @@ pub(super) fn serve(stream: &mut dyn Write, path: &str) -> Result<bool> {
         ),
         _ => return Ok(false),
     };
-    respond_bytes(stream, "200 OK", kind, bytes, "")?;
+    respond_with_policy(
+        stream,
+        "200 OK",
+        kind,
+        bytes,
+        "",
+        path == "/dictation-worker.js",
+    )?;
     Ok(true)
 }

@@ -111,6 +111,7 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # these cannot silently drift the way a branch or tag could. Adding a new git
 # host here should be a deliberate, reviewed decision.
 allow-git = [
+    "https://github.com/dkaraush/tinyasr",
     # gpui itself plus its in-repo sibling crates (gpui_macros, sum_tree,
     # http_client, ...). Pinned to rev 7961eb5.
     "https://github.com/zed-industries/zed",

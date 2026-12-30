@@ -29,6 +29,7 @@ impl CodexView {
         self.validate_stop_confirmation(cx);
         self.flush_dashboard_submission(window, cx);
         let source = self.input.read(cx).value().to_string();
+        self.dictation.validate_undo(&source);
         let generation = grove_core::theme::generation();
         if self
             .markdown_source
@@ -453,7 +454,7 @@ impl CodexView {
         if !collapsed {
             self.pending_composer_scroll = None;
         }
-        if self.composer_collapsed == collapsed {
+        if (collapsed && self.dictation.active()) || self.composer_collapsed == collapsed {
             return;
         }
         self.composer_transition_from =

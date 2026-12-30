@@ -21,7 +21,7 @@ impl CodexView {
         });
         cx.notify();
     }
-    fn attachment_destination(&self, cx: &gpui::App) -> Option<String> {
+    pub(super) fn attachment_destination(&self, cx: &gpui::App) -> Option<String> {
         if let Some(target) = &self.remote_target {
             return Some(format!(
                 "{}\0{:?}\0{}\0{}\0{}",
@@ -296,7 +296,8 @@ impl CodexView {
     }
 
     pub(crate) fn has_unsent_input(&self, cx: &gpui::App) -> bool {
-        !self.input.read(cx).value().is_empty()
+        self.dictation.active()
+            || !self.input.read(cx).value().is_empty()
             || !self.images.is_empty()
             || !self.remote_files.is_empty()
             || self.reference.is_some()

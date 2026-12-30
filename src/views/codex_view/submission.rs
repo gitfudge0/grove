@@ -24,6 +24,7 @@ impl CodexView {
     }
 
     pub(crate) fn launch_dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dictation.reset();
         self.dashboard_tray = None;
         self.dashboard_tray_observer = None;
         self.dashboard_catalog_validation = None;
@@ -105,6 +106,7 @@ impl CodexView {
             let _ = this.update(cx, |this, cx| {
                 if crate::views::shell::machines::fleet::remote(cx)
                     || this.dashboard_tray.is_none()
+                    || this.dictation.active()
                     || this.draft_action_pending(cx)
                 {
                     return;
@@ -163,7 +165,7 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dashboard_pending || self.attachment_blocked(cx) {
+        if self.dictation.active() || self.dashboard_pending || self.attachment_blocked(cx) {
             return;
         }
         if self.dashboard_tray.is_some() {
@@ -360,7 +362,7 @@ impl CodexView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dashboard_pending || self.attachment_blocked(cx) {
+        if self.dictation.active() || self.dashboard_pending || self.attachment_blocked(cx) {
             return;
         }
         if self.transcript_only() {

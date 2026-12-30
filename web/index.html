@@ -119,6 +119,7 @@
        <div id="writing">
         <textarea id="draft" rows="2" placeholder="Ask anything…" aria-label="Message" aria-description="Enter to send or queue, Shift+Enter for a new line"></textarea>
         <span id="draftPreview" aria-hidden="true"></span>
+        <div id="dictationPreview" hidden></div>
        </div>
        <small id="attachmentWarning" role="status"></small>
        <div id="fileList"></div>
@@ -165,6 +166,12 @@
           <input id="attachments" type="file" multiple hidden>
           <button type="button" id="cancelQueue" hidden data-icon="close" aria-label="Cancel queued message edit"></button>
           <button type="button" id="saveQueue" hidden data-icon="check" aria-label="Save queued message edit" class="primary"></button>
+          <span id="dictationMeter" hidden>
+            <span id="dictationTime"></span>
+            <span id="dictationWave" aria-hidden="true"></span>
+          </span>
+          <button type="button" id="cancelDictation" data-icon="close" aria-label="Cancel dictation" hidden></button>
+          <button type="button" id="dictate" data-icon="mic" aria-label="Start dictation" aria-describedby="dictationStatus"></button>
           <button type="button" id="stop" data-icon="stop" aria-label="Stop"></button>
           <button id="send" class="primary" data-icon="arrow-up" aria-label="Send"></button>
         </div>
@@ -179,6 +186,10 @@
         <span id="host"></span>
         <select id="project" aria-label="Project"></select>
         <select id="checkout" aria-label="Worktree"></select>
+      </div>
+      <div id="dictationFeedback">
+       <span id="dictationStatus" role="status"></span>
+       <button type="button" id="undoDictation" hidden>Undo</button>
       </div>
     </footer>
     </div>

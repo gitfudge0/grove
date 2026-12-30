@@ -104,7 +104,10 @@
 }
 @media(max-width:520px){
   #choices #currentModel {flex:1 0 100%;justify-content:flex-start}
-  #choices #access {flex:1 1 0;justify-content:flex-start}
+  #choices #access {flex:1 1 120px;justify-content:flex-start}
+  #composer.dictating #composerActions {flex-basis:100%;justify-content:flex-end}
+  #composer.dictating #context {margin-right:auto}
+  #composer.dictating #context:not([hidden])~#dictationMeter {padding-left:6px}
   #targets #host {flex-basis:100%;min-height:24px}
   #targets .picker {max-width:50%}
   #sessionCanvas:not(.home,.terminal) #center {padding-left:16px}
@@ -137,4 +140,9 @@
   :root.keyboard #center:has(#intro:not([hidden])) {padding-bottom:0}
   :root.keyboard #center:has(#intro:not([hidden])) footer {max-height:100%}
   :root.keyboard #requests {max-height:calc(var(--available)*.24)}
+}
+
+@media(max-width:360px){
+  /* Keep the meter visible without squeezing recording controls. */
+  #composer.dictating #context {font-size:0;gap:0}
 }

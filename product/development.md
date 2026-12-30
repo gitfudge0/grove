@@ -70,3 +70,11 @@ checks and live provider-boundary checks prove different things: report the
 method, platform and provider actually exercised. Follow
 [verification guidance](verification.md), [AGENTS.md](../AGENTS.md), and the
 [Grove UI skill](../.agents/skills/grove-ui/SKILL.md) for affected interaction checks.
+
+## English composer dictation
+
+Desktop capture uses CPAL (ALSA development headers on Linux). Browser audio goes through a local AudioWorklet and worker. Both engines use the TinyASR revision pinned in the manifests, restricted to `en`. First use downloads about 34 MiB of recognition and voice detection assets. The desktop or paired host verifies their digests and caches them in `speech/` under the Grove configuration directory. The browser verifies and caches the same model material locally. A browser needs HTTPS or localhost and agent access. Neither audio nor provisional words go to the host or provider through dictation.
+
+The browser ships a standalone SIMD WebAssembly module so building Grove does not require the WASM target. After edits to the shared transcript code, engine revision or bindings, use the pinned Rust toolchain with `wasm32-unknown-unknown` installed and run `scripts/build-speech-wasm.sh`. Commit the refreshed `web/speech.wasm` with its sources. Keep the worker digests, model paths, cache version and server asset manifest synchronized. The worker owns one recording and frees its entire memory on termination.
+
+TinyASR and its model files come from [dkaraush/tinyasr at c2e03f2](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) under Apache-2.0. The accompanying [Silero VAD](https://github.com/snakers4/silero-vad) is MIT licensed. See the notices beside the WASM source.

@@ -11,6 +11,8 @@ name = "grove-server"
 path = "../../src/server.rs"
 
 [dependencies]
+ureq.workspace = true
+flate2 = "1"
 tungstenite = "0.24"
 httparse = "1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }

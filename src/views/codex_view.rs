@@ -48,6 +48,7 @@ use std::{
 mod approval_cards;
 mod composer_options;
 mod dashboard_status;
+mod dictation;
 mod elicitation_cards;
 mod feedback_receipt;
 mod history;
@@ -727,6 +728,7 @@ pub struct CodexView {
     session: Entity<CodexSession>,
     pub(super) html: Entity<super::inline_html::HtmlSession>,
     pub(super) file_browser: Entity<super::file_browser::FileBrowser>,
+    dictation: dictation::Dictation,
     markdown_decorations: TextDecorationCollection,
     markdown_source: Option<(String, u64, Vec<TextDecoration>)>,
     next_reply_seen: Option<String>,
