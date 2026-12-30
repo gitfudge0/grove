@@ -72,10 +72,10 @@ const LAYERS: &[&str] = &[
     "aura",
     "saucer",
     "portholes",
+    "forest",
 ];
 pub(super) struct Artwork {
     layers: HashMap<&'static str, Sprite>,
-    forest: Vec<Sprite>,
     worker: Vec<Sprite>,
 }
 
@@ -109,35 +109,10 @@ fn worker_frames() -> Vec<Sprite> {
         .collect()
 }
 
-// Rotate each crown about its own base, then cache a short cycle. The original
-// SVG masks still apply to the whole forest, including the clearing at center.
-fn sway(source: &str, phase: f32) -> String {
-    let mut out = String::with_capacity(source.len());
-    for line in source.lines() {
-        if let Some(tree) = line.split_once("data-x=\"").map(|(_, s)| s) {
-            let number = |s: &str| s.split('"').next()?.parse::<f32>().ok();
-            if let (Some(x), Some(b)) = (
-                number(tree),
-                tree.split_once("data-base=\"").and_then(|(_, s)| number(s)),
-            ) {
-                let angle = 4. * (phase - x * 0.014).sin() + 1.5 * (2. * phase - x * 0.027).sin();
-                out.push_str(&line.replace(
-                    "<path class=\"pine\"",
-                    &format!("<path transform=\"rotate({angle} {x} {b})\""),
-                ));
-                continue;
-            }
-        }
-        out.push_str(line);
-    }
-    out
-}
-
 impl Artwork {
     pub(super) fn new(moment: &Moment) -> Self {
         let mut art = Self {
             layers: HashMap::new(),
-            forest: Vec::new(),
             worker: worker_frames(),
         };
         art.paint(moment);
@@ -205,20 +180,6 @@ impl Artwork {
                 }
             }
         }
-        if let Some((head, forest)) = source.split_once("<g id=\"forest\"") {
-            let defs = head.split_once("</defs>").map_or("", |(defs, _)| defs);
-            for i in 0..12 {
-                let xml = format!(
-                    "{defs}</defs><g id=\"forest\"{}",
-                    sway(forest, TAU * i as f32 / 12.)
-                );
-                if let Ok(tree) = usvg::Tree::from_str(&xml, &options) {
-                    if let Some(sp) = tree.node_by_id("forest").and_then(Sprite::raster) {
-                        self.forest.push(sp);
-                    }
-                }
-            }
-        }
     }
 
     pub(super) fn refresh(&mut self, moment: &Moment, cx: &mut App) {
@@ -226,12 +187,7 @@ impl Artwork {
         self.paint(moment);
     }
     fn release_sky(&mut self, cx: &mut App) {
-        for sp in self
-            .layers
-            .drain()
-            .map(|(_, sp)| sp)
-            .chain(self.forest.drain(..))
-        {
+        for (_, sp) in self.layers.drain() {
             cx.drop_image(sp.image, None);
         }
     }
@@ -298,15 +254,7 @@ impl Artwork {
         if let Some(flights) = flights {
             flights.draw(t, sky.local_minute, &mut add);
         }
-        if !self.forest.is_empty() {
-            place(
-                &self.forest[(t * 3.) as usize % self.forest.len()],
-                0.,
-                0.,
-                1.,
-                1.,
-            );
-        }
+        add("forest", 0., 0., 1., 1.);
         if let Some(sp) = self.worker.get((t * 20.) as usize % 80) {
             place(sp, 0., 0., 1., 1.);
         }
@@ -355,11 +303,6 @@ mod tests {
             colors: crate::theme::campfire::palette(sky.sun_altitude as f32, sky.rising),
         });
         assert_eq!(artwork.worker.len(), 80);
-        assert_eq!(artwork.forest.len(), 12);
-        assert_ne!(
-            artwork.forest[0].image.as_bytes(0),
-            artwork.forest[3].image.as_bytes(0)
-        );
         assert_ne!(
             artwork.worker[0].image.as_bytes(0),
             artwork.worker[5].image.as_bytes(0)

@@ -160,24 +160,11 @@ function motion(svg){
   image.setAttribute('height',688)
   worker.append(image)
   svg.append(worker)
-  const trees=Array.from(svg.querySelectorAll('.pine'),el=>({el,x:+el.dataset.x,b:+el.dataset.base}))
   const fly=flights(svg.querySelector('#flight')),visit=encounters(svg.querySelector('#visitor'))
-  let lastTreeFrame
   return (t,minute,moving)=>{
     const n=moving?Math.floor(t*20)%80:0
     image.setAttribute('x',-184*(n%10))
     image.setAttribute('y',-86*Math.floor(n/10))
-    // The native forest has twelve poses over four seconds. Only touch
-    // the tree paths when the pose changes, separately from the fire.
-    const pose=moving?Math.floor(t*3)%12:0
-    if(pose!==lastTreeFrame){
-      const phase=pose*Math.PI/6
-      for(const {el,x,b} of trees){
-        const angle=4*Math.sin(phase-x*.014)+1.5*Math.sin(2*phase-x*.027)
-        el.setAttribute('transform',`rotate(${angle} ${x} ${b})`)
-      }
-      lastTreeFrame=pose
-    }
     fly(t,minute,moving)
     visit(t,minute,moving)
   }

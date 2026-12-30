@@ -205,15 +205,16 @@ async function checkRidgeMotion(){
       document.dispatchEvent(new Event('visibilitychange'))
       const scene=document.getElementById('campfire').shadowRoot
       const flying=scene.querySelector('#flight use')
-      const pine=scene.querySelector('.pine')
-      const {a,c,e}=pine.transform.baseVal.getItem(0).matrix
       const frame=scene.querySelector('#worker image')
       return {
         flying:flying?.getAttribute('href').slice(1,-1),
         visible:flying?.getBBox().width>0&&+flying.getAttribute('opacity')>0,
         visitor:getComputedStyle(scene.getElementById('visitor')).display!=='none',
         scan:+scene.getElementById('beam').getAttribute('opacity'),
-        bend:c,anchor:(a-1)*pine.dataset.x+c*pine.dataset.base+e,
+        trees:Array.from(scene.querySelectorAll('.pine'),pine=>{
+          const {a,b,c,d,e,f}=pine.getCTM()
+          return [a,b,c,d,e,f]
+        }),
         frame:[frame.x.baseVal.value,frame.y.baseVal.value]
       }
     }finally{
@@ -228,7 +229,8 @@ async function checkRidgeMotion(){
   assert.equal((await sample(2,61)).flying,'owl')
   const night=await sample(2,63)
   assert(night.visitor&&night.scan===1&&night.visible)
-  assert(Math.abs(night.anchor)<.001&&night.bend!==day.bend)
+  assert.equal(day.trees.length,41)
+  assert.deepEqual(night.trees,day.trees)
   assert.notDeepEqual(day.frame,night.frame)
   await capture('web-campfire-visitor')
   assert(!(await sample(2,66)).visitor)
