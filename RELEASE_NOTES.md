@@ -1,3 +1,21 @@
+# Grove 1.3.2
+
+## On-device dictation
+
+- Dictate messages in the desktop and web composers. Grove asks before downloading the English speech model.
+- Manage multilingual speech models and check for updates in dictation settings.
+
+## Sessions and connected computers
+
+- Use the keyboard to switch workspaces and sessions on desktop and web. The desktop switcher can also find and open sessions on paired computers.
+- See which computer is running a session alongside its task progress. Reply previews stay in place as responses stream and history refreshes.
+- Grove keeps the original Claude conversation when reconnecting after an interruption.
+
+## Home and agent replies
+
+- Preview saved images directly in agent replies on desktop and web.
+- The sky above the Home composer follows local time, with swaying trees and an animated campfire.
+
 # Grove 1.3.1
 
 ## Worktrees and Git
