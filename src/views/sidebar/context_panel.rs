@@ -1,17 +1,12 @@
-//! Selected-session context occupancy and provider-backed attribution.
+//! Selected-session context occupancy and provider allowances.
 use super::*;
 use crate::views::components::form_action;
 use gpui_component::Disableable;
-use grove_core::provider::{self, ContextCategoryKind, ContextMeasurement, Provider, Status};
-use std::fmt::Write as _;
+use grove_core::provider::{self, ContextMeasurement, Provider, Status};
 
-use crate::views::session_pane::usage::{self, context_model, measured_age, WARNING_PERCENT};
+use crate::views::session_pane::usage::{self, WARNING_PERCENT};
 
-const METER_H: f32 = 5.;
 const REFRESH_W: f32 = 28.;
-/// Quiet measurement provenance, smaller than the category rows.
-const FOOTER_TEXT: f32 = 10.;
-
 #[derive(Default)]
 pub(super) struct ContextPanel {
     observer: Option<(gpui::EntityId, gpui::Subscription)>,
@@ -26,103 +21,6 @@ fn text(value: impl Into<SharedString>) -> Div {
         .text_color(c::FG_DIM())
         .child(value.into())
 }
-fn metric(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .items_start()
-        .gap(rpx(SPACE_LG))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(rpx(TEXT_SMALL))
-                .child(label.into()),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(rpx(TEXT_SMALL))
-                .child(value.into()),
-        )
-}
-fn meter(fraction: f32) -> Div {
-    div()
-        .h(rpx(METER_H))
-        .w_full()
-        .rounded_full()
-        .bg(c::BORDER())
-        .overflow_hidden()
-        .child(div().h_full().w(gpui::relative(fraction)).bg(c::FG_MUTE()))
-}
-
-/// Missing/zero denominators and inconsistent subcounts do not become zero bars.
-fn share_ratio(count: Option<u64>, parent: Option<u64>) -> Option<f32> {
-    let (count, parent) = (count?, parent?);
-    (parent > 0 && count <= parent).then_some(count as f32 / parent as f32)
-}
-
-/// Only known used categories enter the five summary groups. Missing is not zero.
-fn summary_categories(details: &provider::ContextDetails) -> Vec<(&'static str, u64)> {
-    const LABELS: [&str; 5] = [
-        "Messages",
-        "System prompt",
-        "Tools & MCP instructions",
-        "Memory files",
-        "Skills & agents",
-    ];
-    let mut counts = [None::<u64>; 5];
-    for category in &details.categories {
-        if category.kind != ContextCategoryKind::Used {
-            continue;
-        }
-        let group = match category.id.as_str() {
-            "messages" => 0,
-            "system_prompt" => 1,
-            "system_tools" | "mcp_tools" | "mcp_instructions" => 2,
-            "memory_files" => 3,
-            "skills" | "custom_agents" => 4,
-            _ => continue,
-        };
-        counts[group] = Some(counts[group].unwrap_or(0).saturating_add(category.tokens));
-    }
-    LABELS
-        .into_iter()
-        .zip(counts)
-        .filter_map(|(label, count)| count.map(|count| (label, count)))
-        .collect()
-}
-
-fn share_metric(label: &str, count: u64, parent: Option<u64>) -> gpui::Stateful<Div> {
-    let share = share_ratio(Some(count), parent);
-    let mut row = div()
-        .id(SharedString::from(format!("context-category-{label}")))
-        .debug_selector({
-            let label = label.to_owned();
-            move || format!("context-category-{label}")
-        })
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(rpx(SPACE_SM))
-        .child(metric(label.to_owned(), provider::compact_tokens(count)));
-    if let Some(fraction) = share {
-        row = row.child(
-            div()
-                .id(SharedString::from(format!("share-{label}")))
-                .role(gpui::Role::Meter)
-                .aria_label(format!(
-                    "{label}: {count} of {} tokens, {:.0}%",
-                    parent.unwrap_or(0),
-                    fraction * 100.
-                ))
-                .child(meter(fraction)),
-        );
-    }
-    row
-}
-
 impl Sidebar {
     pub(super) fn render_context_panel(
         &mut self,
@@ -297,51 +195,18 @@ impl Sidebar {
         }
         panel = panel.child(header);
         let source = match details.map(|details| details.source) {
-            Some(ContextMeasurement::Estimate) => "Estimated breakdown",
+            Some(ContextMeasurement::Estimate) => "Estimated usage",
             None if usage.is_none() => "Waiting for measurement",
             _ => "",
         };
-        let model = context_model(&state);
-        let provenance = if (usage.is_some() || details.is_some())
-            && (disconnected || !state.context_measurement_live)
-        {
-            "Last known"
-        } else {
-            source
-        };
-        let mut identity = format!(
-            "{}{}",
-            state.saved.provider.label(),
-            model.map_or(String::new(), |m| format!(" · {m}"))
-        );
-        if !provenance.is_empty() {
-            let _ = write!(identity, " · {provenance}");
+        panel = panel.child(usage::identity(&state));
+        if !source.is_empty() && !disconnected && state.context_measurement_live {
+            panel = panel.child(text(source));
         }
-        panel = panel.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(rpx(SPACE_LG))
-                .child(
-                    icon(
-                        state.saved.provider.agent().icon_name(),
-                        ICON_MD,
-                        c::FG_DIM(),
-                    )
-                    .flex_shrink_0(),
-                )
-                .child(
-                    text(identity)
-                        .debug_selector(|| "session-context-identity".into())
-                        .min_w_0(),
-                ),
-        );
         if let Some(usage) = usage {
             panel = panel.child(usage::occupancy(usage));
         } else {
-            panel = panel.child(text(
-                "Usage has not been reported yet. Instructions and tools also take space.",
-            ));
+            panel = panel.child(text("Usage unavailable"));
         }
         if state.compacting {
             panel = panel.child(text(
@@ -350,40 +215,12 @@ impl Sidebar {
         } else if (usage.is_some() || details.is_some())
             && (disconnected || !state.context_measurement_live)
         {
-            panel = panel.child(text(
-                "Saved measurement; usage may have changed. Reconnect to update.",
-            ));
+            panel = panel.child(text("Last known usage. Reconnect to update."));
         }
         if let Some(error) = &state.context_query_error {
             panel = panel.child(text(format!("Could not measure details: {error}")));
         }
-        let categories = details.map_or_default(summary_categories);
-        if state.saved.provider == Provider::Claude && !categories.is_empty() {
-            panel = panel
-                .child(div().text_size(rpx(TEXT_SMALL)).child("What uses context"))
-                .children(categories.into_iter().map(|(label, count)| {
-                    share_metric(label, count, usage.map(|usage| usage.used))
-                }));
-        } else if state.saved.provider == Provider::Claude {
-            panel = panel.child(text(
-                "No breakdown reported yet. Use Refresh to measure available details.",
-            ));
-        }
-        if let Some(details) = details {
-            panel = panel.child(
-                div()
-                    .text_size(rpx(FOOTER_TEXT))
-                    .text_color(c::FG_DIM())
-                    .child(format!("Measured {}", measured_age(details.measured_at))),
-            );
-        }
-        if let Some(usage) = &state.account_usage {
-            for limit in &usage.windows {
-                if let Some(remaining) = limit.remaining_percent {
-                    panel = panel.child(usage::allowance(&limit.name, remaining));
-                }
-            }
-        }
+        panel = panel.children(usage::allowances(&state));
         Some(panel.into_any_element())
     }
 }
@@ -393,8 +230,10 @@ mod tests {
     use super::*;
     use gpui::AppContext as _;
     use grove_core::provider::{
-        ContextCategory, ContextDetails, ContextEntry, ContextUsage, SavedSession,
+        ContextCategory, ContextCategoryKind, ContextDetails, ContextEntry, ContextUsage,
+        SavedSession,
     };
+    use usage::context_model;
 
     fn attach(
         sidebar: &mut Sidebar,
@@ -536,81 +375,31 @@ mod tests {
             saved.items.push(serde_json::json!({"id":"shell","type":"commandExecution","status":"completed","durationMs":1200}));
             saved.items.push(serde_json::json!({"id":"mcp","type":"mcpToolCall","server":"repository","tool":"search","status":"completed","durationMs":800}));
         }
-        let session = cx.new(|cx| crate::entities::codex_session::CodexSession::history(saved, cx));
+        let session = cx.new(|cx| {
+            use grove_core::account_usage::{AccountUsage, UsageStatus, UsageWindow};
+            let mut session = crate::entities::codex_session::CodexSession::history(saved, cx);
+            session.state.status = Status::Idle;
+            session.state.context_measurement_live = true;
+            session.state.account_usage = Some(AccountUsage {
+                observed_at: grove_core::account_usage::now(),
+                windows: [("5-hour", 82.), ("Weekly", 64.)]
+                    .into_iter()
+                    .map(|(name, remaining)| UsageWindow {
+                        name: name.into(),
+                        remaining_percent: Some(remaining),
+                        resets_at: None,
+                    })
+                    .collect(),
+                status: UsageStatus::Allowed,
+            });
+            session
+        });
         registry.update(cx, |registry, _| {
             registry.attach_codex(id, session.clone(), provider::Handle::channel().0);
         });
         sidebar.selection = Some(Selection::Session(id));
         sidebar.dashboard_open = false;
         (id, session)
-    }
-
-    #[test]
-    fn usage_shares_keep_parent_subcounts_and_unknown_values_distinct() {
-        assert_eq!(share_ratio(Some(90000), Some(120000)), Some(0.75));
-        assert_eq!(share_ratio(Some(2000), Some(8000)), Some(0.25));
-        assert_eq!(share_ratio(Some(0), Some(120000)), Some(0.));
-        assert_eq!(share_ratio(None, Some(120000)), None);
-        assert_eq!(share_ratio(Some(0), Some(0)), None);
-        assert_eq!(share_ratio(Some(130000), Some(120000)), None);
-    }
-
-    #[test]
-    fn summary_groups_only_known_used_categories_without_child_double_counting() {
-        let mut details = ContextDetails {
-            accounting: None,
-            model: None,
-            measured_at: 0,
-            source: ContextMeasurement::Full,
-            categories: vec![],
-            auto_compact_enabled: None,
-            auto_compact_threshold: None,
-        };
-        for (id, tokens, kind) in [
-            ("messages", 94, ContextCategoryKind::Used),
-            ("system_prompt", 12, ContextCategoryKind::Used),
-            ("system_tools", 6, ContextCategoryKind::Used),
-            ("mcp_tools", 6, ContextCategoryKind::Used),
-            ("mcp_instructions", 2, ContextCategoryKind::Used),
-            ("memory_files", 6, ContextCategoryKind::Used),
-            ("skills", 1, ContextCategoryKind::Used),
-            ("custom_agents", 1, ContextCategoryKind::Used),
-            ("mcp_tools", 100, ContextCategoryKind::Deferred),
-            ("free_space", 72, ContextCategoryKind::Free),
-            ("autocompact_buffer", 10, ContextCategoryKind::Buffer),
-            ("future_category", 20, ContextCategoryKind::Used),
-        ] {
-            details.categories.push(ContextCategory {
-                id: id.into(),
-                label: "Provider label".into(),
-                tokens,
-                kind,
-                entries: vec![ContextEntry {
-                    label: "Included child".into(),
-                    tokens: 99,
-                }],
-            });
-        }
-        assert_eq!(
-            summary_categories(&details),
-            vec![
-                ("Messages", 94),
-                ("System prompt", 12),
-                ("Tools & MCP instructions", 14),
-                ("Memory files", 6),
-                ("Skills & agents", 2)
-            ]
-        );
-        details.categories.clear();
-        assert_eq!(summary_categories(&details), [] as [(&str, u64); 0]);
-        details.categories.push(ContextCategory {
-            id: "messages".into(),
-            label: "Messages".into(),
-            tokens: 0,
-            kind: ContextCategoryKind::Used,
-            entries: vec![],
-        });
-        assert_eq!(summary_categories(&details), vec![("Messages", 0)]);
     }
 
     #[test]
@@ -654,7 +443,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn codex_and_claude_context_panel_follows_selected_session_with_summary_rows(
+    fn codex_and_claude_context_panel_follows_selected_session_without_breakdown(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(|cx| {
@@ -680,15 +469,21 @@ mod tests {
             let heading = cx.debug_bounds("session-context-header").unwrap();
             let meter = cx.debug_bounds("session-context-meter").unwrap();
             let identity = cx.debug_bounds("session-context-identity").unwrap();
+            let age = cx.debug_bounds("session-context-age").unwrap();
+            assert!(identity.right() <= age.left() && age.bottom() <= meter.top());
             assert!(heading.bottom() <= identity.top() && identity.bottom() <= meter.top());
+            let limits = cx.debug_bounds("session-context-allowances").unwrap();
+            assert!(limits.top() > meter.bottom());
+            // Only the remaining-token line belongs between the meter and limits.
+            assert!(limits.top() - meter.bottom() < gpui::px(48.));
             assert_eq!(heading.left(), meter.left());
             assert_eq!(heading.right(), meter.right());
         };
         assert!(cx.debug_bounds("session-context").is_some());
         assert_context_layout(cx);
-        assert!(cx.debug_bounds("context-category-Messages").is_some());
+        assert!(cx.debug_bounds("context-category-Messages").is_none());
         assert!(cx.debug_bounds("context-entries-0").is_none());
-        assert!(cx.debug_bounds("context-category-Memory files").is_some());
+        assert!(cx.debug_bounds("context-category-Memory files").is_none());
         assert!(cx.debug_bounds("context-entries-1").is_none());
         let first = sidebar.read_with(cx, |sidebar, _| match sidebar.selection {
             Some(Selection::Session(id)) => id,
@@ -722,7 +517,7 @@ mod tests {
         assert!(cx.debug_bounds("context-refresh").is_some());
         assert!(cx.debug_bounds("context-accounting-latest").is_none());
         assert!(cx.debug_bounds("context-tool-activity").is_none());
-        assert!(cx.debug_bounds("context-category-Messages").is_some());
+        assert!(cx.debug_bounds("context-category-Messages").is_none());
         assert!(cx.debug_bounds("context-entries-0").is_none());
         // Incoming provider updates redraw the selected panel without changing sessions.
         cx.update(|_, cx| {
@@ -937,7 +732,7 @@ mod tests {
                         gpui::WindowOptions {
                             window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
                                 gpui::point(gpui::px(40.), gpui::px(40.)),
-                                gpui::size(gpui::px(340.), gpui::px(1050.)),
+                                gpui::size(gpui::px(440.), gpui::px(420.)),
                             ))),
                             ..Default::default()
                         },
@@ -961,7 +756,7 @@ mod tests {
                 cx.activate(true);
                 cx.spawn(async move |cx| {
                     for (name, theme, rem, provider, width) in [
-                        ("claude-dark", "grove-dark", 16., Provider::Claude, 380.),
+                        ("claude-dark", "grove-dark", 16., Provider::Claude, 312.),
                         (
                             "claude-light-zoom",
                             "grove-light",
@@ -969,7 +764,7 @@ mod tests {
                             Provider::Claude,
                             300.,
                         ),
-                        ("codex-dark", "grove-dark", 16., Provider::Codex, 380.),
+                        ("codex-dark", "grove-dark", 16., Provider::Codex, 312.),
                         (
                             "codex-light-zoom",
                             "grove-light",

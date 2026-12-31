@@ -15,7 +15,7 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
   const group=el('div',null,'agentGroup')
   const heading=el('small'),list=el('div'),context=el('div',null,'contextGroup')
   const meter=el('div',null,'contextMeter'),percent=el('span'),total=el('div')
-  const model=el('div',null,'contextModel'),breakdown=el('div'),limits=el('div')
+  const model=el('div',null,'contextModel'),limits=el('div',null,'contextLimits')
   const error=el('div',null,'refreshError')
   error.setAttribute('role','alert')
   meter.setAttribute('role','meter')
@@ -36,7 +36,7 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
   refresh.lastChild.remove()
   const title=el('div',null,'contextTitle')
   title.append(icon('chart-pie'),'Context',refresh,percent)
-  context.append(title,model,meter,total,error,breakdown,limits)
+  context.append(title,model,meter,total,error,limits)
   function measured(at){
     const seconds=Math.max(0,Math.floor(Date.now()/1000-at))
     if(seconds<60)return 'just now'
@@ -51,10 +51,10 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     const identity=selected||details?.model||catalog?.model||provider
     const age=details?.measured_at?measured(details.measured_at):null
     const windows=(metadata?.usage?.windows||[]).filter(w=>Number.isFinite(w.remaining_percent))
-    const stamp=JSON.stringify([provider,u,details,identity,age,windows])
+    const stamp=JSON.stringify([provider,u,identity,age,windows])
     if(stamp===contextStamp)return
     contextStamp=stamp
-    model.replaceChildren(icon(provider.toLowerCase()),el('span',identity===provider?identity:provider+' · '+identity))
+    model.replaceChildren(icon(provider.toLowerCase()),el('span',identity))
     if(age)model.append(el('small','Measured '+age))
     percent.hidden=meter.hidden=!u?.window
     if(u?.window){
@@ -71,11 +71,6 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     }else{
       percent.textContent=''
       total.textContent='Usage unavailable'
-    }
-    breakdown.replaceChildren()
-    for(const category of details?.categories||[]){
-      breakdown.append(el('div',category.label+' · '+category.tokens))
-      for(const entry of category.entries||[])breakdown.append(el('div',entry.label+' · '+entry.tokens,'contextItem'))
     }
     limits.replaceChildren(...windows.map(w=>{
       const row=el('div',null,'allowance')

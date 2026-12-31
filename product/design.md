@@ -668,7 +668,7 @@ Activity headings use text alone in the matching status color. Needs you uses am
 
 Selected native Codex and Claude sessions show Context at the foot of Session.
 The Context section shows provider/model
-identity, occupancy, a compact measurement footer and relevant unavailable,
+identity, occupancy, measurement age beside the model and relevant unavailable,
 loading, error, compaction or last-known states. It has no inner scroll area.
 Remote Checkout omits Session history. Its Context heading pairs refresh with the label and aligns percent used at the trailing edge. A thin segmented meter sits above the remaining token count. At 80% usage the fill and percentage turn amber. Missing or zero capacity shows “Usage unavailable” without a meter or percentage. Account allowances remain separate below. Keep refresh errors beside usage and suppress routine “Dispatched to host” acknowledgements.
 
@@ -680,28 +680,14 @@ Codex’s model identity follows the composer’s selected model, falling back t
 the configured model and then the saved measurement when unresolved. Selecting
 a model does not relabel or recalculate the stored occupancy measurement.
 
-Claude’s “What uses context” summary contains up to five top-level rows in this
-order: Messages, System prompt, Tools & MCP instructions, Memory files, and
-Skills & agents. Tools combines reported system-tool definitions, MCP-tool
-definitions and MCP instructions; Skills & agents combines their reported
-categories. Only known used categories enter these groups. Missing groups are
-omitted, while reported zero counts remain zero. Never add child attribution to
-its parent, count deferred/free/reserved tokens as used, or infer unreported
-categories. Codex shows occupancy without fabricated content attribution.
-
-Each summary row has its label and token count above a quiet progress bar,
-relative to current used context. Category percentages, child rows,
-expand/collapse controls, request/cumulative accounting, tool activity,
-compaction settings and compaction history are omitted. Missing, zero or
-inconsistent denominators omit the bar while retaining the reported count.
-Known zero with a positive denominator shows an empty bar. All summary rows
-stay visible. Static measurement updates use immediate feedback.
-
-The provider line leads with its brand icon. Routine full-measurement labels,
-remaining-token prose and generic context explanations are omitted. Estimated
-and restored/disconnected measurements retain meaningful provenance; freshness
-uses the compact 10px footer. Provider window, context occupancy, cumulative
-spending and account limits remain distinct.
+Local, connected and web Context panels show the provider icon, model and
+measurement age above the segmented meter and exact remaining token count.
+Keep the age visible when a long model name truncates. Preserve estimated and
+last-known states. Show only reported account allowances as one group below
+a single divider, with remaining values aligned to the trailing edge.
+Omit category totals, tool and server entries, per-category bars, accounting
+history and breakdown placeholders for both Claude and Codex. Provider
+attribution stays available to the measurement layer.
 
 Occupancy updates when provider events arrive, including during tool/response
 work. For the selected connected Claude panel, a new occupancy generation

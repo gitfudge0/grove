@@ -265,7 +265,10 @@ export async function testSessionGeometry({send,evaluate,capture,until}){
       const periods=[{start_item:0,end_item:null,subagents:[
         {id:'tests',name:'Regression tests',activity:'Checking slow Git reads',status:'working'},
         {id:'trace',name:'Checkout trace',activity:'Found a second refresh request',status:'completed'}]}]
-      const delta={revision:c.revision,prefix:0,rows,periods,activity:{usage:{windows:[{name:'Weekly',remaining_percent:73}]},children:{},editable:[]}}
+      const delta={revision:c.revision,prefix:0,rows,periods,activity:{
+        context:{model,measured_at:Math.floor(Date.now()/1000)-840,
+          categories:[{label:'MCP tools',tokens:1024,entries:[{label:'Atlassian fetch',tokens:370}]}]},
+        usage:{windows:[{name:'Weekly',remaining_percent:73}]},children:{},editable:[]}}
       const base64=btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(delta))))
       testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response:{History:[base64,false]}})})
     })()`)
@@ -274,6 +277,11 @@ export async function testSessionGeometry({send,evaluate,capture,until}){
     await until(`document.querySelectorAll('.task-row').length===6&&document.querySelector('.contextGroup').innerText.includes('${provider==='codex'?'gpt-6.3-astra':'claude-sonnet-4-6'}')`)
     assert.deepEqual(await measure(),[[0,0,724,56],[724,0,336,850],[88,88,600,94],[60,668,628,126]])
     await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1})
+    const summary=await evaluate("document.querySelector('.contextGroup').innerText")
+    assert.match(summary,/Measured 14 minutes ago/)
+    assert.match(summary,/174,995 tokens left/)
+    assert.match(summary,/73% remaining/)
+    assert.doesNotMatch(summary,/MCP tools|Atlassian fetch|What uses context/)
     await capture('web-native-session-'+provider)
     const taskLayout=()=>evaluate(`(()=>{
       const rows=[...document.querySelectorAll('.tasks .task-row')]

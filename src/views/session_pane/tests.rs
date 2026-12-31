@@ -148,6 +148,16 @@ pub(crate) fn add_activity(snap: &mut Snapshot) {
         status: UsageStatus::Allowed,
     });
     snap.context_measurement_live = true;
+    snap.saved.context_details = Some(
+        serde_json::from_value(serde_json::json!({
+            "model": snap.model,
+            "measured_at": account_usage::now() - 840,
+            "source": "full",
+            "categories": [{"id":"mcp_tools","kind":"used","label":"MCP tools","tokens":1024,
+                "entries":[{"label":"Atlassian fetch","tokens":370}]}]
+        }))
+        .unwrap(),
+    );
     for (id, name, activity, status) in [
         (
             "tests",

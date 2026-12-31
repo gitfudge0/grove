@@ -358,39 +358,7 @@ impl Machines {
             .px(rpx(SPACE_3XL))
             .gap(rpx(SPACE_LG));
         let usage = state.saved.context.filter(|u| u.window > 0);
-        let provider = state.saved.provider;
-        let identity = usage::context_model(state)
-            .or(state.model.as_deref())
-            .unwrap_or(provider.label());
-        panel = panel.child(
-            div()
-                .flex()
-                .w_full()
-                .min_w_0()
-                .gap(rpx(SPACE_SM))
-                .items_center()
-                .text_size(rpx(TEXT_SMALL))
-                .text_color(c::FG_DIM())
-                .child(icon(provider.agent().icon_name(), ICON_SM, c::FG_DIM()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(identity.to_owned()),
-                )
-                .when_some(state.saved.context_details.as_ref(), |row, details| {
-                    row.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(rpx(TEXT_MICRO))
-                            .child(format!(
-                                "Measured {}",
-                                usage::measured_age(details.measured_at)
-                            )),
-                    )
-                }),
-        );
+        panel = panel.child(usage::identity(state));
         let percent = usage.map(|usage| {
             div()
                 .ml_auto()
@@ -414,27 +382,7 @@ impl Machines {
             };
             panel = panel.child(render::note(format!("{warning} {error}")).text_color(c::AMBER()));
         }
-        if let Some(details) = &state.saved.context_details {
-            for category in &details.categories {
-                panel = panel.child(render::note(format!(
-                    "{} · {}",
-                    category.label, category.tokens
-                )));
-                for entry in &category.entries {
-                    panel = panel.child(
-                        render::note(format!("{} · {}", entry.label, entry.tokens))
-                            .pl(rpx(SPACE_LG)),
-                    );
-                }
-            }
-        }
-        if let Some(usage) = &state.account_usage {
-            for limit in &usage.windows {
-                if let Some(remaining) = limit.remaining_percent {
-                    panel = panel.child(usage::allowance(&limit.name, remaining));
-                }
-            }
-        }
+        panel = panel.children(usage::allowances(state));
         let target = self.target.clone();
         let refresh = components::transcript_action(
             "remote-context-refresh",

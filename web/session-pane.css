@@ -108,7 +108,7 @@
 .contextMeter span {height:5px;flex:1;background:linear-gradient(to right,var(--meter-color) var(--fill),var(--line) var(--fill))}
 .contextGroup.warning {--meter-color:var(--warning)}
 .contextGroup.warning .contextTitle span,.refreshError {color:var(--warning)}
-.contextItem {padding-left:12px}
+.contextLimits {border-top:1px solid var(--line);padding-top:10px}
 .allowance {justify-content:space-between}
 .allowance+.allowance {margin-top:4px}
 .allowance span:last-child {flex:none}

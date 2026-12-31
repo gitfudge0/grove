@@ -660,6 +660,32 @@ fn connected_header_tracks_access_and_dispatches_edits_to_the_session(
 }
 
 #[gpui::test]
+fn connected_context_omits_categories_between_usage_and_limits(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    cx.update(super::super::tests::init);
+    for provider in [Provider::Claude, Provider::Codex] {
+        let (_panel, cx) = cx.add_window_view(|w, cx| {
+            let runtime = cx.new(crate::runtime::Runtime::new);
+            let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+            let mut view = Machines::new(service, false, w, cx);
+            populate(&mut view, provider, w, cx);
+            view.set_session_width(1100.);
+            view
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(850.)));
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            let _ = w.draw(cx);
+        });
+        let meter = cx.debug_bounds("session-context-meter").unwrap();
+        let limits = cx.debug_bounds("session-context-allowances").unwrap();
+        assert!(cx.debug_bounds("session-context-age").unwrap().bottom() <= meter.top());
+        assert!(limits.top() > meter.bottom() && limits.top() - meter.bottom() < gpui::px(48.));
+    }
+}
+
+#[gpui::test]
 fn connected_hover_is_scoped_to_the_session_page(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     cx.update(super::super::tests::init);

@@ -25,7 +25,40 @@ pub(crate) fn context_model(state: &provider::Snapshot) -> Option<&str> {
     }
 }
 
-pub(crate) fn measured_age(at: u64) -> String {
+pub(crate) fn identity(state: &provider::Snapshot) -> Div {
+    let provider = state.saved.provider;
+    let model = context_model(state)
+        .or(state.model.as_deref())
+        .unwrap_or(provider.label());
+    div()
+        .flex()
+        .w_full()
+        .min_w_0()
+        .gap(rpx(SPACE_SM))
+        .items_center()
+        .text_size(rpx(TEXT_SMALL))
+        .text_color(c::FG_DIM())
+        .child(icon(provider.agent().icon_name(), ICON_SM, c::FG_DIM()).flex_shrink_0())
+        .child(
+            div()
+                .debug_selector(|| "session-context-identity".into())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(model.to_owned()),
+        )
+        .when_some(state.saved.context_details.as_ref(), |row, details| {
+            row.child(
+                div()
+                    .debug_selector(|| "session-context-age".into())
+                    .flex_shrink_0()
+                    .text_size(rpx(TEXT_MICRO))
+                    .child(format!("Measured {}", measured_age(details.measured_at))),
+            )
+        })
+}
+
+fn measured_age(at: u64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -89,7 +122,26 @@ pub(crate) fn occupancy(usage: provider::ContextUsage) -> Div {
         ))
 }
 
-pub(crate) fn allowance(name: &str, remaining: f64) -> Div {
+pub(crate) fn allowances(state: &provider::Snapshot) -> Option<Div> {
+    let mut rows = state
+        .account_usage
+        .as_ref()?
+        .windows
+        .iter()
+        .filter_map(|limit| Some(allowance(&limit.name, limit.remaining_percent?)))
+        .peekable();
+    rows.peek()?;
+    Some(
+        stack()
+            .debug_selector(|| "session-context-allowances".into())
+            .border_t_1()
+            .border_color(c::BORDER())
+            .pt(rpx(SPACE_MD))
+            .children(rows),
+    )
+}
+
+fn allowance(name: &str, remaining: f64) -> Div {
     let name = if name.to_lowercase().ends_with("limit") {
         name.to_owned()
     } else {
