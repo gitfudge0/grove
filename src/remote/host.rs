@@ -1134,7 +1134,7 @@ impl Host {
                                             return true;
                                         }
                                     }
-                                    match session.prompt_with_images(prompt.clone(), batch.images.clone(), cx) {
+                                    match session.submit_with_owner(prompt.clone(), batch.images.clone(), grove_core::codex::SubmissionMode::Send, Some((&connection.peer, &operation)), cx) {
                                         Ok(submission)=>{
                                             batch.track(submission,cx);
                                             submissions.record(&connection.peer,id.raw(),&operation,submission,None,Some(attachments::fingerprint(&session.state.saved)));
@@ -1376,7 +1376,7 @@ impl Host {
                 }
                 native.update(cx, |session, cx| -> Result<()> {
                     let snap = &session.state;
-                    ensure!(t.turn == snap.turn_id, "Turn changed. Refresh first.");
+                    ensure!(t.turn == snap.turn_id, TURN_CHANGED);
                     let action = match op {
                         Op::Plan(token, command) => {
                             ensure!(grant.access>=Access::Agents && snap.saved.cwd==t.checkout,"Session unavailable");
@@ -1416,7 +1416,7 @@ impl Host {
                             if mode==SubmissionMode::Send{
                                 ensure!(self.submissions.may_send(&connection.peer,t.session,snap),"The host has an unsent draft. Finish it on that computer before sending.");
                             }
-                            let submission=session.submit_with_mode(batch.prompt(text),batch.images.clone(),mode,cx).map_err(anyhow::Error::msg)?;
+                            let submission=session.submit_with_owner(batch.prompt(text),batch.images.clone(),mode,Some((&connection.peer,&req.id)),cx).map_err(anyhow::Error::msg)?;
                             batch.track(submission,cx);
                             self.submissions.record(&connection.peer,t.session,&req.id,submission,preview,(mode==SubmissionMode::Send).then(||attachments::fingerprint(&session.state.saved)));
                             if mode==SubmissionMode::Queue {

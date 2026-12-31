@@ -713,6 +713,7 @@ fn dispatch(
                     text,
                     upload.images.clone(),
                     provider::SubmissionMode::Send,
+                    (&c.peer, &req.id),
                     move || permission.active(),
                 )?)
             } else {
@@ -833,7 +834,7 @@ fn dispatch(
             .context("Session closed")?
             .process
         {
-            ensure!(a.state.turn_id == t.turn, "Turn changed. Refresh first.");
+            ensure!(a.state.turn_id == t.turn, TURN_CHANGED);
             a.archive()?;
         }
         rt.sessions.remove(&t.session);
@@ -894,7 +895,7 @@ fn dispatch(
                     host.side_chats.borrow().stop(&side, &id)?;
                     return Ok(done());
                 }
-                _ => ensure!(snap.turn_id == t.turn, "Turn changed. Refresh first."),
+                _ => ensure!(snap.turn_id == t.turn, TURN_CHANGED),
             }
             let args = sessions::args(&rt.store, &snap.saved)?;
             let actions = match req.op {
@@ -910,7 +911,9 @@ fn dispatch(
                     let permission = c.clone();
                     ensure!(
                         mode != SubmissionMode::Send
-                            || host.submissions.may_send(&c.peer, t.session, snap),
+                            || host
+                                .submissions
+                                .may_send_from_controller(&c.peer, t.session, snap),
                         "Unsent draft on host"
                     );
                     let preview =
@@ -920,6 +923,7 @@ fn dispatch(
                         upload.prompt(text),
                         upload.images.clone(),
                         mode,
+                        (&c.peer, &req.id),
                         move || permission.active(),
                     )?;
                     if c.upload.is_some() {

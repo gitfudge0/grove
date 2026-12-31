@@ -854,3 +854,99 @@ fn reference_claude_multiple_quotes_keep_each_answer_next_to_its_selection() {
         ]
     );
 }
+
+#[test]
+fn controller_send_interrupt_before_echo_allows_followup_without_claiming_host_draft() {
+    for host in ["", "what is running here", "private host edits"] {
+        let mut actor = actor();
+        let mut reader = transport(&mut actor);
+        actor.initialized = true;
+        actor.state.status = Status::Idle;
+        actor.state.saved.draft = host.into();
+        actor
+            .action(Action::ControllerSubmit {
+                mode: SubmissionMode::Send,
+                id: 41,
+                text: "run checks".into(),
+                images: vec![],
+                dispatch: "op-one".into(),
+            })
+            .unwrap();
+        let _ = read(&mut reader);
+        assert_eq!(
+            actor.state.saved.pending_dispatch.as_deref(),
+            Some("op-one")
+        );
+        actor.action(Action::Interrupt).unwrap();
+        let _ = read(&mut reader);
+        actor
+            .message(json!({"type":"result","is_error":true,"errors":["interrupted"]}))
+            .unwrap();
+        assert_eq!(actor.state.status, Status::Interrupted);
+        assert_eq!(actor.state.rejected_submission, Some(41));
+        assert_eq!(actor.state.saved.draft, host);
+        assert!(actor.state.saved.pending_dispatch.is_none());
+        actor
+            .action(Action::ControllerSubmit {
+                mode: SubmissionMode::Send,
+                id: 42,
+                text: "what is running here".into(),
+                images: vec![],
+                dispatch: "op-two".into(),
+            })
+            .unwrap();
+        let sent = read(&mut reader);
+        assert_eq!(
+            sent["message"]["content"][0]["text"],
+            "what is running here"
+        );
+        actor.acknowledge_input(&sent["uuid"]);
+        assert!(actor.state.submission_accepted(42));
+        assert!(!actor.state.submission_accepted(41));
+        assert_eq!(actor.state.saved.draft, host);
+    }
+}
+
+#[test]
+fn controller_send_queue_during_steer_preserves_matching_private_quote() {
+    let mut actor = actor();
+    let mut reader = transport(&mut actor);
+    actor.initialized = true;
+    let quote = provider::ReferenceDraft {
+        reply: String::new(),
+        additional: Vec::new(),
+        id: "private".into(),
+        thread_id: None,
+        sources: vec![provider::ReferenceSource {
+            message_id: "prior".into(),
+            role: "assistant".into(),
+        }],
+        text: "private excerpt".into(),
+    };
+    actor.state.status = Status::Working;
+    actor.state.turn_id = Some("busy".into());
+    actor.state.saved.draft = "same question".into();
+    actor.state.saved.draft_reference = Some(quote.clone());
+    let text = quote.serialize("same question");
+    for (id, mode) in [(51, SubmissionMode::Steer), (52, SubmissionMode::Queue)] {
+        actor
+            .action(Action::ControllerSubmit {
+                id,
+                text: text.clone(),
+                images: vec![],
+                mode,
+                dispatch: format!("op-{id}"),
+            })
+            .unwrap();
+        assert_eq!(actor.state.saved.draft, "same question");
+        assert_eq!(actor.state.saved.draft_reference.as_ref(), Some(&quote));
+    }
+    let sent = read(&mut reader);
+    actor.acknowledge_input(&sent["uuid"]);
+    assert!(actor.state.submission_accepted(51));
+    assert!(actor.state.submission_accepted(52));
+    assert_eq!(actor.state.saved.draft, "same question");
+    assert_eq!(actor.state.saved.draft_reference, Some(quote));
+    assert_eq!(actor.state.queued_prompts.len(), 1);
+    assert_eq!(actor.state.queued_prompts[0].text, text);
+}

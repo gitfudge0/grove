@@ -8,11 +8,15 @@ impl SavedSession {
     pub(crate) fn record_dispatch(
         &mut self,
         persistence: &mut BackgroundPersistence,
+        controller_dispatch: Option<String>,
     ) -> Result<(), String> {
         if self.pending_dispatch.is_some() {
             return Ok(());
         }
-        self.pending_dispatch = Some(crate::identity::random_id()?);
+        self.pending_dispatch = Some(match controller_dispatch {
+            Some(dispatch) => dispatch,
+            None => crate::identity::random_id()?,
+        });
         if let Err(error) = persistence.flush(self) {
             self.pending_dispatch = None;
             return Err(format!(

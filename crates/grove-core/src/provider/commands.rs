@@ -11,7 +11,8 @@ pub type StartupValidation = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 pub(crate) fn startup_submission(action: &Action) -> Option<Option<u64>> {
     match action {
-        Action::Submit { id, .. }
+        Action::ControllerSubmit { id, .. }
+        | Action::Submit { id, .. }
         | Action::SubmitWithMode { id, .. }
         | Action::ProjectPrompt { id, .. }
         | Action::ActivityPrompt { id, .. } => Some(Some(*id)),
@@ -149,6 +150,15 @@ pub enum Action {
     SteerQueued(u64),
     DismissUncertainQueued(u64),
     ResumeQueue,
+    /// The submitting client persists its own draft. Never borrow, replace or
+    /// clear the provider host's private composer, even for identical text.
+    ControllerSubmit {
+        id: u64,
+        text: String,
+        images: Vec<String>,
+        dispatch: String,
+        mode: SubmissionMode,
+    },
     Submit {
         id: u64,
         text: String,
@@ -258,6 +268,38 @@ impl Handle {
     pub fn prepare_submission(&self, text: String, images: Vec<String>) -> (u64, Action) {
         let id = self.3.fetch_add(1, Ordering::Relaxed);
         (id, Action::Submit { id, text, images })
+    }
+    /// Bind a durable, opaque dispatch identity to the authenticated controller
+    /// and its operation without storing peer IDs or request text in notices.
+    pub fn prepare_controller_submission(
+        &self,
+        text: String,
+        images: Vec<String>,
+        mode: SubmissionMode,
+        session: &str,
+        peer: &str,
+        operation: &str,
+    ) -> (u64, Action) {
+        let id = self.3.fetch_add(1, Ordering::Relaxed);
+        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+        for value in [session, peer, operation] {
+            digest.update(&(value.len() as u64).to_be_bytes());
+            digest.update(value.as_bytes());
+        }
+        let dispatch = base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            digest.finish(),
+        );
+        (
+            id,
+            Action::ControllerSubmit {
+                id,
+                text,
+                images,
+                dispatch,
+                mode,
+            },
+        )
     }
     pub fn project_prompt(&self, text: String) -> Result<u64, String> {
         let id = self.3.fetch_add(1, Ordering::Relaxed);

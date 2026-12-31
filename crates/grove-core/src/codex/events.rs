@@ -1,6 +1,6 @@
 //! Codex app-server responses, notifications, and child transcript polling.
 
-use super::{Actor, Pending};
+use super::{Actor, Pending, SteerSource};
 use crate::provider::{
     prompt_title, restore_task_snapshots, stamp_message_received, QuestionRequest, ReferenceDraft,
     Status, SubagentStatus, COMPACTION_ITEM,
@@ -404,11 +404,19 @@ impl Actor {
         ) {
             self.state.saved.pending_dispatch = None;
         }
-        if let Pending::Turn { text, images, .. } = &kind {
+        if let Pending::Turn {
+            submission,
+            text,
+            images,
+        } = &kind
+        {
             // A queued UI clear may arrive before the provider rejects the
             // start. Recover the submitted draft, preserving newer edits
             // and independently owned quote state.
-            if self.state.saved.draft.is_empty()
+            if submission
+                .and_then(|id| self.state.controller_dispatch(id))
+                .is_none()
+                && self.state.saved.draft.is_empty()
                 && self.state.saved.draft_images.is_empty()
                 && self.state.saved.draft_reference.is_none()
                 && !ReferenceDraft::is_canonical_prompt(text)
@@ -451,14 +459,12 @@ impl Actor {
             self.state.queue_sending.retain(|sending| sending != id);
         }
         if let Pending::Steer {
-            submission,
-            from_queue,
-            ..
+            submission, source, ..
         } = kind
         {
             self.state.queue_sending.retain(|id| *id != submission);
             self.state.queue_steering.retain(|id| *id != submission);
-            if !from_queue {
+            if source != SteerSource::Queue {
                 self.state.queued_prompts.retain(|p| p.id != submission);
             }
             self.compaction_queue = None;
@@ -1007,7 +1013,12 @@ impl Actor {
                 if let Some(turn) = result["turn"]["id"].as_str() {
                     self.accept_reference(turn, &text);
                 }
-                self.state.saved.clear_submitted_draft(&text, &images);
+                if submission
+                    .and_then(|id| self.state.controller_dispatch(id))
+                    .is_none()
+                {
+                    self.state.saved.clear_submitted_draft(&text, &images);
+                }
                 if self.state.status == Status::Working {
                     self.state.turn_id = result["turn"]["id"].as_str().map(str::to_owned);
                 }
@@ -1016,7 +1027,7 @@ impl Actor {
                 submission,
                 turn,
                 draft,
-                from_queue,
+                source,
             } => {
                 if result["turnId"].as_str() != Some(turn.as_str()) {
                     self.state.mark_queue_uncertain();
@@ -1028,11 +1039,10 @@ impl Actor {
                 } else {
                     self.state.accept_submission(submission);
                     self.accept_reference(&turn, &draft.text);
-                    if !from_queue {
+                    if source == SteerSource::HostComposer {
                         self.state
                             .saved
                             .clear_submitted_draft(&draft.text, &draft.images);
-                        self.state.accept_submission(submission);
                     }
                     self.state.queued_prompts.retain(|p| p.id != submission);
                     self.state.queue_sending.retain(|id| *id != submission);

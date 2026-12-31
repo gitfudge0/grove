@@ -473,6 +473,7 @@ impl CodexView {
                 if self.can_retry_remote(cx) {
                     actions.push(
                         notice_action("remote-retry", "Retry", true, window, cx)
+                            .debug_selector(|| "remote-retry".into())
                             .on_click(cx.listener(|this, _, w, cx| this.retry_remote(w, cx)))
                             .into_any_element(),
                     );
@@ -502,16 +503,21 @@ impl CodexView {
                     }))
                     .into_any_element(),
                 );
-                let unconfirmed = self.remote_rejected.is_none();
+                let (title, description) = if self.host_draft_conflict() {
+                    (
+                        "Draft conflict",
+                        "Your message is still here. Open this session on the host computer to continue.".to_owned(),
+                    )
+                } else if self.remote_rejected.is_none() {
+                    ("Delivery not confirmed", error)
+                } else {
+                    ("Transfer rejected", error)
+                };
                 Some(compact_notice(
                     "remote-transfer-error",
                     StatusKind::Failed,
-                    if unconfirmed {
-                        "Delivery not confirmed"
-                    } else {
-                        "Transfer rejected"
-                    },
-                    Some(error),
+                    title,
+                    Some(description),
                     actions,
                     window,
                     cx,

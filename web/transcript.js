@@ -154,9 +154,8 @@ export function setupTranscript({
           children[id][0]=old[id][0]
         }
         view.delta=delta
-        header.history(delta)
+        header.history(delta,agentPanel.update(delta))
         syncCards(view.summary)
-        agentPanel.update(delta)
         if(JSON.stringify(delta.revision)===JSON.stringify(view.summary.revision))view.resolved=view.summary
         if(view.rewind&&delta.activity.edited>view.rewind.edited&&!delta.rows.some(row=>row?.id===view.rewind.id)){
           swapDraft(view.rewind.draft)
@@ -216,7 +215,7 @@ export function setupTranscript({
         if(currentHistory===view){
           view.delta=null
           review()
-          agentPanel.update()
+          header.activity(agentPanel.update())
           paintConversation(view)
           notice(error.message)
         }

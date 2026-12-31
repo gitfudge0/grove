@@ -1469,11 +1469,16 @@ fn command_approval_linux_capture() {
             let _transport = (actions, updates);
             let timer = cx.background_executor().clone();
             timer.timer(std::time::Duration::from_millis(800)).await;
-            if mode == "inspect" {
+            if matches!(mode.as_str(), "inspect" | "rejected") {
                 cx.update_window(window.into(), |_, window, cx| {
                     window.set_rem_size(gpui::px(rem));
                     chat.update(cx, |view, cx| {
                         assert!(view.approval_drafts.contains_key(&key));
+                        if mode == "rejected" {
+                            view.approval_drafts.get_mut(&key).unwrap().review_open = true;
+                            let epoch = view.session.read(cx).state.interaction_epoch;
+                            view.approval_rejected(&crate::remote::Op::Approve(epoch, json!("command"), true), crate::remote::TURN_CHANGED, cx);
+                        }
                         view.toggle_command_inspection(&key, cx);
                     });
                     window.refresh();

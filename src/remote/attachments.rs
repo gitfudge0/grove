@@ -396,6 +396,18 @@ impl Submissions {
             .any(|entry| outcome(snap, entry.submission).is_none())
     }
 
+    /// The authenticated desktop uses a private composer. A legacy recovery draft
+    /// must survive a follow-up, but cannot prevent it. This applies only to the
+    /// server's ControllerSubmit path, never to an embedded host's shared composer.
+    pub fn may_send_from_controller(
+        &self,
+        peer: &str,
+        session: u64,
+        snap: &grove_core::provider::Snapshot,
+    ) -> bool {
+        peer == local::KEY || self.may_send(peer, session, snap)
+    }
+
     // Only a rejected Send from this controller may replace its own unchanged
     // retry draft. A fresh upload can have different temporary host paths.
     pub fn may_send(
@@ -900,6 +912,29 @@ mod tests {
             drop(session);
             cx.run_until_parked();
             assert!(paths[0].exists() && paths[1].exists());
+        }
+    }
+
+    #[test]
+    fn controller_send_after_legacy_interruption_preserves_host_protection() {
+        use grove_core::provider::{Provider, SavedSession, Snapshot, Status};
+        for provider in [Provider::Codex, Provider::Claude] {
+            let mut snap = Snapshot::new(SavedSession::empty(
+                random(),
+                provider,
+                "project".into(),
+                "/checkout".into(),
+            ));
+            let ids = Submissions::default();
+            ids.record(local::KEY, 7, "op", 3, None, Some(fingerprint(&snap.saved)));
+            snap.rejected_submission = Some(3);
+            snap.status = Status::Interrupted;
+            snap.saved.draft = "interrupted prompt".into();
+            // The legacy host recorded the empty fingerprint before recovery.
+            assert!(!ids.may_send(local::KEY, 7, &snap));
+            assert!(ids.may_send_from_controller(local::KEY, 7, &snap));
+            assert!(!ids.may_send_from_controller("another-controller", 7, &snap));
+            assert_eq!(snap.saved.draft, "interrupted prompt");
         }
     }
 

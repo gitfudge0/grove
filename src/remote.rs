@@ -1,5 +1,7 @@
 //! Host-owned sessions. Only typed, explicitly authorized requests cross
 //! from transport workers to the runtime owner.
+// Stable wire message shared with older clients and the browser.
+pub(crate) const TURN_CHANGED: &str = "Turn changed. Refresh first.";
 pub(crate) mod archive;
 pub(crate) mod artifacts;
 pub mod attachments;

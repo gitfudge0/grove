@@ -1063,6 +1063,16 @@ fn remote_retry_requires_rejection_and_the_same_destination_and_draft(
                 view.input
                     .update(cx, |i, cx| i.set_value("Check search", window, cx));
                 let draft = view.remote_draft(cx).unwrap();
+                for error in [
+                    "Unsent draft on host",
+                    "The host has an unsent draft. Finish it on that computer before sending.",
+                ] {
+                    view.transfer_rejected(error, &draft, None, cx);
+                    assert!(view.host_draft_conflict());
+                    assert!(!view.can_retry_remote(cx));
+                    view.retry_remote(window, cx);
+                    assert_eq!(view.input.read(cx).value().as_ref(), "Check search");
+                }
                 view.transfer_rejected("Host declined", &draft, None, cx);
                 assert!(view.can_retry_remote(cx));
                 view.remote_target.as_mut().unwrap().local_workspace = Some(2);

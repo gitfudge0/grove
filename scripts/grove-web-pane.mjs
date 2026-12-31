@@ -247,6 +247,7 @@ export async function testSessionGeometry({send,evaluate,capture,until}){
     await evaluate(`(()=>{
       const m=structuredClone(sessionFixture),s=m.response.State,c=s.conversation
       const model='${provider}'==='codex'?'gpt-6.3-astra':'claude-sonnet-4-6'
+      window.activityFixture=m
       Object.assign(s,{turn:'current',parity:true,artifact_support:true,artifact_revision:'pane-'+model,computer:'This Mac'})
       const selected=s.sessions.find(([id])=>id===s.selected)
       selected[2]='/Grove/remote-connections'
@@ -283,6 +284,16 @@ export async function testSessionGeometry({send,evaluate,capture,until}){
     assert.match(summary,/73% remaining/)
     assert.doesNotMatch(summary,/MCP tools|Atlassian fetch|What uses context/)
     await capture('web-native-session-'+provider)
+    assert.equal(await evaluate(`(()=>{
+      const m=window.activityFixture,s=m.response.State,card=s.session_cards[s.selected]
+      card.status='Interrupted'
+      testLink.onmessage({data:JSON.stringify(m)})
+      const label=document.querySelector('#sessionStatus').getAttribute('aria-label')
+      card.status='Working'
+      testLink.onmessage({data:JSON.stringify(m)})
+      delete window.activityFixture
+      return label
+    })()`),'Interrupted · 1 agent working')
     const taskLayout=()=>evaluate(`(()=>{
       const rows=[...document.querySelectorAll('.tasks .task-row')]
       const [a,b]=[...document.querySelectorAll('#feed .response>.message:has(.prose)')].map(el=>el.getBoundingClientRect())

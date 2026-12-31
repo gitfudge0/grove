@@ -245,6 +245,7 @@ impl CodexSession {
                     restore.draft_changed = true;
                 }
                 Action::Submit { id, .. }
+                | Action::ControllerSubmit { id, .. }
                 | Action::SubmitWithMode { id, .. }
                 | Action::ProjectPrompt { id, .. }
                 | Action::ActivityPrompt { id, .. } => self.state.rejected_submission = Some(id),

@@ -537,6 +537,25 @@ impl Machines {
         crate::views::session_pane::header::Location::new(identity, name, roots)
     }
 
+    pub(super) fn conversation_status_label(&self, label: &str, cx: &App) -> String {
+        // A stopped foreground turn can leave children running. Only count
+        // confirmed activity from the latest observation of each child.
+        if label == "Interrupted" && self.online && self.access >= Access::Agents {
+            if let Some(active) = self.active_conversation() {
+                let state = &active.session.read(cx).state;
+                let working = grove_core::provider::active_subagents(&state.saved.work_periods)
+                    .iter()
+                    .filter(|agent| agent.status == grove_core::provider::SubagentStatus::Working)
+                    .count();
+                if working > 0 {
+                    let noun = if working == 1 { "agent" } else { "agents" };
+                    return format!("{label} · {working} {noun} working");
+                }
+            }
+        }
+        label.to_owned()
+    }
+
     pub(super) fn conversation_header(
         &self,
         frame: crate::views::session_pane::Frame,
@@ -597,6 +616,7 @@ impl Machines {
             unseen: active.is_some_and(|c| c.pane.outputs.unseen()),
             progress,
         };
+        let status_label = self.conversation_status_label(label, cx);
         let status = div()
             .flex()
             .flex_shrink_0()
@@ -607,9 +627,13 @@ impl Machines {
             .id("remote-header-status-label")
             .role(gpui::Role::Status)
             .child(status::mark("remote-header-status", kind, ICON_SM, cx))
-            .aria_label(label.to_owned())
+            .aria_label(status_label.clone())
             .when(width >= header::STATUS_MIN_WIDTH, |d| {
-                d.child(label.to_owned())
+                d.child(if width < header::COMPACT_WIDTH {
+                    label.to_owned()
+                } else {
+                    status_label
+                })
             })
             .when(
                 self.access == Access::View && width >= header::COMPACT_WIDTH,

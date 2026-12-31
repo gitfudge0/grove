@@ -101,21 +101,23 @@ impl Agent {
         text: String,
         images: Vec<String>,
         mode: SubmissionMode,
+        (peer, operation): (&str, &str),
         authorized: impl Fn() -> bool + Send + 'static,
     ) -> Result<u64> {
         anyhow::ensure!(self.pending.is_none(), "Waiting for the first submission");
         let starting = self.transport.is_none() || self.state.status == Status::Starting;
-        if !starting {
-            return self
-                .activate(args)
-                .submit_with_mode(text, images, mode)
-                .map_err(Error::msg);
-        }
         anyhow::ensure!(
-            mode == SubmissionMode::Send,
+            !starting || mode == SubmissionMode::Send,
             "Wait for the provider to start"
         );
-        let (id, action) = self.activate(args).prepare_submission(text, images);
+        let key = self.state.saved.key.clone();
+        let handle = self.activate(args);
+        let (id, action) =
+            handle.prepare_controller_submission(text, images, mode, &key, peer, operation);
+        if !starting {
+            handle.send(action).map_err(Error::msg)?;
+            return Ok(id);
+        }
         self.pending = Some(Pending {
             id,
             action,
@@ -270,6 +272,7 @@ mod tests {
                         "hello".into(),
                         vec![],
                         SubmissionMode::Send,
+                        ("peer", "operation"),
                         move || authorized,
                     )
                     .unwrap();
@@ -279,7 +282,9 @@ mod tests {
                 assert!(tx.send(state).is_ok());
                 assert!(agent.poll());
                 if authorized {
-                    assert!(matches!(rx.try_recv(),Ok(Action::Submit{id:actual,..}) if actual==id));
+                    assert!(
+                        matches!(rx.try_recv(),Ok(Action::ControllerSubmit{id:actual,..}) if actual==id)
+                    );
                 } else {
                     assert_eq!(agent.state.rejected_submission, Some(id));
                 }

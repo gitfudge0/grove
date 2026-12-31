@@ -80,6 +80,7 @@ impl Actor {
             && matches!(
                 &action,
                 Action::Submit { .. }
+                    | Action::ControllerSubmit { .. }
                     | Action::SubmitWithMode { .. }
                     | Action::ProjectPrompt { .. }
                     | Action::ActivityPrompt { .. }
@@ -105,6 +106,7 @@ impl Actor {
             )
         {
             if let Action::Submit { id, .. }
+            | Action::ControllerSubmit { id, .. }
             | Action::SubmitWithMode { id, .. }
             | Action::ProjectPrompt { id, .. }
             | Action::ActivityPrompt { id, .. } = &action
@@ -130,6 +132,7 @@ impl Actor {
             )
         {
             if let Action::Submit { id, .. }
+            | Action::ControllerSubmit { id, .. }
             | Action::SubmitWithMode { id, .. }
             | Action::ProjectPrompt { id, .. }
             | Action::ActivityPrompt { id, .. } = &action
@@ -548,7 +551,7 @@ impl Actor {
                 }
                 self.state.queue_sending.push(id);
                 self.state.queue_steering.push(id);
-                self.request("turn/steer", json!({"threadId":self.state.saved.thread_id,"expectedTurnId":turn,"input":input}), Pending::Steer { submission: id, turn, draft, from_queue: true }).inspect_err(|_| { self.compaction_queue = None; self.queue_paused = true; self.queue_ready = false; self.state.mark_queue_uncertain(); })?;
+                self.request("turn/steer", json!({"threadId":self.state.saved.thread_id,"expectedTurnId":turn,"input":input}), Pending::Steer { submission: id, turn, draft, source: super::SteerSource::Queue }).inspect_err(|_| { self.compaction_queue = None; self.queue_paused = true; self.queue_ready = false; self.state.mark_queue_uncertain(); })?;
                 self.state.clear_error();
             }
             Action::ActivityPrompt {
@@ -670,6 +673,29 @@ impl Actor {
             }
             Action::PromptWithImages { text, images } => {
                 self.prompt_with_images(text, images, None)?;
+            }
+            Action::ControllerSubmit {
+                id,
+                text,
+                images,
+                dispatch,
+                mode,
+            } => {
+                let previous = self.state.controller_dispatch.replace((id, dispatch));
+                let result = self.action(Action::SubmitWithMode {
+                    id,
+                    text,
+                    images,
+                    mode,
+                });
+                // A steer stores its own origin in Pending. Neither it nor a queue entry owns the foreground send.
+                if result.is_err() || mode != SubmissionMode::Send {
+                    self.state.controller_dispatch = previous;
+                }
+                if result.is_err() {
+                    self.state.rejected_submission = Some(id);
+                }
+                return result;
             }
             Action::Submit { id, text, images } => {
                 if let Err(error) = self.prompt_with_images(text, images, Some(id)) {

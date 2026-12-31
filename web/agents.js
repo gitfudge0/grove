@@ -293,6 +293,7 @@ export function setupAgents({$,el,tool,icon,mutate,readOnlyTranscript,key}){
     heading.replaceChildren('Agents',el('span',running+' running'))
     group.hidden=!agents.size
     paint()
+    return running
   }
   update()
   return {update,close:()=>close(false),mount(panel){

@@ -1037,3 +1037,37 @@ fn remote_history_retries_without_waking_codex_or_claude(cx: &mut gpui::TestAppC
         codex::finish_history_reopen(&record.key).unwrap();
     }
 }
+
+#[gpui::test]
+fn controller_send_embedded_host_keeps_private_composer(cx: &mut gpui::TestAppContext) {
+    use codex::SubmissionMode::{Queue, Send, Steer};
+    cx.update(|cx| {
+        for provider in [codex::Provider::Codex, codex::Provider::Claude] {
+            let session = cx.new(|cx| CodexSession::history(saved(provider), cx));
+            session.update(cx, |session, cx| {
+                let (handle, rx) = codex::Handle::channel();
+                session.handle = handle;
+                session.state.saved.thread_id = Some("thread".into());
+                session.state.saved.draft = "independent text".into();
+                for mode in [Send, Queue, Steer] {
+                    if mode == Steer {
+                        session.state.turn_id = Some("active".into());
+                    }
+                    let id = session
+                        .submit_with_owner(
+                            "message".into(),
+                            vec![],
+                            mode,
+                            Some(("peer", "request")),
+                            cx,
+                        )
+                        .unwrap();
+                    assert!(matches!(rx.try_recv(), Ok(Action::ControllerSubmit {
+                        id: sent, mode: actual, ..
+                    }) if id == sent && mode == actual));
+                    assert_eq!(session.state.saved.draft, "independent text");
+                }
+            });
+        }
+    });
+}

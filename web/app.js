@@ -85,7 +85,7 @@ function statusLine(card,unread=false){
   const glyph=statusIcons.get(status)||'unknown'
   const line=el('span',null,'status')
   if(unread)line.append(icon('status-dot'),el('span',status==='Plan ready'?'Unread · Plan ready':'Unread'))
-  else line.append(icon(glyph==='pending'?'task-pending':'status-'+glyph),el('span',status))
+  else line.append(icon(glyph==='pending'?'task-pending':'status-'+glyph),el('span',card.label||status))
   if(card.tasks){
     const [done,total]=card.tasks
     const progress=el('small',done+'/'+total,'sessionTasks')
@@ -536,6 +536,15 @@ function call(op,write=false,t={...target},id=operationId(),attachments=null) {
   return new Promise((resolve,reject)=>{
     const n=transmit(op,t,id,false,attachments)
     pending.set(n,{resolve,reject,write,id})
+  }).catch(error=>{
+    if(write&&key(t)===key()&&error.message==='Turn changed. Refresh first.'){
+      // Re-subscribe for a fresh snapshot. Never replay a decision or prompt.
+      subscribe()
+      throw new Error('The turn changed. Review the current request before trying again.')
+    }
+    if(error.message==='Unsent draft on host'||error.message==='The host has an unsent draft. Finish it on that computer before sending.')
+      throw new Error('Your message is still here. Open this session on the host computer to continue.')
+    throw error
   })
 }
 async function mutate(op,t={...target},current) {

@@ -749,6 +749,7 @@ impl Actor {
                     .queued_prompts
                     .iter()
                     .any(|queued| queued.id == prompt.id)
+                    && self.state.controller_dispatch(prompt.id).is_none()
                     && self.state.saved.draft.is_empty()
                     && self.state.saved.draft_images.is_empty()
                     && self.state.saved.draft_reference.is_none()

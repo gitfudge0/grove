@@ -410,6 +410,7 @@ struct ApprovalDraft {
     feedback_open: bool,
     editing: bool,
     policy_expanded: bool,
+    rejection: Option<String>,
     submitting: bool,
     _subscriptions: Vec<Subscription>,
 }

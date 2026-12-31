@@ -701,7 +701,9 @@ impl Machines {
                         if epoch != this.epoch {
                             return false;
                         }
-                        if matches!(&update,Update::Reply(Response::State(s)) if this.online && this.draft.is_none() && **s==this.state && this.target.session==s.selected){return true}
+                        if matches!(&update, Update::Reply(Response::State(s)) if this.snapshot_current(s)) {
+                            return true;
+                        }
                         this.receive(update, w, cx);
                         cx.notify();
                         true
@@ -791,6 +793,17 @@ impl Machines {
                 d.last_probe = Some(Instant::now());
             }
         }
+    }
+
+    // Selecting a sidebar row can replace the action target independently of
+    // the cached snapshot. Never skip a poll needed to repair that target.
+    fn snapshot_current(&self, s: &State) -> bool {
+        self.online
+            && self.draft.is_none()
+            && self.target.generation == s.generation
+            && self.target.session == s.selected
+            && self.target.turn == s.turn
+            && self.state == *s
     }
 
     fn receive(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
@@ -1003,11 +1016,7 @@ impl Machines {
                     .filter(|c| !c.is_control())
                     .take(48)
                     .collect();
-                if self.online
-                    && self.draft.is_none()
-                    && *s == self.state
-                    && self.target.session == s.selected
-                {
+                if self.snapshot_current(&s) {
                     return;
                 }
                 let initial = !self.online;
@@ -1195,6 +1204,13 @@ impl Machines {
                 }
                 self.state = *s;
                 self.sync_conversation(w, cx);
+                if initial {
+                    // Lost acknowledgements must not lock a still-pending request.
+                    // The fresh snapshot retires expired cards before any new click.
+                    if let Some(view) = self.conversation_view() {
+                        view.update(cx, |v, cx| v.reconcile_approvals_after_reconnect(cx));
+                    }
+                }
                 self.sync_artifacts();
                 if initial {
                     let _ = self.send(Op::Inspect);
@@ -1368,10 +1384,31 @@ impl Machines {
                         }
                     }
                     Response::Error(e) => {
-                        if matches!(
-                            sent,
-                            Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
-                        ) {
+                        if e == TURN_CHANGED {
+                            // Request the current state only. An approval is never replayed.
+                            let _ = self.send(Op::Inspect);
+                        }
+                        if let Some(
+                            op @ (Op::Approve(..)
+                            | Op::Respond(interactions::Reply::Approval { .. })),
+                        ) = &sent
+                        {
+                            if let Some(view) = self.conversation_view() {
+                                view.update(cx, |v, cx| v.approval_rejected(op, &e, cx));
+                                self.status.clear();
+                            } else {
+                                // Legacy session controls have no conversation card.
+                                self.status = e;
+                            }
+                            cx.notify();
+                            return;
+                        }
+                        let draft_rejected = self.draft.is_some()
+                            && matches!(
+                                sent,
+                                Some(Op::Start { .. } | Op::Prompt(_) | Op::Continue(..))
+                            );
+                        if draft_rejected {
                             self.finish_failed_draft(&e, true, w, cx);
                         }
                         if matches!(sent, Some(Op::Catalog { .. } | Op::Start { .. })) {
@@ -1391,7 +1428,11 @@ impl Machines {
                                 view.update(cx, |v, _| v.cancel_remote_rewind());
                             }
                         }
-                        self.conversation_error(e.clone(), cx);
+                        // The originating composer owns delivery failures. The visible
+                        // session may have switched or still be running another turn.
+                        if !draft_rejected {
+                            self.conversation_error(e.clone(), cx);
+                        }
                         self.status = e;
                     }
                     Response::TerminalPage(frame)
@@ -2632,6 +2673,61 @@ fn remote_selection_during_send_keeps_receipt_on_source(cx: &mut gpui::TestAppCo
             );
             assert_eq!(p.target.session, 2);
             assert_eq!(p.draft.as_ref().unwrap().session, Some(3));
+        });
+    });
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn identical_snapshot_repairs_stale_approval_target(cx: &mut gpui::TestAppContext) {
+    cx.update(super::tests::init);
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        shell.update(cx, |shell, cx| shell.open_machines(w, cx));
+        let panel = shell.read(cx).machines.clone().unwrap();
+        panel.update(cx, |p, cx| {
+            let (tx, rx) = mpsc::sync_channel(4);
+            p.worker = Some(tx);
+            p.key = "qa".into();
+            p.online = true;
+            p.access = Access::Development;
+            p.state.generation = "host".into();
+            p.state.selected = 7;
+            p.state.turn = Some("waiting".into());
+            p.state
+                .sessions
+                .push((7, "Test".into(), String::new(), String::new()));
+            p.target = Target {
+                generation: "host".into(),
+                session: 7,
+                ..Default::default()
+            };
+            for allow in [true, false] {
+                p.target.turn = None;
+                assert!(!p.snapshot_current(&p.state));
+                p.receive(
+                    Update::Reply(Response::State(Box::new(p.state.clone()))),
+                    w,
+                    cx,
+                );
+                p.send(Op::Approve(4, serde_json::json!(12), allow))
+                    .unwrap();
+                let (_, client::Job::Command(call)) = rx.try_recv().unwrap() else {
+                    panic!()
+                };
+                assert_eq!(call.target.turn.as_deref(), Some("waiting"));
+                p.receive(
+                    Update::Reply(Response::Error("Turn changed. Refresh first.".into())),
+                    w,
+                    cx,
+                );
+                let (_, client::Job::Command(refresh)) = rx.try_recv().unwrap() else {
+                    panic!()
+                };
+                assert!(matches!(refresh.op, Op::Inspect));
+                assert!(rx.try_recv().is_err(), "never replay an approval");
+            }
         });
     });
 }

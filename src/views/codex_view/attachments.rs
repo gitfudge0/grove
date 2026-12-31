@@ -273,11 +273,23 @@ impl CodexView {
                 .is_some_and(|rejected| self.matches_remote_draft(&rejected.draft, cx))
     }
 
+    pub(super) fn host_draft_conflict(&self) -> bool {
+        self.remote_rejected.is_some()
+            && matches!(
+                self.remote_failure.as_deref(),
+                Some(
+                    "Unsent draft on host"
+                        | "The host has an unsent draft. Finish it on that computer before sending."
+                )
+            )
+    }
+
     pub(super) fn can_retry_remote(&self, cx: &gpui::App) -> bool {
         let Some(rejected) = self.remote_rejected.as_ref() else {
             return false;
         };
-        if self.attachment_blocked(cx)
+        if self.host_draft_conflict()
+            || self.attachment_blocked(cx)
             || rejected.draft.destination.is_none()
             || self.queue_editor.is_some()
             || !self.matches_remote_draft(&rejected.draft, cx)

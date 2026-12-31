@@ -350,6 +350,7 @@ impl Analyses {
                             text,
                             vec![],
                             provider::SubmissionMode::Send,
+                            (&c.peer, &r.id),
                             move || permission.active(),
                         )?;
                         return Ok(Some(Response::Done("Feedback dispatched".into())));

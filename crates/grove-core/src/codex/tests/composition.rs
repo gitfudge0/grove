@@ -1195,3 +1195,93 @@ fn reference_codex_early_and_late_echoes_restore_only_the_matching_turn() {
         assert_eq!(actor.reference_echoes, [] as [(String, String, String); 0]);
     }
 }
+
+#[test]
+#[cfg(unix)]
+fn controller_send_rejection_and_acceptance_leave_host_composer_untouched() {
+    for host in ["", "what is running here", "private host edits"] {
+        let mut actor = actor();
+        actor.process = Some(fixture_process());
+        actor.state.status = Status::Idle;
+        actor.state.turn_id = None;
+        actor.state.saved.draft = host.into();
+        if host == "private host edits" {
+            actor.state.saved.draft_images = vec!["data:image/png;base64,aGVsbG8=".into()].into();
+            actor.state.saved.draft_reference = Some(reference("private"));
+        }
+        let images = actor.state.saved.draft_images.to_vec();
+        let quote = actor.state.saved.draft_reference.clone();
+        actor
+            .action(Action::ControllerSubmit {
+                mode: SubmissionMode::Send,
+                id: 41,
+                text: "run checks".into(),
+                images: vec![],
+                dispatch: "op-one".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            actor.state.saved.pending_dispatch.as_deref(),
+            Some("op-one")
+        );
+        assert_eq!(actor.state.saved.draft, host);
+        actor
+            .message(json!({"id":1,"error":{"message":"rejected"}}))
+            .unwrap();
+        assert_eq!(actor.state.rejected_submission, Some(41));
+        assert_eq!(actor.state.saved.draft, host);
+        assert!(actor.state.saved.pending_dispatch.is_none());
+        actor
+            .action(Action::ControllerSubmit {
+                mode: SubmissionMode::Send,
+                id: 42,
+                text: "what is running here".into(),
+                images: vec![],
+                dispatch: "op-two".into(),
+            })
+            .unwrap();
+        actor
+            .message(json!({"id":2,"result":{"turn":{"id":"turn-two"}}}))
+            .unwrap();
+        assert!(actor.state.submission_accepted(42));
+        assert!(!actor.state.submission_accepted(41));
+        assert_eq!(actor.state.saved.draft, host);
+        assert_eq!(actor.state.saved.draft_images, images);
+        assert_eq!(actor.state.saved.draft_reference, quote);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn controller_send_queue_during_steer_preserves_matching_private_quote() {
+    let mut actor = actor();
+    actor.process = Some(fixture_process());
+    let quote = reference("private");
+    actor.state.status = Status::Working;
+    actor.state.turn_id = Some("busy".into());
+    actor.state.saved.draft = "same question".into();
+    actor.state.saved.draft_reference = Some(quote.clone());
+    let text = quote.serialize("same question");
+    for (id, mode) in [(51, SubmissionMode::Steer), (52, SubmissionMode::Queue)] {
+        actor
+            .action(Action::ControllerSubmit {
+                id,
+                text: text.clone(),
+                images: vec![],
+                mode,
+                dispatch: format!("op-{id}"),
+            })
+            .unwrap();
+        assert_eq!(actor.state.saved.draft, "same question");
+        assert_eq!(actor.state.saved.draft_reference.as_ref(), Some(&quote));
+    }
+    actor
+        .message(json!({"id":1, "result":{"turnId":"busy"}}))
+        .unwrap();
+    assert!(actor.state.submission_accepted(51));
+    assert!(actor.state.submission_accepted(52));
+    assert_eq!(actor.state.saved.draft, "same question");
+    assert_eq!(actor.state.saved.draft_reference, Some(quote));
+    assert_eq!(actor.state.queued_prompts.len(), 1);
+    assert_eq!(actor.state.queued_prompts[0].text, text);
+}

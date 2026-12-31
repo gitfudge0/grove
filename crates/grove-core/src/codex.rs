@@ -222,6 +222,13 @@ fn side_chat_args() -> Vec<String> {
     args
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SteerSource {
+    Queue,
+    HostComposer,
+    Controller,
+}
+
 #[derive(Clone)]
 enum Pending {
     SnapshotHistory(String),
@@ -245,7 +252,7 @@ enum Pending {
         submission: u64,
         turn: String,
         draft: QueuedPrompt,
-        from_queue: bool,
+        source: SteerSource,
     },
     QueuedTurn {
         id: u64,
@@ -471,7 +478,18 @@ impl Actor {
             self.provider_use = Some(crate::connections::ProviderUse::acquire(Provider::Codex)?);
         }
         if method == "turn/start" && !self.side_chat {
-            if let Err(error) = self.state.saved.record_dispatch(&mut self.persistence) {
+            let dispatch = match &kind {
+                Pending::Turn {
+                    submission: Some(id),
+                    ..
+                } => self.state.controller_dispatch(*id).map(str::to_owned),
+                _ => None,
+            };
+            if let Err(error) = self
+                .state
+                .saved
+                .record_dispatch(&mut self.persistence, dispatch)
+            {
                 self.provider_use.take();
                 return Err(error);
             }
@@ -1054,7 +1072,11 @@ impl Actor {
             .draft_reference
             .as_ref()
             .is_some_and(|reference| reference.serialize(&self.state.saved.draft) == text);
-        if !reference {
+        if !reference
+            && submission
+                .and_then(|id| self.state.controller_dispatch(id))
+                .is_none()
+        {
             self.state.saved.draft.clone_from(&text);
             self.state.saved.draft_images = images.clone().into();
         }
@@ -1105,7 +1127,12 @@ impl Actor {
                 self.state.queued_prompts.push(draft.clone());
                 self.state.queue_sending.push(id);
                 self.state.queue_steering.push(id);
-                self.request("turn/steer", json!({"threadId":self.state.saved.thread_id,"expectedTurnId":turn,"input":input}), Pending::Steer { submission: id, turn, draft, from_queue: false }).inspect_err(|_| { self.compaction_queue = None; self.queue_paused = true; self.queue_ready = false; self.state.mark_queue_uncertain(); })?;
+                let source = if self.state.controller_dispatch(id).is_some() {
+                    SteerSource::Controller
+                } else {
+                    SteerSource::HostComposer
+                };
+                self.request("turn/steer", json!({"threadId":self.state.saved.thread_id,"expectedTurnId":turn,"input":input}), Pending::Steer { submission: id, turn, draft, source }).inspect_err(|_| { self.compaction_queue = None; self.queue_paused = true; self.queue_ready = false; self.state.mark_queue_uncertain(); })?;
                 self.state.clear_error();
             }
             SubmissionMode::Queue => {
@@ -1121,7 +1148,9 @@ impl Actor {
                         compaction.submissions.push(id);
                     }
                 }
-                self.state.saved.clear_submitted_draft(&text, &images);
+                if self.state.controller_dispatch(id).is_none() {
+                    self.state.saved.clear_submitted_draft(&text, &images);
+                }
                 self.state
                     .queued_prompts
                     .push(QueuedPrompt { id, text, images });

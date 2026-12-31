@@ -67,6 +67,86 @@ fn populate(p: &mut Machines, provider: Provider, w: &mut Window, cx: &mut Conte
     cx.notify();
 }
 
+#[gpui::test]
+fn rejected_prompt_retries_once_and_keeps_conflict_out_of_provider_status(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use grove_core::provider::{SavedComposerDraft, Status};
+    cx.update(super::super::tests::init);
+    for provider in [Provider::Codex, Provider::Claude] {
+        let (tx, rx) = mpsc::sync_channel(8);
+        let (panel, cx) = cx.add_window_view(|w, cx| {
+            let runtime = cx.new(crate::runtime::Runtime::new);
+            let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+            let mut p = Machines::new(service, false, w, cx);
+            populate(&mut p, provider, w, cx);
+            p.worker = Some(tx);
+            p.checkout_open = false;
+            p.set_session_width(1100.);
+            p.state.session_cards.get_mut(&1).unwrap().status = "Interrupted".into();
+            let conversation = p.active_conversation().unwrap();
+            conversation.session.update(cx, |s, _| {
+                s.state.status = Status::Interrupted;
+                s.state.turn_id = None;
+            });
+            conversation.view.update(cx, |view, cx| {
+                view.restore_remote_draft(
+                    SavedComposerDraft {
+                        id: "draft".into(),
+                        text: "what is running here".into(),
+                        images: vec![],
+                        reference: None,
+                    },
+                    w,
+                    cx,
+                );
+            });
+            p
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(850.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                let _ = w.draw(cx);
+            });
+        };
+        draw(cx);
+        for (button, error) in [
+            ("codex-send", "Connection changed. Action not sent."),
+            ("remote-retry", "Unsent draft on host"),
+        ] {
+            let bounds = cx.debug_bounds(button).expect("missing send or retry");
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            draw(cx);
+            let (_, client::Job::Command(request)) = rx.try_recv().expect("message sent") else {
+                panic!("expected a prompt")
+            };
+            assert!(matches!(request.op, Op::Prompt(text) if text == "what is running here"));
+            cx.update(|w, cx| {
+                panel.update(cx, |p, cx| {
+                    p.receive(Update::Reply(Response::Error(error.into())), w, cx);
+                    let conversation = p.active_conversation().unwrap();
+                    let state = &conversation.session.read(cx).state;
+                    assert_eq!(state.status, Status::Interrupted);
+                    assert_eq!(
+                        p.conversation_status_label("Interrupted", cx),
+                        "Interrupted · 1 agent working"
+                    );
+                    assert!(state.error.is_none());
+                    assert!(conversation.view.read(cx).has_unsent_input(cx));
+                });
+            });
+            draw(cx);
+            assert!(cx.debug_bounds("remote-transfer-error").is_some());
+            assert!(cx.debug_bounds("session-notice-copy").is_none());
+            assert!(rx.try_recv().is_err(), "no automatic retries");
+        }
+        assert!(cx.debug_bounds("remote-retry").is_none());
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn set_scope(p: &mut Machines, extra: &[&str], w: &mut Window, cx: &mut Context<Machines>) {
     let project = &p.target.project;
@@ -862,6 +942,120 @@ fn connected_pane_native_snapshots() {
                 .unwrap()
                 .save(out.join(format!("{label}-{state}.png")))
                 .unwrap();
+        }
+    }
+}
+
+#[gpui::test]
+fn stale_approval_refreshes_without_replay_and_accepts_a_new_click(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use grove_core::provider::Status;
+    use serde_json::json;
+    cx.update(super::super::tests::init);
+    for provider in [Provider::Codex, Provider::Claude] {
+        let (tx, rx) = mpsc::sync_channel(8);
+        let (panel, cx) = cx.add_window_view(|w, cx| {
+            let runtime = cx.new(crate::runtime::Runtime::new);
+            let service = cx.new(|cx| Service::new(Host::load().unwrap(), runtime, cx));
+            let mut p = Machines::new(service, false, w, cx);
+            populate(&mut p, provider, w, cx);
+            p.worker = Some(tx);
+            p.checkout_open = false;
+            p.set_session_width(1100.);
+            let mut request = json!({
+                "id":"command", "method":"item/commandExecution/requestApproval",
+                "params":{"command":"echo example","cwd":"/tmp"}
+            });
+            if provider == Provider::Claude {
+                request["claudeInput"] = json!({"command":"echo example"});
+                request["claudeRequest"] = json!({"tool_name":"Bash"});
+            }
+            p.state.turn = Some("old".into());
+            p.target.turn.clone_from(&p.state.turn);
+            let data = p.state.conversation.as_mut().unwrap();
+            data.status = Status::Waiting;
+            data.approval = Some(request);
+            p.sync_conversation(w, cx);
+            p
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(850.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                let _ = w.draw(cx);
+            });
+        };
+        draw(cx);
+        let decline = if provider == Provider::Claude {
+            "approval-0-1"
+        } else {
+            "approval-0-2"
+        };
+        for button in ["approval-review-0", "approval-0-0", decline, "approval-0-0"] {
+            let bounds = cx
+                .debug_bounds(button)
+                .unwrap_or_else(|| panic!("missing {button}"));
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            draw(cx);
+            if button == "approval-review-0" {
+                continue;
+            }
+            let (_, client::Job::Command(req)) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            let Op::Respond(interactions::Reply::Approval { choice, .. }) = req.op else {
+                panic!()
+            };
+            if button == decline {
+                assert_eq!(choice, "deny");
+                assert_eq!(req.target.turn.as_deref(), Some("new"));
+                // Lose the denial acknowledgement. Only a fresh host projection
+                // showing the same pending card may make it actionable again.
+                cx.update(|w, cx| {
+                    panel.update(cx, |p, cx| {
+                        p.receive(
+                            Update::Offline {
+                                reason: "offline".into(),
+                                unsent: vec![],
+                            },
+                            w,
+                            cx,
+                        );
+                        p.receive(
+                            Update::Reply(Response::State(Box::new(p.state.clone()))),
+                            w,
+                            cx,
+                        );
+                    })
+                });
+                draw(cx);
+                let (_, client::Job::Command(refresh)) = rx.try_recv().unwrap() else {
+                    panic!()
+                };
+                assert!(matches!(refresh.op, Op::Inspect));
+                assert!(rx.try_recv().is_err());
+                continue;
+            }
+            assert_eq!(choice, "allow_once");
+            if req.target.turn.as_deref() == Some("new") {
+                assert!(rx.try_recv().is_err());
+                break;
+            }
+            cx.update(|w, cx| {
+                panel.update(cx, |p, cx| {
+                    p.receive(Update::Reply(Response::Error(TURN_CHANGED.into())), w, cx);
+                    let mut refreshed = p.state.clone();
+                    refreshed.turn = Some("new".into());
+                    p.receive(Update::Reply(Response::State(Box::new(refreshed))), w, cx);
+                })
+            });
+            draw(cx);
+            let (_, client::Job::Command(req)) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert!(matches!(req.op, Op::Inspect));
+            assert!(rx.try_recv().is_err());
         }
     }
 }

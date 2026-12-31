@@ -87,6 +87,21 @@ export async function testInteractions({evaluate,click,capture}) {
     await click(provider==='claude'?'Ask for another approach':'Decline and continue')
     assert.deepEqual(await evaluate('testLink.reply.Respond.Approval'),{epoch:12,id:10,choice:'deny',feedback:provider==='claude'?'Please try a different approach.':null,input:null,fingerprint})
     await evaluate(`(()=>{
+      const link=testLink
+      link.onmessage({data:JSON.stringify({version:1,sequence:link.seq,response:{Error:'Turn changed. Refresh first.'}})})
+    })()`)
+    assert.equal(await evaluate('testLink.reply'),'Inspect','only refresh after a stale response')
+    await evaluate(`(()=>{
+      const link=testLink
+      requestFixture.sequence=link.snapshot.sequence=link.subscription
+      requestFixture.response.State.turn='refreshed'
+      link.onmessage({data:JSON.stringify(requestFixture)})
+    })()`)
+    assert.equal(await evaluate('testLink.reply'),'Inspect','refresh never replays a permission')
+    await click(provider==='claude'?'Ask for another approach':'Decline and continue')
+    assert.equal(await evaluate('testLink.destination.turn'),'refreshed')
+    assert.equal(await evaluate('testLink.reply.Respond.Approval.choice'),'deny')
+    await evaluate(`(()=>{
       const form=document.querySelector(".questions")
       const option=form.querySelector("input[type=radio]")
       option.click()
@@ -859,8 +874,9 @@ async function testDraftMarkdown({send,evaluate,capture},field,provider){
   if(field==='#draft'){
     await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13})
     assert.equal(await evaluate('testLink.reply.Prompt'),source,'literal Markdown reaches the prompt request')
-    await evaluate('testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response:{Error:"Fixture rejection"}})})')
+    await evaluate('testLink.onmessage({data:JSON.stringify({version:1,sequence:testLink.seq,response:{Error:"Unsent draft on host"}})})')
     assert.equal(await value(),source,'rejected prompt retains literal source')
+    assert.match(await evaluate('document.querySelector("#notice").textContent'),/Open this session on the host/)
     await evaluate('document.querySelector("#notice").textContent=""')
   }
   await edit(original)

@@ -878,6 +878,7 @@ impl CodexSession {
                     | Action::PromptWithImages { .. }
                     | Action::PromptInline { .. }
                     | Action::Submit { .. }
+                    | Action::ControllerSubmit { .. }
                     | Action::SubmitWithMode { .. }
                     | Action::ProjectPrompt { .. }
                     | Action::ActivityPrompt { .. }
@@ -1032,7 +1033,18 @@ impl CodexSession {
         mode: codex::SubmissionMode,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        if mode == codex::SubmissionMode::Send {
+        self.submit_with_owner(text, images, mode, None, cx)
+    }
+
+    pub(crate) fn submit_with_owner(
+        &mut self,
+        text: String,
+        images: Vec<String>,
+        mode: codex::SubmissionMode,
+        controller: Option<(&str, &str)>,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        if mode == codex::SubmissionMode::Send && controller.is_none() {
             return self.prompt_with_images(text, images, cx);
         }
         if grove_core::connections::credentials_busy(self.state.saved.provider.agent()) {
@@ -1054,7 +1066,28 @@ impl CodexSession {
                 self.state.saved.provider.label()
             ));
         }
-        let id = self.handle.submit_with_mode(text, images, mode)?;
+        let id = if let Some((peer, operation)) = controller {
+            if mode == codex::SubmissionMode::Send
+                && (self.state.status.busy() || self.state.turn_id.is_some())
+            {
+                return Err("Wait for the current turn or queue this message.".into());
+            }
+            let (id, action) = self.handle.prepare_controller_submission(
+                text,
+                images,
+                mode,
+                &self.state.saved.key,
+                peer,
+                operation,
+            );
+            self.handle.send(action)?;
+            if mode == codex::SubmissionMode::Send {
+                self.state.status = codex::Status::Working;
+            }
+            id
+        } else {
+            self.handle.submit_with_mode(text, images, mode)?
+        };
         self.state.clear_error();
         cx.notify();
         Ok(id)

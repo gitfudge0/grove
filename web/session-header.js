@@ -102,6 +102,19 @@ export function setupHeader({$,el,icon,projectIcon,statusLine,agents,ready,call,
   $('cancelTitle').onclick=()=>close(true)
   $('regenerateTitle').onclick=()=>submit('RegenerateTitle')
 
+  let foreground,running=0
+  function paintStatus(){
+    const label=foreground==='Interrupted'&&running&&agents()
+      ?foreground+' · '+running+(running===1?' agent':' agents')+' working':foreground
+    $('sessionStatus').replaceChildren(statusLine({status:foreground,label}))
+    $('sessionStatus').setAttribute('aria-label',label||'Idle')
+    if(!agents())$('sessionStatus').append(el('span','Shared session','sharedLabel'))
+  }
+  function activity(count){
+    if(running===count)return
+    running=count
+    if(foreground==='Interrupted')paintStatus()
+  }
   function render(s){
     const row=s.sessions.find(([id])=>id===target().session)
     const card=s.session_cards[target().session]
@@ -130,9 +143,8 @@ export function setupHeader({$,el,icon,projectIcon,statusLine,agents,ready,call,
     title.setAttribute('aria-label','Edit session title, '+label)
     title.hidden=!editable
     $('staticTitle').hidden=editable
-    $('sessionStatus').replaceChildren(statusLine({status}))
-    $('sessionStatus').setAttribute('aria-label',status||'Idle')
-    if(!agents())$('sessionStatus').append(el('span','Shared session','sharedLabel'))
+    foreground=status
+    paintStatus()
     $('sessionIntro').lastElementChild.textContent=[info?.name,info?.cardTree].filter(Boolean).join(' · ')
     locationInfo=info
     location.replaceChildren()
@@ -159,7 +171,8 @@ export function setupHeader({$,el,icon,projectIcon,statusLine,agents,ready,call,
   return {render,open,offline(){
     title.disabled=true
     if(editing)validate()
-  },history(delta){
+  },activity,history(delta,count){
+    activity(count)
     // InspectDelta omits the recent items. Use the full page set for the
     // current session, including the first prompt of a long conversation.
     historyRevision=JSON.stringify(delta.revision)
@@ -169,6 +182,7 @@ export function setupHeader({$,el,icon,projectIcon,statusLine,agents,ready,call,
     close()
     $('place').hidden=true
     $('sessionActions').hidden=true
-    owner=stamp=locationInfo=historyRevision=null
+    running=0
+    foreground=owner=stamp=locationInfo=historyRevision=null
   }}
 }

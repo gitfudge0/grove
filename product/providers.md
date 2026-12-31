@@ -122,6 +122,14 @@ restored access in a disposable checkout with an empty `GROVE_CONFIG_DIR`.
 
 ## Completion and recovery
 
+Desktop and browser controllers own their composer drafts. Send, Queue and
+Steer must preserve the provider host’s independent input, even for identical
+text or references. The authenticated local desktop can continue alongside a
+legacy host draft. Other controllers still use the host draft protection check.
+The pending foreground dispatch uses an opaque identity derived from the
+saved session key, authenticated peer and operation. A restart with an
+unresolved dispatch leaves an unknown-outcome notice. Never replay it.
+
 Codex accepts late tool events for settled turns. Claude waits for authoritative
 session idle when the installed CLI reports session-state notifications; a root
 result alone does not settle unfinished tool rows. Late tool results retain their

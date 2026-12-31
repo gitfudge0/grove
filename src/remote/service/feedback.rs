@@ -42,7 +42,7 @@ impl Pending {
             bail!("Session unavailable")
         };
         let snap = &agent.state;
-        ensure!(snap.turn_id == t.turn, "Turn changed. Refresh first.");
+        ensure!(snap.turn_id == t.turn, TURN_CHANGED);
         ensure!(
             snap.status != provider::Status::Disconnected && !snap.reconnecting,
             "Reconnect the session before sending feedback"

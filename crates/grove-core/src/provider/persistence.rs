@@ -712,6 +712,52 @@ mod tests {
         serde_json::from_value(json!({"key":"journal-test","project":"test","cwd":"/unused","label":"test","roots":[],"thread_id":null,"items":[{"id":"a","type":"agentMessage","text":"hello","nested":["reason"]}]})).unwrap()
     }
     #[test]
+    fn controller_send_recovery_is_scoped_and_never_replays_after_restart() {
+        use super::super::{Action, Handle, Snapshot};
+        let (handle, _) = Handle::channel();
+        let operation = |key: &str, peer: &str, request: &str| {
+            let (_, Action::ControllerSubmit { dispatch, .. }) = handle
+                .prepare_controller_submission(
+                    "private text".into(),
+                    vec![],
+                    super::super::SubmissionMode::Send,
+                    key,
+                    peer,
+                    request,
+                )
+            else {
+                panic!("expected a controller send")
+            };
+            dispatch
+        };
+        let mut session = saved();
+        let id = operation(&session.key, "peer-one", "op-one");
+        assert_eq!(id, operation(&session.key, "peer-one", "op-one"));
+        assert_ne!(id, operation(&session.key, "peer-two", "op-one"));
+        assert_ne!(id, operation(&session.key, "peer-one", "op-two"));
+        assert_ne!(id, operation("different", "peer-one", "op-one"));
+        let mut disk = Background::default();
+        disk.isolate();
+        session.draft = "private independent draft".into();
+        session
+            .record_dispatch(&mut disk, Some(id.clone()))
+            .unwrap();
+        let recovered = Snapshot::new(
+            super::super::load_saved_session(&head_path(disk.test_directory())).unwrap(),
+        );
+        assert!(recovered.queued_prompts.is_empty());
+        assert_eq!(recovered.saved.draft, "private independent draft");
+        assert_eq!(
+            recovered.saved.items.last().unwrap()["id"],
+            format!("grove-recovery-{id}")
+        );
+        assert_eq!(
+            recovered.saved.items.last().unwrap()["title"],
+            "Action outcome unknown"
+        );
+    }
+
+    #[test]
     fn crash_between_external_effect_and_result_retains_dispatch_uncertainty() {
         const CHILD: &str = "GROVE_TEST_DISPATCH_CRASH_DIRECTORY";
         if let Some(dir) = std::env::var_os(CHILD) {
@@ -719,7 +765,7 @@ mod tests {
             let mut session = saved();
             let mut disk = Background::default();
             disk.directory = Some(dir.clone());
-            session.record_dispatch(&mut disk).unwrap();
+            session.record_dispatch(&mut disk, None).unwrap();
             // Substitute an observable local side effect for a provider-owned operation.
             fs_err::write(dir.join("effect"), "executed once").unwrap();
             std::process::exit(37);

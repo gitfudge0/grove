@@ -305,6 +305,29 @@ impl Actor {
                 self.compact_pending = true;
             }
             Action::PromptWithImages { text, images } => self.submit(0, text, images)?,
+            Action::ControllerSubmit {
+                id,
+                text,
+                images,
+                dispatch,
+                mode,
+            } => {
+                let previous = self.state.controller_dispatch.replace((id, dispatch));
+                let result = self.action(Action::SubmitWithMode {
+                    id,
+                    text,
+                    images,
+                    mode,
+                });
+                // A queued prompt keeps its own immutable input. An active steer still awaits an echo.
+                if result.is_err() || mode == SubmissionMode::Queue {
+                    self.state.controller_dispatch = previous;
+                }
+                if result.is_err() {
+                    self.state.rejected_submission = Some(id);
+                }
+                return result;
+            }
             Action::Submit { id, text, images } => self.submit(id, text, images)?,
             Action::ActivityPrompt {
                 id,
@@ -379,7 +402,9 @@ impl Actor {
                         self.state.rejected_submission = Some(id);
                         return Err(error);
                     }
-                    self.state.saved.clear_submitted_draft(&text, &images);
+                    if self.state.controller_dispatch(id).is_none() {
+                        self.state.saved.clear_submitted_draft(&text, &images);
+                    }
                     self.state
                         .queued_prompts
                         .push(QueuedPrompt { id, text, images });

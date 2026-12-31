@@ -364,6 +364,9 @@ pub struct Snapshot {
     pub rewind_attempts: u64,
     pub edit_supported: bool,
     pub can_redirect: bool,
+    /// At most one foreground Send can await provider acknowledgement.
+    /// Controller input has its own composer and cannot mutate host drafts.
+    pub(crate) controller_dispatch: Option<(u64, String)>,
     pub accepted_submission: Option<u64>,
     /// Session-local receipts survive coalesced snapshots and out-of-order turn replies.
     pub accepted_submissions: std::collections::HashSet<u64>,
@@ -565,6 +568,13 @@ impl Snapshot {
             return Err("Review the paused queue before sending another prompt.".into());
         }
         Ok(())
+    }
+
+    pub(crate) fn controller_dispatch(&self, id: u64) -> Option<&str> {
+        self.controller_dispatch
+            .as_ref()
+            .filter(|(pending, _)| *pending == id)
+            .map(|(_, dispatch)| dispatch.as_str())
     }
 
     pub fn accept_submission(&mut self, id: u64) {
@@ -1428,6 +1438,7 @@ impl Snapshot {
             rewind_attempts: 0,
             edit_supported: false,
             can_redirect: false,
+            controller_dispatch: None,
             accepted_submission: None,
             accepted_submissions: HashSet::default(),
             submission_items: HashMap::default(),

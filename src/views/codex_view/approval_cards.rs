@@ -119,6 +119,7 @@ impl CodexView {
                     feedback_open: false,
                     editing: false,
                     policy_expanded: false,
+                    rejection: None,
                     submitting: false,
                     _subscriptions: subscriptions,
                 },
@@ -127,6 +128,54 @@ impl CodexView {
     }
     pub(super) fn approval_key(approval: &serde_json::Value, epoch: u64) -> String {
         format!("{epoch}:{approval}")
+    }
+    pub(crate) fn reconcile_approvals_after_reconnect(&mut self, cx: &mut Context<Self>) {
+        for draft in self.approval_drafts.values_mut().filter(|d| d.submitting) {
+            draft.submitting = false;
+            draft.rejection =
+                Some("Connection restored. Review this pending request again.".into());
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn approval_rejected(
+        &mut self,
+        op: &crate::remote::Op,
+        error: &str,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::remote::{interactions, Op, TURN_CHANGED};
+        let (epoch, id, digest) = match op {
+            Op::Approve(epoch, id, _) => (*epoch, id, None),
+            Op::Respond(interactions::Reply::Approval {
+                epoch,
+                id,
+                fingerprint,
+                ..
+            }) => (*epoch, id, Some(*fingerprint)),
+            _ => return,
+        };
+        let state = &self.session.read(cx).state;
+        if state.interaction_epoch != epoch {
+            return;
+        }
+        let Some(request) = state.approvals.iter().find(|a| {
+            a["id"] == *id && digest.is_none_or(|d| interactions::fingerprint(*a) == Some(d))
+        }) else {
+            return;
+        };
+        if let Some(draft) = self
+            .approval_drafts
+            .get_mut(&Self::approval_key(request, epoch))
+        {
+            draft.submitting = false;
+            draft.rejection = Some(if error == TURN_CHANGED {
+                "The turn changed. Review the current request before trying again.".into()
+            } else {
+                error.to_owned()
+            });
+            cx.notify();
+        }
     }
     pub(super) fn respond_approval(
         &mut self,
@@ -172,6 +221,7 @@ impl CodexView {
                 (choice == "deny" && request["claudeInput"].is_object() && command_request)
                     .then(|| ALTERNATIVE_APPROACH_FEEDBACK.to_owned())
             });
+        draft.rejection = None;
         draft.submitting = true;
         let epoch = state.interaction_epoch;
         if self.remote.is_some() {
@@ -257,6 +307,17 @@ impl CodexView {
         for (index, approval) in state.approvals.iter().enumerate() {
             let key = Self::approval_key(approval, state.interaction_epoch);
             let draft = &self.approval_drafts[&key];
+            if let Some(reason) = &draft.rejection {
+                panel = panel.child(status::compact_notice(
+                    format!("approval-rejected-{index}"),
+                    StatusKind::Failed,
+                    "Check this request",
+                    Some(reason.clone()),
+                    vec![],
+                    window,
+                    cx,
+                ));
+            }
             if !draft.review_open {
                 let command = approval_command(approval).is_some();
                 let title = if command {

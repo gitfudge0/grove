@@ -792,6 +792,13 @@ impl Actor {
         self.title_generator.update_pending(&mut self.state, false);
     }
     fn write(&mut self, value: Value) -> Result<(), String> {
+        self.write_with_dispatch(value, None)
+    }
+    fn write_with_dispatch(
+        &mut self,
+        value: Value,
+        dispatch: Option<String>,
+    ) -> Result<(), String> {
         let model_input = value["type"] == "user";
         if model_input && self.provider_use.is_none() {
             self.provider_use = Some(crate::connections::ProviderUse::acquire(
@@ -799,7 +806,11 @@ impl Actor {
             )?);
         }
         if model_input && !self.side_chat {
-            if let Err(error) = self.state.saved.record_dispatch(&mut self.persistence) {
+            if let Err(error) = self
+                .state
+                .saved
+                .record_dispatch(&mut self.persistence, dispatch)
+            {
                 self.provider_use.take();
                 return Err(error);
             }
@@ -1402,7 +1413,8 @@ impl Actor {
             content.push(json!({"type":"text", "text":crate::review_brief::context(&self.state.saved.session_review)}));
         }
         let uuid = nonce();
-        self.write(json!({"type":"user","uuid":uuid,"session_id":self.state.saved.thread_id.as_deref().unwrap_or(""),"message":{"role":"user","content":content},"parent_tool_use_id":null}))?;
+        let dispatch = self.state.controller_dispatch(id).map(str::to_owned);
+        self.write_with_dispatch(json!({"type":"user","uuid":uuid,"session_id":self.state.saved.thread_id.as_deref().unwrap_or(""),"message":{"role":"user","content":content},"parent_tool_use_id":null}),dispatch)?;
         if !self.side_chat {
             crate::session_title::Generator::anticipate_initial(&mut self.state, &text);
         }
@@ -1464,7 +1476,10 @@ impl Actor {
         if self.state.saved.title.is_none() {
             self.state.saved.title = provider::prompt_title(&prompt.text);
         }
-        if !inline && !self.state.queued_prompts.iter().any(|p| p.id == prompt.id) {
+        if !inline
+            && self.state.controller_dispatch(prompt.id).is_none()
+            && !self.state.queued_prompts.iter().any(|p| p.id == prompt.id)
+        {
             self.state
                 .saved
                 .clear_submitted_draft(&prompt.text, &prompt.images);

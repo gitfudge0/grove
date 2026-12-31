@@ -1,3 +1,12 @@
+## Interrupted submissions and stale approvals
+
+Repeat the Linux approval and interrupted-draft fixtures on macOS and Windows.
+With live Claude after sign-in and live Codex, interrupt a send before input
+acknowledgement, reconnect during an approval, and verify the original draft
+and the next explicit decision. Include a paired computer holding a different
+draft. The local provider fixtures control acknowledgement ordering. Live
+Codex denial and restart checks do not create that timing window.
+
 ## Composer dictation
 
 Compare transcription quality with native-speaker recordings across language families and script variants. Check a future publish that changes the shared detector, including a failed install while another pack is active.

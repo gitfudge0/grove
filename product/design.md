@@ -59,6 +59,8 @@ User-triggered asynchronous actions follow available → activated → in progre
 
 Remote submissions show intent immediately after local dispatch. A new session gets a provisional sidebar card. Open session shows its captured prompt while Stay on Dashboard keeps the draft in place. The host session and matching prompt receipt replace this projection without navigating again. Keep follow-ups, queue changes, decisions and panel requests visible at their point of use until acknowledged. Reserve Working for reported activity. A definite rejection may offer Retry for the unchanged draft and destination. Uncertain delivery must preserve input and prompt inspection before another send.
 
+A rejected send has one recovery notice in its original composer. Keep the session’s execution status independent of delivery. If the foreground turn was interrupted and the host reports active children, include the working agent count in the expanded session header and its accessible label. A stale approval refreshes the session without replaying the response. Keep the controls available for a new decision only while the same request is pending.
+
 ## Interaction highlights
 
 Choose feedback by the control’s purpose and actual state, not by whether its hit area spans a row. Do not use a fill to imply that expanded content is selected. Use existing semantic theme colors and shared control geometry; interaction feedback must not move content or obscure labels, status, or adjacent controls.
