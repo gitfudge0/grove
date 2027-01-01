@@ -6,120 +6,79 @@ const CHART_GAP: f32 = 24.;
 const CHART_SHARE: f32 = 0.52;
 const HERO: f32 = 340.;
 const COMPACT_SINGLE: f32 = 240.;
-const COMPACT_HERO: f32 = 268.;
-const PAIR: f32 = 300.;
-const RAIL: usize = 4;
-const THUMB: f32 = 128.;
+const ROW_HEIGHT: f32 = 300.;
+const MIN_CELL: f32 = 80.;
+const MIN_ROW_HEIGHT: f32 = 100.;
+const WIDE: f32 = 1.3;
 const RELATED_W: f32 = 72.;
 const RELATED_H: f32 = 52.;
 
-impl Gallery {
-    fn select(&mut self, n: usize, cx: &mut Context<Self>) {
-        self.selected = n;
-        self.request(n, cx);
-        cx.notify();
-    }
-
-    fn controls(&self, window: &Window, cx: &Context<Self>) -> gpui::Div {
-        let len = self.slots.len();
-        let step = |previous: bool| {
-            let n = if previous {
-                (self.selected + len - 1) % len
-            } else {
-                (self.selected + 1) % len
-            };
-            let (label, icon) = if previous {
-                ("Previous image", "arrow-left")
-            } else {
-                ("Next image", "arrow-right")
-            };
-            transcript_action(label, label, false, window, cx)
-                .icon_only()
-                .tooltip(label)
-                .child(crate::icons::icon(icon, ICON_MD, c::FG_DIM()))
-                .on_click(cx.listener(move |this, _, _, cx| this.select(n, cx)))
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(rpx(SPACE_SM))
-            .child(step(true))
-            .child(format!("{} of {len}", self.selected + 1))
-            .child(step(false))
-    }
-
-    fn rail(&self, range: std::ops::Range<usize>, cx: &Context<Self>) -> gpui::Div {
-        let mut rail = div()
-            .w_full()
-            .flex()
-            .gap(rpx(SPACE_LG))
-            .px(rpx(SPACE_2XL))
-            .pb(rpx(SPACE_2XL));
-        for n in range {
-            let slot = &self.slots[n];
-            let active = n == self.selected;
-            let thumb = div()
-                .id(("gallery-thumb", n))
-                .debug_selector(move || format!("gallery-thumb-{n}"))
-                .role(gpui::Role::Button)
-                .aria_selected(active)
-                .aria_label(format!(
-                    "{} · {} of {}{}",
-                    self.description(n),
-                    n + 1,
-                    self.slots.len(),
-                    if active { " · Selected" } else { "" }
-                ))
-                .tab_index(0)
-                .tab_stop(true)
-                .flex_1()
-                .min_w_0()
-                .relative()
-                .aspect_ratio(1.3)
-                .max_h(rpx(THUMB))
-                .rounded(rpx(RADIUS_CONTROL))
-                .overflow_hidden()
-                .cursor_pointer()
-                .border_2()
-                .border_color(if active {
-                    c::STATUS_SUCCESS()
+// Budget width by aspect ratio. Extreme shapes still fit inside the cell
+// without stretching, leaving room for the source and keyboard target.
+fn rows(width: f32, sizes: &[(u32, u32)]) -> Vec<Vec<(usize, f32)>> {
+    let mut rows = Vec::new();
+    let narrow = width < STACK_BELOW;
+    for (batch, chunk) in sizes.chunks(3).enumerate() {
+        let weights = chunk
+            .iter()
+            .map(|&(w, h)| (w as f32 / h as f32).clamp(0.5, 4.))
+            .collect::<Vec<_>>();
+        let mut place = |range: std::ops::Range<usize>, orphan: bool| {
+            let gap = SPACE_2XL * (range.len() - 1) as f32;
+            let sum = weights[range.clone()].iter().sum::<f32>();
+            let limit = chunk[range.clone()]
+                .iter()
+                .map(|size| size.1)
+                .min()
+                .unwrap_or_default() as f32;
+            let height = ((width - gap) / sum).min(limit.clamp(MIN_ROW_HEIGHT, ROW_HEIGHT));
+            let mut row = Vec::new();
+            let mut used = 0.;
+            for i in range {
+                let cell = (weights[i] * height).max(MIN_CELL).min(width);
+                let cell = if orphan {
+                    cell.min(((width - SPACE_2XL) / 2.).max(1.))
                 } else {
-                    c::BORDER()
-                })
-                .when(!active, |b| b.hover(|s| s.border_color(c::FG_DIM())))
-                .focus_visible(|s| s.border_color(c::STATUS_INFO()))
-                .on_click(cx.listener(move |this, _, _, cx| this.select(n, cx)))
-                .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
-                    if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
-                        this.select(n, cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    }
-                }));
-            let thumb = match &slot.state {
-                Load::Ready(image, _) => thumb.child(
-                    gpui::img(image.clone())
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(gpui::ObjectFit::Contain),
-                ),
-                _ => thumb
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child((n + 1).to_string()),
-            };
-            rail = rail.child(thumb);
+                    cell
+                };
+                if !row.is_empty() && used + cell > width + 0.01 {
+                    rows.push(std::mem::take(&mut row));
+                    used = 0.;
+                }
+                row.push((batch * 3 + i, cell));
+                used += cell + SPACE_2XL;
+            }
+            rows.push(row);
+        };
+        if narrow && chunk.len() == 3 {
+            // A leading landscape gets its own line. Otherwise keep the last
+            // square the same size as its two siblings when wrapping 2+1.
+            let split = if weights[0] >= WIDE { 1 } else { 2 };
+            place(0..split, false);
+            place(split..3, split == 2);
+        } else if narrow && chunk.len() == 2 && weights.iter().all(|&v| v >= WIDE) {
+            place(0..1, false);
+            place(1..2, false);
+        } else {
+            place(0..chunk.len(), false);
         }
-        rail
     }
+    rows
+}
 
-    fn image_area(&self, n: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
+impl Gallery {
+    fn image_area(
+        &self,
+        n: usize,
+        cell_width: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let slot = &self.slots[n];
         let description = self.description(n);
         match &slot.state {
-            Load::Ready(image, ratio) => {
+            Load::Ready(image, (w, h)) => {
+                let ratio = *w as f32 / *h as f32;
                 let kind = if self.screenshot.is_some() {
                     "image"
                 } else {
@@ -127,37 +86,27 @@ impl Gallery {
                 };
                 let related = kind == "related";
                 let publication = self.screenshot.is_some();
-                let pair = self.slots.len() == 2;
+                let chart = kind == "chart";
                 let narrow = self.width < STACK_BELOW;
-                let pad = if publication || related {
-                    0.
-                } else if pair || narrow || kind == "chart" {
-                    SPACE_2XL
-                } else {
-                    SPACE_20
-                };
-                let width = if pair && !narrow {
-                    (self.width - SPACE_2XL) / 2.
-                } else if kind == "chart" && !narrow {
-                    (self.width - CHART_GAP) * CHART_SHARE
-                } else {
-                    self.width
-                };
+                let pad = if chart { SPACE_2XL } else { 0. };
                 let max = if publication {
                     SCREENSHOT_HEIGHT
-                } else if pair {
-                    PAIR
-                } else if !narrow && kind == "image" && (0.8..=1.5).contains(ratio) {
-                    if self.slots.len() > 2 {
-                        COMPACT_HERO
-                    } else {
-                        COMPACT_SINGLE
-                    }
+                } else if self.slots.len() > 1 {
+                    ROW_HEIGHT
+                } else if !narrow && !chart && (0.8..=1.5).contains(&ratio) {
+                    COMPACT_SINGLE
                 } else {
                     HERO
                 };
-                let height =
-                    ((width - pad * 2. - 2.).max(1.) / if pair { 1.3 } else { *ratio }).min(max);
+                let width = (cell_width - pad * 2.)
+                    .max(1.)
+                    .min(*w as f32)
+                    .min(max * ratio);
+                let height = width / ratio;
+                let overlay = !related
+                    && !chart
+                    && width >= ICON_BTN_W_SM + SPACE_2XL
+                    && height >= ICON_BTN_W_SM + SPACE_2XL;
                 let button = div()
                     .id(("preview-image", n))
                     .debug_selector(move || format!("agent-preview-image-{n}"))
@@ -166,7 +115,9 @@ impl Gallery {
                     .tab_index(0)
                     .tab_stop(true)
                     .track_focus(&slot.focus)
-                    .w_full()
+                    .relative()
+                    .w(rpx(width + pad * 2.))
+                    .max_w_full()
                     .min_w_0()
                     .flex()
                     .items_center()
@@ -179,7 +130,10 @@ impl Gallery {
                     .overflow_hidden()
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .when(!related && !publication, |b| {
+                    .when(!related, |b| {
+                        b.rounded(rpx(RADIUS_GROUP)).border_color(c::BORDER_SOFT())
+                    })
+                    .when(chart, |b| {
                         b.bg(gpui::linear_gradient(
                             180.,
                             gpui::linear_color_stop(c::alpha(c::STATUS_SUCCESS(), 0.10), 0.),
@@ -193,12 +147,29 @@ impl Gallery {
                         gpui::img(image.clone())
                             .min_h_0()
                             .min_w_0()
-                            .when(!related, |img| img.size_full())
+                            .when(!related, |img| img.size_full().rounded(rpx(RADIUS_GROUP)))
                             .when(related, |img| {
                                 img.w(rpx(RELATED_W)).h(rpx(RELATED_H)).flex_shrink_0()
                             })
                             .object_fit(gpui::ObjectFit::Contain),
                     )
+                    .when(overlay, |b| {
+                        b.child(
+                            div()
+                                .absolute()
+                                .top(rpx(SPACE_MD))
+                                .right(rpx(SPACE_MD))
+                                .size(rpx(ICON_BTN_W_SM))
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .rounded(rpx(RADIUS_CONTROL))
+                                .bg(c::BG_HOVER())
+                                .border_1()
+                                .border_color(c::BORDER())
+                                .child(crate::icons::icon("zen", ICON_MD, c::FG_DIM())),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _, w, cx| this.inspect(n, w, cx)))
                     .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
                         if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
@@ -239,25 +210,25 @@ impl Gallery {
         }
     }
 
-    fn card(&self, n: usize, window: &Window, cx: &Context<Self>) -> gpui::Div {
+    fn card(&self, n: usize, cell_width: f32, window: &Window, cx: &Context<Self>) -> gpui::Div {
         let slot = &self.slots[n];
         let publication = self.screenshot.is_some();
         let ready = matches!(slot.state, Load::Ready(..));
-        let multiple = self.slots.len() > 2;
-        let mut card = div()
+        let kind = previews::layout(&slot.spec.alt).0;
+        let card = div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .when(!publication, |card| {
+            .when(!publication && kind != "image", |card| {
                 card.bg(c::BG_RAIL())
                     .border_1()
                     .border_color(c::BORDER_SOFT())
                     .rounded(rpx(RADIUS_GROUP))
             })
-            .child(self.image_area(n, window, cx));
-        if ready && previews::layout(&slot.spec.alt).0 == "related" && !publication {
+            .child(self.image_area(n, cell_width, window, cx));
+        if ready && kind == "related" && !publication {
             return card
                 .flex_row()
                 .p(rpx(SPACE_LG))
@@ -286,64 +257,32 @@ impl Gallery {
                         .on_click(cx.listener(move |this, _, w, cx| this.inspect(n, w, cx))),
                 );
         }
-        if !ready && publication {
+        if publication {
             return card;
         }
-        let label = if publication {
-            "Screenshot".to_owned()
-        } else {
-            self.description(n)
-        };
         let mut caption = div()
+            .min_w_0()
             .w_full()
-            .flex()
-            .items_center()
-            .gap(rpx(SPACE_SM))
-            .py(rpx(SPACE_MD))
-            .when(!publication, |d| d.px(rpx(SPACE_2XL)))
+            .pt(rpx(SPACE_MD))
+            .line_height(rpx(TEXT_MICRO + SPACE_MD))
+            .when(kind == "chart", |d| d.px(rpx(SPACE_2XL)).pb(rpx(SPACE_MD)))
             .child(
                 div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        div()
-                            .truncate()
-                            .when(!publication, |d| {
-                                d.text_color(c::FG())
-                                    .text_size(rpx(TEXT_BODY))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                            })
-                            .child(label),
-                    )
-                    .children(self.source(n, cx)),
+                    .truncate()
+                    .text_color(c::FG())
+                    .text_size(rpx(TEXT_BODY))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(self.description(n)),
             );
-        if multiple {
-            caption = caption.child(self.controls(window, cx));
-        } else if ready {
+        if let ("image", Load::Ready(_, (w, h))) = (kind, &slot.state) {
             caption = caption.child(
-                transcript_action(("enlarge-screenshot", n), "Enlarge", false, window, cx)
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path("icons/zen.svg")
-                            .size(rpx(ICON_SM)),
-                    )
-                    .on_click(cx.listener(move |this, _, w, cx| this.inspect(n, w, cx))),
+                div()
+                    .truncate()
+                    .text_size(rpx(TEXT_MICRO))
+                    .child(format!("{w} × {h}")),
             );
         }
-        card = card.child(caption);
-        if multiple {
-            card = card.child(self.rail(self.visible_range(), cx));
-        }
-        card
-    }
-
-    pub(super) fn visible_range(&self) -> std::ops::Range<usize> {
-        let count = self.slots.len();
-        let first = self
-            .selected
-            .saturating_sub(1)
-            .min(count.saturating_sub(RAIL));
-        first..(first + RAIL).min(count)
+        card.child(caption.children(self.source(n, cx)))
     }
 }
 
@@ -382,17 +321,28 @@ impl Render for Gallery {
                 .size_full(),
             );
         if self.screenshot.is_none() {
-            self.request(self.selected, cx);
-            for n in self.visible_range() {
+            for n in 0..self.slots.len() {
                 self.request(n, cx);
             }
         }
         let narrow = self.width < STACK_BELOW;
         let (kind, _, finding) = previews::layout(&self.slots[0].spec.alt);
-        if self.slots.len() == 2 {
-            group = group.when(!narrow, |d| d.flex_row().items_start());
-            for n in 0..2 {
-                group = group.child(self.card(n, window, cx).when(!narrow, |d| d.flex_1()));
+        let width = self.width.max(1.);
+        if self.slots.len() > 1 {
+            let sizes = self
+                .slots
+                .iter()
+                .map(|slot| match &slot.state {
+                    Load::Ready(_, size) => *size,
+                    _ => (300, 300),
+                })
+                .collect::<Vec<_>>();
+            for row in rows(width, &sizes) {
+                let mut line = div().w_full().flex().items_start().gap(rpx(SPACE_2XL));
+                for (n, cell_width) in row {
+                    line = line.child(self.card(n, cell_width, window, cx).w(rpx(cell_width)));
+                }
+                group = group.child(line);
             }
         } else if kind == "chart" && !finding.is_empty() && self.screenshot.is_none() {
             let article = div()
@@ -400,7 +350,16 @@ impl Render for Gallery {
                 .text_size(rpx(TEXT_BODY))
                 .text_color(c::FG())
                 .child(finding.to_owned());
-            let card = self.card(0, window, cx);
+            let card = self.card(
+                0,
+                if narrow {
+                    width
+                } else {
+                    (width - CHART_GAP) * CHART_SHARE
+                },
+                window,
+                cx,
+            );
             group = if narrow {
                 group.child(article).child(card)
             } else {
@@ -412,8 +371,57 @@ impl Render for Gallery {
                     .child(article.flex_1())
             };
         } else {
-            group = group.child(self.card(self.selected, window, cx));
+            group = group.child(self.card(0, width, window, cx));
         }
         group
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn matched_and_mixed_rows_use_the_available_content_width() {
+        let pair = [(1200, 600); 2];
+        let squares = [(900, 900); 3];
+        let mixed = [(1200, 800), (900, 900), (1024, 2048)];
+        assert_eq!(rows(760., &pair), [vec![(0, 374.), (1, 374.)]]);
+        assert_eq!(rows(328., &pair), [vec![(0, 328.)], vec![(1, 328.)]]);
+        assert_eq!(
+            rows(328., &squares),
+            [vec![(0, 158.), (1, 158.)], vec![(2, 158.)]]
+        );
+        assert_eq!(rows(569., &mixed).len(), 2);
+        assert_eq!(rows(570., &mixed).len(), 1);
+        let wide = rows(760., &mixed);
+        for (n, w) in &wide[0] {
+            let (x, y) = mixed[*n];
+            assert!((w * y as f32 / x as f32 - 736. / 3.).abs() < 0.01);
+        }
+        let narrow = rows(328., &mixed);
+        assert_eq!(narrow[0], [(0, 328.)]);
+        assert_eq!(narrow[1].len(), 2);
+        assert!((narrow[1][0].1 - 2. * narrow[1][1].1).abs() < 0.01);
+    }
+
+    #[test]
+    fn rows_keep_every_item_and_never_overflow() {
+        let sizes = [
+            (2048, 1),
+            (1, 2048),
+            (12, 12),
+            (1024, 1024),
+            (1024, 512),
+            (512, 1024),
+            (100, 60),
+        ];
+        for width in [64., 160., 328., 569., 570., 760.] {
+            let layout = rows(width, &sizes);
+            assert!(layout.iter().flatten().map(|(n, _)| *n).eq(0..sizes.len()));
+            for row in layout {
+                let gap = SPACE_2XL * (row.len() - 1) as f32;
+                assert!(row.iter().map(|(_, w)| w).sum::<f32>() + gap <= width + 0.01);
+            }
+        }
     }
 }

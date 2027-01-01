@@ -387,70 +387,46 @@
 .questionReceipt button {white-space:normal;text-align:left;height:auto}
 .questionReceipt:not(.expanded) .answerPair :is(span,strong) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* Match native reply galleries. A caption opens the host file independently
-   of the image, which always inspects the saved version. */
-.publicationCard {border:1px solid var(--seam);border-radius:6px;overflow:hidden;min-width:0;--image-height:540px;font-size:13px}
-.publicationHead {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--seam)}
+/* Published screenshots are ordinary image targets. Only the separate
+   attachment opens the interactive document. */
+.publicationCard {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);--image-height:540px;font-size:13px}
+.publicationHead {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--line);border-radius:6px}
 .publicationHead>div {flex:1 1 150px;min-width:0}
-.publicationHead strong {font-weight:500;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.publicationHead strong {font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .publicationHead small,.publicationCard .previewSlot {color:var(--muted);font-size:12px}
-.publicationHead>.icon {box-sizing:content-box;padding:5px;border:1px solid var(--seam);border-radius:6px;color:var(--muted)}
-.publicationHead button,.publicationCard .previewOpen span {background:var(--rail);font-size:12px;font-weight:500}
+.publicationHead>.icon {box-sizing:content-box;padding:4px;border:1px solid var(--line);border-radius:6px;color:var(--muted);background:var(--rail)}
+.publicationHead button {background:var(--rail);font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap;gap:4px}
+.publicationHead button:enabled:hover {color:var(--ink)}
 .publicationHead small {overflow-wrap:anywhere}
-.publicationCard .previewSlot:not(:has(.previewOpen)) {padding:12px}
-.publicationCard .previewOpen {display:flex;flex-direction:column;border-radius:0;width:100%;gap:0}
-.publicationCard .previewOpen img {width:100%}
-.publicationCard .previewOpen span {display:flex;gap:6px;align-items:center;justify-content:center;padding:6px 8px;width:100%}
-.publicationCard .previewOpen small {margin-right:auto}
-.publicationCard .previewOpen span .icon {position:static;opacity:1;background:transparent;padding:0}
-.publicationCard .previewOpen:not(:focus-visible):after {border:0}
-@media(max-width:819px),(pointer:coarse){
-  .publicationHead button,.publicationCard .previewOpen span {min-height:40px}
-}
 .previewGroup {container-type:inline-size;font-size:13px;line-height:20px}
-.previewGrid {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);--image-height:340px}
-.previewTile,.previewSeries {min-width:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--rail)}
-.previewTile {display:grid;grid-template-rows:1fr auto;color:var(--muted);font-size:12px;line-height:18px}
-.previewTile .previewSlot {padding:20px;justify-content:center;
-  background:radial-gradient(ellipse at top,color-mix(in srgb,var(--success) 14%,var(--rail)),color-mix(in srgb,var(--success) 5%,var(--rail)))}
-.previewTile .previewOpen {box-shadow:0 4px 12px #0002}
+.previewGrid {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-items:start;--image-height:340px}
+.previewGroup:is([data-layout="pair"],[data-layout="series"]) .previewGrid {--image-height:300px}
+.previewTile {min-width:0;max-width:100%;color:var(--muted);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.previewCaption {display:flex;align-items:center;gap:8px;margin-top:6px}
+.previewCaption>div:first-child {min-width:0;flex:1}
+.previewCaption strong {display:block;font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.previewCaption small {display:block;font-size:11px;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.previewCaption .previewSource {display:flex}
 @container (width >= 570px){
   .previewGroup[data-layout="single"] .previewCompact {--image-height:240px}
-  .previewSeries .previewCompact {--image-height:268px}
 }
-.previewCaption,.previewNav,.previewStrip {display:flex;align-items:center;gap:8px}
-.previewCaption {padding:8px 12px;flex-wrap:wrap;justify-content:space-between}
-.previewCaption>div:first-child {min-width:0;flex:1 1 100px}
-.previewCaption strong {display:block;font-size:13px;font-weight:600;color:var(--ink)}
-.previewCaption small,.previewCaption .previewSource {display:flex}
-.previewEnlarge {gap:4px}
-.previewGroup[data-layout="pair"] .previewGrid {grid-template-columns:repeat(2,minmax(0,1fr));--image-height:300px}
-.previewGroup[data-layout="pair"] .previewTile {grid-row:span 2;grid-template-rows:subgrid;gap:0}
-.previewGroup[data-layout="pair"] .previewSlot {padding:12px}
-.previewSeries .previewTile {border:0;border-radius:0}
-.previewSeries .previewSlot {min-height:196px}
-.previewNav {gap:4px;white-space:nowrap}
-.previewNav button {width:24px;padding:0}
-.previewStrip {position:relative;padding:8px 12px 12px;overflow-x:auto;overscroll-behavior-x:contain}
-.previewStrip button {padding:0;flex:1 0 calc((100% - 24px)/4);aspect-ratio:1.29;max-height:128px;border-radius:6px;border:1px solid var(--line)}
-.previewStrip img {width:100%;height:100%;object-fit:contain;border-radius:inherit}
-.previewStrip [aria-pressed=true] {outline:2px solid var(--success);outline-offset:2px}
-.previewStrip button:focus-visible {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.previewGroup:is([data-layout="chart"],[data-layout="related"]) .previewTile {border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--rail)}
+.previewGroup[data-layout="chart"] .previewCaption {margin:0;padding:8px 12px}
+.previewGroup[data-layout="chart"] .previewSlot {justify-content:center;
+  background:radial-gradient(ellipse at top,color-mix(in srgb,var(--success) 14%,var(--rail)),color-mix(in srgb,var(--success) 5%,var(--rail)))}
 .previewGroup[data-layout="chart"] .previewGrid {grid-template-columns:52% minmax(0,1fr);align-items:center;gap:24px}
 .previewGroup[data-layout="chart"] .previewSlot {padding:12px}
 .previewGroup[data-layout="related"] .previewTile {display:flex;align-items:center;gap:12px;padding:10px;background:transparent}
 .previewGroup[data-layout="related"] .previewTile:has(.previewOpen) {cursor:zoom-in}
 .previewGroup[data-layout="related"] .previewSlot:has(.previewOpen) {width:72px;flex:none;padding:0;--image-height:52px;background:none}
-.previewGroup[data-layout="related"] .previewCaption {flex:1;min-width:0;padding:0;flex-wrap:nowrap}
+.previewGroup[data-layout="related"] .previewCaption {flex:1;min-width:0;margin:0}
 .previewGroup[data-layout="related"] .previewCaption>.icon {flex:none}
 @container (width < 570px){
-  .previewGroup:is([data-layout="pair"],[data-layout="chart"]) .previewGrid {grid-template-columns:minmax(0,1fr);gap:12px}
+  .previewGroup[data-layout="chart"] .previewGrid {grid-template-columns:minmax(0,1fr);gap:12px}
   .previewFinding {grid-row:1}
-  .previewTile .previewSlot {padding:12px}
 }
 @media(max-width:819px),(pointer:coarse){
-  .previewGroup button {min-height:40px}
-  .previewNav button {width:40px}
+  .publicationHead button,.previewGroup button {min-height:40px}
 }
 .previewSlot {width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .previewSlot:not(:has(.previewOpen)) {min-height:56px}
@@ -458,8 +434,13 @@
 .previewOpen:enabled {cursor:zoom-in}
 .previewOpen:after {content:"";position:absolute;inset:0;border:1px solid var(--seam);border-radius:inherit}
 .previewOpen img {display:block;width:auto;max-width:100%;max-height:var(--image-height);object-fit:contain}
-.previewOpen .icon {position:absolute;inset:8px 8px auto auto;background:var(--bg);opacity:0;border-radius:4px;padding:4px;box-sizing:content-box}
-.previewOpen:is(:hover,:focus-visible) .icon {opacity:1}
+.previewCorner {position:absolute;inset:0;container-type:size}
+@container (width < 36px) or (height < 36px){
+  .previewCorner .icon {display:none}
+}
+.previewOpen .icon {position:absolute;inset:7px 7px auto auto;color:var(--muted);background:var(--hover);
+  border:1px solid var(--line);border-radius:4px;padding:4px;box-sizing:content-box}
+.previewOpen:is(:hover,:focus-visible) .icon {color:var(--ink);background:var(--active)}
 .previewOpen:focus-visible:after {border:2px solid var(--accent)}
 .previewSource {padding:0;max-width:100%;gap:4px}
 .previewSource span,.previewToolbar strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

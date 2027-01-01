@@ -365,11 +365,13 @@ The sent-message Edit action opens a pane-local confirmation attached to the act
 
 In Codex and Claude responses, show an explicitly placed standalone Markdown
 image between the surrounding paragraphs. Fit the entire image within a
-bounded area. Center a single image on a softly tinted surface with its
-caption and enlargement action. Align two adjacent images side by side and stack
-them at narrow content widths. Three or more adjacent images share one large
-preview, a selected thumbnail strip, previous and next actions and a position
-counter. Keep the description and a separate filename action near the image.
+bounded area. Left-align standalone images with the prose at or below their natural
+size. Show all adjacent images independently in rows of up to three with a shared
+height and a 12-unit gap. Preserve aspect ratios without cropping. Below 570 units
+of content width, stack landscape pairs, wrap three squares two then one, and
+give a leading landscape in a trio its own line. Keep the compact expand glyph
+on the image where it fits. Show the caption, decoded preview dimensions and any
+authorized filename action underneath. Keep navigation inside the enlarged viewer.
 For “Chart · Title | Finding” place the finding beside the chart, stacking when
 narrow. “Related · Title” uses a compact secondary row with a small preview.
 These explicit captions break adjacent groups. Preserve unrecognized captions,
@@ -389,16 +391,16 @@ New conversations publish HTML as durable artifacts through explicit publication
 HTML fences remain code; ordinary HTML file links open the file viewer. Existing
 conversations retain their saved legacy rendering policy. Published visuals stay
 attached to their source tool event and visible independently of collapsed work
-details. The transcript shows a screenshot attachment with a leading file icon, a
+details. The transcript shows a compact attachment with a leading file icon, a
 title bounded to two lines, and muted HTML artifact metadata beneath the title. Show the format once without repeating the title. When an explicit HTML delivery matches a published path, original bytes or prepared offline bundle, keep one publication card and omit standalone Markdown links to that delivery. Preserve in-sentence links, code examples and distinct file deliveries.
 Open artifact is a labeled action with a leading expand icon; Open in browser
 remains a separately named icon-only action with an explanatory tooltip. Actions
 retain fixed widths and wrap together below the identity when space is limited.
 Loading keeps the identity visible with a source-owned loading label and disabled
 open actions. Both actions retain keyboard access and visible focus. Grove automatically captures the saved revision for every presentation, including
-workflow documents. Show a bounded, aspect-preserving screenshot beneath the
-attachment identity, outside collapsed work. Activating the screenshot or
-**Enlarge** opens image inspection with fit, zoom, pan and focus return.
+workflow documents. Show the aspect-preserving screenshot as a separate transcript image above the
+compact attachment, outside collapsed work. Omit the screenshot footer. Activating
+the image opens inspection with fit, zoom, pan and focus return.
 Keep live HTML in the dedicated viewer. Preserve the document action while
 a screenshot is preparing or unavailable. Show Retry for capture failures.
 Older publications acquire a screenshot when they become visible. Connected

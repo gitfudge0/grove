@@ -96,11 +96,6 @@ impl Viewer {
                     self.n += 1;
                 }
                 self.gallery.update(cx, |g, cx| {
-                    if g.slots.len() > 2 {
-                        g.selected = self.n;
-                        self.origin = g.slots[self.n].focus.clone();
-                        cx.notify();
-                    }
                     g.request(self.n, cx);
                 });
                 self.zoom = 1.;
@@ -251,9 +246,10 @@ impl Render for Viewer {
         };
         let count = self.gallery.read(cx).slots.len();
         stage = match image {
-            Load::Ready(image, ratio) => {
-                let width = self.viewport.width.min(self.viewport.height * *ratio) * self.zoom;
-                let height = width / *ratio;
+            Load::Ready(image, (w, h)) => {
+                let ratio = *w as f32 / *h as f32;
+                let width = self.viewport.width.min(self.viewport.height * ratio) * self.zoom;
+                let height = width / ratio;
                 let x = ((width - self.viewport.width) / 2.).max(px(0.));
                 let y = ((height - self.viewport.height) / 2.).max(px(0.));
                 self.pan.x = self.pan.x.clamp(-x, x);

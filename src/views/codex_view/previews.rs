@@ -188,19 +188,6 @@ impl State {
                 groups.push(group.clone());
                 continue;
             }
-            // A streaming reply can append another adjacent image while someone
-            // is comparing the existing ones. Preserve the selected image by identity.
-            let selected = self
-                .messages
-                .get(&index)
-                .and_then(|m| m.groups.get(groups.len()))
-                .and_then(|group| {
-                    let old = group.read(cx);
-                    let slot = old.slots.get(old.selected)?;
-                    (range.contains(&slot.ordinal) && all[slot.ordinal] == slot.spec)
-                        .then(|| slot.ordinal - range.start)
-                })
-                .unwrap_or(0);
             let gallery = cx.new(|cx| Gallery {
                 screenshot: None,
                 owner: owner.clone(),
@@ -232,7 +219,6 @@ impl State {
                         source_error: None,
                     })
                     .collect(),
-                selected,
                 width: 0.,
             });
             groups.push(gallery);
@@ -295,7 +281,6 @@ pub(in crate::views) struct Gallery {
     owner: WeakEntity<CodexView>,
     index: usize,
     slots: Vec<Slot>,
-    selected: usize,
     width: f32,
 }
 struct Slot {
@@ -310,7 +295,7 @@ enum Load {
     Idle,
     Queued,
     Pending,
-    Ready(Arc<gpui::Image>, f32),
+    Ready(Arc<gpui::Image>, (u32, u32)),
     Failed(String),
     Unavailable(&'static str),
 }
@@ -324,7 +309,7 @@ fn decoded(bytes: Vec<u8>) -> Result<Load, String> {
     }
     Ok(Load::Ready(
         Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)),
-        w as f32 / h as f32,
+        (w, h),
     ))
 }
 impl Slot {
@@ -612,7 +597,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn gallery_selection_follows_viewer_and_survives_streaming(cx: &mut gpui::TestAppContext) {
+    fn gallery_shows_each_image_and_preserves_viewer_navigation(cx: &mut gpui::TestAppContext) {
         let (view, cx, _, _) = fixture(cx);
         let set_reply = |cx: &mut gpui::VisualTestContext, count: usize| {
             let images = (0..count)
@@ -650,10 +635,14 @@ mod tests {
         for _ in 0..3 {
             draw(cx);
         }
-        let thumb = cx.debug_bounds("gallery-thumb-2").unwrap();
-        cx.simulate_click(thumb.center(), gpui::Modifiers::default());
-        draw(cx);
-        assert_eq!(group.read_with(cx, |g, _| g.selected), 2);
+        for id in [
+            "agent-preview-image-0",
+            "agent-preview-image-1",
+            "agent-preview-image-2",
+            "agent-preview-image-3",
+        ] {
+            assert!(cx.debug_bounds(id).is_some());
+        }
         let image = cx.debug_bounds("agent-preview-image-2").unwrap();
         cx.simulate_click(image.center(), gpui::Modifiers::default());
         draw(cx);
@@ -662,13 +651,12 @@ mod tests {
         draw(cx);
         cx.simulate_keystrokes("escape");
         draw(cx);
-        assert_eq!(group.read_with(cx, |g, _| g.selected), 3);
+
         assert!(cx.debug_bounds("agent-preview-viewer").is_none());
         set_reply(cx, 5);
         view.read_with(cx, |view, cx| {
             let g = view.agent_previews.messages[&0].groups[0].read(cx);
-            assert_eq!(g.selected, 3);
-            assert_eq!(g.visible_range(), 1..5);
+            assert_eq!(g.slots.len(), 5);
         });
     }
 
@@ -767,10 +755,7 @@ mod tests {
                             "Expected failed preview for missing file"
                         );
                         let png = include_bytes!("../../../assets/icon/32x32.png").to_vec();
-                        slot.state = Load::Ready(
-                            Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)),
-                            1.,
-                        );
+                        slot.state = decoded(png).unwrap();
                     }
                     cx.notify();
                 })
@@ -826,8 +811,8 @@ mod tests {
             assert!(group.read_with(cx, |g, _| g.width > 0. && g.width < 570.));
             let first = cx.debug_bounds("agent-preview-image-0").unwrap();
             let second = cx.debug_bounds("agent-preview-image-1").unwrap();
-            assert!(second.top() >= first.bottom());
-            assert_eq!(first.left(), second.left());
+            assert_eq!(first.top(), second.top());
+            assert!(second.left() >= first.right());
             // Reusing the row index and image paths in another reply is not a cache hit.
             set_reply(cx, "replacement", "Keep reading. More text.");
             for _ in 0..3 {

@@ -17,6 +17,16 @@ async function fixture(samples){
   const data=canvas.toDataURL().split(',')[1]
   const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0))
   const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))]
+  // Geometry fixtures can also use the exact native capture inputs.
+  const shapes={sunrise:[1200,600],dusk:[1200,600],terrain:[900,900],paper:[900,900],
+    night:[900,900],elevation:[1200,800],route:[900,900],phone:[1024,2048]}
+  for(const [name,[w,h]] of Object.entries(shapes)){
+    if(samples[name])continue
+    canvas.width=w;canvas.height=h
+    c.fillStyle='#38554c';c.fillRect(0,0,w,h)
+    c.fillStyle='#fff';c.font='44px sans-serif';c.fillText(name,40,80)
+    samples[name]=canvas.toDataURL().split(',')[1]
+  }
   const pictures={}
   for(const [name,data] of Object.entries(samples)){
     const png=Uint8Array.from(atob(data),c=>c.charCodeAt(0))
@@ -53,7 +63,12 @@ async function fixture(samples){
           ['branch','Checkout · Branch menu']],
         pair:['The clean state takes one line. Edit a file and staging appears where you need it.',
           ['clean','Clean'],['dirty','3 files changed']],
-        series:['Check each menu without scrolling past four full-size images.',
+        covers:['Here’s the ridge at **sunrise and dusk** in the two cover options.',['sunrise','Sunrise'],['dusk','Dusk']],
+        maps:['The same trail in **three map styles**. The river is easier to follow in the first two.',
+          ['terrain','Terrain'],['paper','Paper'],['night','Night']],
+        mixed:['The hike overview brings together the **elevation profile, route and phone preview**.',
+          ['elevation','Elevation'],['route','Route'],['phone','Phone']],
+        series:['Compare the four Checkout menus.',
           ['clean','Clean'],['dirty','3 files changed'],['branch','Branch menu'],['more','Local changes menu']],
         chart:['',['chart','Chart · Median load time | Median load time fell from 760 ms to 420 ms this week.']],
         related:['Staging is directly below the changed files.',['dirty','Local changes'],['branch','Related · Branch menu']],
@@ -81,6 +96,7 @@ async function fixture(samples){
     }
     Object.assign(c,{provider,epoch:77,revision:++revision,periods:[],items:[
       {type:'userMessage',id:'ask',text:typeof gallery==='string'?
+        ['covers','maps','mixed'].includes(gallery)?'Can you compare the designs for the trail guide?':
         gallery==='chart'?'How did load time change?':'Show me the Checkout sidebar.':'How did signups change?'},reply]})
     window.refreshPreviewReply=()=>{
       reply.text+=' More details.'
@@ -97,6 +113,8 @@ export async function testPreviews({send,evaluate,capture,until}){
   const samples={}
   if(process.env.GROVE_GALLERY_DIR)for(const file of ['clean','dirty','branch','more','chart'])
     samples[file]=readFileSync(join(process.env.GROVE_GALLERY_DIR,file+'.png')).toString('base64')
+  if(process.env.GROVE_PREVIEW_ROWS_DIR)for(const file of ['sunrise','dusk','terrain','paper','night','elevation','route','phone'])
+    samples[file]=readFileSync(join(process.env.GROVE_PREVIEW_ROWS_DIR,file+'.png')).toString('base64')
   await evaluate('('+fixture.toString()+')('+JSON.stringify(samples)+')')
   try{
     for(const provider of ['codex','claude']){
@@ -123,14 +141,11 @@ export async function testPreviews({send,evaluate,capture,until}){
       await until('document.querySelector("#fileViewer pre")?.textContent==="Week,Count"')
       await act("$('#fileViewer button').click()")
       await evaluate('showPreviewSamples("'+provider+'",true)')
-      await until('document.querySelectorAll(".previewStrip button").length===5')
-      await act("$('.previewStrip button:nth-child(4)').click()")
+      await until('document.querySelectorAll(".previewTile").length===5')
       await until('!!document.querySelector(".previewSlot button:not(.previewOpen)")')
       await act("window.readyPreview=true;$('.previewSlot button:not(.previewOpen)').click()")
-      await until('document.querySelector(".previewOpen img")?.alt==="retry"')
-      await act("$('.previewNav button:last-child').click()")
+      await until('!!document.querySelector(".previewOpen img[alt=retry]")')
       assert(await act("return $('.previewGroup').textContent.includes('full checkout access')"))
-      await act("$('.previewNav button:last-child').click()")
       await until('document.querySelector(".previewOpen img")?.alt==="a"')
       await act("$('.previewOpen').click();$('.previewControls button:nth-of-type(2)').click()")
       assert(await act("return $('.previewControls').textContent.includes('2 / 5')"))
@@ -142,20 +157,19 @@ export async function testPreviews({send,evaluate,capture,until}){
         const expected=layout==='invalid'?'series':layout
         await until('!!document.querySelector(".previewGroup[data-layout='+expected+'] .previewOpen img")')
         if(layout==='invalid'){
-          assert(await act("return $('.previewCaption strong').textContent==='Chart · | Incomplete'&&$('.previewStrip').children.length===3"))
+          assert(await act("return $('.previewCaption strong').textContent==='Chart · | Incomplete'&&document.querySelectorAll('.previewTile').length===3"))
           continue
         }
         if(layout==='pair'||layout==='related')await until('document.querySelectorAll("#feed .previewOpen").length===2')
         if(layout==='series'){
-          await until('document.querySelectorAll(".previewStrip img").length===4')
-          await act("$('.previewNav button').click()")
-          await until('document.querySelector(".previewOpen img")?.alt==="Local changes menu"')
-          assert(await act("return $('.previewNav span').textContent==='4 of 4'&&$('.previewStrip button:last-child').ariaPressed==='true'"))
+          await until('document.querySelectorAll(".previewOpen img").length===4')
+          await act("$('.previewTile:last-child .previewOpen').click()")
+          await until('document.querySelector(".previewStage img")?.alt==="Local changes menu"')
+          assert(await act("return $('.previewControls').textContent.includes('4 / 4')"))
+          await act("$('.previewViewer').close()")
+          await until('!document.querySelector(".previewViewer")')
+          assert(await act("return document.activeElement===$('.previewTile:last-child .previewOpen')"))
         }
-        if(layout==='pair')assert(await act(`
-          const [a,b]=Array.from(document.querySelectorAll('.previewTile'),node=>node.getBoundingClientRect())
-          return innerWidth<570?a.bottom<b.top:a.top===b.top&&a.right<b.left
-        `))
         if(layout==='chart')assert(await act(`
           const shot=$('.previewTile').getBoundingClientRect(),text=$('.previewFinding').getBoundingClientRect()
           return innerWidth<570?text.bottom<shot.top:shot.right<text.left
@@ -168,8 +182,40 @@ export async function testPreviews({send,evaluate,capture,until}){
         await send('Emulation.setEmulatedMedia',{features:[]})
         await until('document.getElementById("theme").value==="grove-light"')
       }
+      await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]})
+      await until('document.getElementById("theme").value==="grove-dark"')
+      for(const layout of ['covers','maps','mixed']){
+        await evaluate('showPreviewSamples("'+provider+'","'+layout+'")')
+        await until('document.querySelectorAll("#feed .previewOpen img").length==='+(layout==='covers'?2:3))
+        for(const viewport of [1600,368,360]){
+          await send('Emulation.setDeviceMetricsOverride',{width:viewport,height:1100,deviceScaleFactor:1,mobile:viewport<570})
+          await until('document.querySelector(".previewGrid").clientWidth'+(viewport<570?'<570':'>=570'))
+          await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
+          const boxes=await act(`
+            const grid=$('.previewGrid').getBoundingClientRect()
+            return Array.from(document.querySelectorAll('.previewOpen img'),img=>{
+              const box=img.getBoundingClientRect()
+              const tile=img.closest('.previewTile')
+              return {top:box.top,left:box.left,right:box.right,width:box.width,height:box.height,
+                fits:box.right<=grid.right+1&&Math.abs(box.height*img.naturalWidth/img.naturalHeight-box.width)<1,
+                overlay:!!tile.querySelector('.previewOpen .zen'),
+                caption:tile.querySelector('small').textContent===img.naturalWidth+' × '+img.naturalHeight}
+            })
+          `)
+          const [a,b,c]=boxes
+          const aligned=(a,b)=>a.top===b.top&&Math.abs(a.height-b.height)<1&&Math.abs(b.left-a.right-12)<1
+          assert(boxes.every(b=>b.fits&&b.overlay&&b.caption),JSON.stringify(boxes))
+          if(viewport===1600)assert(aligned(a,b)&&(!c||aligned(b,c)),JSON.stringify(boxes))
+          else if(layout==='covers')assert(a.top<b.top&&a.left===b.left)
+          else if(layout==='maps')assert(aligned(a,b)&&c.top>b.top&&a.left===c.left&&Math.abs(a.width-c.width)<1)
+          else assert(a.top<b.top&&aligned(b,c))
+          await capture('web-rows-'+provider+'-'+layout+'-'+viewport)
+        }
+      }
+      await send('Emulation.setEmulatedMedia',{features:[]})
+      await until('document.getElementById("theme").value==="grove-light"')
     }
-    console.log('PASS Codex and Claude single, pair, series, chart, related, retry, source, modal focus and draft preservation')
+    console.log('PASS Codex and Claude single, pair, equal and mixed rows, series, chart, related, retry, source, modal focus and draft preservation')
   }finally{
     await send('Emulation.setEmulatedMedia',{features:[]})
     await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})

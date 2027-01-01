@@ -1,7 +1,7 @@
 // Only host-projected, revision-bound tokens can request image bytes. Markdown
 // itself is never assigned to an image URL, even in a full-access session.
 export function setupPreviews({el,button,icon,full,key,filename,target,openFile,read}){
-  const cache=new Map(),selection=new Map()
+  const cache=new Map()
   let owner={},dialog,size=0
   const valid=(stamp,publication=false)=>stamp===owner&&(publication||full())
   const observer=new IntersectionObserver(entries=>{
@@ -14,7 +14,6 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
     owner={}
     observer.disconnect()
     cache.clear()
-    selection.clear()
     size=0
     dialog?.close()
   }
@@ -78,6 +77,44 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
     }
     return item
   }
+  // Each row shares an image height. Assign grid positions without moving
+  // nodes so resizing and late decodes never detach a focused image.
+  function arrange(tiles,width){
+    if(!width)return
+    const narrow=width<570,gap=12
+    let row=1
+    function place(items,orphan=false){
+      const sum=items.reduce((total,item)=>total+item.ratio,0)
+      const height=Math.min(Math.max(100,Math.min(...items.map(item=>item.height))),300,
+        (width-gap*(items.length-1))/sum)
+      const cap=orphan?Math.max(1,(width-gap)/2):width
+      let left=0
+      for(const {card,ratio} of items){
+        const size=Math.min(width,Math.max(80,ratio*height),cap)
+        if(left+size>width+0.01){row++;left=0}
+        card.style.gridArea=row+' / 1'
+        card.style.marginLeft=left+'px'
+        card.style.width=size+'px'
+        left+=size+gap
+      }
+      row++
+    }
+    for(let i=0;i<tiles.length;i+=3){
+      const chunk=tiles.slice(i,i+3)
+      if(narrow&&chunk.length===3){
+        const split=chunk[0].ratio>=1.3?1:2
+        place(chunk.slice(0,split))
+        place(chunk.slice(split),split===2)
+      }else if(narrow&&chunk.length===2&&chunk.every(tile=>tile.ratio>=1.3)){
+        chunk.forEach(tile=>place([tile]))
+      }else place(chunk)
+    }
+  }
+  function overlay(){
+    const corner=el('span',null,'previewCorner')
+    corner.append(icon('zen'))
+    return corner
+  }
   function gallery(items){
     const group=el('div',null,'previewGroup'),stamp=owner
     const first=items[0],count=items.length
@@ -85,11 +122,14 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
     const grid=el('div',null,'previewGrid')
     group.dataset.layout=mode
     group.append(grid)
-    const thumbs=[]
+    const tiles=[]
+    const rows=count>1
     function tile(n){
       const item=items[n],alt=label(item)
       const card=el('div',null,'previewTile'),slot=el('div',null,'previewSlot')
       const caption=el('div',null,'previewCaption'),identity=el('div')
+      const cell={card,ratio:1,height:300}
+      tiles.push(cell)
       identity.append(el('strong',alt))
       if(mode==='related')identity.append(el('small','Related screenshot'))
       if(item.source&&full()&&(mode!=='pair'||n===0||item.source!==first.source))
@@ -118,18 +158,19 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
           if(mode==='related')card.onclick=event=>{
             if(!event.target.closest('button'))open.click()
           }
-          if(mode==='single'||mode==='pair'){
-            const enlarge=button('Enlarge',()=>view(items,n,enlarge),'previewEnlarge')
-            enlarge.append(icon('zen'))
-            caption.append(enlarge)
-          }
-          if(thumbs[n]){
-            const thumbnail=img.cloneNode()
-            thumbnail.alt=''
-            thumbs[n].replaceChildren(thumbnail)
-          }
           const pane=slot.closest('#content')
           const atEnd=pane&&pane.scrollHeight-pane.clientHeight-pane.scrollTop<=20
+          if(!first.layout){
+            open.append(overlay())
+            const dimensions=el('small',img.naturalWidth+' × '+img.naturalHeight)
+            dimensions.title='Preview dimensions in pixels'
+            identity.firstChild.after(dimensions)
+            if(rows){
+              cell.ratio=Math.max(.5,Math.min(4,aspect))
+              cell.height=img.naturalHeight
+              arrange(tiles,grid.clientWidth)
+            }
+          }
           slot.replaceChildren(open)
           if(atEnd&&!dialog?.open)pane.scrollTop=pane.scrollHeight
         }catch{
@@ -140,58 +181,17 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
       observer.observe(slot)
       return card
     }
-    if(mode!=='series'){
-      items.forEach((_,n)=>grid.append(tile(n)))
-      if(mode==='chart')grid.append(el('div',first.finding,'previewFinding'))
-      return group
+    items.forEach((_,n)=>grid.append(tile(n)))
+    if(mode==='chart')grid.append(el('div',first.finding,'previewFinding'))
+    if(rows){
+      // The observer is local to the group and lives only as long as the grid.
+      let width
+      new ResizeObserver(([entry])=>{
+        if(width===entry.contentRect.width)return
+        width=entry.contentRect.width
+        arrange(tiles,width)
+      }).observe(grid)
     }
-    const token=items.find(item=>item.id)?.id||first
-    const strip=el('div',null,'previewStrip'),nav=el('div',null,'previewNav')
-    const counter=el('span')
-    counter.setAttribute('aria-live','polite')
-    const frame=el('div',null,'previewSeries')
-    grid.append(frame)
-    let at=0
-    function select(i){
-      at=(i+count)%count
-      if(typeof token==='string')selection.set(token,at)
-      const card=tile(at)
-      card.querySelector('.previewCaption').append(nav)
-      counter.textContent=(at+1)+' of '+count
-      frame.replaceChildren(card,strip)
-      thumbs.forEach((thumb,n)=>thumb.setAttribute('aria-pressed',String(n===at)))
-      const chosen=thumbs[at]
-      if(strip.isConnected)strip.scrollLeft=chosen.offsetLeft-(strip.clientWidth-chosen.offsetWidth)/2
-    }
-    function move(direction){
-      const control=button('',()=>{
-        select(at+direction)
-        control.focus({preventScroll:true})
-      })
-      control.setAttribute('aria-label',direction<0?'Previous screenshot':'Next screenshot')
-      control.append(icon(direction<0?'chev-left':'chev-right'))
-      return control
-    }
-    nav.append(move(-1),counter,move(1))
-    items.forEach((item,n)=>{
-      const thumb=button(String(n+1),()=>{select(n);thumb.focus({preventScroll:true})})
-      thumb.setAttribute('aria-label','Show '+label(item))
-      thumbs.push(thumb)
-      strip.append(thumb)
-      if(!item.id||!full())return
-      thumb.loadPreview=async()=>{
-        try{
-          const img=el('img')
-          img.alt=''
-          img.src=await image(item)
-          if(thumb.isConnected&&valid(stamp))thumb.replaceChildren(img)
-        }catch{
-          // Selecting this entry shows the full error and retry control.
-        }
-      }
-      observer.observe(thumb)
-    })
-    select(selection.get(token)||0)
     return group
   }
   function render(row,prose){
@@ -218,7 +218,7 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
     open.prepend(icon('zen'))
     identity.append(el('strong',row.title),el('small',row.plan_label||'HTML artifact'))
     head.append(icon('file'),identity,open)
-    card.append(head,slot)
+    card.append(slot,head)
     slot.textContent='Preparing screenshot…'
     slot.loadPreview=async(attempt=0)=>{
       if(!active())return
@@ -232,9 +232,7 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
         if(!active())return
         const inspect=button('',()=>{if(active())view([{id:'screenshot-full:'+row.id,alt:row.title}],0,inspect,true)},'previewOpen')
         inspect.setAttribute('aria-label','Enlarge screenshot of '+row.title)
-        const footer=el('span','Enlarge')
-        footer.prepend(el('small','Screenshot'),icon('zen'))
-        inspect.append(img,footer)
+        inspect.append(img,overlay())
         const pane=slot.closest('#content')
         const atEnd=pane&&pane.scrollHeight-pane.clientHeight-pane.scrollTop<=20
         slot.replaceChildren(inspect)

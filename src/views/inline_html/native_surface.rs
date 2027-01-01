@@ -474,49 +474,57 @@ impl Render for HtmlArtifact {
                 .detach();
             }));
         if self.publication.is_some() && !expanded {
-            return attachment(
-                title,
-                self.plan_label.as_deref().unwrap_or("HTML artifact"),
-                self.loading_file,
-                Some(self.anchor.clone()),
-                recovery_action(
-                    "html-publication-open",
-                    if self.plan_label.is_some() {
-                        "Review plan"
-                    } else {
-                        "Open artifact"
-                    },
-                    "zen",
-                    window,
-                    cx,
-                )
-                .debug_selector(|| "html-publication-open".into())
-                .with_focus_handle(self.expand_focus.clone())
-                .disabled(self.loading_file || self.publication_failed)
-                .on_click(cx.listener(Self::toggle_expand_click)),
-                Some(browser_action),
-            )
-            .children(self.screenshot.clone().filter(|_| !self.publication_failed))
-            .when_some(
-                self.error.clone().filter(|_| self.publication_failed),
-                |card, error| {
-                    card.child(
-                        div()
-                            .text_size(rpx(TEXT_SMALL))
-                            .text_color(c::FORM_ERROR())
-                            .child(error),
+            return div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(rpx(SPACE_2XL))
+                .children(self.screenshot.clone().filter(|_| !self.publication_failed))
+                .child(
+                    attachment(
+                        title,
+                        self.plan_label.as_deref().unwrap_or("HTML artifact"),
+                        self.loading_file,
+                        Some(self.anchor.clone()),
+                        recovery_action(
+                            "html-publication-open",
+                            if self.plan_label.is_some() {
+                                "Review plan"
+                            } else {
+                                "Open artifact"
+                            },
+                            "zen",
+                            window,
+                            cx,
+                        )
+                        .debug_selector(|| "html-publication-open".into())
+                        .with_focus_handle(self.expand_focus.clone())
+                        .disabled(self.loading_file || self.publication_failed)
+                        .on_click(cx.listener(Self::toggle_expand_click)),
+                        Some(browser_action),
                     )
-                },
-            )
-            .when_some(self.recovery_error.clone(), |card, error| {
-                card.child(
-                    div()
-                        .text_size(rpx(TEXT_SMALL))
-                        .text_color(c::FORM_ERROR())
-                        .child(error),
+                    .when_some(
+                        self.error.clone().filter(|_| self.publication_failed),
+                        |card, error| {
+                            card.child(
+                                div()
+                                    .text_size(rpx(TEXT_SMALL))
+                                    .text_color(c::FORM_ERROR())
+                                    .child(error),
+                            )
+                        },
+                    )
+                    .when_some(self.recovery_error.clone(), |card, error| {
+                        card.child(
+                            div()
+                                .text_size(rpx(TEXT_SMALL))
+                                .text_color(c::FORM_ERROR())
+                                .child(error),
+                        )
+                    }),
                 )
-            })
-            .into_any_element();
+                .into_any_element();
         }
         let version_notice = self.version.pending.is_some().then(|| div().p(rpx(SPACE_LG)).text_size(rpx(TEXT_SMALL)).text_color(c::FG_DIM()).child("A new version is available. Load new version resets this document’s edits, tab and scroll."));
         let mut body = div()

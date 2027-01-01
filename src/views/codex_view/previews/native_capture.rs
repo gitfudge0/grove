@@ -41,18 +41,26 @@ fn gallery_native_capture() {
             let saved=grove_core::provider::SavedSession::empty("gallery-qa".into(),codex::Provider::Codex,String::new(),String::new());
             let session=cx.new(|cx|CodexSession::draft_pending(saved,cx));
             let view=cx.new(|cx| CodexView::new(session,w,cx));
-            let groups=[
+            let rows = dir.join("sunrise.png").exists();
+            let fixtures = if rows {
+                vec![
+                    vec![("sunrise","Sunrise"),("dusk","Dusk")],
+                    vec![("terrain","Terrain"),("paper","Paper"),("night","Night")],
+                    vec![("elevation","Elevation"),("route","Route"),("phone","Phone")],
+                ]
+            } else {vec![
                 vec![("branch","Checkout · Branch menu")],
                 vec![("clean","Clean"),("dirty","3 files changed")],
                 vec![("clean","Clean"),("dirty","3 files changed"),("branch","Branch menu"),("more","Local changes menu")],
                 vec![("chart","Chart · Median load time | Median load time fell from 760 ms to 420 ms this week. Most of the improvement came after Thursday’s cache change.")],
                 vec![("branch","Related · Branch menu")]
-            ].into_iter().map(|images| cx.new(|cx| Gallery {
-                owner:view.downgrade(),screenshot:None,index:0,selected:if images.len()==4 {3} else {0},width:0.,
+            ]};
+            let groups=fixtures.into_iter().map(|images| cx.new(|cx| Gallery {
+                owner:view.downgrade(),screenshot:None,index:0,width:0.,
                 slots:images.into_iter().enumerate().map(|(ordinal,(file,title))| {
                     let path=format!("{file}.png");
                     Slot { ordinal, spec:Preview {start:0,end:0,path:path.clone(),source:path.clone(),alt:title.into()},
-                        focus:cx.focus_handle(),state:decoded(fs_err::read(dir.join(path)).unwrap()).unwrap(),can_open:true,source_error:None }
+                        focus:cx.focus_handle(),state:decoded(fs_err::read(dir.join(path)).unwrap()).unwrap(),can_open:!rows,source_error:None }
                 }).collect(),
             })).collect();
             let stage=cx.new(|_|Stage{_view:view,groups,index:0});
@@ -62,8 +70,9 @@ fn gallery_native_capture() {
         let stage=retained.unwrap();
         cx.activate(true);
         cx.spawn(async move|cx|{
-            for (name,width) in [("wide",760.),("narrow",360.)] {
-                for (index,study) in ["single","pair","hero","chart","related"].into_iter().enumerate() {
+            let studies: &[&str] = if dir.join("sunrise.png").exists() { &["covers","maps","mixed"] } else {&["single","pair","series","chart","related"]};
+            for (name,width) in [("wide",792.),("narrow",360.)] {
+                for (index,study) in studies.iter().enumerate() {
                     cx.update_window(window.into(),|_,w,cx| {
                         stage.update(cx,|stage,cx| { stage.index=index;cx.notify(); });
                         w.resize(gpui::size(gpui::px(width),gpui::px(870.)));

@@ -96,7 +96,6 @@ impl Gallery {
                 state: Load::Idle,
                 source_error: None,
             }],
-            selected: 0,
             width: 0.,
         })
     }

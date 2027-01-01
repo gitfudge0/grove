@@ -104,26 +104,27 @@ impl CodexView {
                     .id(format!("remote-publication-{}", row.id))
                     .w_full()
                     .max_w(rpx(CHAT_MAX_W))
-                    .child(
-                        crate::views::inline_html::attachment(
-                            row.title.clone(),
-                            if row.is_plan {
-                                row.plan_label.as_deref().unwrap_or("Plan")
-                            } else if row.extension.is_some() {
-                                &row.kind
-                            } else {
-                                "HTML artifact"
-                            },
-                            loading,
-                            None,
-                            open,
-                            browser,
-                        )
-                        .children(
-                            row.screenshot
-                                .then(|| self.agent_previews.remote_screenshot(row, cx)),
-                        ),
+                    .flex()
+                    .flex_col()
+                    .gap(rpx(SPACE_2XL))
+                    .children(
+                        row.screenshot
+                            .then(|| self.agent_previews.remote_screenshot(row, cx)),
                     )
+                    .child(crate::views::inline_html::attachment(
+                        row.title.clone(),
+                        if row.is_plan {
+                            row.plan_label.as_deref().unwrap_or("Plan")
+                        } else if row.extension.is_some() {
+                            &row.kind
+                        } else {
+                            "HTML artifact"
+                        },
+                        loading,
+                        None,
+                        open,
+                        browser,
+                    ))
                     .into_any_element()
             })
             .collect()
