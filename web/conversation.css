@@ -389,11 +389,69 @@
 
 /* Match native reply galleries. A caption opens the host file independently
    of the image, which always inspects the saved version. */
-.previewGrid {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);--image-height:420px}
-.previewGrid[data-columns="2"] {grid-template-columns:repeat(2,minmax(0,1fr));--image-height:360px}
-.previewGrid[data-columns="3"] {grid-template-columns:repeat(3,minmax(0,1fr));--image-height:228px}
-.previewTile {display:flex;flex-direction:column;gap:4px;min-width:0;align-items:flex-start}
-.previewTile,.previewToggle {font-size:12px;line-height:18px;color:var(--muted)}
+.publicationCard {border:1px solid var(--seam);border-radius:6px;overflow:hidden;min-width:0;--image-height:540px;font-size:13px}
+.publicationHead {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--seam)}
+.publicationHead>div {flex:1 1 150px;min-width:0}
+.publicationHead strong {font-weight:500;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.publicationHead small,.publicationCard .previewSlot {color:var(--muted);font-size:12px}
+.publicationHead>.icon {box-sizing:content-box;padding:5px;border:1px solid var(--seam);border-radius:6px;color:var(--muted)}
+.publicationHead button,.publicationCard .previewOpen span {background:var(--rail);font-size:12px;font-weight:500}
+.publicationHead small {overflow-wrap:anywhere}
+.publicationCard .previewSlot:not(:has(.previewOpen)) {padding:12px}
+.publicationCard .previewOpen {display:flex;flex-direction:column;border-radius:0;width:100%;gap:0}
+.publicationCard .previewOpen img {width:100%}
+.publicationCard .previewOpen span {display:flex;gap:6px;align-items:center;justify-content:center;padding:6px 8px;width:100%}
+.publicationCard .previewOpen small {margin-right:auto}
+.publicationCard .previewOpen span .icon {position:static;opacity:1;background:transparent;padding:0}
+.publicationCard .previewOpen:not(:focus-visible):after {border:0}
+@media(max-width:819px),(pointer:coarse){
+  .publicationHead button,.publicationCard .previewOpen span {min-height:40px}
+}
+.previewGroup {container-type:inline-size;font-size:13px;line-height:20px}
+.previewGrid {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);--image-height:340px}
+.previewTile,.previewSeries {min-width:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--rail)}
+.previewTile {display:grid;grid-template-rows:1fr auto;color:var(--muted);font-size:12px;line-height:18px}
+.previewTile .previewSlot {padding:20px;justify-content:center;
+  background:radial-gradient(ellipse at top,color-mix(in srgb,var(--success) 14%,var(--rail)),color-mix(in srgb,var(--success) 5%,var(--rail)))}
+.previewTile .previewOpen {box-shadow:0 4px 12px #0002}
+@container (width >= 570px){
+  .previewGroup[data-layout="single"] .previewCompact {--image-height:240px}
+  .previewSeries .previewCompact {--image-height:268px}
+}
+.previewCaption,.previewNav,.previewStrip {display:flex;align-items:center;gap:8px}
+.previewCaption {padding:8px 12px;flex-wrap:wrap;justify-content:space-between}
+.previewCaption>div:first-child {min-width:0;flex:1 1 100px}
+.previewCaption strong {display:block;font-size:13px;font-weight:600;color:var(--ink)}
+.previewCaption small,.previewCaption .previewSource {display:flex}
+.previewEnlarge {gap:4px}
+.previewGroup[data-layout="pair"] .previewGrid {grid-template-columns:repeat(2,minmax(0,1fr));--image-height:300px}
+.previewGroup[data-layout="pair"] .previewTile {grid-row:span 2;grid-template-rows:subgrid;gap:0}
+.previewGroup[data-layout="pair"] .previewSlot {padding:12px}
+.previewSeries .previewTile {border:0;border-radius:0}
+.previewSeries .previewSlot {min-height:196px}
+.previewNav {gap:4px;white-space:nowrap}
+.previewNav button {width:24px;padding:0}
+.previewStrip {position:relative;padding:8px 12px 12px;overflow-x:auto;overscroll-behavior-x:contain}
+.previewStrip button {padding:0;flex:1 0 calc((100% - 24px)/4);aspect-ratio:1.29;max-height:128px;border-radius:6px;border:1px solid var(--line)}
+.previewStrip img {width:100%;height:100%;object-fit:contain;border-radius:inherit}
+.previewStrip [aria-pressed=true] {outline:2px solid var(--success);outline-offset:2px}
+.previewStrip button:focus-visible {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.previewGroup[data-layout="chart"] .previewGrid {grid-template-columns:52% minmax(0,1fr);align-items:center;gap:24px}
+.previewGroup[data-layout="chart"] .previewSlot {padding:12px}
+.previewGroup[data-layout="related"] .previewTile {display:flex;align-items:center;gap:12px;padding:10px;background:transparent}
+.previewGroup[data-layout="related"] .previewTile:has(.previewOpen) {cursor:zoom-in}
+.previewGroup[data-layout="related"] .previewSlot:has(.previewOpen) {width:72px;flex:none;padding:0;--image-height:52px;background:none}
+.previewGroup[data-layout="related"] .previewCaption {flex:1;min-width:0;padding:0;flex-wrap:nowrap}
+.previewGroup[data-layout="related"] .previewCaption>.icon {flex:none}
+@container (width < 570px){
+  .previewGroup:is([data-layout="pair"],[data-layout="chart"]) .previewGrid {grid-template-columns:minmax(0,1fr);gap:12px}
+  .previewFinding {grid-row:1}
+  .previewTile .previewSlot {padding:12px}
+}
+@media(max-width:819px),(pointer:coarse){
+  .previewGroup button {min-height:40px}
+  .previewNav button {width:40px}
+}
 .previewSlot {width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .previewSlot:not(:has(.previewOpen)) {min-height:56px}
 .previewOpen {position:relative;padding:0;overflow:hidden;border-radius:6px;max-width:100%}
@@ -406,7 +464,6 @@
 .previewSource {padding:0;max-width:100%;gap:4px}
 .previewSource span,.previewToolbar strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .previewSource:enabled:hover {color:var(--ink);text-decoration:underline;background:transparent}
-.previewToggle {margin-top:8px}
 .previewViewer {width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border:0;margin:0;padding:0;
   background:color-mix(in srgb,var(--bg) 95%,transparent);color:var(--ink)}
 .previewViewer[open] {display:flex;flex-direction:column}
@@ -419,8 +476,6 @@
   overscroll-behavior:contain;touch-action:none}
 .previewStage img {display:block;user-select:none;flex:none;height:auto}
 @media(max-width:520px){
-  .previewGrid[data-columns="2"] {grid-template-columns:minmax(0,1fr)}
-  .previewGrid[data-columns="3"] {grid-template-columns:repeat(2,minmax(0,1fr))}
   .previewControls {gap:4px;padding-inline:4px}
   .previewControls button,.previewToolbar button {min-height:40px;min-width:40px}
 }

@@ -312,10 +312,18 @@ input and cancellation still fail the call. Turn changes cancel pending captures
 work, and atomic commit precedes tool success. Saved publication references live
 in shared session state and reconcile against private durable bundles on reload.
 
+Automatic transcript captures run separately after publication. A bounded worker
+uses the foreground capture service or a sandboxed system Chromium browser.
+On Linux the headless worker requires unshare with user and network namespaces.
+A missing backend leaves the document available with a screenshot retry action.
+Opening older transcripts requests missing images from the verified bundle.
+The private .shot file binds both image sizes to the immutable reference.
+A remote reader must have access to that session and document.
+
 `cargo run -p grove-core --example visuals_smoke -- codex|claude EMPTY_CWD`
 requires disposable `GROVE_CONFIG_DIR` and authenticated provider CLIs. It exercises
-real tool discovery/calls, publication and reference reload; without the native UI
-loop it checks truthful preview unavailability, not screenshot success. It answers
+real publication without an explicit preview request. It waits for an automatic
+screenshot before reading and decoding both image sizes. It answers
 no approval requests. Run native capture/UI checks separately.
 
 ## Account allowance

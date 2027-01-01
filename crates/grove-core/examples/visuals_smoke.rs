@@ -52,7 +52,7 @@ fn main() -> Result<(), String> {
     let c = codex::connect(saved, Vec::new());
     let result = (|| {
         wait(&c, false)?;
-        c.handle.send(Action::Prompt(r#"Test the report workflow in this isolated session using only grove_visuals. Call preview_html and then render_html, both with presentation "document" and the same inline HTML. Use the following unmarked source exactly: <!doctype html><html><head><title>Delivery readiness</title></head><body><h1>Delivery readiness</h1><p>The report is ready for review.</p><h2>Changes</h2><p>Published reports open from their owning conversation.</p><h2>Evidence</h2><p>The saved document contains the original snapshot.</p></body></html>. Title both calls "Delivery readiness", use request_id "report-preview" then "report-publish". Continue if preview is unavailable. Do not use other tools, edit files, or delegate. Finish with a brief receipt."#.into()))?;
+        c.handle.send(Action::Prompt(r#"Test the report workflow in this isolated session using only grove_visuals. Call render_html once without preview_html, with presentation "document" and the same inline HTML. Use the following unmarked source exactly: <!doctype html><html><head><title>Delivery readiness</title></head><body><h1>Delivery readiness</h1><p>The report is ready for review.</p><h2>Changes</h2><p>Published reports open from their owning conversation.</p><h2>Evidence</h2><p>The saved document contains the original snapshot.</p></body></html>. Title the call "Delivery readiness" with request_id "report-publish". Do not use other tools, edit files, or delegate. Finish with a brief receipt."#.into()))?;
         let s = wait(&c, true)?;
         let path = std::env::var("GROVE_CONFIG_DIR").map_err(|e| e.to_string())?;
         fs_err::write(
@@ -82,7 +82,31 @@ fn main() -> Result<(), String> {
         if restored.saved.visuals != s.saved.visuals {
             return Err("Reload changed saved publications".into());
         }
-        println!("{provider:?}: live publication and persisted reload passed; preview unavailable without UI event loop");
+        // Wait for publication itself to trigger the worker. A screenshot read
+        // would otherwise repair a missing capture and hide a scheduling bug.
+        let file = visuals::directory()?
+            .join(&r.scope)
+            .join(format!("{}.shot", r.publication_id));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !file.is_file() {
+            if Instant::now() >= deadline {
+                return Err("Automatic screenshot did not arrive".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for full in [false, true] {
+            let png = visuals::screenshot(r, full)?;
+            let image = image::load_from_memory(&png).map_err(|e| e.to_string())?;
+            if image.width() == 0 || image.height() == 0 {
+                return Err("Empty screenshot".into());
+            }
+            fs_err::write(
+                file.with_extension(if full { "full.png" } else { "thumb.png" }),
+                png,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        println!("{provider:?}: live publication, automatic screenshot and saved reference passed");
         Ok(())
     })();
     let _ = c

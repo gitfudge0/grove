@@ -39,6 +39,7 @@ impl HtmlSession {
     }
     pub(in crate::views) fn new(cwd: PathBuf, scroll: ScrollHandle) -> Self {
         Self {
+            transcript: None,
             export_owner: String::new(),
             legacy: true,
             historical_reports: HashMap::new(),
@@ -845,6 +846,13 @@ impl HtmlSession {
                             "Historical report · Original generation provenance unavailable".into();
                     }
                     artifact.publication = Some(reference.clone());
+                    artifact.screenshot = self.transcript.as_ref().map(|view| {
+                        crate::views::codex_view::previews::Gallery::publication(
+                            view.clone(),
+                            reference,
+                            cx,
+                        )
+                    });
                     artifact.read_publication(cx);
                     artifact
                 })

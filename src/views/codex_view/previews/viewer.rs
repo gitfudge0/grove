@@ -26,6 +26,7 @@ const COMMANDS: [Command; 7] = [
 
 pub(super) struct Viewer {
     pub(super) gallery: Entity<Gallery>,
+    full: Option<Load>,
     n: usize,
     origin: FocusHandle,
     focus: FocusHandle,
@@ -40,14 +41,27 @@ impl Viewer {
         gallery: Entity<Gallery>,
         n: usize,
         origin: FocusHandle,
+        full: Option<gpui::Task<Result<Vec<u8>, String>>>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            cx.observe(&gallery, |_, _, cx| cx.notify()).detach();
+            cx.observe(&gallery, |_: &mut Self, _, cx| cx.notify())
+                .detach();
+            if let Some(task) = full {
+                cx.spawn(async move |this, cx| {
+                    let result = task.await.and_then(decoded);
+                    let _ = this.update(cx, |this, cx| {
+                        this.full = Some(result.unwrap_or_else(Load::Failed));
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             Self {
+                full: None,
                 gallery,
                 n,
                 origin,
@@ -81,7 +95,14 @@ impl Viewer {
                 } else {
                     self.n += 1;
                 }
-                self.gallery.update(cx, |g, cx| g.request(self.n, cx));
+                self.gallery.update(cx, |g, cx| {
+                    if g.slots.len() > 2 {
+                        g.selected = self.n;
+                        self.origin = g.slots[self.n].focus.clone();
+                        cx.notify();
+                    }
+                    g.request(self.n, cx);
+                });
                 self.zoom = 1.;
                 self.pan = Point::default();
             }
@@ -219,9 +240,17 @@ impl Render for Viewer {
                 }),
             );
         let slot = &self.gallery.read(cx).slots[self.n];
-        let title = slot.description();
+        let mut title = self.gallery.read(cx).description(self.n);
+        let image = match &self.full {
+            Some(ready @ Load::Ready(..)) => ready,
+            Some(Load::Failed(_)) => {
+                title.push_str(" · Full image unavailable. Showing thumbnail.");
+                &slot.state
+            }
+            _ => &slot.state,
+        };
         let count = self.gallery.read(cx).slots.len();
-        stage = match &slot.state {
+        stage = match image {
             Load::Ready(image, ratio) => {
                 let width = self.viewport.width.min(self.viewport.height * *ratio) * self.zoom;
                 let height = width / *ratio;

@@ -65,34 +65,77 @@ impl FilesSource {
         id: String,
         executor: &gpui::BackgroundExecutor,
     ) -> Result<Vec<u8>, String> {
-        let (tx, rx) = futures::channel::oneshot::channel();
-        let mut job = (
+        request_preview(
+            self.worker.clone(),
             self.connection,
-            client::Job::Preview(self.target.clone(), id, tx),
-        );
-        // A gallery can be larger than the worker queue. Back off without
-        // blocking the foreground or switching to another connection.
-        for attempt in 0..=40 {
-            match self.worker.try_send(job) {
-                Ok(()) => {
-                    return rx
-                        .await
-                        .map_err(|_| "Image request interrupted. Try again.".to_owned())?
-                }
-                Err(mpsc::TrySendError::Disconnected(_)) => break,
-                Err(mpsc::TrySendError::Full(pending)) => {
-                    job = pending;
-                    executor
-                        .timer(std::time::Duration::from_millis(
-                            (20 + attempt * 10).min(200),
-                        ))
-                        .await;
-                }
+            self.target.clone(),
+            id,
+            executor,
+        )
+        .await
+    }
+}
+
+impl Machines {
+    // A readable publication does not grant access to checkout files. Only issue
+    // screenshot requests for rows currently offered by this conversation.
+    pub(crate) fn publication_screenshot(
+        &self,
+        view: gpui::EntityId,
+        id: &str,
+        full: bool,
+        executor: &gpui::BackgroundExecutor,
+    ) -> Option<impl std::future::Future<Output = Result<Vec<u8>, String>> + Send + 'static> {
+        let rows = self.transcript_artifacts(view).0;
+        if !rows.values().flatten().any(|r| r.screenshot && r.id == id) {
+            return None;
+        }
+        let id = if full {
+            format!("screenshot-full:{id}")
+        } else {
+            format!("screenshot:{id}")
+        };
+        let worker = self.worker.clone()?;
+        let target = self.target.clone();
+        let connection = self.connection;
+        let executor = executor.clone();
+        Some(async move { request_preview(worker, connection, target, id, &executor).await })
+    }
+}
+
+async fn request_preview(
+    worker: mpsc::SyncSender<(u64, client::Job)>,
+    connection: u64,
+    target: Target,
+    id: String,
+    executor: &gpui::BackgroundExecutor,
+) -> Result<Vec<u8>, String> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let mut job = (connection, client::Job::Preview(target, id, tx));
+    // A gallery can be larger than the worker queue. Back off without
+    // blocking the foreground or switching to another connection.
+    for attempt in 0..=40 {
+        match worker.try_send(job) {
+            Ok(()) => {
+                return rx
+                    .await
+                    .map_err(|_| "Image request interrupted. Try again.".to_owned())?
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => break,
+            Err(mpsc::TrySendError::Full(pending)) => {
+                job = pending;
+                executor
+                    .timer(std::time::Duration::from_millis(
+                        (20 + attempt * 10).min(200),
+                    ))
+                    .await;
             }
         }
-        Err("Image request unavailable. Try again.".into())
     }
+    Err("Image request unavailable. Try again.".into())
+}
 
+impl FilesSource {
     pub(crate) async fn page(&self, query: Browse, offset: usize) -> Result<CheckoutPage, String> {
         let (tx, rx) = futures::channel::oneshot::channel();
         self.worker

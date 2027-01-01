@@ -103,6 +103,7 @@ fn publication_attachment_native_capture() {
     struct Fixture {
         artifact: Entity<HtmlArtifact>,
         _session: Entity<HtmlSession>,
+        _view: Entity<crate::views::codex_view::CodexView>,
         width: Rc<Cell<f32>>,
         rem: Rc<Cell<f32>>,
     }
@@ -126,68 +127,170 @@ fn publication_attachment_native_capture() {
         }
     }
     assert!(std::env::var_os("GROVE_CONFIG_DIR").is_some());
+    let _config = crate::settings::lock_test_config();
     let output = PathBuf::from(std::env::var("GROVE_ARTIFACT_CAPTURE_DIR").unwrap());
     assert!(output.is_absolute());
     fs_err::create_dir_all(&output).unwrap();
-    gpui_platform::application().with_assets(crate::assets::Assets).run(move |cx| {
-        gpui_component::init(cx);
-        crate::fonts::register(cx).unwrap();
-        c::sync_component_theme(cx);
-        cx.set_reduce_motion(true);
-        let mut retained = None;
-        let pane_width = Rc::new(Cell::new(808.));
-        let pane_rem = Rc::new(Cell::new(16.));
-        let window = cx.open_window(gpui::WindowOptions {
-            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
-                gpui::point(gpui::px(30.), gpui::px(30.)), gpui::size(gpui::px(840.), gpui::px(540.)),
-            ))), ..Default::default()
-        }, |window, cx| {
-            window.set_window_title("Grove artifact attachment QA");
-            let session = cx.new(|_| HtmlSession::new(std::env::current_dir().unwrap(), ScrollHandle::new()));
-            let artifact = cx.new(|cx| {
-                let mut artifact = HtmlArtifact::new(String::new(), String::new(), None, session.downgrade(), Rc::default(), ScrollHandle::new(), cx);
-                artifact.publication = Some(attachment_reference());
-                artifact.version.active = "<!doctype html><html><body><h1>Project identity</h1><input value='Retained reader input'></body></html>".into();
-                artifact
-            });
-            retained = Some(artifact.clone());
-            let fixture = cx.new(|_| Fixture { artifact, _session: session, width: pane_width.clone(), rem: pane_rem.clone() });
-            cx.new(|cx| gpui_component::Root::new(fixture, window, cx).bordered(false))
-        }).unwrap();
-        let artifact = retained.unwrap();
-        cx.activate(true);
-        cx.spawn(async move |cx| {
-            for (name, width, light, rem, state) in [
-                ("wide-dark",840.,false,16.,"ready"),
-                ("narrow-light-zoom",360.,true,20.,"ready"),
-                ("loading",840.,false,16.,"loading"),
-                ("failed",360.,true,16.,"failed"),
-                ("viewer",840.,false,16.,"viewer"),
-            ] {
-                pane_width.set(width - 32.);
-                pane_rem.set(rem);
-                cx.update_window(window.into(), |_, window, cx| {
-                    grove_core::theme::set_by_name(if light { c::DEFAULT_LIGHT_THEME } else { c::DEFAULT_DARK_THEME });
-                    c::sync_component_theme(cx);
-                    window.set_rem_size(gpui::px(rem));
-                    artifact.update(cx, |artifact, cx| {
-                        artifact.loading_file = state == "loading";
-                        artifact.publication_failed = state == "failed";
-                        artifact.error = (state == "failed").then(|| "Saved artifact is unavailable or corrupt.".into());
-                        if state == "viewer" { artifact.toggle_expand(window, cx); }
-                        cx.notify();
-                    });
-                    window.resize(gpui::size(gpui::px(width), gpui::px(540.)));
-                    window.refresh();
-                }).unwrap();
-                cx.background_executor().timer(Duration::from_millis(800)).await;
-                assert!(std::process::Command::new("import").args(["-window", "Grove artifact attachment QA"]).arg(output.join(format!("{name}.png"))).status().unwrap().success());
-            }
-            cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
-            drop(artifact);
-            cx.update(|cx| cx.quit());
-        }).detach();
-    });
+    let html = std::env::var_os("GROVE_ARTIFACT_CAPTURE_HTML")
+        .map(|path| fs_err::read_to_string(path).unwrap())
+        .unwrap_or_else(|| "<!doctype html><html><body><h1>Project identity</h1><input value='Retained reader input'></body></html>".into());
+    let input: grove_core::visuals::Input = serde_json::from_value(serde_json::json!({
+        "title": "Checkout · Right pane", "width": 748, "height": 770
+    }))
+    .unwrap();
+    let reference = grove_core::visuals::publish(
+        &grove_core::visuals::directory().unwrap(),
+        "qa-capture",
+        "tool",
+        "turn",
+        &input,
+        html.clone(),
+    )
+    .unwrap();
+    gpui_platform::application()
+        .with_assets(crate::assets::Assets)
+        .run(move |cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::settings::SettingsState::new(
+                grove_core::storage::Store::default(),
+            ));
+            crate::fonts::register(cx).unwrap();
+            c::sync_component_theme(cx);
+            cx.set_reduce_motion(true);
+            let mut retained = None;
+            let pane_width = Rc::new(Cell::new(808.));
+            let pane_rem = Rc::new(Cell::new(16.));
+            let window = cx
+                .open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                            gpui::point(gpui::px(30.), gpui::px(30.)),
+                            gpui::size(gpui::px(840.), gpui::px(680.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        window.set_window_title("Grove artifact attachment QA");
+                        let session = cx.new(|_| {
+                            HtmlSession::new(std::env::current_dir().unwrap(), ScrollHandle::new())
+                        });
+                        let saved = grove_core::provider::SavedSession::empty(
+                            "qa-capture".into(),
+                            grove_core::provider::Provider::Codex,
+                            String::new(),
+                            String::new(),
+                        );
+                        let chat = cx.new(|cx| {
+                            crate::entities::codex_session::CodexSession::draft_pending(saved, cx)
+                        });
+                        let view =
+                            cx.new(|cx| crate::views::codex_view::CodexView::new(chat, window, cx));
+                        let artifact = cx.new(|cx| {
+                            let mut artifact = HtmlArtifact::new(
+                                String::new(),
+                                String::new(),
+                                None,
+                                session.downgrade(),
+                                Rc::default(),
+                                ScrollHandle::new(),
+                                cx,
+                            );
+                            artifact.screenshot =
+                                Some(crate::views::codex_view::previews::Gallery::publication(
+                                    view.downgrade(),
+                                    &reference,
+                                    cx,
+                                ));
+                            artifact.publication = Some(reference.clone());
+                            artifact.version.active = html.clone();
+                            artifact
+                        });
+                        retained = Some(artifact.clone());
+                        let fixture = cx.new(|_| Fixture {
+                            artifact,
+                            _session: session,
+                            _view: view,
+                            width: pane_width.clone(),
+                            rem: pane_rem.clone(),
+                        });
+                        cx.new(|cx| gpui_component::Root::new(fixture, window, cx).bordered(false))
+                    },
+                )
+                .unwrap();
+            let artifact = retained.unwrap();
+            cx.activate(true);
+            cx.spawn(async move |cx| {
+                for _ in 0..120 {
+                    if cx.update(|cx| {
+                        artifact
+                            .read(cx)
+                            .screenshot
+                            .as_ref()
+                            .unwrap()
+                            .read(cx)
+                            .ready()
+                    }) {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
+                }
+                assert!(cx.update(|cx| artifact
+                    .read(cx)
+                    .screenshot
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .ready()));
+                for (name, width, light, rem, state) in [
+                    ("wide-dark", 840., false, 16., "ready"),
+                    ("narrow-light-zoom", 360., true, 20., "ready"),
+                    ("loading", 840., false, 16., "loading"),
+                    ("failed", 360., true, 16., "failed"),
+                    ("viewer", 840., false, 16., "viewer"),
+                ] {
+                    pane_width.set(width - 32.);
+                    pane_rem.set(rem);
+                    cx.update_window(window.into(), |_, window, cx| {
+                        grove_core::theme::set_by_name(if light {
+                            c::DEFAULT_LIGHT_THEME
+                        } else {
+                            c::DEFAULT_DARK_THEME
+                        });
+                        c::sync_component_theme(cx);
+                        window.set_rem_size(gpui::px(rem));
+                        artifact.update(cx, |artifact, cx| {
+                            artifact.loading_file = state == "loading";
+                            artifact.publication_failed = state == "failed";
+                            artifact.error = (state == "failed")
+                                .then(|| "Saved artifact is unavailable or corrupt.".into());
+                            if state == "viewer" {
+                                artifact.toggle_expand(window, cx);
+                            }
+                            cx.notify();
+                        });
+                        window.resize(gpui::size(gpui::px(width), gpui::px(680.)));
+                        window.refresh();
+                    })
+                    .unwrap();
+                    cx.background_executor()
+                        .timer(Duration::from_millis(800))
+                        .await;
+                    assert!(std::process::Command::new("import")
+                        .args(["-window", "Grove artifact attachment QA"])
+                        .arg(output.join(format!("{name}.png")))
+                        .status()
+                        .unwrap()
+                        .success());
+                }
+                cx.update_window(window.into(), |_, window, _| window.remove_window())
+                    .unwrap();
+                drop(artifact);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
 }
 
 #[gpui::test]
@@ -654,7 +757,7 @@ fn native_visual_preview_pipeline() {
                     c::sync_component_theme(cx);
                     window.set_rem_size(gpui::px(if light { 20. } else { 16. }));
                 }).unwrap();
-                let input: grove_core::visuals::Input = serde_json::from_value(serde_json::json!({"title":"Native preview QA","html":"<!doctype html><html><head><style>body{padding:var(--grove-gap)}h1{font-size:var(--grove-title)}.bar{height:24px;background:var(--grove-info);width:70%;margin-bottom:var(--grove-gap)}input{font:inherit;color:var(--grove-fg);background:var(--grove-surface);border:1px solid var(--grove-border)}</style></head><body><h1>Native visual preview</h1><div class='bar'></div><input value='Retained input'><script>console.warn('Preview diagnostic');fetch('https://example.com/blocked').catch(()=>console.error('Network blocked'))</script></body></html>"})).unwrap();
+                let input: grove_core::visuals::Input = serde_json::from_value(serde_json::json!({"title":"Native preview QA","presentation":"inline","html":"<!doctype html><html><head><style>body{padding:var(--grove-gap)}h1{font-size:var(--grove-title)}.bar{height:24px;background:var(--grove-info);width:70%;margin-bottom:var(--grove-gap)}input{font:inherit;color:var(--grove-fg);background:var(--grove-surface);border:1px solid var(--grove-border)}</style></head><body><h1>Native visual preview</h1><div class='bar'></div><input value='Retained input'><script>console.warn('Preview diagnostic');fetch('https://example.com/blocked').catch(()=>console.error('Network blocked'))</script></body></html>"})).unwrap();
                 let html = grove_core::visuals::prepare(&input, Path::new("/tmp"), &[], false).unwrap();
                 let expected_digest = grove_core::visuals::digest(html.as_bytes());
                 let (send, receive) = std::sync::mpsc::sync_channel(1);

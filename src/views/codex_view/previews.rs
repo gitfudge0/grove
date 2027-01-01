@@ -1,5 +1,9 @@
 //! A preview is a Markdown block, so prose, snippets, and selection keep one
 //! TextView per reply. Only visible groups request image bytes.
+mod layouts;
+#[cfg(all(test, target_os = "linux"))]
+mod native_capture;
+mod screenshots;
 mod viewer;
 use super::{c, codex, rpx, transcript_action, CodexView};
 use crate::views::{shell::machines::fleet::FilesSource, tokens::*};
@@ -9,18 +13,17 @@ use gpui::{
 };
 use gpui_component::text::{markdown_ast, MarkdownExtensions, MarkdownNode};
 use grove_core::previews::{self, Preview};
+use screenshots::Screenshot;
 use std::{collections::HashMap, sync::Arc};
 use viewer::Viewer;
 
-const COLLAPSED: usize = 3;
-const MAX_HEIGHT: f32 = 420.;
-const PAIR_HEIGHT: f32 = 360.;
-const GRID_HEIGHT: f32 = 228.;
+const SCREENSHOT_HEIGHT: f32 = 540.;
 
 #[derive(Default)]
 pub(super) struct State {
     messages: HashMap<usize, Message>,
     remote: Option<bool>,
+    screenshots: HashMap<String, Entity<Gallery>>,
     viewer: Option<Entity<Viewer>>,
 }
 
@@ -38,6 +41,7 @@ impl State {
         // viewer open. Drop pending loads and their weak delivery handles.
         if self.remote != remote {
             self.messages.clear();
+            self.screenshots.clear();
             self.viewer = None;
             self.remote = remote;
         }
@@ -55,6 +59,9 @@ impl State {
                 && old.saved.thread_id == state.saved.thread_id
                 && old.saved.provider == state.saved.provider
         });
+        if !same_session {
+            self.screenshots.clear();
+        }
         self.messages.retain(|i, m| {
             let Some(item) = state.saved.items.get(*i).filter(|_| same_session) else {
                 return false;
@@ -80,7 +87,20 @@ impl State {
         });
         if self.viewer.as_ref().is_some_and(|viewer| {
             let group = &viewer.read(cx).gallery;
-            !self.messages.values().any(|m| m.groups.contains(group))
+            match &group.read(cx).screenshot {
+                Some(Screenshot::Local(reference)) => {
+                    !same_session
+                        || (!state.saved.visuals.contains(reference)
+                            && !state
+                                .saved
+                                .rich_plans
+                                .revisions
+                                .iter()
+                                .any(|plan| plan.publication.as_ref() == Some(reference.as_ref())))
+                }
+                Some(Screenshot::Remote(_)) => !same_session,
+                None => !self.messages.values().any(|m| m.groups.contains(group)),
+            }
         }) {
             self.viewer = None;
         }
@@ -168,7 +188,21 @@ impl State {
                 groups.push(group.clone());
                 continue;
             }
+            // A streaming reply can append another adjacent image while someone
+            // is comparing the existing ones. Preserve the selected image by identity.
+            let selected = self
+                .messages
+                .get(&index)
+                .and_then(|m| m.groups.get(groups.len()))
+                .and_then(|group| {
+                    let old = group.read(cx);
+                    let slot = old.slots.get(old.selected)?;
+                    (range.contains(&slot.ordinal) && all[slot.ordinal] == slot.spec)
+                        .then(|| slot.ordinal - range.start)
+                })
+                .unwrap_or(0);
             let gallery = cx.new(|cx| Gallery {
+                screenshot: None,
                 owner: owner.clone(),
                 index,
                 slots: range
@@ -198,7 +232,8 @@ impl State {
                         source_error: None,
                     })
                     .collect(),
-                expanded: false,
+                selected,
+                width: 0.,
             });
             groups.push(gallery);
         }
@@ -243,7 +278,11 @@ fn group_ranges(text: &str, items: &[Preview]) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut start = 0;
     for n in 1..=items.len() {
-        if n == items.len() || !text[items[n - 1].end..items[n].start].trim().is_empty() {
+        if n == items.len()
+            || previews::layout(&items[n - 1].alt).0 != "image"
+            || previews::layout(&items[n].alt).0 != "image"
+            || !text[items[n - 1].end..items[n].start].trim().is_empty()
+        {
             ranges.push(start..n);
             start = n;
         }
@@ -251,11 +290,13 @@ fn group_ranges(text: &str, items: &[Preview]) -> Vec<std::ops::Range<usize>> {
     ranges
 }
 
-struct Gallery {
+pub(in crate::views) struct Gallery {
+    screenshot: Option<Screenshot>,
     owner: WeakEntity<CodexView>,
     index: usize,
     slots: Vec<Slot>,
-    expanded: bool,
+    selected: usize,
+    width: f32,
 }
 struct Slot {
     ordinal: usize,
@@ -273,6 +314,19 @@ enum Load {
     Failed(String),
     Unavailable(&'static str),
 }
+fn decoded(bytes: Vec<u8>) -> Result<Load, String> {
+    let (w, h) =
+        image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png)
+            .into_dimensions()
+            .map_err(|_| "Invalid image")?;
+    if w == 0 || h == 0 || w > 2048 || h > 2048 {
+        return Err("Invalid preview dimensions".to_owned());
+    }
+    Ok(Load::Ready(
+        Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)),
+        w as f32 / h as f32,
+    ))
+}
 impl Slot {
     fn name(&self) -> String {
         self.spec
@@ -282,16 +336,22 @@ impl Slot {
             .unwrap_or_default()
             .to_owned()
     }
-    fn description(&self) -> String {
-        if self.spec.alt.is_empty() {
-            self.name()
-        } else {
-            self.spec.alt.clone()
-        }
-    }
 }
 
 impl Gallery {
+    fn description(&self, n: usize) -> String {
+        let slot = &self.slots[n];
+        if self.screenshot.is_some() {
+            return slot.spec.alt.clone();
+        }
+        let title = previews::layout(&slot.spec.alt).1;
+        if title.is_empty() {
+            slot.name()
+        } else {
+            title.to_owned()
+        }
+    }
+
     fn request(&mut self, n: usize, cx: &mut Context<Self>) {
         if !matches!(self.slots[n].state, Load::Idle) {
             return;
@@ -306,67 +366,73 @@ impl Gallery {
             self.slots[n].state = Load::Queued;
             return;
         }
-        let Some(owner) = self.owner.upgrade() else {
-            return;
-        };
-        let view = owner.read(cx);
-        let Some(cache) = &view.transcript_cache else {
-            return;
-        };
-        let index = self.index;
-        let Some(item) = cache.state.saved.items.get(index) else {
-            return;
-        };
-        let slot = &self.slots[n];
-        let spec = slot.spec.clone();
-        let remote = view.remote.is_some() || view.remote_target.is_some();
-        let task = if remote {
-            let executor = cx.background_executor().clone();
-            let source = view
-                .remote
-                .as_ref()
-                .and_then(WeakEntity::upgrade)
-                .and_then(|p| {
-                    let panel = p.read(cx);
-                    if !view
-                        .remote_target
-                        .as_ref()
-                        .is_some_and(|t| panel.matches_session(t))
-                    {
-                        return None;
-                    }
-                    FilesSource::session(panel, p.entity_id())
-                });
-            let token = item["grovePreviews"][slot.ordinal]["id"]
-                .as_str()
-                .map(str::to_owned);
-            cx.background_spawn(async move {
-                let (source, id) = source
-                    .zip(token)
-                    .ok_or("Preview unavailable on this connection")?;
-                source.preview(id, &executor).await
-            })
+        let task = if self.screenshot.is_some() {
+            let Some(task) = self.fetch_screenshot(false, cx) else {
+                self.slots[n].state =
+                    Load::Failed("Screenshot unavailable on this connection.".into());
+                cx.notify();
+                return;
+            };
+            task
         } else {
-            let saved = cache.state.saved.clone();
-            cx.background_spawn(async move { previews::load(&saved, index, &spec) })
+            let Some(owner) = self.owner.upgrade() else {
+                return;
+            };
+            let view = owner.read(cx);
+            let Some(cache) = &view.transcript_cache else {
+                return;
+            };
+            let index = self.index;
+            let Some(item) = cache.state.saved.items.get(index) else {
+                return;
+            };
+            let slot = &self.slots[n];
+            let spec = slot.spec.clone();
+            let remote = view.remote.is_some() || view.remote_target.is_some();
+            if remote {
+                let executor = cx.background_executor().clone();
+                let source = view
+                    .remote
+                    .as_ref()
+                    .and_then(WeakEntity::upgrade)
+                    .and_then(|p| {
+                        let panel = p.read(cx);
+                        if !view
+                            .remote_target
+                            .as_ref()
+                            .is_some_and(|t| panel.matches_session(t))
+                        {
+                            return None;
+                        }
+                        FilesSource::session(panel, p.entity_id())
+                    });
+                let token = item["grovePreviews"][slot.ordinal]["id"]
+                    .as_str()
+                    .map(str::to_owned);
+                cx.background_spawn(async move {
+                    let (source, id) = source
+                        .zip(token)
+                        .ok_or("Preview unavailable on this connection")?;
+                    source.preview(id, &executor).await
+                })
+            } else {
+                let saved = cache.state.saved.clone();
+                cx.background_spawn(async move { previews::load(&saved, index, &spec) })
+            }
         };
         self.slots[n].state = Load::Pending;
         cx.spawn(async move |this, cx| {
-            let result = task.await.and_then(|bytes| {
-                let (w, h) = image::ImageReader::with_format(
-                    std::io::Cursor::new(&bytes),
-                    image::ImageFormat::Png,
-                )
-                .into_dimensions()
-                .map_err(|_| "Invalid image")?;
-                if w == 0 || h == 0 || w > 2048 || h > 2048 {
-                    return Err("Invalid preview dimensions".to_owned());
-                }
-                Ok(Load::Ready(
-                    Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)),
-                    w as f32 / h as f32,
-                ))
-            });
+            let result = task.await.and_then(decoded);
+            if matches!(&result, Err(reason) if reason == grove_core::visuals::PREPARING) {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.slots[n].state = Load::Idle;
+                    cx.notify();
+                });
+                return;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.slots[n].state = result.unwrap_or_else(Load::Failed);
                 if let Some(next) = this
@@ -472,110 +538,26 @@ impl Gallery {
     }
 
     fn inspect(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let viewer = Viewer::new(cx.entity(), n, self.slots[n].focus.clone(), window, cx);
+        let full = self.fetch_screenshot(true, cx);
+        let viewer = Viewer::new(
+            cx.entity(),
+            n,
+            self.slots[n].focus.clone(),
+            full,
+            window,
+            cx,
+        );
         let _ = self.owner.update(cx, |view, cx| {
             view.agent_previews.viewer = Some(viewer);
             cx.notify();
         });
     }
 
-    fn tile(
-        &self,
-        n: usize,
-        columns: usize,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn source(&self, n: usize, cx: &Context<Self>) -> Option<AnyElement> {
         let slot = &self.slots[n];
         let name = slot.name();
-        let description = slot.description();
-        let preview = match &slot.state {
-            Load::Ready(image, ratio) => {
-                let max = match columns {
-                    1 => MAX_HEIGHT,
-                    2 => PAIR_HEIGHT,
-                    _ => GRID_HEIGHT,
-                };
-                div()
-                    .id(("preview-image", n))
-                    .debug_selector(move || format!("agent-preview-image-{n}"))
-                    .role(gpui::Role::Button)
-                    .aria_label(format!("Enlarge {description}"))
-                    .tab_index(0)
-                    .tab_stop(true)
-                    .track_focus(&slot.focus)
-                    .relative()
-                    .w_full()
-                    .max_h(rpx(max))
-                    .aspect_ratio(*ratio)
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(c::BORDER_SOFT())
-                    .rounded(rpx(RADIUS_GROUP))
-                    .bg(c::BG_RAIL())
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(c::STATUS_INFO()))
-                    .focus_visible(|s| s.border_color(c::STATUS_INFO()))
-                    .child(
-                        gpui::img(image.clone())
-                            .absolute()
-                            .inset_0()
-                            .size_full()
-                            .min_h_0()
-                            .min_w_0()
-                            .object_fit(gpui::ObjectFit::Contain),
-                    )
-                    .on_click(cx.listener(move |this, _, w, cx| this.inspect(n, w, cx)))
-                    .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
-                        if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
-                            this.inspect(n, w, cx);
-                            w.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .into_any_element()
-            }
-            Load::Unavailable(reason) => div().child(*reason).into_any_element(),
-            Load::Failed(err) => div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(rpx(SPACE_MD))
-                .child(description.clone())
-                .child(err.clone())
-                .child(
-                    transcript_action(("retry-preview", n), "Retry", false, window, cx)
-                        .icon(
-                            gpui_component::Icon::default()
-                                .path("icons/refresh.svg")
-                                .size(rpx(ICON_SM)),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.slots[n].state = Load::Idle;
-                            this.request(n, cx);
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-            _ => div().child("Loading preview…").into_any_element(),
-        };
-        let mut tile = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(rpx(SPACE_SM))
-            .text_size(rpx(TEXT_SMALL))
-            .text_color(c::FG_DIM())
-            .child(preview);
-        if !slot.spec.alt.is_empty()
-            && description != name
-            && !matches!(slot.state, Load::Failed(_))
-        {
-            tile = tile.child(description);
-        }
         let shared_source = self.slots.iter().all(|s| s.spec.source == slot.spec.source);
-        if !name.is_empty() && slot.can_open && (n == 0 || !shared_source) {
+        if !name.is_empty() && slot.can_open && (n == 0 || !shared_source || self.slots.len() > 2) {
             let active = crate::views::components::inline_disclosure(
                 ("preview-source", n),
                 format!("Open {name}"),
@@ -602,65 +584,16 @@ impl Gallery {
                     cx.stop_propagation();
                 }
             }));
-            tile = tile.child(active);
-        }
-        tile.children(slot.source_error.clone()).into_any_element()
-    }
-}
-impl Render for Gallery {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let len = self.slots.len();
-        let columns = len.min(COLLAPSED);
-        let count = if self.expanded { len } else { columns };
-        let mut group = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(rpx(SPACE_LG));
-        for start in (0..count).step_by(columns) {
-            let mut row = div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .items_start()
-                .gap(rpx(SPACE_LG));
-            for n in start..start + columns {
-                if n < count {
-                    self.request(n, cx);
-                    row = row.child(self.tile(n, columns, window, cx));
-                } else {
-                    row = row.child(div().flex_1());
-                }
-            }
-            group = group.child(row);
-        }
-        if len > COLLAPSED {
-            let label = if self.expanded {
-                "Collapse gallery".to_owned()
-            } else {
-                format!("Show all {len} images")
-            };
-            group = group.child(
-                div().flex().child(
-                    transcript_action("agent-gallery-toggle", label, false, window, cx)
-                        .icon(
-                            gpui_component::Icon::default()
-                                .path(if self.expanded {
-                                    "icons/chev-up.svg"
-                                } else {
-                                    "icons/chev-down.svg"
-                                })
-                                .size(rpx(ICON_SM)),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.expanded = !this.expanded;
-                            cx.notify();
-                        })),
-                ),
+            return Some(
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .child(active)
+                    .children(slot.source_error.clone())
+                    .into_any_element(),
             );
         }
-        group
+        None
     }
 }
 
@@ -668,6 +601,76 @@ impl Render for Gallery {
 mod tests {
     use super::super::tests::{draw, fixture, snapshot};
     use super::*;
+
+    #[test]
+    fn chart_and_related_previews_keep_their_own_layout() {
+        let text = "![A](a.png)\n![B](b.png)\n![Chart · Performance | Faster](c.png)\n![Related · Menu](d.png)\n![E](e.png)";
+        assert_eq!(
+            group_ranges(text, &previews::parse(text)),
+            [0..2, 2..3, 3..4, 4..5]
+        );
+    }
+
+    #[gpui::test]
+    fn gallery_selection_follows_viewer_and_survives_streaming(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _, _) = fixture(cx);
+        let set_reply = |cx: &mut gpui::VisualTestContext, count: usize| {
+            let images = (0..count)
+                .map(|i| format!("![State {i}](missing-{i}.png)"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            cx.update(|_, cx| {
+                cx.set_reduce_motion(true);
+                view.update(cx, |view, cx| {
+                    view.session.update(cx, |session, cx| {
+                        let mut state = snapshot();
+                        state.saved.items.push(serde_json::json!({
+                            "id":"gallery","type":"agentMessage","text":images
+                        }));
+                        session.state = state.into();
+                        cx.notify();
+                    });
+                });
+            });
+            for _ in 0..5 {
+                draw(cx);
+            }
+        };
+        set_reply(cx, 4);
+        let group = view.read_with(cx, |view, _| {
+            view.agent_previews.messages[&0].groups[0].clone()
+        });
+        group.update(cx, |g, cx| {
+            for slot in &mut g.slots {
+                slot.state =
+                    decoded(include_bytes!("../../../assets/icon/32x32.png").to_vec()).unwrap();
+            }
+            cx.notify();
+        });
+        for _ in 0..3 {
+            draw(cx);
+        }
+        let thumb = cx.debug_bounds("gallery-thumb-2").unwrap();
+        cx.simulate_click(thumb.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert_eq!(group.read_with(cx, |g, _| g.selected), 2);
+        let image = cx.debug_bounds("agent-preview-image-2").unwrap();
+        cx.simulate_click(image.center(), gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("agent-preview-viewer").is_some());
+        cx.simulate_keystrokes("right");
+        draw(cx);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert_eq!(group.read_with(cx, |g, _| g.selected), 3);
+        assert!(cx.debug_bounds("agent-preview-viewer").is_none());
+        set_reply(cx, 5);
+        view.read_with(cx, |view, cx| {
+            let g = view.agent_previews.messages[&0].groups[0].read(cx);
+            assert_eq!(g.selected, 3);
+            assert_eq!(g.visible_range(), 1..5);
+        });
+    }
 
     #[gpui::test]
     fn remote_previews_survive_row_refresh_until_token_or_access_changes(
@@ -747,6 +750,7 @@ mod tests {
                         .update(cx, |input, cx| input.set_value("Keep this draft", w, cx));
                 });
             });
+            cx.simulate_resize(gpui::size(gpui::px(1024.), gpui::px(1024.)));
             set_reply(cx, "answer", "Keep reading.");
             for _ in 0..6 {
                 draw(cx)
@@ -780,7 +784,10 @@ mod tests {
             let second = cx
                 .debug_bounds("agent-preview-image-1")
                 .expect("Second image");
-            assert!(first.size.height > gpui::px(10.) && second.left() >= first.right());
+            assert!(group.read_with(cx, |g, _| g.width >= 570.));
+            assert!(first.size.height > gpui::px(10.));
+            assert!(second.left() >= first.right());
+            assert_eq!(first.size.height, second.size.height);
             // Streaming replaces the transcript item, including when only hidden
             // metadata changes. A loaded preview must never shrink back to a label.
             for suffix in [
@@ -812,6 +819,15 @@ mod tests {
                 assert_eq!(v.scroll.offset(), before);
                 assert_eq!(v.input.read(cx).value().as_ref(), "Keep this draft");
             });
+            cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(1024.)));
+            for _ in 0..5 {
+                draw(cx);
+            }
+            assert!(group.read_with(cx, |g, _| g.width > 0. && g.width < 570.));
+            let first = cx.debug_bounds("agent-preview-image-0").unwrap();
+            let second = cx.debug_bounds("agent-preview-image-1").unwrap();
+            assert!(second.top() >= first.bottom());
+            assert_eq!(first.left(), second.left());
             // Reusing the row index and image paths in another reply is not a cache hit.
             set_reply(cx, "replacement", "Keep reading. More text.");
             for _ in 0..3 {

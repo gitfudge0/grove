@@ -480,6 +480,12 @@ async function connect() {
       return
     }
     if(session && account.peer!==session.peer) reset()
+    else if(session && account.access!==session.access){
+      // Rebuild the publication inventory and discard any image from the
+      // previous grant before restoring this conversation on reconnect.
+      saveDraft()
+      reset(true)
+    }
     pairing=false
     $('backWorkspace').hidden=true
     storage.setItem('grove:peer',account.peer)

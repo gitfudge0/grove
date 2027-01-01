@@ -1,7 +1,9 @@
 //! Immutable, offline visual publications. File bytes never enter transcript JSON.
+mod screenshots;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use html5ever::{parse_document, serialize, tendril::TendrilSink};
 use markup5ever_rcdom::{Handle, NodeData, RcDom, SerializableHandle};
+pub use screenshots::{screenshot, PREPARING};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -255,6 +257,9 @@ pub(crate) fn existing_publication(
     Ok(Some(reference))
 }
 fn read_bundle(path: &Path) -> Result<Bundle, String> {
+    if path.extension().is_none_or(|ext| ext != "json") {
+        return Err("Not a publication".into());
+    }
     let file = fs_err::File::open(path).map_err(|e| format!("Saved visual unavailable: {e}"))?;
     let limit = BUNDLE_LIMIT * 6 + 8192;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
@@ -360,6 +365,7 @@ fn publish_bundle(
             return Err("This tool event already published different content".into());
         }
         read_in(root, &old.reference)?;
+        screenshots::published(root, &old.reference);
         return Ok(old.reference);
     }
     let visual_id = match &input.visual_id {
@@ -433,6 +439,7 @@ fn publish_bundle(
     fs_err::File::open(parent)
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())?;
+    screenshots::published(root, &reference);
     Ok(reference)
 }
 /// Reconcile a durable publication whose MCP acknowledgement or session save was interrupted.
@@ -1099,11 +1106,14 @@ fn cleanup_in(config: &Path, age: std::time::Duration) -> Result<(), String> {
                 continue;
             }
             let temporary = name.starts_with(".grove-visual-stage-");
-            let unreferenced = name.strip_suffix(".json").is_some_and(|id| {
-                valid_id(id)
-                    && !sessions.contains(&scope_name)
-                    && !references.contains(&(scope_name.clone(), id.into()))
-            });
+            let unreferenced = name
+                .strip_suffix(".json")
+                .or_else(|| name.strip_suffix(".shot"))
+                .is_some_and(|id| {
+                    valid_id(id)
+                        && !sessions.contains(&scope_name)
+                        && !references.contains(&(scope_name.clone(), id.into()))
+                });
             let obsolete_preview = name.strip_suffix(".preview.png").is_some_and(|id| {
                 valid_id(id) && valid_id(&scope_name) && !sessions.contains(&scope_name)
             });

@@ -36,11 +36,11 @@ pub(super) struct ComposerPlacement {
 
 impl CodexView {
     fn remote_attachments(
-        &self,
+        &mut self,
         rows: &[crate::remote::artifacts::Row],
         opening: Option<&str>,
         window: &Window,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         use gpui_component::Disableable;
         use grove_core::artifacts::{Artifact, FileOpening};
@@ -104,20 +104,26 @@ impl CodexView {
                     .id(format!("remote-publication-{}", row.id))
                     .w_full()
                     .max_w(rpx(CHAT_MAX_W))
-                    .child(crate::views::inline_html::attachment(
-                        row.title.clone(),
-                        if row.is_plan {
-                            row.plan_label.as_deref().unwrap_or("Plan")
-                        } else if row.extension.is_some() {
-                            &row.kind
-                        } else {
-                            "HTML artifact"
-                        },
-                        loading,
-                        None,
-                        open,
-                        browser,
-                    ))
+                    .child(
+                        crate::views::inline_html::attachment(
+                            row.title.clone(),
+                            if row.is_plan {
+                                row.plan_label.as_deref().unwrap_or("Plan")
+                            } else if row.extension.is_some() {
+                                &row.kind
+                            } else {
+                                "HTML artifact"
+                            },
+                            loading,
+                            None,
+                            open,
+                            browser,
+                        )
+                        .children(
+                            row.screenshot
+                                .then(|| self.agent_previews.remote_screenshot(row, cx)),
+                        ),
+                    )
                     .into_any_element()
             })
             .collect()
@@ -144,6 +150,7 @@ impl CodexView {
             .as_ref()
             .and_then(gpui::WeakEntity::upgrade)
             .map_or_default(|remote| remote.read(cx).transcript_artifacts(view));
+        self.agent_previews.retain_remote(&remote_rows, cx);
         let publications = |item: &serde_json::Value| {
             if remote_rows.is_empty() {
                 return None;

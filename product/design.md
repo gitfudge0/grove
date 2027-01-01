@@ -365,9 +365,15 @@ The sent-message Edit action opens a pane-local confirmation attached to the act
 
 In Codex and Claude responses, show an explicitly placed standalone Markdown
 image between the surrounding paragraphs. Fit the entire image within a
-bounded area. Group adjacent images, initially showing up to three, with a
-disclosure for the remainder. Keep the description and a separate filename
-action near the image. Plain links, code samples and ordinary text stay prose.
+bounded area. Center a single image on a softly tinted surface with its
+caption and enlargement action. Align two adjacent images side by side and stack
+them at narrow content widths. Three or more adjacent images share one large
+preview, a selected thumbnail strip, previous and next actions and a position
+counter. Keep the description and a separate filename action near the image.
+For “Chart · Title | Finding” place the finding beside the chart, stacking when
+narrow. “Related · Title” uses a compact secondary row with a small preview.
+These explicit captions break adjacent groups. Preserve unrecognized captions,
+original message text and source permissions. Plain links, code samples and ordinary text stay prose.
 
 Activating the image inspects its saved snapshot. Provide fit, zoom, pan,
 previous and next within a group, and close. Escape returns to the conversation
@@ -375,7 +381,7 @@ without clearing the draft. The filename opens the current source through the
 appropriate local or host file action. A screenshot never executes the source.
 Keep loading, unavailable, restricted and retry states local to the affected
 image. Never fetch an external URL just because it occurs in an image tag.
-Remote preview bytes require Full access to the owning checkout.
+Remote checkout image bytes require Full access to the owning checkout. Published document screenshots follow the document grant described below.
 
 ## Reports and plan artifacts
 
@@ -383,15 +389,22 @@ New conversations publish HTML as durable artifacts through explicit publication
 HTML fences remain code; ordinary HTML file links open the file viewer. Existing
 conversations retain their saved legacy rendering policy. Published visuals stay
 attached to their source tool event and visible independently of collapsed work
-details. The transcript shows a compact attachment with a leading file icon, a
+details. The transcript shows a screenshot attachment with a leading file icon, a
 title bounded to two lines, and muted HTML artifact metadata beneath the title. Show the format once without repeating the title. When an explicit HTML delivery matches a published path, original bytes or prepared offline bundle, keep one publication card and omit standalone Markdown links to that delivery. Preserve in-sentence links, code examples and distinct file deliveries.
 Open artifact is a labeled action with a leading expand icon; Open in browser
 remains a separately named icon-only action with an explanatory tooltip. Actions
 retain fixed widths and wrap together below the identity when space is limited.
 Loading keeps the identity visible with a source-owned loading label and disabled
-open actions. Both actions retain keyboard access and visible focus. The transcript
-contains no live HTML surface or automatic screenshot.
-All presentation modes use this same attachment treatment. Open enters the dedicated
+open actions. Both actions retain keyboard access and visible focus. Grove automatically captures the saved revision for every presentation, including
+workflow documents. Show a bounded, aspect-preserving screenshot beneath the
+attachment identity, outside collapsed work. Activating the screenshot or
+**Enlarge** opens image inspection with fit, zoom, pan and focus return.
+Keep live HTML in the dedicated viewer. Preserve the document action while
+a screenshot is preparing or unavailable. Show Retry for capture failures.
+Older publications acquire a screenshot when they become visible. Connected
+desktops and browsers request the same host-owned image through the published
+document grant. No checkout-file grant is implied.
+Open enters the dedicated
 native document viewer; Back returns to the source attachment and restores focus.
 The live document is created on demand and retained across return/reopening, so
 reader input and canvas camera state survive navigation. Source-file changes never

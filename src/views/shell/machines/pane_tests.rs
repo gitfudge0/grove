@@ -349,6 +349,7 @@ fn artifact_handoff_closes_only_the_sending_viewer(cx: &mut gpui::TestAppContext
                 anchor: None,
                 delivery_links: vec![],
                 plan_label: None,
+                screenshot: false,
                 is_plan: !matches!(action, "regenerate" | "annotation"),
                 id: "a".into(),
                 group: "group".into(),

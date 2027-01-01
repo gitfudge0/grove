@@ -216,7 +216,12 @@ impl CodexView {
             }
             cx.notify();
         }));
-        let html = cx.new(|_| super::super::inline_html::HtmlSession::new(cwd, html_scroll));
+        let owner = cx.weak_entity();
+        let html = cx.new(|_| {
+            let mut html = super::super::inline_html::HtmlSession::new(cwd, html_scroll);
+            html.transcript = Some(owner);
+            html
+        });
         subscriptions.push(cx.subscribe_in(
             &html,
             window,

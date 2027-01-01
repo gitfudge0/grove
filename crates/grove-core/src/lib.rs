@@ -68,6 +68,7 @@ pub mod conversation_result;
 
 pub mod connections;
 
+mod headless_capture;
 pub mod visual_preview;
 pub mod visuals;
 mod visuals_mcp;

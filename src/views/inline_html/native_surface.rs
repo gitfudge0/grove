@@ -496,6 +496,7 @@ impl Render for HtmlArtifact {
                 .on_click(cx.listener(Self::toggle_expand_click)),
                 Some(browser_action),
             )
+            .children(self.screenshot.clone().filter(|_| !self.publication_failed))
             .when_some(
                 self.error.clone().filter(|_| self.publication_failed),
                 |card, error| {

@@ -3301,3 +3301,21 @@ For pairing changes use the following modes. All network changes run in fresh na
 Two Linux GPUI processes with distinct keys and configurations exchanged live workspace state. Nearby discovered the host at 10.52.1.1 from 10.52.1.2 and compared the six digits before granting view access. LAN used a single invitation. Relay put the host at 10.52.2.2 with no direct route to the controller and connected both outbound to the test TLS service. Both invitation runs checked that changing access blocks copying the previous invitation and that redemption consumes the code. The harness transfers the link privately without using the system clipboard.
 
 These checks use virtual networks on one machine. Still verify physical Wi-Fi, independent internet connections through a deployed [Grove relay](relay.md), active route switching, real clipboard handoff, expiration and revocation across networks, and live Codex and Claude operations. Native captures cover the Hub, Share and Connect pages at narrow light and standard dark sizes. Keyboard and pointer states, other platforms and the container image need separate verification.
+
+### Transcript screenshots and image galleries
+
+Linux native X11 captures and the served Chromium client exercised single,
+paired, gallery, chart and related image layouts at desktop and narrow widths.
+The native gallery fixture and the browser suite accept GROVE_GALLERY_DIR
+with clean.png, dirty.png, branch.png, more.png and chart.png. Use a disposable
+directory for capture output. The native attachment fixture accepts
+GROVE_ARTIFACT_CAPTURE_HTML for a saved offline document. Use separate
+GROVE_CONFIG_DIR and GROVE_TEST_CONFIG_DIR settings pointing at the same
+isolated QA root. Preview rendering uses native WebKit when available and
+a sandboxed system browser on a headless host.
+
+Codex passed live publication without a manual preview. Claude passed the
+native and served browser fixtures. Repeat visuals_smoke for Claude with an
+authenticated CLI, as the live run returned a sign-in error. Read-only
+transfer, invalidation and thumbnail inspection were checked locally. A
+physical second machine and native macOS and Windows captures remain untested.

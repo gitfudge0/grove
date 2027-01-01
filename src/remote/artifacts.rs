@@ -43,6 +43,9 @@ pub struct Row {
     pub delivery_links: Vec<String>,
     #[serde(default)]
     pub is_plan: bool,
+    /// Only published documents can be addressed by screenshot requests.
+    #[serde(default)]
+    pub screenshot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_label: Option<String>,
     pub id: String,
@@ -204,6 +207,7 @@ fn row(a: &Artifact, saved: &SavedSession) -> Option<Row> {
             .map(anchor),
         delivery_links: a.delivery_links.clone(),
         is_plan: plan.is_some(),
+        screenshot: a.published_reference().is_some(),
         id: id(a, plan),
         group: B64.encode(Sha256::digest(a.group_id().as_bytes())),
         title: a
@@ -221,6 +225,16 @@ fn row(a: &Artifact, saved: &SavedSession) -> Option<Row> {
 
 const STALE: &str = "Artifact unavailable or changed. Refresh the list.";
 const TOO_LARGE: &str = "Artifact exceeds the 64 MiB transfer limit.";
+
+// A document screenshot inherits the publication grant. It never uses a
+// file path, a reply-image token, or the inventory of a different session.
+fn screenshot_reference(saved: &SavedSession, access: Access, selected: &str) -> Option<Reference> {
+    remote_artifacts(saved, access == Access::Development)
+        .into_iter()
+        .find(|a| id(a, published_plan(a, saved)) == selected)?
+        .published_reference()
+        .cloned()
+}
 
 impl Transfer {
     pub(super) fn set_changes(
@@ -280,7 +294,15 @@ impl Transfer {
                 offset,
             } => {
                 let image = selected.starts_with(previews::PREFIX);
-                let slot = if image {
+                let screenshot = selected
+                    .strip_prefix("screenshot:")
+                    .map(|id| (id, false))
+                    .or_else(|| {
+                        selected
+                            .strip_prefix("screenshot-full:")
+                            .map(|id| (id, true))
+                    });
+                let slot = if image || screenshot.is_some() {
                     &mut self.preview
                 } else {
                     &mut self.download
@@ -290,6 +312,18 @@ impl Transfer {
                     let saved = snapshot.ok_or(STALE)?;
                     let (plan, bytes) = if image {
                         (None, previews::read(saved, access, &selected)?)
+                    } else if let Some((id, original)) = screenshot {
+                        let reference = screenshot_reference(saved, access, id).ok_or(STALE)?;
+                        let bytes = grove_core::visuals::screenshot(&reference, original).map_err(
+                            |error| match error.as_str() {
+                                grove_core::visuals::PREPARING => grove_core::visuals::PREPARING,
+                                _ => "Screenshot unavailable on the host.",
+                            },
+                        )?;
+                        if bytes.len() > previews::LIMIT {
+                            return Err(TOO_LARGE);
+                        }
+                        (None, bytes)
                     } else if let Some((_, doc)) =
                         self.changes.iter().find(|(id, _)| full && *id == selected)
                     {
@@ -446,6 +480,22 @@ mod tests {
                 panic!()
             };
             assert_eq!(rows.len(), PAGE);
+            assert!(rows.iter().all(|row| row.screenshot));
+            for access in [Access::View, Access::Agents, Access::Development] {
+                assert_eq!(
+                    screenshot_reference(&saved, access, &rows[0].id),
+                    Some(saved.visuals[PAGE].clone())
+                );
+                assert!(screenshot_reference(&saved, access, "private-path").is_none());
+            }
+            let legacy = remote_artifacts(&saved, true)
+                .into_iter()
+                .find(|a| a.title == "private linked document")
+                .unwrap();
+            let linked = id(&legacy, None);
+            assert!(screenshot_reference(&saved, Access::Development, &linked).is_some());
+            assert!(screenshot_reference(&saved, Access::View, &linked).is_none());
+            assert!(screenshot_reference(&saved, Access::Agents, &linked).is_none());
             assert!(rows
                 .iter()
                 .all(|row| row.kind == "Dashboard" && row.extension.is_none()));
@@ -454,6 +504,12 @@ mod tests {
                 .all(|row| row.anchor == Some(anchor("private-item"))));
             let mut old = serde_json::to_value(&rows[0]).unwrap();
             old.as_object_mut().unwrap().remove("anchor");
+            old.as_object_mut().unwrap().remove("screenshot");
+            assert!(
+                !serde_json::from_value::<Row>(old.clone())
+                    .unwrap()
+                    .screenshot
+            );
             assert!(serde_json::from_value::<Row>(old).unwrap().anchor.is_none());
             assert!(!serde_json::to_string(&rows).unwrap().contains("private"));
             assert_eq!(rows[0].title, format!("Version {PAGE}"));
@@ -471,6 +527,77 @@ mod tests {
             assert_ne!(last[0].id, rows[0].id);
             assert!(page(PAGE).is_err());
         }
+    }
+
+    #[test]
+    #[ignore = "requires a sandboxed system browser"]
+    fn published_images_cross_the_read_only_transfer_boundary() {
+        use grove_core::visuals;
+        let _config = crate::settings::lock_test_config();
+        let mut saved = SavedSession::empty(
+            grove_core::identity::random_id().unwrap(),
+            Provider::Codex,
+            String::new(),
+            String::new(),
+        );
+        let input =
+            serde_json::from_value(json!({"title":"Published mock","width":1200,"height":320}))
+                .unwrap();
+        let r = visuals::publish(
+            &visuals::directory().unwrap(),
+            &saved.key,
+            "tool",
+            "turn",
+            &input,
+            "<html><style>body{background:#008844}</style></html>".into(),
+        )
+        .unwrap();
+        saved.visuals.push(r);
+        let mut transfer = Transfer::default();
+        let Reply::List { rows, .. } = transfer
+            .respond(
+                scope(&saved, Access::View),
+                Request::List { offset: 0 },
+                Some(&saved),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(rows[0].screenshot);
+        for (prefix, width) in [("screenshot:", 960), ("screenshot-full:", 1200)] {
+            let start = std::time::Instant::now();
+            let mut bytes = Vec::new();
+            loop {
+                let request = Request::Read {
+                    id: format!("{prefix}{}", rows[0].id),
+                    offset: bytes.len(),
+                };
+                match transfer.respond(scope(&saved, Access::View), request, Some(&saved)) {
+                    Err(visuals::PREPARING) if start.elapsed().as_secs() < 30 => {
+                        std::thread::sleep(std::time::Duration::from_millis(150))
+                    }
+                    Ok(Reply::Chunk { data, total, .. }) => {
+                        B64.decode_vec(data, &mut bytes).unwrap();
+                        if bytes.len() == total {
+                            break;
+                        }
+                    }
+                    _ => panic!("unexpected image transfer response"),
+                }
+            }
+            let pixels = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            assert_eq!(pixels.width(), width);
+            assert_eq!(pixels.get_pixel(100, 100).0, [0, 136, 68]);
+        }
+        saved.visuals.clear();
+        let request = Request::Read {
+            id: format!("screenshot:{}", rows[0].id),
+            offset: 0,
+        };
+        assert!(transfer
+            .respond(scope(&saved, Access::View), request, Some(&saved))
+            .is_err());
     }
 
     #[test]
@@ -499,6 +626,8 @@ mod tests {
             panic!()
         };
         assert_eq!(rows[0].extension.as_deref(), Some("txt"));
+        assert!(!rows[0].screenshot);
+        assert!(screenshot_reference(&saved, full, &rows[0].id).is_none());
         assert_eq!(rows[0].anchor, Some(anchor("msg")));
         let mut read = |access, offset| {
             transfer.respond(

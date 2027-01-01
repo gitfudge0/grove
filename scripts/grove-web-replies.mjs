@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 
 // Exercise the actual composer and queue, with fixture commands intercepted
 // by instrumentSocket. The core tests cover the subsequent provider handoff.
@@ -286,8 +287,46 @@ export async function testWorkflowReceipts({evaluate,send,capture,until}){
       return !$('.approvalReceipt')&&!$('.receiptArea')&&!t.includes('Answers sent')&&
         t.includes('# Explicit plan approval:')&&t.includes('# Plan review:')&&t.includes('3 comments')
     `),'only confirmed approval and response records get success indicators')
+    const anchor=createHash('sha256').update('mock').digest('base64url')
+    const publication={id:'published-'+provider,title:'Checkout · Right pane',screenshot:true,anchor}
+    const data=await run(`
+      const canvas=document.createElement('canvas')
+      canvas.width=748; canvas.height=420
+      const c=canvas.getContext('2d')
+      c.fillStyle='#171716';c.fillRect(0,0,748,420)
+      c.font='bold 26px sans-serif';c.fillStyle='#f7f7f8';c.fillText('Checkout',24,44)
+      c.font='20px sans-serif';c.fillText('Local changes',24,100);c.fillStyle='#78d98b';c.fillText('Clean',660,100)
+      return canvas.toDataURL().split(',')[1]
+    `)
+    const png=Buffer.from(data,'base64'),sha256=[...createHash('sha256').update(png).digest()]
+    const image=id=>response({Artifacts:{Chunk:{id,offset:0,total:png.length,sha256,data}}})
+    await publish([user('ask','Show the new sidebar'),{type:'remotePublication',id:'mock'}],[publication])
+    const thumb='screenshot:'+publication.id,original='screenshot-full:'+publication.id
+    await until(`testLink.reply.Artifacts?.Read?.id==='${thumb}'`)
+    const request=await evaluate('testLink.seq')
+    await response({Error:'Preparing screenshot…'})
+    await until(`testLink.seq>${request}&&testLink.reply.Artifacts?.Read?.id==='${thumb}'`)
+    await response({Error:'Screenshot unavailable on the host.'})
+    await until('document.querySelector(".publicationCard .previewSlot button")?.textContent==="Retry"')
+    await run("$('.publicationCard .previewSlot button').click()")
+    await until(`testLink.reply.Artifacts?.Read?.id==='${thumb}'&&testLink.seq>${request+1}`)
+    await image(thumb)
+    await until('document.querySelector(".publicationCard img")?.naturalWidth===748')
+    assert(await run(`
+      const card=$('.publicationCard')
+      return card.querySelector('strong').textContent==='Checkout · Right pane'&&
+        card.scrollWidth<=card.clientWidth+1&&!card.closest('.work')&&!card.querySelector('iframe')
+    `))
+    await capture('web-publication-screenshot-'+provider)
+    await run("$('.publicationCard .previewOpen').click()")
+    await until(`testLink.reply.Artifacts?.Read?.id==='${original}'`)
+    await image(original)
+    await until('document.querySelector(".previewStage img")?.naturalWidth===748')
+    await run("$('.previewViewer').close()")
+    await until('!document.querySelector(".previewViewer")')
+    assert(await run("return document.activeElement===$('.publicationCard .previewOpen')"))
     await run('navigator.clipboard.writeText=f.write;delete window.receiptFixture')
   }
   await send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false})
-  console.log('PASS Codex and Claude review, approval and artifact feedback receipts with revision-bound links')
+  console.log('PASS Codex and Claude review, approval, feedback, automatic publication screenshots, retry and enlargement')
 }

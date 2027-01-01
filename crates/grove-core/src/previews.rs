@@ -22,6 +22,29 @@ pub struct Preview {
     pub alt: String,
 }
 
+/// Optional caption conventions affect layout only. They do not change the
+/// original Markdown, image target, transfer token or source authorization.
+pub fn layout(alt: &str) -> (&str, &str, &str) {
+    let alt = alt.trim();
+    if let Some(title) = alt
+        .strip_prefix("Related · ")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        return ("related", title, "");
+    }
+    if let Some((title, finding)) = alt
+        .strip_prefix("Chart · ")
+        .and_then(|s| s.split_once(" | "))
+    {
+        let (title, finding) = (title.trim(), finding.trim());
+        if !title.is_empty() && !finding.is_empty() {
+            return ("chart", title, finding);
+        }
+    }
+    ("image", alt, "")
+}
+
 /// Only root paragraph images on their own lines. In particular a fenced
 /// example, quoted prompt, text link or inline emoji is never a file request.
 pub fn parse(text: &str) -> Vec<Preview> {
@@ -110,6 +133,10 @@ pub fn source_path(saved: &SavedSession, preview: &Preview) -> Result<PathBuf, S
 }
 
 fn png(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    bounded_png(bytes, EDGE)
+}
+
+pub(crate) fn bounded_png(bytes: Vec<u8>, max_edge: u32) -> Result<Vec<u8>, String> {
     let format = image::guess_format(&bytes).map_err(|_| "Invalid image.")?;
     if !matches!(
         format,
@@ -124,7 +151,7 @@ fn png(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let mut image = reader.decode().map_err(|_| "Invalid or oversized image.")?;
-    for edge in [EDGE, 1440, 1024] {
+    for edge in [max_edge.min(EDGE), 1440, 1024] {
         if image.width().max(image.height()) > edge {
             image = image.thumbnail(edge, edge);
         }
@@ -301,6 +328,19 @@ mod tests {
     use super::*;
     use crate::provider::Provider;
     use serde_json::json;
+
+    #[test]
+    fn layout_hints_preserve_plain_captions_and_access_targets() {
+        let rows =
+            parse("![Chart · Load time | Down 12%](time.png)\n![Related · Details](details.png)");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(layout(&rows[0].alt), ("chart", "Load time", "Down 12%"));
+        assert_eq!(layout(&rows[1].alt), ("related", "Details", ""));
+        assert_eq!(rows[1].source, "details.png");
+        for alt in ["Chart · Load time", "Related ·", "Chart · A |", "A | B"] {
+            assert_eq!(layout(alt), ("image", alt, ""));
+        }
+    }
 
     #[test]
     fn markup_preserves_unicode_ranges_links_and_literal_examples() {

@@ -82,7 +82,7 @@ mod mount;
 mod native_commands;
 mod next_reply;
 mod optimistic_messages;
-mod previews;
+pub(super) mod previews;
 mod references;
 mod reply_attachments;
 mod responses;

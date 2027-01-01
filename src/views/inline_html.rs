@@ -607,6 +607,7 @@ fn attach_annotations(source: &mut String) {
 }
 
 pub(super) struct HtmlSession {
+    pub(super) transcript: Option<WeakEntity<super::codex_view::CodexView>>,
     pub(in crate::views) delivery_links: std::collections::HashSet<String>,
     delivery_scan: Option<(u64, gpui::Task<()>)>,
     export_owner: String,
@@ -816,6 +817,7 @@ struct HtmlArtifact {
     remote_plan: Option<(RemotePlan, gpui::AnyWindowHandle)>,
     publication: Option<grove_core::visuals::Reference>,
     publication_failed: bool,
+    screenshot: Option<Entity<super::codex_view::previews::Gallery>>,
     workflow: bool,
     workflow_status: String,
     report_sending: bool,
@@ -927,6 +929,7 @@ impl HtmlArtifact {
             remote_plan: None,
             publication: None,
             publication_failed: false,
+            screenshot: None,
             workflow: false,
             workflow_status: String::new(),
             report_sending: false,

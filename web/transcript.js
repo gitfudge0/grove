@@ -184,7 +184,19 @@ export function setupTranscript({
         const hash=await crypto.subtle.digest('SHA-256',encoder.encode(id))
         const anchor=btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
         const rows=publications.filter(row=>row.anchor===anchor)
-        if(rows.length)links.set(id,rows.map(row=>()=>tool(row.title,'gallery',()=>openArtifact(row))))
+        if(rows.length)links.set(id,rows.map(row=>{
+          if(!row.screenshot)return ()=>tool(row.title,'gallery',()=>openArtifact(row))
+          // Reuse a visible card during streaming repaints so an in-flight
+          // capture keeps polling and a loaded screenshot keeps its height.
+          let visible
+          return ()=>{
+            const previous=visible?.deref()
+            if(previous?.isConnected&&!previous.dataset.offline)return previous
+            const card=previews.publication(row,openArtifact)
+            visible=new WeakRef(card)
+            return card
+          }
+        }))
       }))
     }
     if(revision===view.publications)view.links=links
