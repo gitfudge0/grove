@@ -541,42 +541,27 @@ impl Gallery {
     fn source(&self, n: usize, cx: &Context<Self>) -> Option<AnyElement> {
         let slot = &self.slots[n];
         let name = slot.name();
-        let shared_source = self.slots.iter().all(|s| s.spec.source == slot.spec.source);
-        if !name.is_empty() && slot.can_open && (n == 0 || !shared_source || self.slots.len() > 2) {
-            let active = crate::views::components::inline_disclosure(
-                ("preview-source", n),
-                format!("Open {name}"),
-            )
-            .tab_index(0)
-            .tab_stop(true)
-            .debug_selector(move || format!("agent-preview-source-{n}"))
-            .w_auto()
-            .justify_start()
-            .min_w_0()
-            .max_w_full()
-            .h_auto()
-            .p_0()
-            .text_color(c::FG_DIM())
-            .focus_visible(|s| s.bg(c::BG_HOVER()))
-            .gap(rpx(SPACE_SM))
-            .child(div().min_w_0().truncate().child(name))
-            .child(crate::icons::icon("external-link", ICON_SM, c::FG_DIM()))
-            .on_click(cx.listener(move |this, _, w, cx| this.open_source(n, w, cx)))
-            .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
-                if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
-                    this.open_source(n, w, cx);
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }
-            }));
-            return Some(
-                div()
-                    .min_w_0()
-                    .max_w_full()
-                    .child(active)
-                    .children(slot.source_error.clone())
-                    .into_any_element(),
-            );
+        if !name.is_empty() && slot.can_open {
+            let label = format!("Open {name}");
+            let active =
+                crate::views::components::inline_disclosure(("preview-source", n), label.clone())
+                    .tab_index(0)
+                    .tab_stop(true)
+                    .debug_selector(move || format!("agent-preview-source-{n}"))
+                    .tooltip(move |window, cx| {
+                        crate::views::components::tooltip(label.clone(), window).build(window, cx)
+                    })
+                    .focus_visible(|s| s.bg(c::BG_HOVER()))
+                    .child(crate::icons::icon("external-link", ICON_MD, c::FG_DIM()))
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_source(n, w, cx)))
+                    .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, w, cx| {
+                        if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
+                            this.open_source(n, w, cx);
+                            w.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }));
+            return Some(active.into_any_element());
         }
         None
     }
@@ -773,6 +758,15 @@ mod tests {
             assert!(first.size.height > gpui::px(10.));
             assert!(second.left() >= first.right());
             assert_eq!(first.size.height, second.size.height);
+            for (title, open) in [
+                ("preview-title-0", "agent-preview-source-0"),
+                ("preview-title-1", "agent-preview-source-1"),
+            ] {
+                let title = cx.debug_bounds(title).unwrap();
+                let open = cx.debug_bounds(open).unwrap();
+                assert!(title.right() <= open.left());
+                assert!((title.center().y - open.center().y).abs() <= gpui::px(1.));
+            }
             // Streaming replaces the transcript item, including when only hidden
             // metadata changes. A loaded preview must never shrink back to a label.
             for suffix in [

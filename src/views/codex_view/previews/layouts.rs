@@ -67,6 +67,23 @@ fn rows(width: f32, sizes: &[(u32, u32)]) -> Vec<Vec<(usize, f32)>> {
 }
 
 impl Gallery {
+    fn preview_width(&self, cell_width: f32, pad: f32, chart: bool, w: u32, h: u32) -> f32 {
+        let ratio = w as f32 / h as f32;
+        let max = if self.screenshot.is_some() {
+            SCREENSHOT_HEIGHT
+        } else if self.slots.len() > 1 {
+            ROW_HEIGHT
+        } else if self.width >= STACK_BELOW && !chart && (0.8..=1.5).contains(&ratio) {
+            COMPACT_SINGLE
+        } else {
+            HERO
+        };
+        (cell_width - pad * 2.)
+            .max(1.)
+            .min(w as f32)
+            .min(max * ratio)
+    }
+
     fn image_area(
         &self,
         n: usize,
@@ -85,23 +102,9 @@ impl Gallery {
                     previews::layout(&slot.spec.alt).0
                 };
                 let related = kind == "related";
-                let publication = self.screenshot.is_some();
                 let chart = kind == "chart";
-                let narrow = self.width < STACK_BELOW;
                 let pad = if chart { SPACE_2XL } else { 0. };
-                let max = if publication {
-                    SCREENSHOT_HEIGHT
-                } else if self.slots.len() > 1 {
-                    ROW_HEIGHT
-                } else if !narrow && !chart && (0.8..=1.5).contains(&ratio) {
-                    COMPACT_SINGLE
-                } else {
-                    HERO
-                };
-                let width = (cell_width - pad * 2.)
-                    .max(1.)
-                    .min(*w as f32)
-                    .min(max * ratio);
+                let width = self.preview_width(cell_width, pad, chart, *w, *h);
                 let height = width / ratio;
                 let overlay = !related
                     && !chart
@@ -247,8 +250,9 @@ impl Gallery {
                                 .child(self.description(n)),
                         )
                         .child("Related screenshot")
-                        .children(self.source(n, cx)),
+                        .children(slot.source_error.clone()),
                 )
+                .children(self.source(n, cx))
                 .child(
                     transcript_action(("related-image", n), "Enlarge", false, window, cx)
                         .icon_only()
@@ -260,29 +264,34 @@ impl Gallery {
         if publication {
             return card;
         }
-        let mut caption = div()
+        let caption = div()
             .min_w_0()
             .w_full()
-            .pt(rpx(SPACE_MD))
-            .line_height(rpx(TEXT_MICRO + SPACE_MD))
+            .flex()
+            .items_center()
+            .gap(rpx(SPACE_SM))
+            .pt(rpx(SPACE_SM))
+            .line_height(rpx(CARD_LINE_SM_H))
             .when(kind == "chart", |d| d.px(rpx(SPACE_2XL)).pb(rpx(SPACE_MD)))
+            .when(kind == "image", |d| match &slot.state {
+                Load::Ready(_, (w, h)) => d.max_w(rpx(self
+                    .preview_width(cell_width, 0., false, *w, *h)
+                    .max(MIN_CELL))),
+                _ => d,
+            })
             .child(
                 div()
+                    .debug_selector(move || format!("preview-title-{n}"))
+                    .flex_1()
+                    .min_w_0()
                     .truncate()
                     .text_color(c::FG())
                     .text_size(rpx(TEXT_BODY))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.description(n)),
-            );
-        if let ("image", Load::Ready(_, (w, h))) = (kind, &slot.state) {
-            caption = caption.child(
-                div()
-                    .truncate()
-                    .text_size(rpx(TEXT_MICRO))
-                    .child(format!("{w} × {h}")),
-            );
-        }
-        card.child(caption.children(self.source(n, cx)))
+            )
+            .children(self.source(n, cx));
+        card.child(caption).children(slot.source_error.clone())
     }
 }
 

@@ -80,7 +80,7 @@ async function fixture(samples){
       for(const [name,alt] of shots){
         const start=reply.text.length
         reply.text+='!['+alt+']('+name+'.png)'
-        reply.grovePreviews.push({start,end:reply.text.length,id:'preview:'+provider+':'+gallery+':'+name,alt})
+        reply.grovePreviews.push({start,end:reply.text.length,id:'preview:'+provider+':'+gallery+':'+name,alt,source:name+'.png'})
         reply.text+='\n'
       }
     }else if(gallery){
@@ -196,10 +196,16 @@ export async function testPreviews({send,evaluate,capture,until}){
             return Array.from(document.querySelectorAll('.previewOpen img'),img=>{
               const box=img.getBoundingClientRect()
               const tile=img.closest('.previewTile')
+              const caption=tile.querySelector('.previewCaption')
+              const title=caption.querySelector('strong').getBoundingClientRect()
+              const source=caption.querySelector('.previewSource')
+              const action=source.getBoundingClientRect()
               return {top:box.top,left:box.left,right:box.right,width:box.width,height:box.height,
                 fits:box.right<=grid.right+1&&Math.abs(box.height*img.naturalWidth/img.naturalHeight-box.width)<1,
                 overlay:!!tile.querySelector('.previewOpen .zen'),
-                caption:tile.querySelector('small').textContent===img.naturalWidth+' × '+img.naturalHeight}
+                caption:caption.textContent.trim()===img.alt&&!!source.getAttribute('aria-label')&&
+                  title.right<=action.left&&Math.abs(action.right-box.right)<1&&
+                  Math.abs(title.top+title.height/2-action.top-action.height/2)<1}
             })
           `)
           const [a,b,c]=boxes

@@ -60,7 +60,7 @@ fn gallery_native_capture() {
                 slots:images.into_iter().enumerate().map(|(ordinal,(file,title))| {
                     let path=format!("{file}.png");
                     Slot { ordinal, spec:Preview {start:0,end:0,path:path.clone(),source:path.clone(),alt:title.into()},
-                        focus:cx.focus_handle(),state:decoded(fs_err::read(dir.join(path)).unwrap()).unwrap(),can_open:!rows,source_error:None }
+                        focus:cx.focus_handle(),state:decoded(fs_err::read(dir.join(path)).unwrap()).unwrap(),can_open:true,source_error:None }
                 }).collect(),
             })).collect();
             let stage=cx.new(|_|Stage{_view:view,groups,index:0});

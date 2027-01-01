@@ -55,11 +55,10 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
 
   function label(item){return item.alt||filename(item.source||'')||'Image'}
   function sourceButton(item){
-    const name=filename(item.source)
     const control=button('',()=>{if(full())openFile(item.source,control)},'previewSource')
     control.title='Open '+item.source
     control.setAttribute('aria-label',control.title)
-    control.append(el('span',name),icon('external-link'))
+    control.append(icon('external-link'))
     return control
   }
   // Only authored, complete markers opt into a special layout. Preserve
@@ -132,9 +131,8 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
       tiles.push(cell)
       identity.append(el('strong',alt))
       if(mode==='related')identity.append(el('small','Related screenshot'))
-      if(item.source&&full()&&(mode!=='pair'||n===0||item.source!==first.source))
-        identity.append(sourceButton(item))
       caption.append(identity)
+      if(item.source&&full())caption.append(sourceButton(item))
       if(mode==='related')caption.append(icon('chev-right'))
       card.append(slot,caption)
       if(!item.id||!full()){
@@ -153,7 +151,7 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
           const open=button('',()=>view(items,n,open),'previewOpen')
           open.setAttribute('aria-label','Enlarge '+alt)
           const aspect=img.naturalWidth/img.naturalHeight
-          if(aspect>=0.8&&aspect<=1.5)open.classList.add('previewCompact')
+          if(aspect>=0.8&&aspect<=1.5)card.classList.add('previewCompact')
           open.append(img)
           if(mode==='related')card.onclick=event=>{
             if(!event.target.closest('button'))open.click()
@@ -162,9 +160,8 @@ export function setupPreviews({el,button,icon,full,key,filename,target,openFile,
           const atEnd=pane&&pane.scrollHeight-pane.clientHeight-pane.scrollTop<=20
           if(!first.layout){
             open.append(overlay())
-            const dimensions=el('small',img.naturalWidth+' × '+img.naturalHeight)
-            dimensions.title='Preview dimensions in pixels'
-            identity.firstChild.after(dimensions)
+            card.style.setProperty('--preview-width',img.naturalWidth+'px')
+            card.style.setProperty('--preview-aspect',aspect)
             if(rows){
               cell.ratio=Math.max(.5,Math.min(4,aspect))
               cell.height=img.naturalHeight

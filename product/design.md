@@ -370,8 +370,10 @@ size. Show all adjacent images independently in rows of up to three with a share
 height and a 12-unit gap. Preserve aspect ratios without cropping. Below 570 units
 of content width, stack landscape pairs, wrap three squares two then one, and
 give a leading landscape in a trio its own line. Keep the compact expand glyph
-on the image where it fits. Show the caption, decoded preview dimensions and any
-authorized filename action underneath. Keep navigation inside the enlarged viewer.
+on the image where it fits. Under each image, keep the title on one line with an
+icon-only Open file action at the far right when authorized. Truncate the title
+before the action. Name the file in the tooltip and accessible label. Omit separate
+filename and dimensions lines. Keep navigation inside the enlarged viewer.
 For “Chart · Title | Finding” place the finding beside the chart, stacking when
 narrow. “Related · Title” uses a compact secondary row with a small preview.
 These explicit captions break adjacent groups. Preserve unrecognized captions,
